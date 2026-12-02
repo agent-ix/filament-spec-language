@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Publicly admitted source domains: bounded time versus actual divergence.
+
+use super::*;
+
+fn source_claim(divergent: bool) -> String {
+    every_claim(
+        "Source",
+        "true",
+        "",
+        if divergent {
+            ">= rational(1, 2)"
+        } else {
+            "<= rational(1, 2)"
+        },
+    )
+}
+
+fn assert_source_value(world: &World, divergent: bool) {
+    let expected = ratio(i64::from(divergent), 1);
+    let proof = general_proof(world, "Source", &expected);
+    if !divergent {
+        assert_eq!(proof["components"], json!([]));
+    }
+    rejects_changed_bound(world, "Source", &proof);
+}
+
+fn timer(n: &str) -> Value {
+    json!({"record":{"type":timed_world::ident("Timer"),"fields":{"n":{"integer":n}}}})
+}
+
+fn collection_source(carry: bool, divergent: bool) -> World {
+    let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
+        if carry { 2 } else { 1 },
+        &[("setup", &["phase", "ts"]), ("pulse", &["x"])],
+    ))
+    .expect("timer package");
+    package["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let setup = if carry {
+        "self.ts = filter(e in pre(self.ts): e.n = 1)"
+    } else {
+        "self.ts = sequence[M::Timer { x: 0 ms, n: 1 }]"
+    };
+    let pulse = if divergent { "self.x = 0 ms" } else { "true" };
+    let body = format!(
+        "{}\
+        pre Setup using v on M::Call::setup {{ self.phase = 0 and self.x > 0 ms }}\n\
+        post SetUp using v on M::Call::setup {{ self.phase = 1 and {setup} }}\n\
+        post SetUpData using v on M::Call::setup {{ self.phase = 1 and size(self.ts) = 1 and \
+        forall(e in self.ts: e.n = 1) }}\n\
+        pre Pulse using v on M::Call::pulse {{ self.phase = 1 and self.x > 0 ms }}\n\
+        post Pulsed using v on M::Call::pulse {{ {pulse} }}\n\
+        time invariant Bound when {{ true }} {{ self.x < 1 ms }}\n\
+        {}",
+        timed_world::DENSE,
+        source_claim(divergent),
+    );
+    let initial_timers = if carry {
+        vec![timer("0"), timer("1")]
+    } else {
+        Vec::new()
+    };
+    timed_world::world_holding(
+        &serde_json::to_vec(&package).expect("timer JSON"),
+        PROFILES,
+        &body,
+        &json!({"ts":{"sequence":initial_timers}}),
+    )
+}
+
+/// Filtering moves the second timer to slot zero with its original age.
+/// Without resetting x, every complete history has elapsed time below 1,
+/// including histories with infinitely many positive pulse delays. With the
+/// reset, setup at 1/4 and pulses every 1/2 give unbounded elapsed time.
+/// Every divergent continuation has constant P=true and therefore ratio 1.
+#[trace("FR-204-AC-43", "FR-204-AC-44", "FR-921-AC-33")]
+#[test]
+fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
+    for divergent in [true, false] {
+        let world = collection_source(true, divergent);
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("the carry source admits");
+        assert!(timed.carries_clocks());
+        let origin = initial(&timed);
+        let before = wait(&timed, &origin, &ratio(1, 4));
+        let steps = timed.steps(&before).expect("defined filter steps");
+        assert!(
+            steps.iter().any(|(step, _)| {
+                step.operation().contains("Call/setup\"")
+                    && step.carries().iter().any(|(to, from)| to != from)
+            }),
+            "setup actually moves a clock between collection slots"
+        );
+        let after = take(&timed, &before, "setup");
+        let survivors: Vec<_> = live_clocks(&timed, &after)
+            .into_iter()
+            .filter(|(name, _, _)| name == "ts.[slot].x")
+            .collect();
+        assert_eq!(
+            survivors,
+            vec![("ts.[slot].x".to_owned(), vec![0], ratio(1, 4))]
+        );
+        assert_concrete_continuation(&timed, &after, divergent);
+        assert_source_value(&world, divergent);
+    }
+}
+
+/// A fresh timer changes the live set from the sole x to x plus a new age
+/// zero. It never resets the original x. The same global bound proves zero
+/// in the first model; only the second model's pulse resets that bound.
+#[trace("FR-204-AC-43", "FR-204-AC-44", "FR-921-AC-33")]
+#[test]
+fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
+    for divergent in [true, false] {
+        let world = collection_source(false, divergent);
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("the changing-live source admits");
+        let origin = initial(&timed);
+        assert_eq!(timed.live_clocks(origin.discrete()), 1);
+        let after = take(&timed, &wait(&timed, &origin, &ratio(1, 4)), "setup");
+        assert_eq!(timed.live_clocks(after.discrete()), 2);
+        assert!(live_clocks(&timed, &after).contains(&(
+            "ts.[slot].x".to_owned(),
+            vec![0],
+            ratio(0, 1)
+        )));
+        assert_concrete_continuation(&timed, &after, divergent);
+        assert_source_value(&world, divergent);
+    }
+}
+
+fn context_source(divergent: bool) -> World {
+    let package = timed_world::document(&["x", "v"], &[("pulse", &["x"])]);
+    let pulse = if divergent { "self.x = 0 ms and " } else { "" };
+    let body = format!(
+        "{}\
+        pre Pulse using v on M::Call::pulse {{ self.x > 0 ms }}\n\
+        post Pulsed using v on M::Call::pulse {{ {pulse}present(self.v) }}\n\
+        time invariant Bound when {{ true }} {{ self.x < 1 ms }}\n\
+        {}",
+        timed_world::DENSE,
+        source_claim(divergent),
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+/// The clocks remain live; the postcondition requires the authentic timed
+/// presence frame. A bare-model failure cannot establish absence of a timed
+/// continuation. The unchanged x bounds all time in the first model; the
+/// second has a concrete half-unit reset cycle while v keeps its age.
+#[trace("FR-204-AC-43", "FR-204-AC-44", "FR-921-AC-33")]
+#[test]
+fn general_timed_context_distinguishes_bounded_source_from_divergence() {
+    for divergent in [true, false] {
+        let world = context_source(divergent);
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("the timed-context source admits");
+        let origin = initial(&timed);
+        assert_eq!(timed.live_clocks(origin.discrete()), 2);
+        assert!(
+            system.actions(origin.discrete()).is_err(),
+            "the bare model cannot authenticate the timed post-presence frame"
+        );
+        let actions = timed
+            .actions_with_cancel(origin.discrete(), &Cancel::new())
+            .expect("the timed action kernel is defined")
+            .expect("the complete timed action kernel is decided");
+        assert_eq!(actions.len(), 1);
+        assert!(!actions[0].draws[0].successors.is_empty());
+        assert_concrete_continuation(&timed, &origin, divergent);
+        assert_source_value(&world, divergent);
+    }
+}
+
+fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState, divergent: bool) {
+    if divergent {
+        let mut state = start.clone();
+        for _ in 0..3 {
+            state = take(timed, &wait(timed, &state, &ratio(1, 2)), "pulse");
+            let x = live_clocks(timed, &state)
+                .into_iter()
+                .find(|(name, _, _)| name == "x")
+                .expect("the bounding clock stays live");
+            assert_eq!(x.2, ratio(0, 1));
+        }
+    } else {
+        assert!(
+            timed
+                .delay(start, &ratio(1, 1))
+                .expect("the global bound is defined")
+                .is_none(),
+            "unreset x bounds every future delay and operation history"
+        );
+        let after = take(timed, &wait(timed, start, &ratio(1, 4)), "pulse");
+        let x_before = live_clocks(timed, start)
+            .into_iter()
+            .find(|(name, _, _)| name == "x")
+            .expect("x");
+        let x_after = live_clocks(timed, &after)
+            .into_iter()
+            .find(|(name, _, _)| name == "x")
+            .expect("x");
+        assert_eq!(x_after.2, x_before.2.add(&ratio(1, 4)));
+    }
+}

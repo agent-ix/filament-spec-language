@@ -20,6 +20,355 @@ impl Context<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_caps(&mut self) -> Result<Vec<u64>, Error> {
+        let len = self
+            .caps
+            .len()
+            .checked_add(1)
+            .ok_or(Error::KeySizeOverflow)?;
+        self.retain(
+            len.checked_mul(std::mem::size_of::<u64>())
+                .ok_or(Error::KeySizeOverflow)?,
+        )?;
+        let mut caps = Vec::with_capacity(len);
+        caps.extend_from_slice(&self.caps);
+        caps.push(2);
+        Ok(caps)
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_rational_payloads(&mut self, values: &[Rational]) -> Result<(), Error> {
+        for value in values {
+            self.work(1)?;
+            let bytes = value
+                .numerator()
+                .magnitude_bits()
+                .div_ceil(64)
+                .checked_add(value.denominator().magnitude_bits().div_ceil(64))
+                .and_then(|words| words.checked_mul(8))
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .ok_or(Error::KeySizeOverflow)?;
+            self.retain(bytes)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_delay_staging(
+        &mut self,
+        values: &[Rational],
+        delay: &Rational,
+    ) -> Result<(), Error> {
+        self.retain(
+            values
+                .len()
+                .checked_mul(std::mem::size_of::<Rational>())
+                .ok_or(Error::KeySizeOverflow)?,
+        )?;
+        for value in values {
+            self.work(1)?;
+            let bits = value
+                .numerator()
+                .magnitude_bits()
+                .checked_add(delay.denominator().magnitude_bits())
+                .zip(
+                    delay
+                        .numerator()
+                        .magnitude_bits()
+                        .checked_add(value.denominator().magnitude_bits()),
+                )
+                .and_then(|(left, right)| left.max(right).checked_add(1))
+                .zip(
+                    value
+                        .denominator()
+                        .magnitude_bits()
+                        .checked_add(delay.denominator().magnitude_bits()),
+                )
+                .and_then(|(numerator, denominator)| {
+                    numerator.div_ceil(64).checked_add(denominator.div_ceil(64))
+                })
+                .and_then(|words| words.checked_mul(8))
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .ok_or(Error::KeySizeOverflow)?;
+            self.retain(bits)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_initial(&mut self) -> Result<Vec<TimedState>, Error> {
+        if self.timed.model().clock_fields().any(|(_, field)| {
+            field
+                .path()
+                .iter()
+                .any(|part| matches!(part, fsl_semantics::source::PlaceStep::Slot(_)))
+        }) {
+            return Err(Error::Unsupported);
+        }
+        let system = self.system;
+        let [initial] = system.initial_states() else {
+            return Err(Error::Unsupported);
+        };
+        self.fixed(initial)?;
+        self.state_bytes(initial)?;
+        self.retain(
+            std::mem::size_of::<TimedState>()
+                .checked_add(
+                    self.caps
+                        .len()
+                        .checked_mul(std::mem::size_of::<Rational>())
+                        .ok_or(Error::KeySizeOverflow)?,
+                )
+                .ok_or(Error::KeySizeOverflow)?,
+        )?;
+        let values = vec![zero(); self.caps.len()];
+        Ok(vec![TimedState::new(
+            initial.clone(),
+            ClockValuation::new(values),
+        )])
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_zero_region(&mut self) -> Result<CheckerRegion, Error> {
+        let caps = self.source_caps()?;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        CheckerRegion::zero_with_budget(&caps, &mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))?
+            .ok_or(Error::Unsupported)
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_position(&mut self, position: &Position) -> Result<Position, Error> {
+        if !position.pending.is_empty() {
+            return Err(Error::Unsupported);
+        }
+        self.state_bytes(&position.state)?;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        let region = position
+            .region
+            .clone_with_budget(&mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))?;
+        Ok(Position {
+            state: position.state.clone(),
+            region,
+            phase: position.phase,
+            tail: position.tail,
+            pending: Vec::new(),
+        })
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_representative(
+        &mut self,
+        region: &CheckerRegion,
+    ) -> Result<Vec<Rational>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        region
+            .representative_with_budget(self.scale, &mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))?
+            .ok_or(Error::Unsupported)
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_delay(
+        &mut self,
+        region: &CheckerRegion,
+    ) -> Result<Option<Rational>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        region
+            .representative_delay_with_budget(self.scale, &mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_reset(
+        &mut self,
+        region: &CheckerRegion,
+        index: usize,
+        value: u64,
+    ) -> Result<CheckerRegion, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        region
+            .reset_with_budget(index, value, &mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))?
+            .ok_or(Error::Unsupported)
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_successor(
+        &mut self,
+        region: &CheckerRegion,
+    ) -> Result<CheckerRegion, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        region
+            .successor_with_budget(&mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_post_region(
+        &mut self,
+        region: &CheckerRegion,
+        step: &fsl_eval::simulation::model::GuardedStep,
+    ) -> Result<CheckerRegion, Error> {
+        if !step.carries().is_empty() {
+            return Err(Error::Unsupported);
+        }
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        let mut next = region
+            .clone_with_budget(&mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))?;
+        for (index, value) in step.resets() {
+            self.work(1)?;
+            if value.numerator().magnitude_bits() > 64 || value.denominator().magnitude_bits() > 64
+            {
+                return Err(Error::Unsupported);
+            }
+            let numerator = value
+                .numerator()
+                .to_u64()
+                .map(u128::from)
+                .and_then(|value| value.checked_mul(u128::from(self.scale)))
+                .ok_or(Error::Unsupported)?;
+            let denominator = value
+                .denominator()
+                .to_u64()
+                .filter(|value| *value != 0)
+                .map(u128::from)
+                .ok_or(Error::Unsupported)?;
+            if numerator % denominator != 0 {
+                return Err(Error::Unsupported);
+            }
+            let ticks = u64::try_from(numerator / denominator).map_err(|_| Error::Unsupported)?;
+            next = self.source_reset(&next, *index, ticks)?;
+        }
+        Ok(next)
+    }
+
+    /// Encode source geometry through the same ordinary native metadata owner.
+    #[implements("FR-196-AC-6", "FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_region_key(
+        &mut self,
+        position: &Position,
+        private_clock: bool,
+    ) -> Result<ProbabilityProductKey, Error> {
+        if !position.pending.is_empty() || self.source_clock_identities.len() != self.caps.len() {
+            return Err(Error::Unsupported);
+        }
+        let projected;
+        let region = if private_clock {
+            &position.region
+        } else {
+            let mut admission = crate::ProbabilityKeyAdmission::new(
+                self.meter,
+                self.storage,
+                self.limits.storage_bytes,
+                self.cancel,
+            );
+            projected = position
+                .region
+                .project_prefix_with_budget(&self.caps, false, &mut admission, self.cancel)
+                .map_err(|error| admission.refusal(error))?
+                .ok_or(Error::Unsupported)?;
+            &projected
+        };
+        self.retain(
+            self.caps
+                .len()
+                .checked_mul(std::mem::size_of::<RegionClock>())
+                .ok_or(Error::KeySizeOverflow)?,
+        )?;
+        self.work(self.caps.len())?;
+        let mut clocks = Vec::with_capacity(self.caps.len());
+        for (index, cap) in self.caps.iter().enumerate() {
+            clocks.push(RegionClock {
+                identity: JsonValue::Null,
+                cap: *cap,
+                place: region.place(index).ok_or(Error::Unsupported)?,
+            });
+        }
+        let claim_clocks = if private_clock {
+            self.retain(std::mem::size_of::<ClaimClock>())?;
+            vec![ClaimClock::Deadline {
+                limit: 1,
+                place: region.place(self.caps.len()).ok_or(Error::Unsupported)?,
+            }]
+        } else {
+            Vec::new()
+        };
+        let geometry = RegionKey {
+            binding: None,
+            discrete: JsonValue::Null,
+            unit: JsonValue::Null,
+            scale: self.scale,
+            clocks,
+            claim_clocks,
+            tail: if position.tail {
+                DigitalTail::IdleEntry
+            } else {
+                DigitalTail::Running
+            },
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            corner: None,
+        };
+        let model = self.state_bytes(&position.state)?;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        geometry
+            .encode_from_canonical_with_budget(
+                &model,
+                &self.source_clock_identities,
+                None,
+                &self.timed.source().unit_node,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
     /// Preserve the legacy source kernel; qualify its equality with the timed
     /// kernel before any General continuation fact can be consumed.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -127,6 +476,7 @@ impl Context<'_, '_, '_> {
             .map_err(|error| admission.refusal(error))
     }
 
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
     fn same_reward(
         &mut self,
         left: &filament_exact::Value,
@@ -136,7 +486,7 @@ impl Context<'_, '_, '_> {
         match (left, right) {
             (Value::Integer(left), Value::Integer(right)) => {
                 self.work(
-                    usize::try_from(left.as_big().bits().saturating_add(right.as_big().bits()))
+                    usize::try_from(left.magnitude_bits().saturating_add(right.magnitude_bits()))
                         .unwrap_or(usize::MAX)
                         .saturating_add(1),
                 )?;
@@ -148,11 +498,10 @@ impl Context<'_, '_, '_> {
                 let bits = left
                     .magnitude()
                     .numerator()
-                    .as_big()
-                    .bits()
-                    .saturating_add(left.magnitude().denominator().as_big().bits())
-                    .saturating_add(right.magnitude().numerator().as_big().bits())
-                    .saturating_add(right.magnitude().denominator().as_big().bits());
+                    .magnitude_bits()
+                    .saturating_add(left.magnitude().denominator().magnitude_bits())
+                    .saturating_add(right.magnitude().numerator().magnitude_bits())
+                    .saturating_add(right.magnitude().denominator().magnitude_bits());
                 self.work(
                     usize::try_from(bits)
                         .unwrap_or(usize::MAX)
@@ -226,23 +575,13 @@ fn project(
     native_caps: &[u64],
     source_caps: &[u64],
     scale: u64,
-) -> Option<CheckerRegion> {
-    if native_caps.len() != source_caps.len()
-        || native_caps
-            .iter()
-            .zip(source_caps)
-            .any(|(native, source)| native < source)
-        || CheckerRegion::from_places(native_caps, &region.places()).as_ref() != Some(region)
-    {
-        return None;
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Option<CheckerRegion>, fsl_eval::simulation::model::ModelKeyError> {
+    if scale == 0 || region.caps() != native_caps || native_caps.len() != source_caps.len() {
+        return Ok(None);
     }
-    // All valuations in this cell have the same capped integer/fraction data.
-    // The existing region owner compacts ranks after saturated slots disappear.
-    let mut values = region.representative(scale)?;
-    values.push(zero());
-    let mut caps = source_caps.to_vec();
-    caps.push(2);
-    CheckerRegion::from_valuation(&values, &caps, scale)
+    region.project_prefix_with_budget(source_caps, true, budget, cancel)
 }
 
 /// Rebuild the original model-only Network on the caller's exact grid, then
@@ -276,7 +615,18 @@ pub(super) fn memberships(
         {
             return Ok(None);
         }
-        let caps = place_caps(timed, scale)?;
+        let caps = crate::probability_certificate::document::timed::place_caps_with_admission(
+            timed,
+            scale,
+            &mut |work, bytes| {
+                crate::probability_certificate::document::timed::charge_work(
+                    meter,
+                    cancel,
+                    u64::try_from(work).unwrap_or(u64::MAX),
+                )?;
+                reserve_storage(storage, bytes, limits)
+            },
+        )?;
         if caps.len() != native_caps.len()
             || caps
                 .iter()
@@ -284,6 +634,29 @@ pub(super) fn memberships(
                 .any(|(source, native)| source > native)
         {
             return Ok(None);
+        }
+        reserve_storage(
+            storage,
+            timed
+                .places()
+                .len()
+                .checked_mul(std::mem::size_of::<Vec<u8>>())
+                .ok_or(Error::KeySizeOverflow)?,
+            limits,
+        )?;
+        let mut source_clock_identities = Vec::<Vec<u8>>::with_capacity(timed.places().len());
+        for index in 0..timed.places().len() {
+            let mut admission =
+                crate::ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+            let bytes = timed
+                .ordinary_clock_place_identity_bytes_with_budget(
+                    index,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    cancel,
+                )
+                .map_err(|error| admission.refusal(error))?;
+            source_clock_identities.push(bytes);
         }
         let mut ctx = Context {
             system: timed.system(),
@@ -303,6 +676,7 @@ pub(super) fn memberships(
             meter,
             storage,
             edges: 0,
+            source_clock_identities,
         };
         let source = ctx.enumerate(true, &BTreeSet::new())?;
         // A mismatch at any reached data state prevents induction from the
@@ -336,7 +710,7 @@ pub(super) fn memberships(
                 .saturating_add(edges.saturating_mul(64)),
         )?;
         let locks = super::source_locks(&mut ctx, &source)?;
-        ctx.retain(locks.iter().map(|key| key.len().saturating_add(128)).sum())?;
+
         ctx.retain(
             source
                 .keys
@@ -349,9 +723,27 @@ pub(super) fn memberships(
         for (state, native) in queries {
             ctx.work(native_caps.len().saturating_add(1))?;
             ctx.fixed(state)?;
-            let Some(region) = project(native, native_caps, &ctx.caps, scale) else {
+            let region = {
+                let mut admission = crate::ProbabilityKeyAdmission::new(
+                    ctx.meter,
+                    ctx.storage,
+                    ctx.limits.storage_bytes,
+                    ctx.cancel,
+                );
+                project(
+                    native,
+                    native_caps,
+                    &ctx.caps,
+                    scale,
+                    &mut admission,
+                    cancel,
+                )
+                .map_err(|error| admission.refusal(error))?
+            };
+            let Some(region) = region else {
                 return Ok(None);
             };
+            ctx.state_bytes(state)?;
             let position = Position {
                 state: (*state).clone(),
                 region,
@@ -364,7 +756,6 @@ pub(super) fn memberships(
                 return Ok(None);
             }
             let projection = ctx.model_projection(&position)?;
-            ctx.retain(projection.len())?;
             facts.push(locks.contains(&projection));
         }
         Ok(Some(facts))
@@ -380,7 +771,7 @@ pub(super) mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FR-204-AC-45")]
     #[test]
     fn source_lock_projection_retains_open_cells_and_refuses_inadequate_caps() {
         let native = CheckerRegion::from_places(
@@ -397,7 +788,19 @@ pub(super) mod tests {
             ],
         )
         .unwrap();
-        let projected = project(&native, &[4, 4], &[4, 2], 2).unwrap();
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            &cancel,
+        );
+        let projected = project(&native, &[4, 4], &[4, 2], 2, &mut admission, &cancel)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             projected.places(),
             vec![
@@ -409,8 +812,48 @@ pub(super) mod tests {
                 ClockPlace::Integer(0),
             ]
         );
-        assert!(project(&native, &[4, 4], &[5, 2], 2).is_none());
-        assert!(project(&native, &[4, 3], &[4, 2], 2).is_none());
+        assert!(
+            project(&native, &[4, 4], &[5, 2], 2, &mut admission, &cancel)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            project(&native, &[4, 3], &[4, 2], 2, &mut admission, &cancel)
+                .unwrap()
+                .is_none()
+        );
+        let clone = native.clone_with_budget(&mut admission, &cancel).unwrap();
+        assert_eq!(clone, native);
+        assert_eq!(
+            native
+                .representative_with_budget(2, &mut admission, &cancel)
+                .unwrap(),
+            native.representative(2)
+        );
+        assert_eq!(
+            native
+                .successor_with_budget(&mut admission, &cancel)
+                .unwrap(),
+            native.successor()
+        );
+        assert_eq!(
+            native
+                .reset_with_budget(0, 0, &mut admission, &cancel)
+                .unwrap(),
+            Some(native.reset(0, 0))
+        );
+        drop(admission);
+        let before = storage;
+        let mut denied =
+            crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, before, &cancel);
+        let error = project(&native, &[4, 4], &[4, 2], 2, &mut denied, &cancel).unwrap_err();
+        assert!(
+            matches!(denied.refusal(error), Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, .. } if bound == before)
+        );
+        assert_eq!(
+            storage, before,
+            "denied coordinate vectors are not allocated or charged after the fact"
+        );
     }
 
     pub(in super::super) fn original_source(

@@ -91,6 +91,7 @@ struct Context<'a, 'm, 's> {
     meter: &'a mut filament_exact::Meter,
     storage: &'a mut u64,
     edges: usize,
+    source_clock_identities: Vec<Vec<u8>>,
 }
 
 /// This shape is checked independently; route table data does not establish it.
@@ -253,11 +254,11 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         region: &CheckerRegion,
         values: &[Rational],
     ) -> Result<Option<Rational>, Error> {
-        let places = region.places();
         let mut boundary: Option<Rational> = None;
         let mut zero_fraction = false;
-        for (place, value) in places.iter().zip(values) {
-            let whole = match place {
+        for (index, value) in values.iter().enumerate() {
+            let place = region.place(index).ok_or(Error::Unsupported)?;
+            let whole = match &place {
                 ClockPlace::Integer(n) => {
                     zero_fraction = true;
                     *n
@@ -283,8 +284,13 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         }))
     }
 
-    #[implements("FR-877-AC-12", "FR-877-AC-17")]
-    fn model_projection(&self, position: &Position) -> Result<Vec<u8>, Error> {
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-921-AC-33", "FR-204-AC-45")]
+    fn model_projection(&mut self, position: &Position) -> Result<Vec<u8>, Error> {
+        if self.query.is_none() {
+            let key = self.source_region_key(position, false)?;
+            self.retain(key.as_bytes().len())?;
+            return Ok(key.as_bytes().to_vec());
+        }
         let places = position.region.places();
         let model = places.get(..self.caps.len()).ok_or(Error::Unsupported)?;
         // Removing the private/measure clock can leave a gap in model ranks.
@@ -311,6 +317,12 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
 
     #[implements("FR-920-AC-2", "FR-877-AC-10", "FR-921-AC-33", "FR-204-AC-45")]
     fn key(&mut self, position: &Position, source: bool) -> Result<ProbabilityProductKey, Error> {
+        if self.query.is_none() {
+            if !source {
+                return Err(Error::Unsupported);
+            }
+            return self.source_region_key(position, true);
+        }
         let places = position.region.places();
         let mut clocks = Vec::new();
         for (index, place) in self.timed.places().iter().enumerate() {
@@ -358,12 +370,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         };
         let key = RegionKey {
             binding,
-            discrete: if self.query.is_none() {
-                serde_json::from_slice(&self.state_bytes(&position.state)?)
-                    .map_err(|_| Error::Malformed)?
-            } else {
-                self.discrete(&position.state)?
-            },
+            discrete: self.discrete(&position.state)?,
             unit: json!([
                 "declared",
                 fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node)
@@ -443,21 +450,6 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 pending: key.pending,
             })
             .map_err(Error::Graph);
-        }
-        if self.query.is_none() {
-            let mut admission = crate::ProbabilityKeyAdmission::new(
-                self.meter,
-                self.storage,
-                self.limits.storage_bytes,
-                self.cancel,
-            );
-            return key
-                .encode_with_budget(
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    self.cancel,
-                )
-                .map_err(|error| admission.refusal(error));
         }
         key.encode().map_err(Error::Graph)
     }
@@ -576,7 +568,11 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         if self.given {
             return self.enumerate_given(source, locks);
         }
-        let initial = self.timed.initial();
+        let initial = if self.query.is_none() {
+            self.source_initial()?
+        } else {
+            self.timed.initial()
+        };
         let [initial] = initial.as_slice() else {
             return Err(Error::Unsupported);
         };
@@ -586,11 +582,15 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         } else {
             self.observe(initial.discrete(), Measure::Inactive)?
         };
-        let mut values = initial.clocks().values().to_vec();
-        if source || phase != Measure::Inactive {
-            values.push(zero());
-        }
-        let region = self.region(&values, &self.caps_for(phase, source))?;
+        let region = if self.query.is_none() {
+            self.source_zero_region()?
+        } else {
+            let mut values = initial.clocks().values().to_vec();
+            if source || phase != Measure::Inactive {
+                values.push(zero());
+            }
+            self.region(&values, &self.caps_for(phase, source))?
+        };
         let mut graph = Network {
             positions: Vec::new(),
             keys: Vec::new(),
@@ -613,14 +613,37 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         let mut at = 0;
         while at < graph.positions.len() {
             self.work(1)?;
-            let current = graph.positions[at].clone();
+            let current = if self.query.is_none() {
+                self.source_position(&graph.positions[at])?
+            } else {
+                graph.positions[at].clone()
+            };
             self.fixed(&current.state)?;
             if graph.rewards[at].is_some() {
                 at += 1;
                 continue;
             }
-            let caps = self.caps_for(current.phase, source);
-            let values = self.representative(&current.region, &caps)?;
+            let caps = if self.query.is_none() {
+                Vec::new()
+            } else {
+                self.caps_for(current.phase, source)
+            };
+            let values = if self.query.is_none() {
+                self.source_representative(&current.region)?
+            } else {
+                self.representative(&current.region, &caps)?
+            };
+            if self.query.is_none() {
+                self.retain(
+                    self.caps
+                        .len()
+                        .checked_mul(std::mem::size_of::<Rational>())
+                        .ok_or(Error::KeySizeOverflow)?,
+                )?;
+                self.source_rational_payloads(
+                    values.get(..self.caps.len()).ok_or(Error::Malformed)?,
+                )?;
+            }
             let model_values = values
                 .get(..self.caps.len())
                 .ok_or(Error::Malformed)?
@@ -628,11 +651,21 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             let concrete =
                 TimedState::new(current.state.clone(), ClockValuation::new(model_values));
             if source {
-                let last = *current.region.places().last().ok_or(Error::Malformed)?;
+                let last = current
+                    .region
+                    .place(self.caps.len())
+                    .ok_or(Error::Malformed)?;
                 if last != ClockPlace::Integer(0) {
                     let next = Position {
-                        region: current.region.reset(self.caps.len(), 0),
-                        ..current.clone()
+                        region: if self.query.is_none() {
+                            self.source_reset(&current.region, self.caps.len(), 0)?
+                        } else {
+                            current.region.reset(self.caps.len(), 0)
+                        },
+                        state: current.state.clone(),
+                        phase: current.phase,
+                        tail: current.tail,
+                        pending: current.pending.clone(),
                     };
                     let target = self.admit(&mut graph, &mut indices, next, source)?;
                     self.push(
@@ -649,14 +682,19 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 }
             }
             let tick_due =
-                source && current.region.places().last() == Some(&ClockPlace::Integer(1));
+                source && current.region.place(self.caps.len()) == Some(ClockPlace::Integer(1));
             if !tick_due {
                 let delay = if !source && self.route == TimedProbabilityRoute::Digital {
                     Some(rational_units(1, self.scale)?)
+                } else if self.query.is_none() {
+                    self.source_delay(&current.region)?
                 } else {
                     self.delay(&current.region, &values)?
                 };
                 if let Some(delay) = delay {
+                    if self.query.is_none() {
+                        self.source_delay_staging(concrete.clocks().values(), &delay)?;
+                    }
                     if self
                         .timed
                         .delay(&concrete, &delay)
@@ -678,7 +716,11 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                                 &caps,
                             )?
                         } else {
-                            current.region.successor()
+                            if self.query.is_none() {
+                                self.source_successor(&current.region)?
+                            } else {
+                                current.region.successor()
+                            }
                         };
                         let phase = if !source
                             && current.phase == Measure::Active
@@ -694,7 +736,9 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             Position {
                                 region,
                                 phase,
-                                ..current.clone()
+                                state: current.state.clone(),
+                                tail: current.tail,
+                                pending: current.pending.clone(),
                             },
                             source,
                         )?;
@@ -761,7 +805,18 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             let mut weighted = Vec::new();
             for action in actions {
                 self.work(1)?;
-                let mut outcomes = Vec::new();
+                let mut outcomes = if self.query.is_none() {
+                    self.retain(
+                        action
+                            .draws
+                            .len()
+                            .checked_mul(std::mem::size_of::<(Rational, Position)>())
+                            .ok_or(Error::KeySizeOverflow)?,
+                    )?;
+                    Vec::with_capacity(action.draws.len())
+                } else {
+                    Vec::new()
+                };
                 let mut enabled = true;
                 let mut mass = zero();
                 for draw in &action.draws {
@@ -776,7 +831,11 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     let [(transition, post)] = draw.successors.as_slice() else {
                         return Err(Error::Unsupported);
                     };
-                    let wanted = self.discrete(post)?;
+                    let wanted = if self.query.is_some() {
+                        Some(self.discrete(post)?)
+                    } else {
+                        None
+                    };
                     let selected = if self.query.is_none() {
                         let mut selected: Option<&(
                             fsl_eval::simulation::model::GuardedStep,
@@ -806,7 +865,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             step.transition() == transition
                                 && self
                                     .discrete(timed_post.discrete())
-                                    .is_ok_and(|state| state == wanted)
+                                    .is_ok_and(|state| wanted.as_ref() == Some(&state))
                         })
                     };
                     let Some((step, timed_post)) = selected else {
@@ -822,17 +881,24 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     } else {
                         self.observe(post, current.phase)?
                     };
-                    let mut after = timed_post.clocks().values().to_vec();
-                    if source {
-                        after.push(values.last().ok_or(Error::Malformed)?.clone());
-                    } else if phase != Measure::Inactive {
-                        after.push(if current.phase == Measure::Inactive {
-                            zero()
-                        } else {
-                            values.last().ok_or(Error::Malformed)?.clone()
-                        });
+                    let region = if self.query.is_none() {
+                        self.source_post_region(&current.region, step)?
+                    } else {
+                        let mut after = timed_post.clocks().values().to_vec();
+                        if source {
+                            after.push(values.last().ok_or(Error::Malformed)?.clone());
+                        } else if phase != Measure::Inactive {
+                            after.push(if current.phase == Measure::Inactive {
+                                zero()
+                            } else {
+                                values.last().ok_or(Error::Malformed)?.clone()
+                            });
+                        }
+                        self.region(&after, &self.caps_for(phase, source))?
+                    };
+                    if self.query.is_none() {
+                        self.source_rational_payloads(std::slice::from_ref(&draw.probability))?;
                     }
-                    let region = self.region(&after, &self.caps_for(phase, source))?;
                     outcomes.push((
                         draw.probability.clone(),
                         Position {
@@ -856,7 +922,17 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     crate::Schedule::of(self.system, &action.identity)
                         .map_err(|_| Error::Unsupported)?,
                 );
-                let mut edges = Vec::new();
+                let mut edges = if self.query.is_none() {
+                    self.retain(
+                        outcomes
+                            .len()
+                            .checked_mul(std::mem::size_of::<(usize, Rational)>())
+                            .ok_or(Error::KeySizeOverflow)?,
+                    )?;
+                    Vec::with_capacity(outcomes.len())
+                } else {
+                    Vec::new()
+                };
                 for (probability, post) in outcomes {
                     let target = self.admit(&mut graph, &mut indices, post, source)?;
                     merge(&mut edges, target, probability);
@@ -1540,9 +1616,12 @@ fn source_locks(
     }
     let mut locks = BTreeSet::new();
     for (at, position) in source.positions.iter().enumerate() {
-        if (ctx.given || position.region.places().last() == Some(&ClockPlace::Integer(0)))
+        if (ctx.given || position.region.place(ctx.caps.len()) == Some(ClockPlace::Integer(0)))
             && !divergent.contains(&at)
         {
+            if ctx.query.is_none() {
+                ctx.retain(128)?;
+            }
             locks.insert(ctx.model_projection(position)?);
         }
     }
@@ -2041,6 +2120,7 @@ fn build<'a, 'm, 's>(
         meter,
         storage,
         edges: 0,
+        source_clock_identities: Vec::new(),
     };
     let source = ctx.enumerate(true, &BTreeSet::new())?;
     let locks = source_locks(&mut ctx, &source)?;

@@ -6,6 +6,8 @@ use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSystem, TimedState, TimedSystem};
 
+mod source_domains;
+
 fn every_claim(name: &str, predicate: &str, fairness: &str, comparison: &str) -> String {
     format!(
         "probabilistic {name} using inf on M over (c: M::Call) \

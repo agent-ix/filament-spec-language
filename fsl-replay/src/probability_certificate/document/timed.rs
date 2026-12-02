@@ -2,7 +2,7 @@
 //! FR-921's independent timed-product certificate admission.
 
 use super::*;
-use crate::timed::{clock_constraints, follow_carries};
+use crate::timed::clock_constraints;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
@@ -7773,12 +7773,43 @@ fn one() -> Rational {
 /// Each clock place's cap (FR-196 "Canonical probability product key"): one
 /// plus the largest scaled constant its value is compared with, in its clock
 /// field or in one a collection write carries it into.
+#[implements("FR-196-AC-6", "FR-204-AC-45")]
 fn place_caps(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     scale: u64,
 ) -> Result<Vec<u64>, ProbabilityDocumentError> {
+    place_caps_with_admission(timed, scale, &mut |_, _| Ok(()))
+}
+
+#[implements("FR-196-AC-6", "FR-204-AC-45")]
+pub(super) fn place_caps_with_admission(
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    scale: u64,
+    admit: &mut impl FnMut(usize, usize) -> Result<(), ProbabilityDocumentError>,
+) -> Result<Vec<u64>, ProbabilityDocumentError> {
+    admit(
+        1,
+        timed
+            .model()
+            .clocks()
+            .len()
+            .saturating_mul(std::mem::size_of::<u64>()),
+    )?;
     let mut largest = vec![0_u64; timed.model().clocks().len()];
-    for constraint in clock_constraints(timed) {
+    for constraint in crate::timed::clock_constraints_with_budget(timed, admit)? {
+        let numeric_bytes = constraint
+            .bound()
+            .numerator()
+            .magnitude_bits()
+            .checked_add(64)
+            .zip(Some(constraint.bound().denominator().magnitude_bits()))
+            .and_then(|(numerator, denominator)| {
+                numerator.div_ceil(32).checked_add(denominator.div_ceil(32))
+            })
+            .and_then(|words| words.checked_mul(4))
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        admit(1, numeric_bytes)?;
         let constant =
             time_units(constraint.bound(), scale).ok_or(ProbabilityDocumentError::Unsupported)?;
         let entry = largest
@@ -7786,7 +7817,14 @@ fn place_caps(
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         *entry = (*entry).max(constant);
     }
-    follow_carries(timed, &mut largest);
+    crate::timed::follow_carries_with_budget(timed, &mut largest, admit)?;
+    admit(
+        timed.places().len(),
+        timed
+            .places()
+            .len()
+            .saturating_mul(std::mem::size_of::<u64>()),
+    )?;
     timed
         .places()
         .iter()

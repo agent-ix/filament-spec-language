@@ -154,6 +154,19 @@ impl<'a> ModelKeyScope<'a> {
         result.map_err(|_| ModelKeyError::Denied)
     }
 
+    /// Apply the same caller's original integer representation policy before
+    /// inspecting or normalizing a constructed exact scalar.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn integer(
+        &self,
+        value: &filament_exact::Integer,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.poll()?;
+        let result = self.budget.borrow_mut().integer(value);
+        self.poll()?;
+        result.map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
+    }
+
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     pub(crate) fn reserve(
         &self,
