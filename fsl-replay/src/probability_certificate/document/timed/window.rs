@@ -2059,7 +2059,7 @@ mod tests {
             clocks: Vec::new(),
             deadline: None,
             tail: crate::DigitalTail::Running,
-            monitor: Some(serde_json::json!(["fraction", null, "collecting"])),
+            monitor: Some(serde_json::json!(["fraction", null, "collecting"]).into()),
             accumulator: None,
             pending: None,
             elapsed: None,

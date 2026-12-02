@@ -71,6 +71,8 @@ pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
+mod monitor_member;
+pub use monitor_member::MonitorMember;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
@@ -328,7 +330,7 @@ pub struct DigitalProductKeyInput {
     /// TS-5 tail control for the state.
     pub tail: DigitalTail,
     /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<Value>,
+    pub monitor: Option<MonitorMember>,
     /// The checked claim's exact measure accumulator, if present.
     pub accumulator: Option<Value>,
     /// The actual pending draw control, if present.
@@ -372,9 +374,6 @@ pub fn digital_probability_product_key(
         elapsed,
         window,
     } = input;
-    // A residual monitor member can be deep; it is moved, never copied or
-    // dropped by recursion (QSL-3996).
-    let monitor = HeldMember(monitor);
     let claim_clocks = usize::from(deadline.is_some())
         + usize::from(elapsed.is_some())
         + usize::from(window.is_some());
@@ -451,33 +450,19 @@ pub fn digital_probability_product_key(
             tail.tag()
         ]
     ]);
-    let mut monitor = monitor;
-    let monitor = monitor.0.take();
     let product = Value::Array(vec![
         json!("filament.probability-product-key/v1"),
         binding.unwrap_or(Value::Null),
         Value::Null,
         Value::Null,
         model,
-        monitor.unwrap_or(Value::Null),
+        monitor.map_or(Value::Null, MonitorMember::into_value),
         accumulator.unwrap_or(Value::Null),
         pending.unwrap_or(Value::Null),
     ]);
     let key = canonical_json(&product).map(ProbabilityProductKey);
     quire_canonical::drop_value(product);
     key
-}
-
-/// A monitor member held until it is moved into the key, dropped from a heap
-/// stack when an early refusal leaves it behind.
-struct HeldMember(Option<Value>);
-
-impl Drop for HeldMember {
-    fn drop(&mut self) {
-        if let Some(member) = self.0.take() {
-            quire_canonical::drop_value(member);
-        }
-    }
 }
 
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
@@ -3315,7 +3300,7 @@ mod tests {
                 elapsed: 0,
             }),
             tail: DigitalTail::Running,
-            monitor: Some(json!(["deadline", "eventually", "pending"])),
+            monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
             accumulator: None,
             pending: None,
             elapsed: None,
@@ -3344,7 +3329,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline: Some(DigitalDeadlineKey { limit: 2, elapsed }),
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["deadline", "eventually", "pending"])),
+                monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed: None,
@@ -3744,7 +3729,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["measure", null, "inactive"])),
+                monitor: Some(json!(["measure", null, "inactive"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,
@@ -3789,7 +3774,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["fraction", null, "collecting"])),
+                monitor: Some(json!(["fraction", null, "collecting"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,

@@ -2874,8 +2874,8 @@ impl<'c> Builder<'_, '_, 'c> {
                     .map(|(limit, elapsed)| DigitalDeadlineKey { limit, elapsed }),
                 tail,
                 monitor: match &window_key {
-                    Some((monitor, _, _)) => Some(monitor.clone()),
-                    None => with_residual(monitor),
+                    Some((monitor, _, _)) => Some(monitor.clone().into()),
+                    None => with_residual(monitor).map(Into::into),
                 },
                 accumulator: window_key
                     .as_ref()
@@ -2896,7 +2896,7 @@ impl<'c> Builder<'_, '_, 'c> {
             } else {
                 None
             };
-            let mut key = RegionKey {
+            let key = RegionKey {
                 binding,
                 discrete,
                 unit,
@@ -2908,15 +2908,11 @@ impl<'c> Builder<'_, '_, 'c> {
                 clocks,
                 claim_clocks,
                 tail,
-                monitor: with_residual(monitor),
+                monitor: with_residual(monitor).map(Into::into),
                 accumulator: None,
                 pending,
             };
-            let encoded = key.encode();
-            if let Some(member) = key.monitor.take() {
-                quire_canonical::drop_value(member);
-            }
-            encoded
+            key.encode()
         }
         .map_err(|_| fault("certificate-timed-product-key-encodes"))?;
         Ok(key)
