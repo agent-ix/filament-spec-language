@@ -153,7 +153,7 @@ impl<'ast> Visit<'ast> for LaunchedChildren {
         let is_ignored = function
             .attrs
             .iter()
-            .any(|attribute| attribute.path().is_ident("ignore"));
+            .any(|attribute| has_ignore_attribute(&attribute.meta));
         let previous = self.parent.clone();
         self.parent = (is_test && !is_ignored).then(|| function.sig.ident.to_string());
         for statement in &function.block.stmts {
@@ -184,6 +184,23 @@ impl<'ast> Visit<'ast> for LaunchedChildren {
         }
         syn::visit::visit_expr_call(self, call);
     }
+}
+
+fn has_ignore_attribute(meta: &Meta) -> bool {
+    if meta.path().is_ident("ignore") {
+        return true;
+    }
+    if !meta.path().is_ident("cfg_attr") {
+        return false;
+    }
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        .expect("a cfg_attr contains a condition and Rust attributes")
+        .iter()
+        .skip(1)
+        .any(has_ignore_attribute)
 }
 
 fn launched_children(file: &syn::File) -> BTreeSet<(String, String)> {
@@ -271,14 +288,14 @@ fn fixtures_admit_only_launched_child_test_ignores() {
     let ignored_parent = rejected_names(
         r#"
         #[test]
-        #[ignore = "QSL-2109: not a live launcher"]
+        #[cfg_attr(feature = "slow", ignore)]
         fn parent() { run_release_test_child("release::tests::child", &repo, &root); }
         #[test]
         #[ignore = "launched by parent"]
         fn child() {}
         "#,
     );
-    assert_eq!(ignored_parent, ["child"]);
+    assert_eq!(ignored_parent, ["parent", "child"]);
 }
 
 /// Provenance: QSL-2109.
