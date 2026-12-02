@@ -230,7 +230,17 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
         "under W",
         "probability <= 0.6 [ eventually holds(c.late) ]",
     ));
-    assert_region_not_built(&world, "Overtake", RegionCause::MixedDelays);
+    assert_region_refuted(&world, "Overtake");
+    let record = settle(&world, "Overtake");
+    assert_eq!(
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("the dense refutation replays")
+            .mass()
+            .expect("replayed mass"),
+        &ratio(1, 1)
+    );
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-12")]

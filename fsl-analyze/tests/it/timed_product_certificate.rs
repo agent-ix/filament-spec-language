@@ -1434,7 +1434,6 @@ fn a_forged_decided_target_is_neither_counted_nor_reported() {
 /// reach the bound, whatever claim it is replayed against.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_of_the_non_failing_choice_is_not_refuted() {
     let claim = |name: &str, comparison: &str| {
         format!(
@@ -1495,7 +1494,6 @@ fn distribution_free_values_are_rejected() {
 /// scheduler's choice, so the maximum is 1 and a bound of `<= 0.6` is refuted.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn every_scheduler_tie_is_the_schedulers_choice() {
     // `send` is drawn at 2 ms; `tick` is free but can only fire at x = 2 ms.
     let claim = |name: &str, scheduler: &str| {
@@ -1526,7 +1524,6 @@ fn every_scheduler_tie_is_the_schedulers_choice() {
 /// weights and gives `21/40`.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_resolves_a_timed_tie_by_its_weights() {
     let claim = |name: &str, scheduler: &str| {
         format!(
@@ -1587,7 +1584,6 @@ fn weighted_tie(bound: &str) -> World {
 /// checker's own exact mass of the forbidden outcome.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
     let world = weighted_tie("<= 0.5");
     let record = settle(&world, "Weighted");
@@ -1605,7 +1601,6 @@ fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
 /// FR-923-AC-3: a workload value altered in the certificate is rejected.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_tampered_workload_certificate_is_rejected() {
     let world = weighted_tie("<= 0.6");
     let record = settle_tampered(&world, "Weighted", |certificate| {
@@ -1709,7 +1704,6 @@ fn free_tick_world(delays: &str, claims: &[(&str, &str)]) -> World {
 /// `7876923/10240000`.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let world = free_tick_world(
         "{ 1 ms: 1, 2 ms: 1 }",
@@ -1755,7 +1749,6 @@ fn between_world() -> World {
 /// maximum 1 fails with 1.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
     let world = between_world();
     let below = settle(&world, "AtLeastBetween");
@@ -1773,7 +1766,6 @@ fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
 /// cannot refute the bound the maximum fails.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_of_the_other_extremum_settles_parity() {
     let world = between_world();
     let low = settle(&world, "AtLeastBetween")
@@ -2440,7 +2432,6 @@ fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
 /// rather than check one without `tick`.
 #[trace("TC-2492")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn the_checker_refuses_a_workload_that_weighs_an_enabled_operation_at_zero() {
     let world = |scheduler: &str| {
         retx_with(
@@ -2868,7 +2859,6 @@ fn a_certificate_of_other_tie_weights_is_refused() {
 /// 1/2, `(1,2)` 0 and 0, `(2,1)` 1 and 3/5, `(2,2)` 3/4 and 0, so the maximum
 /// is `5/8` and the minimum `11/40`.
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let claims = format!(
         "{}{}",
@@ -3479,7 +3469,10 @@ fn a_tie_on_the_region_route_is_picked_one_identity_at_a_time() {
 fn built_ok(world: &World, claim: &str) {
     let built =
         fsl_analyze::exact_probabilistic::build_product(request(world, claim), &Cancel::new());
-    assert!(built.is_ok(), "the region product builds the tie: {built:?}");
+    assert!(
+        built.is_ok(),
+        "the region product builds the tie: {built:?}"
+    );
 }
 
 /// FR-921-AC-12's forged tie keys over FR-204-AC-35's fixture T, by hand from

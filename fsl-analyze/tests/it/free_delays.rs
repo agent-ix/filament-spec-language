@@ -507,7 +507,6 @@ fn two_rows_take_the_least_attaining_delay_of_each() {
 /// retain the independently selected `B` delay for each given `A` row.
 #[trace("TC-642", "FR-204-AC-9")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn timed_race_replays_the_maximum_and_minimum_free_delay_rows() {
     let world = race(
         "1 ms: 1, 3 ms: 1",
@@ -1237,7 +1236,6 @@ fn detour_maximum_witness_is_a_two_path_set_of_merged_steps() {
 #[trace("TC-642", "FR-204-AC-10")]
 #[trace("FR-202-AC-8")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn timed_detour_refutation_replays_its_free_delay_scheduler() {
     let world = detour(&claim(
         "Max",
@@ -1288,11 +1286,13 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
                     && rows[0].given.len() == 1
                     && rows[0].given[0].1 == 1
                     && rows[0].free.len() == 1
-                    && rows[0].free[0].1 == FreeDelay::Tick(2)
+                    && rows[0].free[0].1
+                        == FreeDelay::Class(fsl_replay::ClassDelta { steps: 4, rank: 0 })
                     && rows[1].given.len() == 1
                     && rows[1].given[0].1 == 3
                     && rows[1].free.len() == 1
-                    && rows[1].free[0].1 == FreeDelay::Tick(1)
+                    && rows[1].free[0].1
+                        == FreeDelay::Class(fsl_replay::ClassDelta { steps: 2, rank: 0 })
             }
             _ => false,
         }));
@@ -1348,7 +1348,6 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
 /// action refuses replay as invalid runtime input.
 #[trace("FR-202-AC-8")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn timed_detour_scheduler_tampering_is_refused() {
     use fsl_replay::{InconclusiveCause, TerminalValue};
 
@@ -1523,7 +1522,6 @@ fn detour_witness_body_admits_and_its_variants_refuse() {
 /// `invalid_runtime_input`/`invalid-value`.
 #[trace("TC-642", "FR-204-AC-11")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_row_naming_b_alone_refuses() {
     let world = race(
         "2 ms: 1",
@@ -1602,7 +1600,26 @@ fn a_witness_row_naming_b_alone_refuses() {
         evidence.mass().expect("replayed path-set mass"),
         &ratio(1, 1)
     );
-    let expected_body = ReplayProductAction::free_delays(&world.system(), &rows)
+    let region_rows = rows
+        .iter()
+        .map(|row| FreeDelayRow {
+            given: row.given.clone(),
+            free: row
+                .free
+                .iter()
+                .map(|(identity, delay)| {
+                    (
+                        identity.clone(),
+                        FreeDelay::Class(fsl_replay::ClassDelta {
+                            steps: u32::try_from(tick(*delay) * 2).expect("small class"),
+                            rank: 0,
+                        }),
+                    )
+                })
+                .collect(),
+        })
+        .collect::<Vec<_>>();
+    let expected_body = ReplayProductAction::free_delays(&world.system(), &region_rows)
         .expect("the expected FreeDelays action canonicalizes");
     assert!(evidence.evidence().scheduler.iter().any(|(_, choice)| {
         matches!(

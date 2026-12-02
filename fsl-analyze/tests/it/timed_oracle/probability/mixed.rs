@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QSL-3496 step S1: the falsifier vectors of ADR-038 Argument M (the mixed
-//! race over class rows). Each hand-valued model has a `_hand` test, which
-//! runs now: the dense falsifier's extrema over the walked behaviours equal
+//! The falsifier vectors of ADR-038 Argument M (the mixed race over class
+//! rows). Each hand-valued model has a `_hand` test: the dense falsifier's
+//! extrema over the walked behaviours equal
 //! the hand values, and the extrema over integer delays only equal the stated
 //! integer values (a vector whose integer value equals the dense one is a
 //! structural control: it exercises the race but does not discriminate class
-//! rows from integer rows). The `_routes` tests read the region route and
-//! stay ignored until the class rows are built (steps S2 and S3). They carry
-//! no FR-204 criterion tag: none of these models is the `Race` of AC-6 to
-//! AC-12, and an ignored test is not evidence.
+//! rows from integer rows). The `_routes` tests read the independent producer
+//! and checker routes. These models exercise the ADR argument; the specific
+//! `Race` criteria AC-6 to AC-12 have their own fixtures.
 
 use super::*;
 
@@ -94,8 +93,6 @@ fn vector(
     }
 }
 
-const NOT_BUILT: &str = "QSL-3496 S2/S3: the mixed class rows are not built";
-
 // --- vector 1: Overtake, as a structural control under every scheduler ------
 
 /// TC-374 `Overtake`: `a` and `c` take exactly 1 ms, `b` and `d` are free,
@@ -144,7 +141,6 @@ fn overtake_workload() -> Row {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_overtake_workload_routes() {
     assert_routes(&overtake_workload());
 }
@@ -204,7 +200,6 @@ fn row_3496_narrower_four_point_support_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_narrower_shape_routes() {
     assert_routes(&narrower("3496-narrower", &[0, 1], zero(), one()));
     assert_routes(&narrower(
@@ -281,7 +276,6 @@ fn row_3496_a_free_identity_against_a_given_one_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_a_free_identity_against_a_given_one_routes() {
     assert_routes(&inside_one_region("3496-inside-one-region", 1));
     assert_routes(&inside_one_region("3496-given-above-caps", 3));
@@ -320,7 +314,6 @@ fn row_3496_strict_guard_excludes_class_zero_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_strict_guard_excludes_class_zero_routes() {
     assert_routes(&strict_guard());
 }
@@ -363,7 +356,6 @@ fn row_3496_two_free_identities_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_two_free_identities_routes() {
     assert_routes(&two_free());
 }
@@ -476,7 +468,6 @@ fn row_3496_empty_window_and_time_lock_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_empty_window_and_time_lock_routes() {
     assert_routes(&empty_window_and_lock("3496-empty-window", &[0]));
     assert_routes(&empty_window_and_lock("3496-empty-some", &[0, 1]));
@@ -524,7 +515,6 @@ fn row_3496_distinct_fractions_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_distinct_fractions_routes() {
     assert_routes(&fractions());
 }
@@ -572,7 +562,6 @@ fn row_3496_live_fraction_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_live_fraction_routes() {
     assert_routes(&live_fraction());
 }
@@ -767,7 +756,6 @@ fn row_3496_saturated_pair_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_saturated_pair_routes() {
     assert_routes(&saturated_pair());
 }
@@ -842,7 +830,6 @@ fn row_3496_strict_invariant_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_strict_invariant_routes() {
     assert_routes(&strict_invariant());
 }
