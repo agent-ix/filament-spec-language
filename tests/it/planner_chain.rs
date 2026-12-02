@@ -104,7 +104,9 @@ fn node_wire(node: &NodeKey) -> Value {
 }
 
 /// The FR-331 request item of the route-written `item`, whose derived slot
-/// key is `key`, checked under `assumptions`. `index` is its `request_index`.
+/// key is `key`, paired with the ascending component-guarantee slot indices
+/// its assumptions bind to (FSpec FR-491 "Assumption binding"). `slots` are the
+/// composition's derived slots, which name each premise peer's index.
 pub(crate) fn item_wire(
     item: &RequestItem,
     key: Option<(&SlotKey, &[u64])>,
