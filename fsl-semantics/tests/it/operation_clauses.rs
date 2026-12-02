@@ -103,7 +103,7 @@ fn check_optional_parameter_clause_with_type(
     let pre = clause_ref_entries(
         "ConfigVersion",
         "OptionalRequires",
-        &[("quire", clause)],
+        &[("filament", clause)],
         &mut clauses,
     );
     bump["pre"] = json!(pre);
@@ -128,10 +128,10 @@ fn bump_node() -> String {
 fn kept_operation_clauses_that_check_add_no_state_clause() {
     let graph = check(
         &[
-            ("quire", "self.versionNumber >= 0"),
+            ("filament", "self.versionNumber >= 0"),
             ("acme:rules", "not an expression ((("),
         ],
-        &[("quire", "self.versionNumber = pre(self.versionNumber)")],
+        &[("filament", "self.versionNumber = pre(self.versionNumber)")],
     )
     .expect("a Boolean requires and an ensures that reads pre check");
     assert!(
@@ -148,8 +148,8 @@ fn kept_operation_clauses_that_check_add_no_state_clause() {
 fn a_requires_that_reads_pre_refuses_at_its_position() {
     let refusals = check(
         &[
-            ("quire", "self.versionNumber >= 0"),
-            ("quire", "pre(self.versionNumber) = self.versionNumber"),
+            ("filament", "self.versionNumber >= 0"),
+            ("filament", "pre(self.versionNumber) = self.versionNumber"),
         ],
         &[],
     )
@@ -181,7 +181,7 @@ fn a_requires_that_reads_pre_refuses_at_its_position() {
 #[test]
 fn an_ensures_that_is_not_boolean_refuses_at_its_position() {
     let refusals =
-        check(&[], &[("quire", "self.versionNumber")]).expect_err("an ensures must be Boolean");
+        check(&[], &[("filament", "self.versionNumber")]).expect_err("an ensures must be Boolean");
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal, got {refusals:?}");
     };
@@ -198,7 +198,7 @@ fn an_ensures_that_is_not_boolean_refuses_at_its_position() {
 #[trace("FR-103-AC-8", "TC-993")]
 #[test]
 fn a_kept_clause_is_checked_under_the_profile_independent_defaults() {
-    let refusals = check(&[("quire", "self.versionNumber div 2 = 0")], &[])
+    let refusals = check(&[("filament", "self.versionNumber div 2 = 0")], &[])
         .expect_err("integer div is profile prohibited in a kept clause");
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal, got {refusals:?}");

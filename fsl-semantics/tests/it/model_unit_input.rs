@@ -250,9 +250,9 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
             .find(|clause| clause["clauseId"] == name)
             .unwrap_or_else(|| panic!("missing {name} clause"))
     };
-    assert_eq!(clause("CanPay")["language"], "quire");
+    assert_eq!(clause("CanPay")["language"], "filament");
     assert_eq!(clause("CanPay")["text"], "self.total > 0");
-    assert_eq!(clause("Paid")["language"], "quire");
+    assert_eq!(clause("Paid")["language"], "filament");
     assert_eq!(clause("Paid")["text"], "self.total = pre(self.total) - 1");
     assert_eq!(clause("Nonnegative")["text"], "self.total >= 0");
     let populations = document["populations"].as_array().unwrap();

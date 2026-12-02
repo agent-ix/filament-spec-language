@@ -198,7 +198,7 @@ impl Bank {
             types[1]["clauses"] = json!([{
                 "identity": identity,
                 "clauseId": KEPT_REQUIRES,
-                "language": "quire",
+                "language": "filament",
                 "text": "amount <= self.balance",
                 "origin": generated(&identity),
             }]);

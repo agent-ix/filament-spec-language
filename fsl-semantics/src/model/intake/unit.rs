@@ -493,7 +493,7 @@ impl SelectedModel {
         Ok(self)
     }
 
-    /// FR-103: this model with each kept `quire`-language `requires` and
+    /// FR-103: this model with each kept `filament`-language `requires` and
     /// `ensures` clause of its operations parsed by `parse`, the caller's
     /// FR-146 expression production. Intake keeps the text and parses none
     /// of it, so the semantics layer takes no dependency on S1: the compile
@@ -502,7 +502,7 @@ impl SelectedModel {
     /// walk.
     ///
     /// Marked `#[string_edge]`: a clause's `language` is the wire identifier
-    /// of its authored language, compared here to pick the `quire` clauses.
+    /// of its authored language, compared here to pick the `filament` clauses.
     #[ix_trace_rs::string_edge]
     pub fn with_parsed_operation_clauses<E>(
         mut self,
@@ -517,7 +517,7 @@ impl SelectedModel {
                 (OperationClauseKind::Requires, "pre", &operation.requires),
                 (OperationClauseKind::Ensures, "post", &operation.ensures),
             ] {
-                for clause in clauses.iter().filter(|clause| clause.language == "quire") {
+                for clause in clauses.iter().filter(|clause| clause.language == "filament") {
                     let expression =
                         parse(&clause.text).map_err(|cause| OperationClauseFailure {
                             operation: operation.key.clone(),

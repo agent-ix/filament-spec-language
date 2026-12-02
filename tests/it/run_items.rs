@@ -59,7 +59,7 @@ fn add_value_invariant(directory: &Path) {
         .expect("ConfigVersion model type");
     object_type["clauses"] = json!([{
         "identity": format!("ix://{}/ConfigVersion/PositiveVersion", spine::PACKAGE_IDENTITY),
-        "language": "quire",
+        "language": "filament",
         "clauseId": "PositiveVersion",
         "text": "self.versionNumber > 1",
         "origin": {"generated": {
@@ -136,7 +136,7 @@ fn add_context_fixture(directory: &Path) {
         "roles": [], "origin": origin(&machine), "constraints": [], "extensions": [],
         "unknownPolicy": "reject", "fields": [field("placed"), field("cancelled")],
         "operations": [operation("place", &["placed"]), operation("cancel", &["cancelled"])],
-        "clauses": [{"identity": clause_identity, "language": "quire", "clauseId": "Consistent",
+        "clauses": [{"identity": clause_identity, "language": "filament", "clauseId": "Consistent",
             "text": "not (self.placed and self.cancelled)", "origin": origin(&clause_identity)}],
         "states": [state("Draft"), state("Placed"), state("Cancelled")],
         "transitions": [transition("transition0", "Draft", "Placed", "place"),

@@ -6698,7 +6698,7 @@ mod quire_fence_route_tests {
         .expect("named artifact");
         fs::write(
             root.join("ignored.md"),
-            "malformed frontmatter : [\n```quire\n(",
+            "malformed frontmatter : [\n```filament\n(",
         )
         .expect("unlisted artifact");
         let root_arg = root.to_string_lossy().into_owned();
