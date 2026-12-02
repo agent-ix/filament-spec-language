@@ -99,11 +99,17 @@ checked on the original subject continuation, not an absorbed goal sink.
   exact linear solve. A solve whose values all stay within
   `max_rational_bits` decides the claim, a value equal to the threshold
   included.
-- When that solve passes `max_rational_bits` ("Rational budget"), it SHALL
-  iterate the Bellman operator from 0 and from 1 at once over dyadic
-  intervals at `precision_bits`, rounding outward, and stop when the
-  interval at every initial product state lies on one side of the
-  threshold, or at `max_iterations` sweeps.
+- With no fairness set, when that solve passes `max_rational_bits`
+  ("Rational budget"), it SHALL iterate the Bellman operator from 0 and from
+  1 at once over dyadic intervals at `precision_bits`, rounding outward, and
+  stop when the interval at every initial product state lies on one side of
+  the threshold, or at `max_iterations` sweeps. With a fairness set, a fair
+  reachability result is exact when every value fits `max_rational_bits`;
+  when an exact fair value exceeds it, EN-5 SHALL round the exact values
+  outward to dyadic bounds at `max_precision_bits` and settle `ValueBounds`
+  with a `Lower` and an `Upper` certificate
+  ([FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md)), and the
+  rule that a solve past the budget keeps none of its values does not apply.
 - `holds(A) until holds(B)` SHALL fix 0 at states where neither holds and
   read `B` states as targets; `always holds(P)` SHALL be decided as
   `1 − Pr(eventually holds(not P))` with minimum and maximum exchanged.

@@ -4,10 +4,11 @@
 
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, AnalyzeRecord, Engines};
+use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{ModelCheckLimits, ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
 
-use crate::prob_world::{self, Model, World};
+use crate::prob_world::{self, World};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(
@@ -19,8 +20,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 /// Settle `claim` with `max_precision_bits` 16 and a `max_rational_bits`
 /// budget below 8 × 16 bits, the working budget of the fair solve.
-fn settle_with_budget(model: &Model, claim: &str, max_rational_bits: u64) -> AnalyzeRecord {
-    let world = World::new(model);
+fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> AnalyzeRecord {
     let mut request = world.request(claim, ModelCheckLimits::default());
     request.limits.max_rational_bits = max_rational_bits;
     request.limits.max_precision_bits = 16;
@@ -41,15 +41,12 @@ fn settle_with_budget(model: &Model, claim: &str, max_rational_bits: u64) -> Ana
 #[trace("TC-3150", "FR-1041-AC-1")]
 #[test]
 fn fair_reachability_keeps_an_exact_value_with_a_small_rational_budget() {
-    let record = settle_with_budget(
-        &prob_world::fair_bounds_w(
-            "probabilistic FairMin using inf on M over (w: M::W) \
+    let world = World::new(&prob_world::fair_bounds_w(
+        "probabilistic FairMin using inf on M over (w: M::W) \
              under every scheduler fair strong W::go on origin \
              { probability >= rational(1,2) [ eventually holds(w.g) ] }",
-        ),
-        "FairMin",
-        2,
-    );
+    ));
+    let record = settle_with_budget(&world, "FairMin", 2);
     let terminal = record.terminal().expect("the fair claim settles");
     let TerminalValue::Proved {
         basis: ProofBasis::ExactValue { value, .. },
@@ -68,22 +65,43 @@ fn fair_reachability_keeps_an_exact_value_with_a_small_rational_budget() {
 #[trace("TC-3150", "FR-1041-AC-3")]
 #[test]
 fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
-    let record = settle_with_budget(
-        &prob_world::fair_drift(
-            "probabilistic DriftRefuted using inf on M over (w: M::W) \
+    let world = World::new(&prob_world::fair_drift(
+        "probabilistic DriftRefuted using inf on M over (w: M::W) \
              under every scheduler fair strong W::go on origin \
              { probability >= rational(1,4) [ eventually holds(w.g) ] }",
-        ),
-        "DriftRefuted",
-        32,
-    );
+    ));
+    let record = settle_with_budget(&world, "DriftRefuted", 32);
     assert_eq!(
         record.terminal().expect("the fair claim settles").value(),
         &TerminalValue::Refuted,
         "{record:#?}"
     );
+    let witness = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("strict replay accepted the fair counterexample")
+        .evidence();
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
+        .expect("checked W model");
+    let initial = &system.initial()[0];
+    let actions = system
+        .actions(initial)
+        .expect("initial actions")
+        .expect("resolved initial actions");
+    let drift = actions
+        .iter()
+        .find(|action| action.identity.operation.contains("drift"))
+        .expect("drift is enabled at s");
+    let drift = fsl_replay::Schedule::of(&system, &drift.identity).expect("canonical schedule");
     assert!(
-        record.probabilistic_counterexample.is_some(),
-        "the refutation carries the replayed fair counterexample: {record:#?}"
+        witness.scheduler.iter().any(|(key, choice)| {
+            key == &witness.initial_key
+                && matches!(
+                    choice,
+                    fsl_replay::ProbabilisticSchedulerChoice::Deterministic(action)
+                        if action == &fsl_replay::ProductAction::Identity(drift.clone())
+                )
+        }),
+        "FR-202 fair evidence: the replayed scheduler takes drift from s into u: {witness:#?}"
     );
 }
