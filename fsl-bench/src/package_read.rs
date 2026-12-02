@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_package::{BarePackage, PackageAdmissionRefusal, V2ReadLimits};
+use fsl_package::{
+    BarePackage, BareSupply, NativeJoinFailure, PackageAdmissionRefusal, ReadIdentityRows,
+    V2ReadLimits,
+};
 use fsl_replay::spine::{
     self, Call, CallOutcome, DependencyInput, DomainPackages, PackageLimits, ParseRequest,
     RunRefusal, SpineLimits,
@@ -40,7 +43,8 @@ struct Seed {
     documents: PackageInput,
 }
 
-type ReadRun = Result<Result<CallOutcome, Box<RunRefusal>>, PackageAdmissionRefusal>;
+type JoinedCall = Result<Result<CallOutcome, Box<RunRefusal>>, NativeJoinFailure>;
+type ReadRun = Result<JoinedCall, PackageAdmissionRefusal>;
 
 /// A prepared corpus for `fuzz/fuzz_targets/package_read.rs`.
 pub struct PackageRead {
@@ -117,7 +121,22 @@ impl PackageRead {
                 return Err(refusal);
             }
         };
-        let bare = BarePackage::new(&package).with_canonical_bytes(bytes);
+        // A production {file} selection has no handoff witness file: it joins
+        // these empty supplied rows with declarations from the admitted nodes.
+        let identities =
+            ReadIdentityRows::of_rows(&package, Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let bare = match BarePackage::new(&package)
+            .with_canonical_bytes(bytes)
+            .with_supply(
+                BareSupply {
+                    identities: &identities,
+                    equality: None,
+                },
+                &mut budget,
+            ) {
+            Ok(bare) => bare,
+            Err(stop) => return Ok(Err(stop)),
+        };
         let call = Call::new(
             seed.function.to_owned(),
             Vec::new(),
@@ -142,7 +161,12 @@ impl PackageRead {
                 seed.name
             );
         }
-        Ok(outcome)
+        let category = match &outcome {
+            Ok(value) => value.category(),
+            Err(refusal) => refusal.category(),
+        };
+        assert_ne!(category.exit_code(), 30, "{}: {outcome:?}", seed.name);
+        Ok(Ok(outcome))
     }
 }
 
@@ -199,8 +223,12 @@ fn mutate(seed: &[u8], mode: u8, payload: &[u8]) -> Vec<u8> {
         1 => seed.to_vec(),
         2 => {
             let mut bytes = seed.to_vec();
-            let position = choice % bytes.len();
-            bytes[position] ^= 1 << (payload.get(1).copied().unwrap_or(0) % 8);
+            let offset = payload
+                .iter()
+                .take(4)
+                .fold(0_usize, |n, b| n * 256 + usize::from(*b));
+            let position = offset % bytes.len();
+            bytes[position] ^= 1 << (payload.get(4).copied().unwrap_or(0) % 8);
             bytes
         }
         3 => {
@@ -263,16 +291,19 @@ mod tests {
     fn valid_seed_packages_are_read() {
         let reader = PackageRead::prepare().expect("repository seed examples compile");
         for seed in &reader.seeds {
-            assert!(
-                reader.read_and_run(seed, &seed.bytes).is_ok(),
-                "{}",
-                seed.name
-            );
+            let outcome = reader
+                .read_and_run(seed, &seed.bytes)
+                .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", seed.name))
+                .unwrap_or_else(|stop| panic!("{}: {stop:?}", seed.name));
+            if let Err(refusal) = outcome {
+                assert_ne!(refusal.category().exit_code(), 30);
+            }
         }
         let seed = &reader.seeds[0];
         let result = reader
             .read_and_run(seed, &seed.bytes)
             .expect("valid package reads")
+            .expect("package-owned identities join")
             .expect("seven runs");
         let CallOutcome::Completed(CallValue::Integer(value)) = result else {
             panic!("{result:?}");
