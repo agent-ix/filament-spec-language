@@ -1410,8 +1410,13 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         })
     }
 
+    /// A model route's restored reference must be held by the consuming
+    /// observation. A direct call's reference is not checked here: the call's
+    /// own admission decides it, in declared parameter order, as
+    /// `DanglingReference { position }` or under the environment's
+    /// unresolved-reference policy.
     #[implements("FR-940-AC-62")]
-
+    #[implements("FR-100-AC-17")]
     fn restored_membership(
         &self,
         object: &str,
@@ -1428,12 +1433,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                     .observation_environment(observation)
                     .ok_or_else(|| scope.fail(ReferenceFailure::ForeignObservation))?
             }
-            ReferenceRuntime::Call(objects) => {
-                if objects.references_are_unresolved() {
-                    return Ok(());
-                }
-                objects
-            }
+            ReferenceRuntime::Call(_) => return Ok(()),
         };
         for (member, _) in objects.objects().iter() {
             scope.work(1)?;
@@ -3570,6 +3570,64 @@ mod tests {
         assert_eq!(limit.configured_bound(), size - 1);
         assert_eq!(limit.actual(), u128::from(size));
         assert_eq!(pointer, "");
+    }
+
+    /// Every reference form a direct call restores against a complete
+    /// population: a held object and a well-formed identity the population
+    /// does not hold both restore, so the call's own admission refuses the
+    /// latter as `DanglingReference { position }` in declared parameter order;
+    /// a malformed identity is refused by the reader as an invalid runtime
+    /// input naming the identity member.
+    #[trace("FR-100-AC-17")]
+    #[trace("FR-940-AC-62")]
+    #[test]
+    fn call_restoration_leaves_membership_to_call_admission() {
+        use fsl_foundation::diagnostic::Code;
+        use serde_json::json;
+
+        let node = json!({
+            "package": super::reference_fixture::PACKAGE_IDENTITY,
+            "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
+            "ordinal": 0,
+        });
+        let wire = |identity: &str| {
+            json!({"type": "reference", "universe": node, "object_type": node,
+                "identity": identity})
+        };
+        with_carrier_codec(|codec| {
+            let cancel = Cancel::new();
+            for (form, identity, expected) in [
+                ("present", "63617272696572", Ok("carrier")),
+                ("well-formed absent", "67686f7374", Ok("ghost")),
+                (
+                    "malformed",
+                    "zz",
+                    Err((Code::InvalidRuntimeInput, "invalid-value")),
+                ),
+            ] {
+                let mut budget = Budget::new(16_000_000, 16_000_000);
+                let restored = codec.restore_reference(&wire(identity), &mut budget, &cancel, 64);
+                match (restored, expected) {
+                    (Ok(reference), Ok(object)) => {
+                        assert_eq!(reference.object().as_str(), object, "{form}");
+                    }
+                    (Err(error), Err((code, cause))) => {
+                        assert_eq!(crate::spine::reference_error_code(&error), code, "{form}");
+                        assert_eq!(
+                            crate::spine::reference_error_cause(&error),
+                            Some(cause),
+                            "{form}"
+                        );
+                        assert_eq!(
+                            crate::spine::reference_error_pointer(&error),
+                            "/identity",
+                            "{form}"
+                        );
+                    }
+                    (actual, _) => panic!("{form}: unexpected restoration {actual:?}"),
+                }
+            }
+        });
     }
 
     #[trace("FR-277-AC-14")]
