@@ -164,7 +164,10 @@ accepts both, so the reported interval is certified at both ends.
 `Q_a(x, s)` is FR-201's one-step value of action `a`; under a workload, the
 single resolved distribution. "Progress" at `s` means a positive-probability
 successor of strictly smaller rank whose value is positive (FSpec FR-412
-`lower`), or, for the fair-minimum upper, whose value is below 1.
+`lower`), or, for the fair-minimum upper, of any value (FSpec FR-412 "Fair
+minimum"): it is required at every state outside `U` whose value is below
+1, and `U`, the targets and the states with `y = 1` need none, so a cycle
+that leads back to a positive state is ranked through its exit.
 
 | Base optimization | `lower` (`x` at most the value) | `upper` (`y` at least the value) |
 | --- | --- | --- |
@@ -322,6 +325,7 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
 | FR-1042-AC-32 | Over FR-1043-AC-6's cyclic `link` model under every scheduler, with `max_rational_bits` 1 and `max_precision_bits` 16, a `quantile 0.9 of (steps from holds(true) until holds(m.delivered) within 4) >= 2` claim that holds, over a `finite-horizon-measure/v1` base with the `shifted` payoff, is settled by interval documents with `upper` as the claim-side document: it settles `proved`, `ValueBounds` whose interval encloses the exact shifted value `-17/30` and whose upper end is below 0, and fresh `fsl-probability-check` invocations accept the claim-side `upper` and the counterpart `lower`. | Test (TC-3212) |
 | FR-1042-AC-33 | Over AC-25's acyclic chain without a workload, `probability >= rational(2,5) [eventually holds(m.delivered)]` under every scheduler uses the unbounded `reachability/v1` minimum base, and `probability <= rational(3,5) [eventually holds(m.delivered)]` uses its maximum base. The exact value is `1/2` for each. `fsl-probability-check` accepts the minimum claim-side `lower` and its `upper` counterpart, and accepts the maximum claim-side `upper` and its `lower` counterpart. | Test |
 | FR-1042-AC-34 | For an acyclic `state-predicate/v1` base with nontrivial value `1/4`, the `lower` and `upper` value-bounds documents are each accepted by an independent `fsl-probability-check` process; the `lower` retains its required ranking and the `upper` carries none. Changing one value in the `lower` document is rejected. For `bounded-fair-eventual/v1` with value `24/25`, both documents are independently accepted, the `lower` retains the base's remaining-horizon ranking, the `upper` carries no ranking or policy, and the checked fairness set remains part of the complete base objective. Changing one value in the `lower` document is rejected. | Test (TC-3212) |
+| FR-1042-AC-35 | Over FR-1041-AC-8's cyclic retry model `R` with `go`'s weights changed to reach `f`, `g` and `t` with `1/3` each and `t` returning to `s` with `1/3` (fair minimum `x = 1/3 + (1/3)(1/3)x = 3/8` at `s`) under `every scheduler fair strong go`, with `max_rational_bits` 1, `max_precision_bits` 16 and the product fully built (`max_states` 4 or 100), `probability >= rational(1,3)` and `probability >= rational(3,8)` `[eventually holds(g)]` settle `proved`, `ValueBounds` enclosing `3/8` with the lower end meeting the threshold: the fair-minimum `upper` is accepted because every state outside `U` whose value is below 1 has a successor of smaller rank under its action, `t` through `f` although `t` leads back to `s`. That `upper` with `s` alone lowered to value and rank 0 still meets `Q_wait(y) <= y` but is rejected `RankBroken` at `s`, because a zero value does not exempt a state outside `U` from progress; with `t`'s rank alone lowered to 0 it is rejected `RankBroken` at `t`. | Test (TC-3212) |
 
 ## Dependencies
 
