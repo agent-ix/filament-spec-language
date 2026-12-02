@@ -39,7 +39,7 @@
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
 )]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::{Path, PathBuf};
@@ -659,7 +659,7 @@ pub struct PackageDocument {
 
 #[derive(Default)]
 struct SemanticReadIndex {
-    reference_types: Vec<ValueTypeRef>,
+    reference_types: HashSet<DeclarationKey>,
     option_inners: HashMap<String, String>,
     member_options: HashMap<String, OwnedMemberOption>,
 }
@@ -686,10 +686,7 @@ impl SemanticReadIndex {
             ) {
                 index
                     .reference_types
-                    .push(ValueTypeRef::Package(declaration_key(
-                        package_identity,
-                        identity,
-                    )));
+                    .insert(declaration_key(package_identity, identity));
             }
             if let Some(inner) = document.option_inner(identity) {
                 index
@@ -7070,10 +7067,10 @@ fn read_type_node(
             }
         }
         let target = ctx.str_field("target")?;
-        let target_ref = type_identity_segment(package, target)
-            .map(|_| ValueTypeRef::Package(declaration_key(package, target)));
+        let target_key =
+            type_identity_segment(package, target).map(|_| declaration_key(package, target));
         if semantic.is_some_and(|index| {
-            target_ref
+            target_key
                 .as_ref()
                 .is_some_and(|target| index.reference_types.contains(target))
         }) {
