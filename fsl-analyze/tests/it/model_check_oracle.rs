@@ -75,7 +75,10 @@ mod catalogue_verdicts {
     ) -> Vec<Vec<i64>> {
         let system = ModelSystem::new(world.subject(&["x"], UNLIMITED).simulation)
             .expect("the subject admits");
-        let mut current = system.initial()[counterexample.initial_state].clone();
+        let mut current = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")[counterexample.initial_state]
+            .clone();
         let project = |state: &ModelSimState| {
             (0..case.initial.len())
                 .map(|index| {

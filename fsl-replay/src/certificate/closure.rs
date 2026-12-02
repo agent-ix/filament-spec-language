@@ -277,8 +277,13 @@ impl ClosureRefusal {
 }
 
 impl From<EncodingRefusal> for ClosureRefusal {
-    fn from(_: EncodingRefusal) -> Self {
-        Self::Encoding
+    fn from(refusal: EncodingRefusal) -> Self {
+        match refusal {
+            allocation @ EncodingRefusal::Allocation { .. } => {
+                Self::from_not_simulated(NotSimulated::KeyEncoding(allocation))
+            }
+            _ => Self::Encoding,
+        }
     }
 }
 

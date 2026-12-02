@@ -195,6 +195,7 @@ impl Case {
             &Cancel::new(),
             replay,
         )
+        .expect("the fixture native construction succeeds")
     }
 }
 

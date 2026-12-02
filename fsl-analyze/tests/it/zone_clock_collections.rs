@@ -112,7 +112,12 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
 
         // The evaluator applies the same element match: slot 1's clock moves
         // to slot 0 when the filter removes slot 0.
-        let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+        let mut behaviour = TimedBehaviour::new(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .remove(0),
+        );
         behaviour
             .advance_where(
                 &timed,

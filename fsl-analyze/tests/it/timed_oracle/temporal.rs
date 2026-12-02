@@ -267,7 +267,10 @@ const AT_ONE: &str = "self.y >= 2 ms and self.x <= 1 ms";
 fn half_millisecond_is_trapped(world: &World) -> bool {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let delayed = timed
         .delay(&initial, &ratio(1, 2))
         .expect("a decided delay")
@@ -542,7 +545,10 @@ fn row_3485_undefined_at_a_time_lock_routes() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("clause letters");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let (_, blocked) = timed
         .steps(&initial)
         .expect("decided steps")

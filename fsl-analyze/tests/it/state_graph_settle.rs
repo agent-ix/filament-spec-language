@@ -111,6 +111,7 @@ fn settle_with(
             })
         },
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// Settle `instance` of `claim` over `world` with universe `keys` under
@@ -2211,7 +2212,8 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
                 unique_path: false,
             })
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Failed);
     assert_eq!(replays, 0);
 }
@@ -2396,6 +2398,7 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
                 })
             },
         )
+        .expect("the fixture native construction succeeds")
     };
     assert_ne!(
         settle_under(size).value,

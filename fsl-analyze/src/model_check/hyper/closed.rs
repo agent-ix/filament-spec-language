@@ -365,6 +365,17 @@ impl Run<'_, '_> {
                         }),
                     )));
                 }
+                Ok(MatchReading::Refused {
+                    outcome:
+                        fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                    ..
+                }) => {
+                    return Err(crate::model_check::check::not_simulated(
+                        fsl_eval::simulation::NotSimulated::native_construction(
+                            fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        ),
+                    ))
+                }
                 Ok(MatchReading::Refused { .. }) => {
                     return Ok(ConstraintReading::Stopped(
                         ClosedVerdict::MatchUndetermined {
@@ -494,6 +505,14 @@ impl Run<'_, '_> {
                 }
                 Ok(Reading::Ended(self.meter_stop(counter, totals)))
             }
+            ClosedVerdict::NativeConstruction(outcome) => match outcome.allocation_stop() {
+                Some(stop) => Err(crate::model_check::check::not_simulated(
+                    fsl_eval::simulation::NotSimulated::native_construction(stop),
+                )),
+                None => Err(fault(
+                    "a-native-construction-outcome-retains-its-allocation",
+                )),
+            },
             ClosedVerdict::Fault(internal) => Err(ModelCheckRefusal::Fault(internal)),
             _ => {
                 if self.cancel.poll() {
@@ -547,7 +566,16 @@ impl Run<'_, '_> {
                         .systems
                         .get(*slot)
                         .ok_or_else(|| fault("an-undefined-subject-is-admitted"))?;
-                    let Some(initial) = system.initial().into_iter().next() else {
+                    let Some(initial) = system
+                        .try_initial()
+                        .map_err(|stop| {
+                            crate::model_check::check::not_simulated(
+                                fsl_eval::simulation::NotSimulated::native_construction(stop),
+                            )
+                        })?
+                        .into_iter()
+                        .next()
+                    else {
                         return Ok(HyperOutcome::Undecided {
                             cause: UndecidedCause::UndecidedSuccessor,
                             stats: totals.stats(),

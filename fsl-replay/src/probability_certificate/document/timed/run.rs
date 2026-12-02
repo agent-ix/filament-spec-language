@@ -882,7 +882,7 @@ pub(super) fn paths_run(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let mut initial = subject.timed.initial();
+    let mut initial = subject.timed.initial()?;
     let (Some(first), true) = (initial.pop(), initial.is_empty()) else {
         return Err(ProbabilityDocumentError::Unsupported);
     };

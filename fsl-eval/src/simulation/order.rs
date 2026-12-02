@@ -22,11 +22,14 @@ pub(crate) struct InitialState<S> {
 ///
 /// [`EncodingRefusal`] when any initial state's `TransitionSystem::Key` has
 /// no RFC 8785 encoding.
-pub(crate) fn sorted_initial<S: TransitionSystem<InitialError = std::convert::Infallible>>(
+pub(crate) fn sorted_initial<S: TransitionSystem>(
     system: &S,
     identity: IdentityLimits,
-) -> Result<Vec<InitialState<S::State>>, EncodingRefusal> {
-    sort_initial(system, identity, system.initial())
+) -> Result<Vec<InitialState<S::State>>, super::NotSimulated> {
+    let states = system
+        .try_initial()
+        .map_err(|refusal| super::NotSimulated::initial(refusal.into()))?;
+    sort_initial(system, identity, states).map_err(Into::into)
 }
 
 #[implements("FR-101-AC-9", "FR-101-AC-2")]

@@ -70,6 +70,7 @@ impl TransitionSystem for Model {
         self.expansions.fetch_add(1, Ordering::SeqCst);
         if self.stop == Some(*state) {
             return Err(ExpansionStop {
+                allocation_requested: None,
                 cause: STOP,
                 limit: None,
             });
@@ -517,6 +518,7 @@ impl PropertyComponent<Model> for Property {
     ) -> Result<Vec<u8>, ExpansionStop> {
         if self.stop {
             return Err(ExpansionStop {
+                allocation_requested: None,
                 cause: STOP,
                 limit: None,
             });

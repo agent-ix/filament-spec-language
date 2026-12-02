@@ -329,6 +329,9 @@ fn check_statistical_inner(
     let system =
         ModelSystem::new_with_work_scope(subject.simulation.clone(), scope.clone(), cancel)
             .map_err(|failure| match failure {
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
+                    stop,
+                ) => StatisticalRefusal::NativeConstruction(stop),
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     StatisticalRefusal::Admission(Box::new(failure))
                 }
@@ -541,7 +544,9 @@ fn open<'s, 'a, 'c>(
         None
     };
     let bindings = bindings(system, claim)?;
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(StatisticalRefusal::NativeConstruction)?;
     let mut tests = Vec::with_capacity(initial.len().saturating_mul(bindings.len()));
     for index in 0..initial.len() {
         let index = u32::try_from(index).map_err(|_| StatisticalRefusal::TooManyTests {
@@ -1314,6 +1319,7 @@ impl From<SampleHalt> for Ended {
 /// invariant, which settles `failed` (FR-192).
 fn broken() -> SampleHalt {
     SampleHalt::Expansion(fsl_eval::simulation::ExpansionStop {
+        allocation_requested: None,
         cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
         limit: None,
     })
@@ -2147,6 +2153,7 @@ impl ModelWalk<'_, '_, '_> {
                     .ok_or_else(broken)?;
                 let state = timed
                     .initial()
+                    .map_err(|stop| Ended::Halt(SampleHalt::Expansion(stop)))?
                     .into_iter()
                     .nth(usize::try_from(self.test.initial).unwrap_or(usize::MAX))
                     .ok_or_else(broken)?;
@@ -2472,6 +2479,7 @@ impl From<SampleHalt> for WitnessReadStop {
             | SampleHalt::IdleTailUndecided(_)
             | SampleHalt::MaxSampleSteps { .. } => {
                 return Self::Sample(Box::new(SampleStop::Expansion(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
                 })));

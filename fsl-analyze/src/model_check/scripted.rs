@@ -336,6 +336,7 @@ mod tests {
         let _script = Scripted::install(move |state| {
             (versions(state) == (1, 1)).then(|| {
                 Script::Stop(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: Some(ExpansionLimit::MaxCandidates),
                 })
@@ -356,6 +357,7 @@ mod tests {
         let _script = Scripted::install(move |state| {
             (versions(state) == (1, 1)).then(|| {
                 Script::Stop(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: Some(ExpansionLimit::MaxCandidates),
                 })

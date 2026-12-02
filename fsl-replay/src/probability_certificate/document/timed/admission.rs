@@ -144,7 +144,7 @@ fn position_of(
         return Ok(ReadFrom::Origin);
     };
     let binding = claim_binding(system, claim)?.map(|binding| binding.reference);
-    for initial in timed.initial() {
+    for initial in timed.initial()? {
         poll(cancel)?;
         let readings = system
             .state_predicates_with_cancel(
@@ -622,7 +622,7 @@ fn time_lock_reachable(
         states.push((discrete.clone(), region));
         Ok(states.len() - 1)
     };
-    for initial in timed.initial() {
+    for initial in timed.initial()? {
         let mut values = initial.clocks().values().to_vec();
         values.push(zero.clone());
         visit(initial.discrete(), grid.region_of(&values)?, &mut states)?;

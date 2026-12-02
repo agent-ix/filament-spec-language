@@ -178,31 +178,37 @@ pub(super) fn initial_walk(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
-) -> Option<Walk> {
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
-    let mut initial = timed.initial().into_iter();
-    let first = initial.next()?;
-    if initial.next().is_some() {
-        return None;
-    }
-    let window = match window_member(key) {
-        Some(member) => {
-            let places = region_key_places(system, claim, key)?;
-            Some(crate::exact_probabilistic::window_run(
-                system,
-                &timed,
-                claim,
-                &member,
-                &classes(&places.places),
-            )?)
-        }
-        None => None,
+) -> Result<Option<Walk>, fsl_eval::simulation::ExpansionStop> {
+    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject) else {
+        return Ok(None);
     };
-    Some(Walk {
-        clocks: first.clocks().clone(),
-        z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
-        window,
-    })
+    let mut initial = timed.initial()?.into_iter();
+    let Some(first) = initial.next() else {
+        return Ok(None);
+    };
+    if initial.next().is_some() {
+        return Ok(None);
+    }
+    Ok((|| {
+        let window = match window_member(key) {
+            Some(member) => {
+                let places = region_key_places(system, claim, key)?;
+                Some(crate::exact_probabilistic::window_run(
+                    system,
+                    &timed,
+                    claim,
+                    &member,
+                    &classes(&places.places),
+                )?)
+            }
+            None => None,
+        };
+        Some(Walk {
+            clocks: first.clocks().clone(),
+            z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
+            window,
+        })
+    })())
 }
 
 impl Walk {

@@ -106,6 +106,9 @@ impl From<InternalFault> for Stop {
 impl From<LetterStop> for Stop {
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::NativeConstruction(outcome) => {
+                Self::Refused(TemporalRefusal::NativeConstruction(outcome))
+            }
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),

@@ -742,6 +742,8 @@ pub enum ExactProbabilityCertificateCheck {
 /// Why the exact Bellman-check core could not check a graph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExactProbabilityGraphError {
+    /// The original native construction failed physically.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The caller cancelled the check, retaining its original cause.
     Cancelled(CancelCause),
     /// A listed successor has no state in the checker graph.
@@ -1004,7 +1006,9 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
 ) -> Result<CheckerGraph, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(ExactProbabilityGraphError::NativeConstruction)?;
     if initial.len() != 1 {
         return Err(ExactProbabilityGraphError::UnsupportedInitial);
     }

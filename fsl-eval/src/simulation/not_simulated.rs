@@ -114,6 +114,46 @@ pub enum NotSimulated {
 }
 
 impl NotSimulated {
+    /// Original native allocator bytes, when this refusal retains them.
+    pub fn allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::KeyEncoding(EncodingRefusal::Allocation { requested }) => Some(*requested),
+            Self::ProtocolInitial(refusal) => match refusal.as_ref() {
+                crate::simulation::protocol::ProtocolRefusal::InitialStop(stop) => {
+                    stop.allocation_requested
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Preserve an initial constructor's actual typed refusal.
+    pub(crate) fn initial(refusal: crate::simulation::protocol::ProtocolRefusal) -> Self {
+        match refusal {
+            crate::simulation::protocol::ProtocolRefusal::InitialStop(stop)
+                if stop.allocation_requested.is_some() =>
+            {
+                Self::native_construction(stop)
+            }
+            other => Self::ProtocolInitial(Box::new(other)),
+        }
+    }
+
+    /// Preserve a physical failure from ordinary native domain construction.
+    /// A no-quota reservation denial is an internal invariant failure.
+    pub fn native_construction(stop: crate::simulation::ExpansionStop) -> Self {
+        match stop.allocation_requested {
+            Some(requested) => Self::KeyEncoding(EncodingRefusal::Allocation { requested }),
+            None => Self::Extent(ClassifyFailure::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "simulation",
+                    "ordinary-native-reservation-never-denies",
+                ),
+            )),
+        }
+    }
+
     /// This cause's catalog code, when it has one (ADR-013 O-16/O-17).
     /// `RequiresBound` is `None`, not an invented code: ADR-014 §4 and
     /// FSpec FR-181 treat requires-bound as a negotiation disposition the
@@ -166,6 +206,9 @@ impl NotSimulated {
     /// request.rs:179`).
     pub fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         match self {
+            Self::KeyEncoding(EncodingRefusal::Allocation { requested }) => Some(
+                std::collections::BTreeMap::from([("requested", requested.to_string())]),
+            ),
             Self::Extent(ClassifyFailure::Limit(exceeded))
             | Self::KeyEncoding(EncodingRefusal::Limit(exceeded)) => exceeded.catalog_fields(),
             Self::RequiresBound(_)
@@ -173,9 +216,7 @@ impl NotSimulated {
             | Self::ConflictingIdentity(_)
             | Self::EmptyInitial
             | Self::ProtocolInitial(_)
-            | Self::KeyEncoding(
-                EncodingRefusal::NoEncoding(_) | EncodingRefusal::Allocation { .. },
-            )
+            | Self::KeyEncoding(EncodingRefusal::NoEncoding(_))
             | Self::Extent(ClassifyFailure::Fault(_))
             | Self::GeneratorMismatch { .. } => None,
         }

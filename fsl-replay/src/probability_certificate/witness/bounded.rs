@@ -84,7 +84,7 @@ pub(super) fn replay(
             value: limits.max_witness_paths,
         });
     }
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     let [initial] = initial.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };

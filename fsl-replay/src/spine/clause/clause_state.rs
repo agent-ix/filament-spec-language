@@ -172,6 +172,8 @@ pub struct Advance {
 /// Why a carried clause state refused a call; the state is unchanged.
 #[derive(Debug)]
 pub enum ClauseRefusal {
+    /// The original physical allocation failure; no partially advanced state is retained.
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// The caller cancelled the call.
     Cancelled(CancelCause),
     /// The progress the call asserts contradicts the retained progress
@@ -453,6 +455,20 @@ fn fault(what: &'static str) -> ClauseRefusal {
     ClauseRefusal::Fault(InternalFault::new("clause-state", what))
 }
 
+/// A physical construction failure advances no clause state and caches no verdict.
+fn construction_result(report: ClauseRunReport) -> Result<ClauseRunReport, ClauseRefusal> {
+    match report {
+        ClauseRunReport {
+            disposition:
+                ClauseDisposition::TemporalRefusal(super::TemporalTraceRefusal::NativeConstruction(
+                    outcome,
+                )),
+            ..
+        } => Err(ClauseRefusal::NativeConstruction(outcome)),
+        report => Ok(report),
+    }
+}
+
 fn cancelled(cancel: &Cancel) -> Result<(), ClauseRefusal> {
     match cancel.cause() {
         Some(cause) => Err(ClauseRefusal::Cancelled(cause)),
@@ -560,6 +576,9 @@ impl<'a> ClauseState<'a> {
                 let mut meter = Meter::new(request.limits.accounting);
                 match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
+                    Ok(Err(StreamStop::NativeConstruction(outcome))) => {
+                        return Err(ClauseRefusal::NativeConstruction(outcome))
+                    }
                     Ok(Err(StreamStop::Incomplete(incomplete))) => {
                         exhausted = Some(incomplete);
                         None
@@ -575,6 +594,9 @@ impl<'a> ClauseState<'a> {
                 let mut meter = Meter::new(request.limits.accounting);
                 match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
+                    Ok(Err(StreamStop::NativeConstruction(outcome))) => {
+                        return Err(ClauseRefusal::NativeConstruction(outcome))
+                    }
                     Ok(Err(StreamStop::Incomplete(incomplete))) => {
                         exhausted = Some(incomplete);
                         None
@@ -779,19 +801,23 @@ impl<'a> ClauseState<'a> {
             order_key: position.order_key,
             absent,
         });
-        match position.value {
-            AdmittedValue::Sample(sample) => self.read(index, sample, &mut meter),
-            AdmittedValue::Snapshot(bytes) if self.reading == Reading::Snapshot => {
-                self.push_snapshot(index, &document, bytes);
-                // A `Timestamped` trace's positions are read once progress
-                // covers them, in canonical order (`order_covered`).
-                if self.open.kind != ClauseTraceKind::Timestamped {
-                    self.read_pending(index, &mut meter);
+        let read = (|| {
+            match position.value {
+                AdmittedValue::Sample(sample) => self.read(index, sample, &mut meter)?,
+                AdmittedValue::Snapshot(bytes) if self.reading == Reading::Snapshot => {
+                    self.push_snapshot(index, &document, bytes);
+                    // A `Timestamped` trace's positions are read once progress
+                    // covers them, in canonical order (`order_covered`).
+                    if self.open.kind != ClauseTraceKind::Timestamped {
+                        self.read_pending(index, &mut meter)?;
+                    }
                 }
+                AdmittedValue::Snapshot(_) => {}
             }
-            AdmittedValue::Snapshot(_) => {}
-        }
-        let evaluated = cancelled(cancel)
+            Ok(())
+        })();
+        let evaluated = read
+            .and_then(|()| cancelled(cancel))
             .and_then(|()| self.evaluate(self.progress, false, &mut meter, cancel));
         if evaluated.is_err() {
             self.restore(mark);
@@ -882,6 +908,9 @@ impl<'a> ClauseState<'a> {
                         }
                     }
                 }
+                Err(StreamStop::NativeConstruction(outcome)) => {
+                    return Err(ClauseRefusal::NativeConstruction(outcome))
+                }
                 Err(StreamStop::Incomplete(incomplete)) => {
                     cancelled(cancel)?;
                     exhausted = Some(incomplete);
@@ -916,8 +945,16 @@ impl<'a> ClauseState<'a> {
             exhausted.as_ref(),
             &mut meter,
         );
-        let report = Arc::new(report);
         let open_window = self.open_window.borrow().clone();
+        let report = match construction_result(report) {
+            Ok(report) => Arc::new(report),
+            Err(refusal) => {
+                self.seen.pop();
+                self.tape.truncate(self.seen.len());
+                self.open_window.replace(open_window);
+                return Err(refusal);
+            }
+        };
         let decided = cancelled(cancel).and_then(|()| self.decided(&report, None, cancel));
         let decided = match decided {
             Ok(decided) => decided,
@@ -990,7 +1027,7 @@ impl<'a> ClauseState<'a> {
 
     /// Read the sample at `index` into its letter, and drop the samples no
     /// window still reads.
-    fn read(&mut self, index: u64, sample: Value, step: &mut Meter) {
+    fn read(&mut self, index: u64, sample: Value, step: &mut Meter) -> Result<(), ClauseRefusal> {
         let mut meter = Meter::new(self.open.limits.accounting);
         match self.reading {
             Reading::Values | Reading::Streamed | Reading::Snapshot | Reading::Refused => {}
@@ -1005,7 +1042,7 @@ impl<'a> ClauseState<'a> {
             Reading::Subject => {
                 self.values.insert(index, sample);
                 let reach = self.window_reach();
-                self.push_subject(index, reach, step);
+                self.push_subject(index, reach, step)?;
                 let read = read_subject_letter(
                     self.package,
                     self.node,
@@ -1051,15 +1088,21 @@ impl<'a> ClauseState<'a> {
                     .retain(|position, _| values.contains_key(position));
             }
         }
+        Ok(())
     }
 
     /// FR-820: read the sample at `index`, which `values` holds, into the
     /// trace-subject stream on `meter`, keep the atom values its decisive
     /// aggregate may still read, and pin the window of a position at which the
     /// reading stopped, so the stop is read again from the state's bytes.
-    fn push_subject(&mut self, index: u64, reach: Option<u64>, meter: &mut Meter) {
+    fn push_subject(
+        &mut self,
+        index: u64,
+        reach: Option<u64>,
+        meter: &mut Meter,
+    ) -> Result<(), ClauseRefusal> {
         let (Some(stream), None) = (self.stream.as_mut(), self.exhausted.as_ref()) else {
-            return;
+            return Ok(());
         };
         let stopped = stream.stopped();
         match push_subject_sample(
@@ -1096,8 +1139,12 @@ impl<'a> ClauseState<'a> {
                     self.pinned.extend(from..=index);
                 }
             }
+            Err(StreamStop::NativeConstruction(outcome)) => {
+                return Err(ClauseRefusal::NativeConstruction(outcome))
+            }
             Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
         }
+        Ok(())
     }
 
     /// FR-330-AC-17's report over the positions seen, from the trace-subject
@@ -1436,6 +1483,7 @@ impl<'a> ClauseState<'a> {
                 }
                 report
             };
+            let report = construction_result(report)?;
             cancelled(cancel)?;
             if let ClauseDisposition::ProgressContradiction(refusal) = report.disposition {
                 return Err(ClauseRefusal::Contradiction(refusal));
@@ -1485,6 +1533,7 @@ impl<'a> ClauseState<'a> {
                 self.run(&trace, seen, false, cancel)
             }
         };
+        let report = construction_result(report)?;
         cancelled(cancel)?;
         if let ClauseDisposition::ProgressContradiction(refusal) = report.disposition {
             return Err(ClauseRefusal::Contradiction(refusal));
@@ -1733,7 +1782,7 @@ impl<'a> ClauseState<'a> {
             }
         }
         if self.reading == Reading::Snapshot {
-            self.read_pending(first, meter);
+            self.read_pending(first, meter)?;
         }
         Ok(())
     }

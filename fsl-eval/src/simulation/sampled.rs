@@ -192,6 +192,7 @@ impl From<ExpansionStop> for SampleStop {
 /// structure FR-187 built that broke its own invariant.
 fn broken() -> SampleStop {
     SampleStop::Expansion(ExpansionStop {
+        allocation_requested: None,
         cause: BROKEN,
         limit: None,
     })

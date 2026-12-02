@@ -1920,6 +1920,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             *slot = Some(halt);
         }
         ExpansionStop {
+            allocation_requested: None,
             cause: STOPPED,
             limit: None,
         }
@@ -3505,6 +3506,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 widen(self.request.limits.limits.max_states),
             ),
             Halt::Refusal(refusal) => return Err(refusal),
+            Halt::Expansion(ExpansionStop {
+                allocation_requested: Some(requested),
+                ..
+            }) => {
+                return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+            }
             Halt::Expansion(stop) => match stop.limit {
                 Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
                     ModelCheckLimit::EvaluationMeter { counter },

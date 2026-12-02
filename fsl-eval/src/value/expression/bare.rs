@@ -830,6 +830,28 @@ fn evaluate_state_clause_observed(
     meter: &mut Meter,
     limits: Option<super::ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_state_clause_observed_using_allocation(
+        package,
+        name,
+        observations,
+        types,
+        meter,
+        limits,
+        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+    )
+}
+
+/// Original strict-package projection, admission and raw result adapter
+/// under the explicitly lent ordinary native allocation capability.
+pub(super) fn evaluate_state_clause_observed_using_allocation(
+    package: &BarePackage<'_>,
+    name: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    limits: Option<super::ConsequentObservationLimits>,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<ClauseEvaluation, CallFailure> {
     use fsl_semantics::model::clause_observation::Observation;
     let clause = state_clause(package, name, observations)?;
     let world = package
@@ -882,6 +904,7 @@ fn evaluate_state_clause_observed(
         &[],
     )
     .with_clock_declarations(clock_declarations(package)?)
+    .with_ordinary_allocation(allocation)
     .with_reference_origins(reference_origins)
     .with_trail(trail)
     .run_traced(

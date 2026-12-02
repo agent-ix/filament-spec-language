@@ -205,12 +205,16 @@ pub(crate) fn admit_in_scope<'a>(
             ProductRefusal::Stopped(ProductStop::Cancelled(cause))
         } else {
             match failure {
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
+                    stop,
+                ) => ProductRefusal::Expansion(stop),
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     ProductRefusal::Admission(failure)
                 }
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(
                     incomplete,
                 ) => ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
+                    allocation_requested: None,
                     cause: filament_semantic_value::catalog::CatalogCode::new(
                         "resource_exhausted",
                         "insufficient-next-charge",
@@ -839,7 +843,13 @@ impl Builder<'_, '_, '_, '_> {
     fn explore(&mut self) -> Step<Vec<(u32, Option<ModelInstance>, ProbStateId)>> {
         self.poll()?;
         let mut starts = Vec::new();
-        for (position, state) in self.system.initial().into_iter().enumerate() {
+        for (position, state) in self
+            .system
+            .try_initial()
+            .map_err(ProductRefusal::Expansion)?
+            .into_iter()
+            .enumerate()
+        {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
             for binding in 0..self.bindings.len() {
                 let truths = match self.truths(&state, binding)? {

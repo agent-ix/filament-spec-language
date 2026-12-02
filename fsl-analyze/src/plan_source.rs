@@ -62,6 +62,9 @@ impl std::fmt::Display for UnsupportedObjectiveFamily {
 /// Why a checked synthesis cannot be judged as a plan.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PlanSourceError {
+    /// An original native model constructor stopped before a domain existed.
+    #[error("native model construction stopped: {0:?}")]
+    Native(fsl_eval::simulation::ExpansionStop),
     /// The expression is well typed, but its numeric ordering and
     /// certificate family is not implemented by the source planner.
     #[error("plan objectives of numeric family {family} are not yet implemented")]
@@ -231,7 +234,9 @@ impl<'a> SourcePlan<'a> {
                 if matches!(
                     result,
                     ValueType::Float(_) | ValueType::Rational(_) | ValueType::Decimal(_)
-                ) && !system.has_native_result_domain(result)
+                ) && !system
+                    .has_native_result_domain(result)
+                    .map_err(PlanSourceError::Native)?
                 {
                     return Err(PlanSourceError::UnsupportedForm {
                         form: format!(
@@ -276,24 +281,28 @@ impl<'a> SourcePlan<'a> {
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
         if goal_reads_final_attributes || objective_reads_final_attributes {
             use fsl_eval::simulation::TransitionSystem;
-            let unique = system.initial().iter().all(|state| {
-                state
-                    .state()
-                    .populations
-                    .values()
-                    .flat_map(|objects| objects.values())
-                    .filter(|object| {
-                        system
-                            .type_identity(&object.type_identity)
-                            .is_some_and(|identity| {
-                                plan.scope()
-                                    .types()
-                                    .conforms(identity, shape.grammar.clone())
-                            })
-                    })
-                    .count()
-                    == 1
-            });
+            let unique = system
+                .try_initial()
+                .map_err(PlanSourceError::Native)?
+                .iter()
+                .all(|state| {
+                    state
+                        .state()
+                        .populations
+                        .values()
+                        .flat_map(|objects| objects.values())
+                        .filter(|object| {
+                            system
+                                .type_identity(&object.type_identity)
+                                .is_some_and(|identity| {
+                                    plan.scope()
+                                        .types()
+                                        .conforms(identity, shape.grammar.clone())
+                                })
+                        })
+                        .count()
+                        == 1
+                });
             let deletes = shape.operations.iter().any(|operation| {
                 plan.scope()
                     .operations()

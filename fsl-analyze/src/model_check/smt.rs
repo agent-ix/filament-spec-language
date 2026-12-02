@@ -174,7 +174,7 @@ pub fn temporal_smt_outcome_evidence(
     cross_check_runs: Vec<CrossCheckRun>,
     limits: &CertificateCheckLimits,
     cancel: &Cancel,
-) -> TemporalSmtOutcomeEvidence {
+) -> Result<TemporalSmtOutcomeEvidence, fsl_eval::simulation::ExpansionStop> {
     let value = match outcome {
         Ok(outcome) => {
             TemporalSmtEvidenceValue::Proof(Box::new(fsl_replay::settle_smt_proof_with_evidence(
@@ -183,11 +183,11 @@ pub fn temporal_smt_outcome_evidence(
                 None,
                 limits,
                 cancel,
-            )))
+            )?))
         }
         Err(status) => TemporalSmtEvidenceValue::NonProof(status),
     };
-    TemporalSmtOutcomeEvidence {
+    Ok(TemporalSmtOutcomeEvidence {
         request_index: request.request_index,
         backend: request.backend.clone(),
         claim: request.claim.clone(),
@@ -197,5 +197,5 @@ pub fn temporal_smt_outcome_evidence(
         smt_encoding: request.smt_encoding,
         value,
         cross_check_runs,
-    }
+    })
 }

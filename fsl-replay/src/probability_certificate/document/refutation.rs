@@ -987,7 +987,7 @@ pub(super) fn scheduled_choices(
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
@@ -1131,7 +1131,7 @@ pub(super) fn randomized_scheduled_choices(
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
@@ -1238,7 +1238,7 @@ pub(super) fn enabled_schedules(
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };

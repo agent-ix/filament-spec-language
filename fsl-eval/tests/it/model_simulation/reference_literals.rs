@@ -95,8 +95,12 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
         vec![&system_a, &system_b],
     )
     .expect("fixed references are admitted in hyper atoms");
-    let initial_a = system_a.initial();
-    let initial_b = system_b.initial();
+    let initial_a = system_a
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
+    let initial_b = system_b
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(super::int_field(initial_a[0].state(), "a", "value"), "4");
     assert_eq!(super::int_field(initial_b[0].state(), "a", "value"), "5");
     let states = [&initial_a[0], &initial_b[0]];
@@ -137,7 +141,9 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
         let letters =
             CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
                 .expect("a created reference with an index is admitted");
-        let initial = system.initial();
+        let initial = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs");
         let spawned = system
             .successors(&initial[0])
             .expect("the Counter state expands")

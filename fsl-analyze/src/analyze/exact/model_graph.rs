@@ -247,8 +247,12 @@ pub(super) fn build(
     cancel: &Cancel,
 ) -> Result<Graph, Built> {
     poll(cancel)?;
-    let [first] = <[ModelSimState; 1]>::try_from(system.initial())
-        .map_err(|_| Built::Graph(ExactProbabilityGraphError::UnsupportedInitial))?;
+    let [first] = <[ModelSimState; 1]>::try_from(system.try_initial().map_err(|stop| {
+        Built::Refused(ProbabilityDocumentError::Build(Box::new(
+            ExactProbBuildIssue::Expansion(stop),
+        )))
+    })?)
+    .map_err(|_| Built::Graph(ExactProbabilityGraphError::UnsupportedInitial))?;
     if question.states == 0 {
         return Err(Built::Graph(ExactProbabilityGraphError::LimitReached));
     }

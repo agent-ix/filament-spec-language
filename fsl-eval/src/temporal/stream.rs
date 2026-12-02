@@ -303,6 +303,8 @@ enum Reading {
 /// Why a position could not be read; the stream is unchanged.
 #[derive(Debug)]
 pub enum StreamStop {
+    /// The stream is unchanged after this original physical allocation failure.
+    NativeConstruction(crate::simulation::model::ClauseOutcome),
     /// The meter ran out or the caller cancelled.
     Incomplete(filament_exact::Incomplete),
 }
@@ -449,6 +451,9 @@ impl ClauseStream {
         for position in -before..0 {
             if let Err(stop) = stream.step(position, |_| Tri::False, meter) {
                 return match stop {
+                    Stop::NativeConstruction(outcome) => {
+                        Ok(Err(StreamStop::NativeConstruction(outcome)))
+                    }
                     Stop::Incomplete(incomplete) => Ok(Err(StreamStop::Incomplete(incomplete))),
                     other => Err(refusal(other)),
                 };
@@ -505,9 +510,13 @@ impl ClauseStream {
                 *self = next;
                 Ok(())
             }
+            Err(Stop::NativeConstruction(outcome)) => Err(StreamStop::NativeConstruction(outcome)),
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(stop) => {
                 self.ended = Some(match stop {
+                    Stop::NativeConstruction(outcome) => {
+                        return Err(StreamStop::NativeConstruction(outcome))
+                    }
                     Stop::WindowLimit(limit) => Ended::WindowLimit(limit),
                     Stop::Window(refusal) => Ended::Window(refusal),
                     Stop::Fault(internal) => Ended::Fault(internal),
@@ -1244,6 +1253,7 @@ fn slot_res(cells: &[Res], index: usize) -> Result<Res, Stop> {
 
 fn refusal(stop: Stop) -> TemporalRefusal {
     match stop {
+        Stop::NativeConstruction(outcome) => TemporalRefusal::NativeConstruction(outcome),
         Stop::ConditionRefused(at) => TemporalRefusal::ConditionRefused { at },
         Stop::Window(refusal) => TemporalRefusal::Window(refusal),
         Stop::Fault(internal) => TemporalRefusal::Fault(internal),
@@ -1724,6 +1734,7 @@ mod walk_tests {
     /// A stop as text: the fault it names, or its kind.
     fn stop_text(stop: Stop) -> String {
         match stop {
+            Stop::NativeConstruction(outcome) => format!("{outcome:?}"),
             Stop::Fault(fault) => format!("{fault:?}"),
             Stop::Incomplete(_) => "incomplete".to_owned(),
             Stop::ConditionRefused(_) => "condition-refused".to_owned(),

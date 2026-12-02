@@ -88,6 +88,7 @@ fn settle(world: &World<'_>, outcome: &SafetyOutcome) -> ModelCheckRecord {
         &Cancel::new(),
         |payload| replay(world, payload),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 fn reproduced(world: &World<'_>, payload: &TemporalCounterexample) -> RefinementFailure {
@@ -474,7 +475,14 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
         fsl_replay::AbstractInitial::Mapped,
     )
     .expect("the subjects open");
-    assert_eq!(systems.abstract_system.initial_states().len(), 2);
+    assert_eq!(
+        systems
+            .abstract_system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")
+            .len(),
+        2
+    );
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
             refinement: hidden.refinement(),

@@ -461,6 +461,21 @@ pub enum AdmissionFailure {
     Fault(InternalFault),
 }
 
+impl AdmissionFailure {
+    /// The original physical allocator request, when this failure carries one.
+    /// Configured limits and semantic admission refusals have no such request.
+    pub fn allocation_requested(&self) -> Option<usize> {
+        let record = match self {
+            Self::Refused(record) | Self::Incomplete(record) => record,
+            Self::Fault(_) => return None,
+        };
+        if record.catalog != ALLOCATION_FAILED {
+            return None;
+        }
+        record.fields.get("requested")?.parse().ok()
+    }
+}
+
 fn refuse(record: AdmissionRecord) -> AdmissionFailure {
     AdmissionFailure::Refused(Box::new(record))
 }
@@ -2610,7 +2625,9 @@ fn allocation_failed(requested: usize) -> AdmissionFailure {
     refuse(allocation_failed_record(requested))
 }
 
-fn allocation_failed_record(requested: usize) -> AdmissionRecord {
+/// Preserve an original physically refused allocation as the shared record,
+/// with its requested bytes and no configured limit or setting.
+pub fn allocation_failed_record(requested: usize) -> AdmissionRecord {
     admission_record(Code::ResourceExhausted, ALLOCATION_FAILED.cause())
         .with("requested", requested.to_string())
 }

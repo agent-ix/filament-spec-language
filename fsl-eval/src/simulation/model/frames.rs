@@ -160,11 +160,11 @@ fn argument_domains(
                 &application.name,
                 position,
             ) {
-                Some(support) => Some(Domain::Listed(support.values())),
+                Some(support) => Ok(Some(Domain::Listed(support.values()))),
                 None => walk.value_domain(value_type, &references),
             }
         })
-        .collect::<Option<Vec<_>>>()
+        .collect::<Result<Option<Vec<_>>, _>>()?
         .ok_or_else(|| stop(BROKEN))
 }
 
@@ -1322,7 +1322,9 @@ impl Run<'_, '_, '_> {
         let result = match self.application.declaration.result() {
             None => None,
             Some(result_type) => {
-                let domain = self.walk.value_domain(result_type, &self.walk.references());
+                let domain = self
+                    .walk
+                    .value_domain(result_type, &self.walk.references())?;
                 match domain.and_then(|domain| domain.nth(0)) {
                     Some(value) => Some(value),
                     None => return Ok(None),
@@ -1400,9 +1402,11 @@ impl Run<'_, '_, '_> {
                                 .find(|candidate| candidate.name == field)
                                 .map(|candidate| &candidate.value_type);
                             if field_type
-                                .and_then(|field_type| {
+                                .map(|field_type| {
                                     self.walk.value_domain(field_type, &self.walk.references())
                                 })
+                                .transpose()?
+                                .flatten()
                                 .is_some_and(|domain| match value.as_ref() {
                                     Some(value @ Value::Integer(_)) => {
                                         domain.index_of(value).is_none()
@@ -1580,7 +1584,7 @@ impl Run<'_, '_, '_> {
                 }
                 let domain = self
                     .walk
-                    .field_domain(member.type_key, field, &post_references)
+                    .field_domain(member.type_key, field, &post_references)?
                     .or_else(|| {
                         let targets = plan.narrowing?.get(&field.name)?;
                         let [Some(Value::Float(target))] = targets.equations.as_slice() else {
@@ -1918,7 +1922,7 @@ impl Run<'_, '_, '_> {
                 // A field with no finite domain is writable only when the
                 // frame accepts a direct float probe; solved candidates still
                 // come from the postcondition, not from this probe.
-                let domain = self.walk.value_domain(&field.value_type, &references);
+                let domain = self.walk.value_domain(&field.value_type, &references)?;
                 let mut different: Option<Option<Value>> = None;
                 if field.optional && current.is_some() {
                     different = Some(None);
@@ -2077,7 +2081,7 @@ impl Run<'_, '_, '_> {
         };
         let domain = self
             .walk
-            .value_domain(result_type, post_references)
+            .value_domain(result_type, post_references)?
             .ok_or_else(|| stop(BROKEN))?;
         if domain.len() > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
@@ -2410,7 +2414,7 @@ impl Run<'_, '_, '_> {
                 .result()
                 .map(|result_type| {
                     self.walk
-                        .value_domain(result_type, post_references)
+                        .value_domain(result_type, post_references)?
                         .ok_or_else(|| stop(BROKEN))
                 })
                 .transpose()?

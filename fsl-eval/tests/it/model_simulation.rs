@@ -637,7 +637,9 @@ fn int_field(state: &ModelState, object: &str, name: &str) -> String {
 
 /// The `(value, successor)` pairs of expanding the only initial state.
 fn successors_of(system: &ModelSystem<'_>, index: usize) -> Vec<(String, ModelStateView)> {
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let expansion = system
         .successors(&initial[index])
         .expect("the state expands");
@@ -755,7 +757,8 @@ fn increment_contracts_select_successors() {
     ];
     let system = self::system(&world, docs.to_vec(), &["c1", "c2"], UNLIMITED);
     let by_value: BTreeMap<String, usize> = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .iter()
         .enumerate()
         .map(|(index, state)| (int_field(state.state(), "c1", "value"), index))
@@ -811,7 +814,14 @@ fn arguments_come_from_the_parameter_domain_and_preconditions_conjoin() {
     let counts: BTreeMap<String, usize> = (0..3)
         .map(|index| {
             (
-                int_field(system.initial()[index].state(), "c1", "value"),
+                int_field(
+                    system
+                        .try_initial()
+                        .expect("the fixture native initial domain constructs")[index]
+                        .state(),
+                    "c1",
+                    "value",
+                ),
                 successors_of(&system, index)
                     .into_iter()
                     .map(|(transition, _)| transition)
@@ -907,7 +917,9 @@ fn the_state_key_is_the_simulation_state_envelope() {
         "admission gives c1 the universe and type the key reads"
     );
 
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let bytes = |index: usize| -> String {
         let key = system.key(&initial[index]);
         String::from_utf8(
@@ -969,7 +981,9 @@ fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
     let layout = system
         .packed_layout()
         .expect("bounded fields and finite object universes have a layout");
-    let states = system.initial();
+    let states = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let packed: Vec<_> = states
         .iter()
         .map(|state| {
@@ -1022,7 +1036,10 @@ fn unbounded_model_states_retain_and_restore_the_canonical_byte_fallback() {
     let mut world = world_with_unbounded_fields(Vec::new());
     let initial = world.start("unbounded", &[Obj("c1", 1, 0, None)]);
     let system = self::system(&world, vec![initial], &["c1"], UNLIMITED);
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     assert!(system.packed_layout().is_none());
 
     let retained = system
@@ -1074,7 +1091,9 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
     let system = self::system(&world, initial, &["c1", "c2"], UNLIMITED);
     assert!(system.packed_layout().is_some());
 
-    let states = system.initial();
+    let states = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(states.len(), 3);
     let keys: Vec<_> = states
         .iter()
@@ -1092,10 +1111,17 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
         .filter(|(state, _)| state.state().extents.is_empty())
         .map(|(_, key)| key)
         .collect();
-    assert_eq!(outside.len(), 2, "both linked states lie outside the layout");
+    assert_eq!(
+        outside.len(),
+        2,
+        "both linked states lie outside the layout"
+    );
     assert_eq!(inside.len(), 1, "the unlinked state lies inside the layout");
     assert_eq!(outside[0], outside[1], "duplicate extents have equal keys");
-    assert_ne!(outside[0], inside[0], "extents produce a distinct exact key");
+    assert_ne!(
+        outside[0], inside[0],
+        "extents produce a distinct exact key"
+    );
 
     for state in &states {
         assert_eq!(
@@ -1111,7 +1137,10 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
             .expect("the system recognizes the fallback snapshot")
             .expect("canonical bytes restore the state with extents");
         assert_eq!(
-            system.state_key(&restored, Default::default()).expect("key").0,
+            system
+                .state_key(&restored, Default::default())
+                .expect("key")
+                .0,
             system.state_key(state, Default::default()).expect("key").0,
         );
     }
@@ -1201,7 +1230,11 @@ fn the_initial_state_is_anchored_to_its_initialization() {
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let system = self::system(&world, vec![s0], &["c1"], UNLIMITED);
     let findings = system
-        .successors(&system.initial()[0])
+        .successors(
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("expands")
         .findings;
     assert_eq!(
@@ -1531,7 +1564,9 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
     let sampler = sampler();
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let (_, initial_key) = system
         .state_key(
             &initial[0],
@@ -1624,7 +1659,9 @@ fn effect_of(
     receiver: &ObjectReference,
     pick: impl Fn(&ModelStateView) -> bool,
 ) -> StepEffect {
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let expansion = system.successors(&initial[index]).expect("expands");
     let receiver_text = receiver.object().as_str();
     expansion
@@ -1660,7 +1697,14 @@ fn a_query_result_is_step_effect_data() {
     let system = self::system(&world, docs.to_vec(), &["c1"], UNLIMITED);
     let c1 = world.reference("c1");
     for index in 0..2 {
-        let value = int_field(system.initial()[index].state(), "c1", "value");
+        let value = int_field(
+            system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[index]
+                .state(),
+            "c1",
+            "value",
+        );
         let effect = effect_of(&system, index, &c1, |_| true);
         let expected = if value == "0" { "true" } else { "false" };
         assert_eq!(
@@ -1692,7 +1736,8 @@ fn increment_spawn_and_remove_effects_are_typed_data() {
     let c2 = world.reference("c2");
     let index_of = |count: usize| {
         system
-            .initial()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
             .iter()
             .position(|state| state.state().populations[&counters()].len() == count)
             .expect("an initial state")
@@ -1735,7 +1780,11 @@ fn expansion_leaves_its_inputs_unchanged() {
     let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
     let key = |system: &ModelSystem<'_>| {
         quire_canonical::to_vec(
-            &system.key(&system.initial()[0]),
+            &system.key(
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0],
+            ),
             quire_canonical::Limits::new(1 << 20),
         )
         .expect("encodes")
@@ -1745,7 +1794,17 @@ fn expansion_leaves_its_inputs_unchanged() {
     let second = explore(&system);
     assert_eq!(first, second);
     assert_eq!(before, key(&system));
-    assert_eq!(int_field(system.initial()[0].state(), "c1", "value"), "0");
+    assert_eq!(
+        int_field(
+            system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0]
+                .state(),
+            "c1",
+            "value"
+        ),
+        "0"
+    );
 }
 
 #[trace("TC-473", "FR-120-AC-11")]
@@ -1756,7 +1815,9 @@ fn candidate_writes_isolate_parent_and_siblings_and_share_unchanged_keys() {
     let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC]));
     let start = world.start("start", &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)]);
     let system = self::system(&world, vec![start], &["c1", "c2"], UNLIMITED);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let parent = &initial[0];
     let parent_key = system
         .state_key(
@@ -1966,7 +2027,10 @@ fn an_undecided_contract_is_an_undecided_successor() {
     ] {
         let world = OrdersWorld::over(&format!("{undecided}{workload}"), wobble);
         let system = world.system();
-        let state = system.initial().remove(0);
+        let state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let (bytes, _) = system
             .state_key(
                 &state,
@@ -2068,7 +2132,10 @@ fn an_undecided_contract_is_an_undecided_successor() {
         true,
     );
     let system = world.system();
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let workload = world
         .package
         .graph()
@@ -2091,7 +2158,10 @@ fn an_undecided_precondition_is_a_contract_finding() {
     let run = |body: &str| {
         let world = OrdersWorld::new(body);
         let system = world.system();
-        let state = system.initial().remove(0);
+        let state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let expansion = system.successors(&state).expect("expands");
         let key_bytes =
             quire_canonical::to_vec(&system.key(&state), quire_canonical::Limits::new(1 << 20))
@@ -2170,7 +2240,10 @@ fn precondition_clauses_stop_at_the_first_non_true_clause_in_name_order() {
     let findings_of = |first: String, second: String| {
         let world = OrdersWorld::new(&format!("{first}\n{second}"));
         let system = world.system();
-        let state = system.initial().remove(0);
+        let state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let expansion = system.successors(&state).expect("expands");
         assert!(expansion.successors.is_empty(), "nothing is enabled");
         expansion
@@ -2451,7 +2524,9 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         &[Obj("c2", 1, 0, None), Obj("c1", 2, 1, Some("c2"))],
     );
     let enum_system = self::system(&enums, vec![first, second], &["c1", "c2"], UNLIMITED);
-    let states = enum_system.initial();
+    let states = enum_system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let first = enum_system
         .state_key(
             &states[0],
@@ -2602,7 +2677,9 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         &[Obj("c2", 1, 0, None), Obj("c1", 2, 1, Some("c2"))],
     );
     let extent_system = self::system(&extents, vec![linked, unlinked], &["c1", "c2"], UNLIMITED);
-    let states = extent_system.initial();
+    let states = extent_system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let linked = extent_system
         .state_key(
             &states[0],
@@ -2647,7 +2724,10 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     let mut world = self::world(Vec::new(), "");
     let initial = world.start("large-identity", &[Obj(&large, 0, 0, None)]);
     let system = self::system(&world, vec![initial], &[&large], UNLIMITED);
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let legacy = system
         .state_key(
             &state,
@@ -2691,7 +2771,10 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     let mut world = self::world(vec![spawn], "");
     let initial = world.start("small-origin", &[Obj("c1", 0, 0, None)]);
     let system = self::system(&world, vec![initial], &["c1", &large], UNLIMITED);
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let mut small = RawKeyBudget::unlimited();
     system
         .state_key_bytes_with_budget(
@@ -2773,7 +2856,9 @@ fn states_that_differ_only_in_extents_have_different_keys() {
         link_between("c1", "c2"),
     );
     let system = self::system(&world, vec![linked], &["c1", "c2"], UNLIMITED);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let origin = &initial[0];
     assert_eq!(origin.state().extents.len(), 1);
     assert_eq!(origin.state().extents[0].instances.len(), 1);
@@ -2852,7 +2937,9 @@ fn a_repeated_extent_pair_is_a_different_state() {
         link_repeated("c1", "c2", 2),
     );
     let system = self::system(&world, vec![once, twice], &["c1", "c2"], UNLIMITED);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 2, "both snapshots are admitted");
     let (_, first) = system
         .state_key(
@@ -3033,7 +3120,9 @@ fn float_model_state_keys_distinguish_signed_zero() {
     let plus_zero = float_start(&mut world, "plus-zero", "0000000000000000");
     let minus_zero = float_start(&mut world, "minus-zero", "8000000000000000");
     let system = system(&world, vec![plus_zero, minus_zero], &["c1"], UNLIMITED);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 2, "both signed-zero snapshots are admitted");
     let plus = initial
         .iter()
@@ -3118,7 +3207,9 @@ fn float_snapshot_admission_preserves_ieee_values_and_collections() {
         }),
     );
     let system = system(&world, vec![snapshot], &["c1"], UNLIMITED);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1);
     let state = initial[0].state();
     assert_eq!(float_bits(state, "c1"), 0x3ff0_0000_0000_0000);
@@ -3195,7 +3286,10 @@ fn checked_float_field_graph_evaluates_exact_and_rounded_sums() {
         }),
     );
     let system = system(&world, vec![snapshot], &["c1"], UNLIMITED);
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let findings = system
         .successors(&state)
         .expect("evaluates checked clauses")
@@ -3236,7 +3330,10 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
         }),
     );
     let nan_system = system(&nan_world, vec![nan], &["c1"], UNLIMITED);
-    let nan_state = nan_system.initial().remove(0);
+    let nan_state = nan_system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let nan_findings = nan_system
         .successors(&nan_state)
         .expect("evaluates checked NaN comparison")
@@ -3306,7 +3403,9 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
         }),
     );
     let zero_system = system(&zero_world, vec![plus_zero, minus_zero], &["c1"], UNLIMITED);
-    let initial = zero_system.initial();
+    let initial = zero_system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 2);
     for state in &initial {
         let findings = zero_system
@@ -3617,7 +3716,9 @@ fn a_large_unique_float_set_is_admitted() {
         json!({"levels":{"set":levels}}),
     );
     let system = system(&world, vec![snapshot], &["c1"], UNLIMITED);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "the large unique set is admitted");
     let Some(Value::Collection(levels)) = initial[0].state().populations[&counters()]["c1"]
         .fields
@@ -3638,7 +3739,10 @@ fn a_large_unique_float_set_is_admitted() {
 fn a_refused_contract_conjunction_is_not_an_undefined_contract() {
     let world = OrdersWorld::new("pre Low using v on M::A::ready { self.ready() }");
     let system = world.system();
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let findings = system.successors(&state).expect("expands").findings;
     let [ModelFinding::ContractUndetermined {
         transition,

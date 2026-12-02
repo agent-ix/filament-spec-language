@@ -1628,6 +1628,34 @@ fn admit_form(
     }
 }
 
+/// Read the original canonical Integer while retaining its native allocation
+/// failure separately from defective input spelling.
+fn native_integer(spelling: &str) -> Result<Integer, AdmissionRecord> {
+    native_integer_using(
+        spelling,
+        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+    )
+}
+
+fn native_integer_using(
+    spelling: &str,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<Integer, AdmissionRecord> {
+    use filament_exact::{IntegerParseError, IntegerReserveError};
+    Integer::parse_reserved(spelling, allocation).map_err(|failure| match failure {
+        IntegerParseError::NonCanonical(_) => {
+            admission_record(Code::InvalidRuntimeInput, "invalid-value")
+        }
+        IntegerParseError::Reserve(IntegerReserveError::Allocation { requested }) => {
+            super::allocation_failed_record(requested)
+        }
+        IntegerParseError::Reserve(IntegerReserveError::Denied) => {
+            admission_record(Code::RuntimeInvariant, "established-invariant-broken")
+                .with("invariant", "ordinary-no-quota-reservation-never-denies")
+        }
+    })
+}
+
 /// A scalar form admitted as a value of `value_type`: a boolean, an integer
 /// in its declared interval, or a reference to an object of a conforming
 /// type; any other pairing is `wrong-value-kind`. `witness` is `Some` for a
@@ -1640,16 +1668,29 @@ fn admit_leaf(
     value_type: &filament_exact::ValueType,
     witness: Option<&mut Vec<RangeBreach>>,
 ) -> Result<Value, AdmissionRecord> {
+    admit_leaf_using(
+        references,
+        form,
+        value_type,
+        witness,
+        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+    )
+}
+
+fn admit_leaf_using(
+    references: &mut References<'_>,
+    form: RawForm<'_>,
+    value_type: &filament_exact::ValueType,
+    witness: Option<&mut Vec<RangeBreach>>,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<Value, AdmissionRecord> {
     match (form, value_type) {
         (RawForm::Boolean(value), filament_exact::ValueType::Boolean) => Ok(Value::Boolean(value)),
-        (RawForm::Integer(spelling), filament_exact::ValueType::Integer) => spelling
-            .parse::<Integer>()
-            .map(Value::Integer)
-            .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value")),
+        (RawForm::Integer(spelling), filament_exact::ValueType::Integer) => {
+            native_integer_using(spelling, allocation).map(Value::Integer)
+        }
         (RawForm::Integer(spelling), filament_exact::ValueType::Int(interval)) => {
-            let value = spelling
-                .parse::<Integer>()
-                .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
+            let value = native_integer_using(spelling, allocation)?;
             if interval.contains(&value) {
                 return Ok(Value::Integer(value));
             }
@@ -1684,11 +1725,24 @@ fn admit_leaf(
                         None => record,
                     }
                 })?;
+            use filament_exact::{ClockPlaceReferenceError, ClockPlaceReferenceReserveError};
             let place = filament_exact::ClockPlaceReference::new(
                 admitted.universe().clone(),
                 admitted.object().as_str(),
+                allocation,
             )
-            .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
+            .map_err(|failure| match failure {
+                ClockPlaceReferenceError::Construction(_) => {
+                    admission_record(Code::InvalidRuntimeInput, "invalid-value")
+                }
+                ClockPlaceReferenceError::Reservation(
+                    ClockPlaceReferenceReserveError::Allocation { requested },
+                ) => super::allocation_failed_record(requested),
+                ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Denied) => {
+                    admission_record(Code::RuntimeInvariant, "established-invariant-broken")
+                        .with("invariant", "ordinary-no-quota-reservation-never-denies")
+                }
+            })?;
             Ok(Value::ClockReference(place))
         }
         (RawForm::Variant(variant), filament_exact::ValueType::Enum(slot)) => {
@@ -1772,9 +1826,7 @@ pub(super) fn rational_payload(
         admission_record(Code::InvalidRuntimeInput, "invalid-value").with("member", member)
     };
     let integer = |member: &'static str| {
-        payload_text(native, member)
-            .parse::<Integer>()
-            .map_err(|_| invalid(member))
+        native_integer(payload_text(native, member)).map_err(|record| record.with("member", member))
     };
     let numerator = integer("numerator")?;
     let denominator = integer("denominator")?;
@@ -1790,12 +1842,11 @@ pub(super) fn decimal_representation(
     let invalid = |member: &'static str| {
         admission_record(Code::InvalidRuntimeInput, "invalid-value").with("member", member)
     };
-    let coefficient = payload_text(native, "coefficient")
-        .parse::<Integer>()
-        .map_err(|_| invalid("coefficient"))?;
-    let scale = payload_text(native, "scale")
-        .parse::<Integer>()
-        .ok()
+    let coefficient = native_integer(payload_text(native, "coefficient"))
+        .map_err(|record| record.with("member", "coefficient"))?;
+    let scale = native_integer(payload_text(native, "scale"))
+        .map_err(|record| record.with("member", "scale"))?;
+    let scale = Some(scale)
         .filter(|scale| scale.to_string() == payload_text(native, "scale"))
         .and_then(|scale| scale.to_u64())
         .and_then(|scale| u32::try_from(scale).ok())
@@ -5744,6 +5795,134 @@ mod tests {
 
     mod collection_elements;
 
+    /// Authenticated reference admission retains the native physical error
+    /// after resolving the actual declared owner and Clock template.
+    #[cfg(not(feature = "allocation-counter-tests"))]
+    #[trace("FR-1040-AC-13")]
+    #[test]
+    fn ordinary_references_clock_preserves_real_allocation_and_retry() {
+        use crate::model::clock_reference::{encode_identity, identity::PlaceIdentity};
+        use crate::model::observation::{model_views, ModelSelections};
+
+        let checked = crate::test_native_clock::checked();
+        let graph = &checked.graph;
+        let table = graph.clock_declaration_table();
+        let selections = ModelSelections::new(graph.model_selections(), graph.source_packages())
+            .with_clock_places(graph.timed_models())
+            .with_clock_declaration_table(table);
+        let views = model_views(
+            selections,
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("original selected models and their Clock authority admit");
+        let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
+        let populations = vec![RawPopulation {
+            population: population.clone(),
+            complete: true,
+            objects: vec![RawObject {
+                key: "c1".to_owned(),
+                type_identity: RawTypeIdentity(crate::test_native_clock::node(
+                    crate::test_native_clock::CLOCKS,
+                    "Call",
+                )),
+                fields: Vec::new(),
+            }],
+        }];
+        let mut references = References::over(&views, graph.scope().types(), &populations)
+            .expect("the original owner is indexed by its declared population");
+        let owner = references
+            .admitted
+            .get(&(population.as_str(), "c1"))
+            .expect("the declared owner actually resolves")
+            .clone();
+        let declaration = references
+            .population_keys
+            .get(&population)
+            .expect("the actual selected declaration");
+        let scope = table
+            .source_declarations()
+            .scope(declaration)
+            .expect("the original population scope");
+        let (_, place) = table
+            .run_places()
+            .find(|(_, place)| {
+                graph
+                    .scope()
+                    .types()
+                    .conforms(owner.object_type().clone(), place.owner.clone())
+            })
+            .expect("an actual declared Clock place on the admitted owner");
+        let identity = PlaceIdentity {
+            population: scope,
+            owner: owner.object().as_str().to_owned(),
+            template: place.template.as_ref().clone(),
+            indices: Vec::new(),
+        };
+        let original = encode_identity(
+            &owner,
+            &identity,
+            quire_canonical::Limits::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+            ),
+        )
+        .expect("the original native codec produces the admitted identity");
+        let input = SnapshotValue::reference(SelectedObject {
+            population,
+            key: original.object().as_str().to_owned(),
+        });
+        let expected = admit_leaf(
+            &mut references,
+            input.form(),
+            &ValueType::ClockReference,
+            None,
+        )
+        .expect("the genuine native Clock DATA admits before the allocator is armed");
+
+        // The original native constructor rejects malformed identity text
+        // before it asks the ordinary policy for its text allocation.
+        let malformed = filament_exact::ClockPlaceReference::new(
+            owner.universe().clone(),
+            "place/v2/",
+            &mut crate::test_native_clock::FailNativeAllocation,
+        );
+        let premature_allocation = fsv_failing_allocator::disarm();
+        assert!(matches!(
+            malformed,
+            Err(filament_exact::ClockPlaceReferenceError::Construction(_))
+        ));
+        assert_eq!(premature_allocation, None);
+
+        let failed = admit_leaf_using(
+            &mut references,
+            input.form(),
+            &ValueType::ClockReference,
+            None,
+            &mut crate::test_native_clock::FailNativeAllocation,
+        );
+        let requested =
+            fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
+        let failed = failed.expect_err("no Clock value is returned after physical failure");
+        assert_eq!(
+            failed.catalog,
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        );
+        assert_eq!(failed.fields.get("requested"), Some(&requested.to_string()));
+        assert!(!failed.fields.contains_key("bound"));
+        assert!(!failed.fields.contains_key("setting"));
+        let retry = admit_leaf(
+            &mut references,
+            input.form(),
+            &ValueType::ClockReference,
+            None,
+        )
+        .expect("disarmed retry returns the same authenticated native value");
+        assert_eq!(
+            filament_exact::compare_keys(&retry, &expected),
+            Some(std::cmp::Ordering::Equal)
+        );
+    }
+
     /// The value form `text` spells, read as the admission reads it.
     fn snapshot(text: &str) -> SnapshotValue {
         let document =
@@ -6024,8 +6203,12 @@ mod tests {
             .expect("universe node key"),
         );
         let reference = filament_exact::Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(universe, &text)
-                .expect("canonical clock place reference"),
+            filament_exact::ClockPlaceReference::new(
+                universe,
+                &text,
+                &mut fsl_foundation::native_allocation::NoQuotaReservation,
+            )
+            .expect("canonical clock place reference"),
         );
         let set = filament_exact::CollectionType::new(
             filament_exact::CollectionKind::Set,
@@ -6139,6 +6322,45 @@ mod tests {
             None,
         );
         assert_eq!(integer_of(admitted), Integer::from(1000_i64));
+    }
+
+    #[cfg(not(feature = "allocation-counter-tests"))]
+    #[trace("FR-106-AC-12")]
+    #[test]
+    fn a_native_integer_allocation_failure_precedes_its_range_refusal() {
+        let types = TypeEnvironment::new([], []).expect("empty environment");
+        let mut references = References::over(&[], &types, &[]).expect("empty catalog");
+        let input = snapshot(r#"{"integer":"340282366920938463463374607431768211457"}"#);
+        let bounded = range_0_1000();
+        let expected = native_integer("340282366920938463463374607431768211457")
+            .expect("original native Integer");
+
+        fsv_failing_allocator::arm(0);
+        let failed = admit_leaf(&mut references, input.form(), &bounded, None);
+        let requested = fsv_failing_allocator::disarm()
+            .expect("the original native limb allocator was reached");
+
+        let failed = failed.expect_err("native limb allocation must stop admission");
+        assert_eq!(
+            failed.catalog,
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        );
+        assert_eq!(failed.fields.get("requested"), Some(&requested.to_string()));
+        assert!(!failed.fields.contains_key("setting"));
+        assert!(!failed.fields.contains_key("bound"));
+        let outside = admit_leaf(&mut references, input.form(), &bounded, None)
+            .expect_err("disarmed retry retains the original range refusal");
+        assert_eq!(outside.catalog.code(), Code::InvalidRuntimeInput.as_str());
+        assert_eq!(outside.catalog.cause(), "invalid-value");
+        assert_eq!(
+            integer_of(admit_leaf(
+                &mut references,
+                input.form(),
+                &ValueType::Integer,
+                None,
+            )),
+            expected,
+        );
     }
 
     /// FR-106-AC-12: with a witness sink the same integer is admitted

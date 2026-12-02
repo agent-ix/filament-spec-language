@@ -325,7 +325,12 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
     let timed_abstract = TimedSystem::new(&systems.abstract_system, refinement.abstract_model())
         .expect("the abstract model is timed");
     let abstract_steps = timed_abstract
-        .guarded_steps(timed_abstract.initial()[0].discrete())
+        .guarded_steps(
+            timed_abstract
+                .initial()
+                .expect("the fixture native initial domain constructs")[0]
+                .discrete(),
+        )
         .expect("the abstract initial state expands");
     assert!(
         abstract_steps.iter().any(|step| {

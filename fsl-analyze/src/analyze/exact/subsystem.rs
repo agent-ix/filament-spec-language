@@ -359,7 +359,12 @@ pub(super) fn refute(
         Ok(initial_key) => initial_key,
         Err(error) => return document_failure(error, subject),
     };
-    let initials = system.initial();
+    let initials = match system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+    };
     let [first] = initials.as_slice() else {
         return not_yet();
     };

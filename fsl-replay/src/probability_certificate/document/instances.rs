@@ -565,7 +565,7 @@ impl Instances {
                 .collect(),
         };
         Ok(Self {
-            initials: system.initial(),
+            initials: system.try_initial()?,
             overs,
             each: instances_of(system, value_type)?,
         })
@@ -1453,7 +1453,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         }
         _ => return Ok(ProbabilityWitnessReplay::Parity),
     };
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     let Some(start) = initial.iter().find(|state| {
         system
             .state_key(
@@ -2037,7 +2037,7 @@ mod rebuilt {
             nodes: BTreeMap::new(),
             roots: Vec::new(),
         };
-        for (position, start) in system.initial().into_iter().enumerate() {
+        for (position, start) in system.try_initial()?.into_iter().enumerate() {
             let initial =
                 u32::try_from(position).map_err(|_| ProbabilityDocumentError::Malformed)?;
             for over in &overs {

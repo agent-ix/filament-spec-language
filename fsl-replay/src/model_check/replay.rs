@@ -2290,6 +2290,13 @@ pub(super) fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
     ReplayRefusal::ModelTrace(Box::new(refusal))
 }
 
+/// Preserve the native constructor's original typed resource failure.
+pub(super) fn native_construction(stop: ExpansionStop) -> ReplayRefusal {
+    refused(ModelTraceRefusal::NotSimulated(Box::new(
+        NotSimulated::native_construction(stop),
+    )))
+}
+
 /// FR-128: resolve the envelope's item by its `clause_node` and
 /// `occurrence_key` against the recompiled package `package`. A payload only
 /// a package-level freedom item has (deadlock, time-lock or race freedom) is
@@ -3300,6 +3307,9 @@ fn check_formula<S: SubjectSystem>(
         ),
         Ok(TemporalOutcome::Holds) => (disagrees(Category::Success), Vec::new()),
         Ok(_) => (no_value(), Vec::new()),
+        Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
+        }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => {
             return Err(fault("temporal-evaluation"))
         }
@@ -3801,6 +3811,9 @@ fn undefined_letter<S: SubjectSystem>(
                 locus,
                 cause: undefined.cause,
             })))
+        }
+        Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {

@@ -71,7 +71,10 @@ pub(super) fn replay_evidence<S>(
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
-            let initial_count = system.initial().len();
+            let initial_count = system
+                .try_initial()
+                .map_err(crate::model_check::replay::native_construction)?
+                .len();
             if paths.len() != initial_count {
                 return Err(refused(ModelTraceRefusal::InitialState {
                     index: paths.len(),
@@ -526,14 +529,16 @@ fn replay_product_trap(
     if product.start().is_err() {
         return product_halt_result(&product, max_candidates, accounting);
     }
-    let initial = system
-        .initial()
+    let initials = system
+        .try_initial()
+        .map_err(crate::model_check::replay::native_construction)?;
+    let initial = initials
         .get(stem.initial as usize)
         .cloned()
         .ok_or_else(|| {
             refused(ModelTraceRefusal::InitialState {
                 index: stem.initial as usize,
-                count: system.initial().len(),
+                count: initials.len(),
             })
         })?;
     if !stem.steps.is_empty() {
@@ -880,6 +885,16 @@ fn product_halt_result(
         .take_halt()
         .ok_or_else(|| fault("a-stopped-HP-5-product-records-its-halt"))?;
     let reached = match halt {
+        Halt::Atom(fsl_eval::model_subject::AtomStop::Refused(
+            outcome @ fsl_eval::simulation::model::ClauseOutcome::Allocation { .. },
+        )) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(
+                fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
+            ))
+        }
+        Halt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+            return Err(crate::model_check::replay::native_construction(stop))
+        }
         Halt::Automaton(value) => Some((ModelCheckLimit::MaxAutomatonStates, value)),
         Halt::Expansion { stop, .. } => stop.limit.map(|limit| match limit {
             ExpansionLimit::MaxCandidates => (ModelCheckLimit::MaxCandidates, max_candidates),

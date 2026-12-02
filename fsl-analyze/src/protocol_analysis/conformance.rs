@@ -1571,8 +1571,20 @@ fn every_behavior_result(
             }
         }
     };
-    let mut record =
-        fsl_replay::settle_protocol_check(&outcome, &form.limits, &certificate, cancel, replay);
+    let mut record = match fsl_replay::settle_protocol_check(
+        &outcome,
+        &form.limits,
+        &certificate,
+        cancel,
+        replay,
+    ) {
+        Ok(record) => record,
+        Err(stop) => {
+            return crate::analyze::EngineReport::Refused(
+                crate::analyze::items::native_construction(stop),
+            )
+        }
+    };
     // FR-896-AC-11: the closure check reads neither a requirement nor the
     // exactly-once-premise channel premise, so a proof over a protocol with
     // either is `uncertified`; FR-1052 then settles it by policy.

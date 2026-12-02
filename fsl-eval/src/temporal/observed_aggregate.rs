@@ -55,6 +55,15 @@ pub(super) fn read(
 ) -> Result<Reading, LetterStop> {
     let (body, slots) = expression;
     let evaluation = evaluate_expression(package, &Expression { body, slots }, bindings, meter)?;
+    if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+        let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
+            cause.as_ref(),
+            evaluation.location.as_ref(),
+        );
+        if outcome.allocation_stop().is_some() {
+            return Err(LetterStop::NativeConstruction(outcome));
+        }
+    }
     if matches!(
         evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Refused(_))

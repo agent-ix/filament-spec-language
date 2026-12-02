@@ -14,9 +14,8 @@ use fsl_eval::model_subject::{
 };
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, over_reference, Capacities,
-    MemoryModel, ProtocolFairness, ProtocolRefusal, ProtocolSystem, ProtocolTransition,
-    ResolvedMemory, SubjectMemory,
+    live_instance_bound, over_reference, Capacities, MemoryModel, ProtocolFairness,
+    ProtocolRefusal, ProtocolSystem, ProtocolTransition, ResolvedMemory, SubjectMemory,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
@@ -602,10 +601,7 @@ fn replay_steps<M: MemoryModel>(
         let mut reached = None;
         for (transition, post) in expansion.successors {
             if protocol_transition_wire(&transition).as_ref() != Some(&step.transition)
-                || transition
-                    .send_record()
-                    .and_then(protocol_send_record_wire)
-                    != step.send_record
+                || transition.send_record().and_then(protocol_send_record_wire) != step.send_record
             {
                 continue;
             }
@@ -1042,6 +1038,7 @@ impl Run<'_, '_> {
                 fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
             )));
         }
+        let record = record.map_err(ReplayFault::Stopped)?;
         let on_each = self.protocol_activates_on_each();
         let wire = record.counterexample.as_ref().and_then(|_| {
             over_reference(self.subject.simulation(), &self.protocol.name, &over).map(|over| {
@@ -1079,7 +1076,9 @@ fn report_fault(error: ReplayFault) -> EngineReport {
             }
             EngineReport::Refused(crate::analyze::admission(&failure))
         }
-        ReplayFault::Stopped(stop) => EngineReport::Refused(Refusal::Failed(stop.cause)),
+        ReplayFault::Stopped(stop) => {
+            EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
         ReplayFault::UnboundCapacity | ReplayFault::RequiresBound => {
             EngineReport::Refused(Refusal::RequiresBound)
         }

@@ -83,6 +83,9 @@ impl TemporalOutcome {
 /// Why a trace cannot be read at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalRefusal {
+    /// Native construction failed before the requested reading completed.
+    #[error("native construction failed: {0:?} ")]
+    NativeConstruction(crate::simulation::model::ClauseOutcome),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -213,6 +216,7 @@ impl TemporalRefusal {
     /// `runtime_invariant`/`established-invariant-broken` for a fault.
     pub fn catalog_code(&self) -> CatalogCode {
         match self {
+            Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::TraceTooLong

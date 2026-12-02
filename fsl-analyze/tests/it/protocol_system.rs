@@ -277,6 +277,7 @@ impl Case {
             &Cancel::new(),
             |payload| self.replay(protocol, payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 }
 
@@ -823,7 +824,11 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
         .collect();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
     let direct: BTreeSet<(String, i64)> = model
-        .successors(&model.initial()[0])
+        .successors(
+            &model
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("expands")
         .successors
         .iter()
@@ -2838,7 +2843,11 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
         .collect();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
     let direct: BTreeSet<(String, i64)> = model
-        .successors(&model.initial()[0])
+        .successors(
+            &model
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("expands")
         .successors
         .iter()

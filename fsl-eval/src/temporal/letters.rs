@@ -55,6 +55,8 @@ pub enum AtomReading {
 /// Why a letter cannot give a reading: the run stops, with no truth value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LetterStop {
+    /// The original native allocation outcome, including its available checked point.
+    NativeConstruction(crate::simulation::model::ClauseOutcome),
     /// The work budget ran out (ADR-014 TR-5).
     Incomplete(Incomplete),
     /// A window aggregate outgrew `max_window_values` (ADR-018 V-7).

@@ -169,7 +169,8 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
         &request,
         &Cancel::new(),
         |_| panic!("a holding outcome has no counterexample to replay"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             settled.value,
@@ -631,7 +632,9 @@ fn is_at_most_three(value: i64) -> Option<bool> {
 /// until a state has none (the terminal state).
 fn behaviour_values(fixture: &Fixture) -> Vec<i64> {
     let system = fixture.system();
-    let mut initial = system.initial();
+    let mut initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "one initial state");
     let mut current = initial.remove(0);
     let mut values = vec![value(&current, "c")];
@@ -801,7 +804,9 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     let property = Silent;
     let product = Product::infinite(&model, &property);
 
-    let mut initial = product.initial();
+    let mut initial = product
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "one initial state");
     let mut state = initial.remove(0);
     let mut values = vec![value(&state.model, "c")];

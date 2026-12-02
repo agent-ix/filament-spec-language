@@ -1231,6 +1231,9 @@ pub enum TemporalUndefinedCause {
 /// Why the temporal evaluator could not read the supplied trace at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalTraceRefusal {
+    /// The original physical allocation failure, with its available expression point.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -1302,6 +1305,7 @@ impl TemporalTraceRefusal {
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use filament_semantic_value::catalog::CatalogCode;
         match self {
+            Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::SameStampOrderUnavailable { .. }

@@ -112,8 +112,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         filament_eval::FamilyOutcome::Evaluated(
                             filament_exact::Outcome::Completed(value),
                         ) => Decided::Value(value),
-                        outcome => match crate::simulation::model::verdict(&outcome) {
+                        outcome => match crate::simulation::model::verdict(
+                            &outcome,
+                            evaluation.location.as_ref(),
+                        ) {
                             Verdict::Undecided(outcome) => {
+                                if let Some(stop) = outcome.allocation_stop() {
+                                    return Err(stop);
+                                }
                                 Decided::Undecided(Box::new(undetermined(&owner, outcome)))
                             }
                             Verdict::True | Verdict::False => return Err(super::broken().into()),

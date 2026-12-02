@@ -71,6 +71,8 @@ pub struct StepSimulationRecords {
 /// Why the records could not be settled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StepSimulationRefusal {
+    /// The original native certificate query construction failed physically.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The request names no refinement of its package, or one that writes
     /// no per-step simulation record (a hidden field, a history field or an
     /// `any` row: FR-146).
@@ -164,8 +166,10 @@ pub fn settle_step_simulations(
         rows,
         &certificate_limits,
         cancel,
-    );
-    let settled = settle_step_records(&verdicts, &certification, &hypotheses, replay_initial);
+    )
+    .map_err(StepSimulationRefusal::NativeConstruction)?;
+    let settled = settle_step_records(&verdicts, &certification, &hypotheses, replay_initial)
+        .map_err(StepSimulationRefusal::NativeConstruction)?;
     Ok(StepSimulationRecords {
         records: settled
             .records

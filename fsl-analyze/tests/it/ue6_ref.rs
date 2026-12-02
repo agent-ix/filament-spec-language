@@ -192,7 +192,8 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             }
             settled
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(replays.get(), 1, "the settlement consults the replay once");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);

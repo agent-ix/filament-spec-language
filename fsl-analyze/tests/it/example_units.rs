@@ -156,7 +156,10 @@ pub(crate) fn violated(outcome: &Outcome) -> &TemporalCounterexample {
 /// is the successor of its transition whose state key it records).
 fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
     let system = ModelSystem::new(world.unlimited().simulation).expect("the subject admits");
-    let mut current = system.initial()[counterexample.initial_state].clone();
+    let mut current = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[counterexample.initial_state]
+        .clone();
     let mut states = vec![current.clone()];
     for step in &counterexample.prefix {
         current = system

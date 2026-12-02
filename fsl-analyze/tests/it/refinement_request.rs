@@ -326,6 +326,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             )
         },
     )
+    .expect("the fixture native construction succeeds")
     .value
 }
 

@@ -634,7 +634,8 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
         &unit.certificate_request(&unit.tso(), unit.item()),
         &Cancel::new(),
         |_| panic!("a diagnostic lasso must not enter standard replay"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         record.value,
         fsl_replay::TerminalValue::Inconclusive(

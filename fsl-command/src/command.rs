@@ -802,6 +802,14 @@ impl PreparedRun {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RunCause {
+    /// The original runtime constructor stopped with its actual native cause.
+    #[error("resource_exhausted/allocation-failed: {requested} bytes")]
+    NativeConstruction {
+        /// The original physically refused allocator request.
+        requested: usize,
+        /// The original checked expression point, when retained by evaluation.
+        location: Option<filament_semantic_value::location::ExpressionLocation>,
+    },
     /// Local file could not be opened, read or written.
     #[error("cannot access {path}: {error}")]
     Io {
@@ -1406,6 +1414,7 @@ impl RunCause {
     /// Stable catalogued code for this cause, independent of its display message.
     pub fn code(&self) -> Code {
         match self {
+            Self::NativeConstruction { .. } => Code::ResourceExhausted,
             Self::Io { .. } => Code::IoError,
             Self::Json(_) => Code::InvalidRequest,
             Self::ClauseRequest { .. }
@@ -1600,6 +1609,10 @@ impl RunError {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
         match &self.cause {
+            RunCause::NativeConstruction {
+                requested,
+                location,
+            } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
             RunCause::Spine(failure) => OutcomeDocument::new(
                 operation,
                 Some(failure.refusal.stage().into()),

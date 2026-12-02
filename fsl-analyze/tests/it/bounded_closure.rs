@@ -218,7 +218,10 @@ impl Bounded {
             .simulation,
         )
         .expect("the subject admits");
-        let mut state: ModelSimState = system.initial().remove(0);
+        let mut state: ModelSimState = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         while value(&state, "c") != v {
             state = system
                 .successors(&state)
@@ -338,7 +341,8 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
 }
 
@@ -594,7 +598,8 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
     // The tampered certificates: each stutter state is a reached state, and
     // a state held under another monitor state is the one it was read to
@@ -693,7 +698,8 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
     expected
 }
@@ -1146,6 +1152,7 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
 }

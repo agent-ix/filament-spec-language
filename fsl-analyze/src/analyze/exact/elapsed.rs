@@ -204,7 +204,12 @@ fn refute_symbolic(
         ));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial = request.system.initial();
+    let initial = match request.system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+    };
     let [first] = initial.as_slice() else {
         return not_yet();
     };
@@ -329,6 +334,9 @@ pub(super) fn run(
     }
     let route = timed_route(&system, &timed, claim, &limits, cancel);
     match route {
+        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::NativeConstruction(
+            stop,
+        ))) => return EngineReport::Refused(crate::analyze::items::native_construction(stop)),
         Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Limit {
             limit,
             value,

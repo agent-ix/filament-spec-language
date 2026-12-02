@@ -2676,8 +2676,12 @@ mod tests {
             else {
                 panic!("a canonical clock-place fixture")
             };
-            ClockPlaceReference::new(c1.universe().clone(), fixture.text())
-                .expect("a supplied canonical clock-place identity")
+            ClockPlaceReference::new(
+                c1.universe().clone(),
+                fixture.text(),
+                &mut fsl_foundation::native_allocation::NoQuotaReservation,
+            )
+            .expect("a supplied canonical clock-place identity")
         });
         let candidates = [c1.clone(), c2.clone()];
         let supplied = Domain::of_bounded_with_clock_references(
@@ -2739,8 +2743,12 @@ mod tests {
         else {
             panic!("a canonical clock-place fixture")
         };
-        let clock_place = ClockPlaceReference::new(place.universe().clone(), fixture.text())
-            .expect("a supplied canonical clock-place identity");
+        let clock_place = ClockPlaceReference::new(
+            place.universe().clone(),
+            fixture.text(),
+            &mut fsl_foundation::native_allocation::NoQuotaReservation,
+        )
+        .expect("a supplied canonical clock-place identity");
         let expected_place = super::clock_reference_as_object(&clock_place).expect("place adapts");
         let record = crate::test_ids::node_key([21]);
         let tuple = crate::test_ids::node_key([22]);

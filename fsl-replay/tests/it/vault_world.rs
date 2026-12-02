@@ -1092,7 +1092,8 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &Cancel::new(),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         assert_eq!(
             settled,
             TerminalValue::Proved {
@@ -1139,7 +1140,8 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &Cancel::new(),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         assert_eq!(
             bounded_settled,
             TerminalValue::Proved {
@@ -1187,7 +1189,8 @@ mod tp4 {
                 None,
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
-            );
+            )
+            .expect("the fixture native construction succeeds");
             TerminalRecord::from_smt_settlement(index, BackendId::new("cvc5"), &settlement)
                 .expect("no cross-check handed")
         };
@@ -1448,7 +1451,8 @@ mod tp4 {
                 cross_check,
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
-            );
+            )
+            .expect("the fixture native construction succeeds");
             let record = TerminalRecord::from_smt_settlement(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
@@ -1533,7 +1537,8 @@ mod tp4 {
                 Some(run),
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
-            );
+            )
+            .expect("the fixture native construction succeeds");
             let refused = TerminalRecord::from_smt_settlement(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
@@ -1629,7 +1634,10 @@ mod tp4 {
                         .expect("the item serializes"),
                     "{name} beside {verdict:?}"
                 );
-                assert!(item.get("cross_check").is_none(), "{name} beside {verdict:?}");
+                assert!(
+                    item.get("cross_check").is_none(),
+                    "{name} beside {verdict:?}"
+                );
             }
         }
     }
@@ -1747,7 +1755,8 @@ mod tp4 {
                 },
                 &limits,
                 &Cancel::new(),
-            ),
+            )
+            .expect("the fixture native construction succeeds"),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 3 },
                 certification: fsl_replay::Certification::Uncertified,
@@ -1787,7 +1796,8 @@ mod tp4 {
                     },
                     &overlaid_limits,
                     &Cancel::new(),
-                ),
+                )
+                .expect("the fixture native construction succeeds"),
                 TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                     rule: CertificateRule::ShapeMismatch,
                     at: CertificateLocus::Query {
@@ -1808,7 +1818,8 @@ mod tp4 {
                 },
                 &overlaid_limits,
                 &Cancel::new(),
-            ),
+            )
+            .expect("the fixture native construction succeeds"),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::ShapeMismatch,
                 at: CertificateLocus::Query {
@@ -1828,7 +1839,8 @@ mod tp4 {
                 },
                 &overlaid_limits,
                 &Cancel::new(),
-            ),
+            )
+            .expect("the fixture native construction succeeds"),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 3 },
                 certification: fsl_replay::Certification::Uncertified,
@@ -1941,7 +1953,8 @@ mod tp4 {
                 },
                 &limits,
                 &Cancel::new(),
-            ),
+            )
+            .expect("the fixture native construction succeeds"),
             TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
                 value: 1,
@@ -2070,7 +2083,8 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &Cancel::new(),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         assert_eq!(
             settled,
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
@@ -2114,7 +2128,8 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &Cancel::new(),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         assert_eq!(
             settled,
             TerminalValue::Proved {
@@ -2182,7 +2197,8 @@ mod tp4 {
                 },
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
-            ),
+            )
+            .expect("the fixture native construction succeeds"),
             TerminalValue::Failed
         );
     }

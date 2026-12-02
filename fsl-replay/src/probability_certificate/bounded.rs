@@ -220,7 +220,7 @@ fn enumerate_controlled(
             }
         }
     };
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     let [first] = initial.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };

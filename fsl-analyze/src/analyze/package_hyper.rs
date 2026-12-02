@@ -120,6 +120,9 @@ impl<'a> PackageHyperSubject<'a> {
             crate::plan::MODEL_BASED_POSITIONS,
         ) {
             Ok(request) => request,
+            Err(fsl_replay::ProductClosureRefusal::NativeConstruction(stop)) => {
+                return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+            }
             Err(fsl_replay::ProductClosureRefusal::Admission(failure)) => {
                 return EngineReport::Refused(admission(&failure))
             }
@@ -258,7 +261,12 @@ impl<'a> PackageHyperSubject<'a> {
                 Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                 Err(cause) => EngineReport::Refused(cause),
             },
-            Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
+            Err(refusal) => match refusal.allocation_requested() {
+                Some(requested) => EngineReport::Refused(super::items::native_construction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                )),
+                None => EngineReport::Refused(Refusal::Failed(BROKEN)),
+            },
         }
     }
 
@@ -338,7 +346,14 @@ impl<'a> PackageHyperSubject<'a> {
                 cancel,
             ) {
                 Ok(settled) => settled,
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                Err(refusal) => {
+                    return EngineReport::Refused(match refusal.allocation_requested() {
+                        Some(requested) => super::items::native_construction(
+                            fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        ),
+                        None => Refusal::Failed(BROKEN),
+                    })
+                }
             };
             let wire = if let Some(evidence) = settled.evidence.as_ref() {
                 let reference = match (

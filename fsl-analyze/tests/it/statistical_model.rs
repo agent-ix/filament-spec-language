@@ -113,6 +113,7 @@ impl BehaviourSampler for CandidateStopSampler {
         _trace: u64,
     ) -> Result<Drawn, SampleHalt> {
         Err(SampleHalt::Expansion(fsl_eval::simulation::ExpansionStop {
+            allocation_requested: None,
             cause: filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",
@@ -418,6 +419,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         matches!(
             stop.clone(),
             StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
                     filament_exact::LimitKind::WorkUnits
                 )),
@@ -458,11 +460,13 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
             "model work retains ascending logical admission with workers={workers}"
         );
     }
-    let statistical = settle_statistical(&outcome, limits);
+    let statistical =
+        settle_statistical(&outcome, limits).expect("the fixture native construction succeeds");
     let StatisticalStop::Expansion(expansion) = &stop else {
         panic!("expected an expansion stop, got {stop:?}");
     };
-    let exact = settle_exact_prob_build_issue(&ExactProbBuildIssue::Expansion(*expansion), limits);
+    let exact = settle_exact_prob_build_issue(&ExactProbBuildIssue::Expansion(*expansion), limits)
+        .expect("the fixture native construction succeeds");
     assert_eq!(statistical.value, exact.value().clone());
     assert_eq!(statistical.measured(), None);
     assert!(statistical.diagnostic.is_none());
@@ -510,6 +514,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         &local_candidate,
         StatisticalOutcome::Stopped {
             stop: StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
                 ..
             }),
@@ -522,7 +527,8 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         },
         meter: &meter,
     };
-    let local_record = settle_statistical(&local_candidate, local_limits);
+    let local_record = settle_statistical(&local_candidate, local_limits)
+        .expect("the fixture native construction succeeds");
     assert_eq!(
         local_record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -565,7 +571,8 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
             ..
         }
     ));
-    let cancelled_record = settle_statistical(&cancelled, limits);
+    let cancelled_record =
+        settle_statistical(&cancelled, limits).expect("the fixture native construction succeeds");
     assert_eq!(
         cancelled_record.value,
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -932,6 +939,7 @@ fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
         &one,
         StatisticalOutcome::Stopped {
             stop: StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
                     filament_exact::LimitKind::WorkUnits
                 )),
@@ -2686,7 +2694,8 @@ fn a_draw_above_the_range_is_unsupported() {
             },
             meter: &prob_world::UNLIMITED,
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let TerminalValue::Unsupported(cause) = &record.value else {
         panic!("settles unsupported: {record:?}");
     };
@@ -4138,7 +4147,10 @@ fn an_idle_tail_reading_every_completion_agrees_on_is_decided() {
 fn state_after_send(world: &crate::timed_world::World) -> fsl_eval::simulation::StateKey {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the subject is timed");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let delayed = timed
         .delay(&initial, &ratio(2, 1))
         .expect("the delay reads")
@@ -4590,7 +4602,10 @@ fn first_race(
         step: 0,
         choice: 0,
     };
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     fsl_eval::simulation::model::sample_timed_race(&timed, &initial, workload, at, q)
         .expect("the race samples")
 }
@@ -5015,7 +5030,10 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
     let witness = &verdict.witnesses[0];
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let windows = timed.scheduled_windows(&initial).expect("the windows read");
     let law = |identity: &filament_semantic_value::model_transition::ModelTransition| {
         let window = windows
@@ -5145,7 +5163,10 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     // The re-derived draws the replay compares the record with.
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let windows = timed.scheduled_windows(&initial).expect("the windows read");
     let [window] = &windows[..] else {
         panic!("one racer: {windows:?}");
@@ -5287,7 +5308,10 @@ fn tie_run(
         .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     fsl_eval::simulation::model::sample_timed(
         &timed,
         &initial,
@@ -5319,7 +5343,10 @@ fn tie_replay(
         .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     fsl_eval::simulation::replay_timed_record(
         &timed,
         &initial,
@@ -5485,7 +5512,10 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let at = fsl_eval::simulation::ChoicePoint {
         seed: 7,
         trace: 0,

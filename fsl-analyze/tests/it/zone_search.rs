@@ -367,7 +367,12 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
     // delays.
     let system = three.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let [initial] = <[_; 1]>::try_from(timed.initial()).expect("one initial state");
+    let [initial] = <[_; 1]>::try_from(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs"),
+    )
+    .expect("one initial state");
     let mut behaviour = TimedBehaviour::new(initial);
     for step in &counterexample.prefix {
         behaviour

@@ -360,7 +360,10 @@ fn a_locked_node_is_checked_for_divergence() {
     let resetting = lock_resetting(true);
     let system = resetting.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let start = timed.initial().remove(0);
+    let start = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
@@ -486,6 +489,7 @@ fn a_zone_proof_settles_through_the_core_checker() {
             |certificate| Ok(verdict(&world, certificate)),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
     };
     let record = settle(&proof);
     assert_eq!(
@@ -530,6 +534,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
             |certificate| Ok(verdict(&world, certificate)),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
     };
     assert_eq!(
         settle(&proof).value,
@@ -760,7 +765,10 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     let certificate = proved(claim(&plain, ZoneCheckLimits::default(), &Cancel::new()));
     let system = resetting.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let start = timed.initial().remove(0);
+    let start = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
@@ -993,6 +1001,7 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
             |_| Err(refusal),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
         .value
     };
     assert_eq!(

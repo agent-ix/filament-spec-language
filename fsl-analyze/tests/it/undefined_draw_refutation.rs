@@ -22,7 +22,10 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
     ));
 
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let actions = system.actions(&initial).unwrap().unwrap();
     let toss = actions
         .iter()

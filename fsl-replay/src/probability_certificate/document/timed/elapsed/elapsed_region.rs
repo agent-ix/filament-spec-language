@@ -550,7 +550,7 @@ impl Context<'_, '_, '_> {
         if self.given {
             return self.enumerate_given(source, locks);
         }
-        let initial = self.timed.initial();
+        let initial = self.timed.initial()?;
         let [initial] = initial.as_slice() else {
             return Err(Error::Unsupported);
         };
@@ -950,7 +950,7 @@ impl Context<'_, '_, '_> {
         source: bool,
         locks: &BTreeSet<Vec<u8>>,
     ) -> Result<Network, Error> {
-        let initial = self.timed.initial();
+        let initial = self.timed.initial()?;
         let [initial] = initial.as_slice() else {
             return Err(Error::Unsupported);
         };
@@ -2568,7 +2568,7 @@ pub(super) fn replay_paths(
         });
     }
     ctx.retain(steps.saturating_mul(32))?;
-    let initial = timed.initial().into_iter().next().ok_or(WError::Refused)?;
+    let initial = timed.initial()?.into_iter().next().ok_or(WError::Refused)?;
     if witness.binding != ctx.binding
         || witness.initial_key != graph.keys[0]
         || ctx.discrete(&witness.initial)? != ctx.discrete(initial.discrete())?

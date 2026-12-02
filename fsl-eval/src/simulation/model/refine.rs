@@ -87,9 +87,20 @@ impl ModelSystem<'_> {
     }
 
     /// The initial states, in the order the system was given them.
-    pub fn initial_states(&self) -> &[ModelSimState] {
+    pub fn initial_states(&self) -> Result<&[ModelSimState], ExpansionStop> {
+        if let Some(initial) = self.initial_all.get() {
+            return Ok(initial);
+        }
+        let _initialization = self.initial_generation.lock().map_err(|_| stop(BROKEN))?;
+        if let Some(initial) = self.initial_all.get() {
+            return Ok(initial);
+        }
+        let initial = self.generated_initial().collect::<Result<Vec<_>, _>>()?;
+        let _ = self.initial_all.set(initial);
         self.initial_all
-            .get_or_init(|| self.generated_initial().collect())
+            .get()
+            .map(Vec::as_slice)
+            .ok_or_else(|| stop(BROKEN))
     }
 
     /// The initial states, generated one at a time from the documents' states
@@ -97,11 +108,16 @@ impl ModelSystem<'_> {
     /// [`Self::initial_states`] lists them. No state past the last one pulled is
     /// cloned or built, so an exponential set is never held.
     #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-752-AC-12")]
-    pub fn generated_initial(&self) -> Box<dyn Iterator<Item = ModelSimState> + '_> {
+    pub fn generated_initial(
+        &self,
+    ) -> Box<dyn Iterator<Item = Result<ModelSimState, ExpansionStop>> + '_> {
         if self.initial_domain {
             let states = super::initial_domain::states(self);
             #[cfg(feature = "test-support")]
-            return Box::new(states.inspect(|_| {
+            return Box::new(states.inspect(|state| {
+                if state.is_err() {
+                    return;
+                }
                 let _ = self.generated_initial.try_update(
                     std::sync::atomic::Ordering::Relaxed,
                     std::sync::atomic::Ordering::Relaxed,
@@ -113,15 +129,18 @@ impl ModelSystem<'_> {
         }
         #[cfg(feature = "test-support")]
         {
-            super::generated(
-                &self.initial_base,
-                &self.initial_stages,
-                &self.generated_initial,
+            Box::new(
+                super::generated(
+                    &self.initial_base,
+                    &self.initial_stages,
+                    &self.generated_initial,
+                )
+                .map(Ok),
             )
         }
         #[cfg(not(feature = "test-support"))]
         {
-            super::generated(&self.initial_base, &self.initial_stages)
+            Box::new(super::generated(&self.initial_base, &self.initial_stages).map(Ok))
         }
     }
 
@@ -132,6 +151,19 @@ impl ModelSystem<'_> {
     pub fn generated_initial_count(&self) -> u64 {
         self.generated_initial
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(super) fn generated_initial_at(
+        &self,
+        index: usize,
+    ) -> Result<Option<ModelSimState>, ExpansionStop> {
+        let mut initial = self.generated_initial();
+        for _ in 0..index {
+            if initial.next().transpose()?.is_none() {
+                return Ok(None);
+            }
+        }
+        initial.next().transpose()
     }
 
     /// Admit model initial-state recipes without materializing a generated
@@ -150,7 +182,13 @@ impl ModelSystem<'_> {
                 if done {
                     return None;
                 }
-                let recipe = recipes.next()?;
+                let recipe = match recipes.next()? {
+                    Ok(recipe) => recipe,
+                    Err(stop) => {
+                        done = true;
+                        return Some(Err(InitialStateRefusal::Expansion(stop)));
+                    }
+                };
                 let projected = recipe
                     .overrides()
                     .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))
@@ -495,7 +533,7 @@ impl ModelSystem<'_> {
                 &mut Meter::new(self.meter),
             )
             .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Read an admitted package mapping expression against this system's
@@ -518,7 +556,7 @@ impl ModelSystem<'_> {
             &mut Meter::new(self.meter),
         )
         .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// The synthesized observation of `state`, built once for every row read
@@ -579,7 +617,7 @@ impl ModelSystem<'_> {
                 &mut Meter::new(self.meter),
             )
             .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-181's typed canonical bytes of `value`, which key a history value
@@ -636,7 +674,7 @@ impl ModelSystem<'_> {
         objects: &[ObjectReference],
     ) -> Result<BoundedDomain, ExpansionStop> {
         let domain = self
-            .domain_with_clocks(value_type, objects)
+            .domain_with_clocks(value_type, objects)?
             .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
         let cardinality = domain.len();
         if cardinality > u128::from(self.limits.max_candidates) {
@@ -694,7 +732,10 @@ impl ModelSystem<'_> {
 ///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only
 /// variant (FR-063), so the two real arms are tested in turn.
-fn reading(outcome: &FamilyOutcome<Value>) -> Result<RowReading, ExpansionStop> {
+fn reading(
+    outcome: &FamilyOutcome<Value>,
+    location: Option<&filament_semantic_value::location::ExpressionLocation>,
+) -> Result<RowReading, ExpansionStop> {
     if let FamilyOutcome::Evaluated(kernel) = outcome {
         return Ok(match kernel {
             Outcome::Completed(value) => RowReading::Value(value.clone()),
@@ -712,7 +753,7 @@ fn reading(outcome: &FamilyOutcome<Value>) -> Result<RowReading, ExpansionStop> 
     if let FamilyOutcome::FamilyEvaluated(family) = outcome {
         return Ok(match family {
             FamilyResult::Refused(cause) => {
-                RowReading::Undetermined(ClauseOutcome::FamilyRefused(cause.catalog_code()))
+                RowReading::Undetermined(ClauseOutcome::family_refusal(cause.as_ref(), location))
             }
             FamilyResult::Undefined(cause) => {
                 RowReading::Undefined(UndefinedCause::Family(cause.undefined_record()))
@@ -804,7 +845,7 @@ impl ModelSystem<'_> {
                 .and_then(|fields| fields.iter().find(|declared| declared.key == *field))
                 .ok_or_else(|| stop(BROKEN))?;
             let domain = self
-                .domain_with_clocks(&declared.value_type, &references)
+                .domain_with_clocks(&declared.value_type, &references)?
                 .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
             domains.push((domain, declared.optional));
         }

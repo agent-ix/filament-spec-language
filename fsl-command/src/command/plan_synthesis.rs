@@ -430,6 +430,15 @@ fn source_failure(
     intake: &Intake<'_>,
 ) -> RunCause {
     let location = match &error {
+        PlanSourceError::Native(stop) => {
+            return match stop.allocation_requested {
+                Some(requested) => RunCause::NativeConstruction {
+                    requested,
+                    location: None,
+                },
+                None => method_failure("ordinary native reservation unexpectedly denied"),
+            };
+        }
         PlanSourceError::UnsupportedObjective { location, .. }
         | PlanSourceError::UnsupportedForm { location, .. } => location,
         PlanSourceError::NotAPlan(_) | PlanSourceError::UnknownOperation(_) => {
@@ -481,6 +490,14 @@ fn source_failure(
 /// A plan search that could not produce a result: a replay that fails is a
 /// method failure (FSpec FR-650), everything else an invariant fault.
 fn plan_failure(error: PlanSearchError) -> RunCause {
+    if let PlanSearchError::Expansion(stop) = &error {
+        if let Some(requested) = stop.allocation_requested {
+            return RunCause::NativeConstruction {
+                requested,
+                location: None,
+            };
+        }
+    }
     RunCause::SynthesisRequest {
         path: "/request/synthesis".to_owned(),
         code: Code::RuntimeInvariant,

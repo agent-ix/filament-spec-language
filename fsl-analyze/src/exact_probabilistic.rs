@@ -736,6 +736,8 @@ pub enum ProbBuild {
 /// The budget or cancellation that ended a build.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProductStop {
+    /// The original native construction failed physically.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// An EN-5 product budget (FR-203): `max_states`, `max_transitions` or
     /// `max_automaton_states`, named by its `ExactProb*` limit, with the
     /// value that was reached.

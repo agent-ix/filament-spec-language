@@ -181,6 +181,7 @@ pub(super) fn probe_window_keys<'s, 'a>(
     let initial = builder
         .timed
         .initial()
+        .map_err(ProductRefusal::Expansion)?
         .into_iter()
         .next()
         .ok_or_else(|| fault("a-key-probe-has-an-initial-state"))?;
@@ -3278,7 +3279,13 @@ impl<'c> Builder<'_, '_, 'c> {
             self.deadline_bound()?.map(|_| 0)
         };
         let mut starts = Vec::new();
-        for (position, initial) in self.timed.initial().into_iter().enumerate() {
+        for (position, initial) in self
+            .timed
+            .initial()
+            .map_err(ProductRefusal::Expansion)?
+            .into_iter()
+            .enumerate()
+        {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
             let mut state = DState {
                 model: initial.discrete().clone(),

@@ -702,6 +702,24 @@ pub enum ReplayRefusal {
 }
 
 impl ReplayRefusal {
+    /// Borrow the original native construction's physical allocator request.
+    /// Transport admission records retain their separate typed payloads.
+    pub fn native_allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::Admission(failure) => failure.allocation_requested(),
+            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
+                .allocation_stop()
+                .and_then(|stop| stop.allocation_requested),
+            Self::ModelTrace(refusal) => match refusal.as_ref() {
+                crate::model_check::replay::ModelTraceRefusal::NotSimulated(refusal) => {
+                    refusal.allocation_requested()
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The catalog code of this refusal: the request's, the recompile
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.
@@ -742,6 +760,9 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalInput { .. } => Code::InvalidRuntimeInput,
+            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
+                Code::ResourceExhausted
+            }
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
             Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
             Self::WrongReplayTarget { .. } => Code::InvalidRuntimeInput,
@@ -850,6 +871,9 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphEvidence { .. } => Some("invalid-value"),
             Self::ObservedTemporalInput { .. } => Some("invalid-value"),
+            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
+                Some("allocation-failed")
+            }
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,
             Self::ObservedTemporalRefusal(_) => Some("invalid-value"),
             Self::FrameIdentity(_)

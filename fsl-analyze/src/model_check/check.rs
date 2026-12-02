@@ -1721,7 +1721,7 @@ fn construction_refusal(
             cause: MemoryCause::WeakAccessShape(shape),
             stats: RunStats::default(),
         }),
-        ProtocolRefusal::InitialStop(stop) => expansion_stopped(stop, meter, max_candidates)
+        ProtocolRefusal::InitialStop(stop) => expansion_stopped(stop, meter, max_candidates)?
             .map(|(cause, limit)| ModelCheckOutcome::Stopped {
                 cause,
                 limit,
@@ -1885,7 +1885,10 @@ pub(super) fn expansion_stopped(
     stop: ExpansionStop,
     meter: &filament_exact::ScalarLimits,
     max_candidates: u64,
-) -> Option<(IncompleteCause, Option<ReachedLimit>)> {
+) -> Result<Option<(IncompleteCause, Option<ReachedLimit>)>, ModelCheckRefusal> {
+    if let Some(requested) = stop.allocation_requested {
+        return Err(EncodingRefusal::Allocation { requested }.into());
+    }
     let limit = match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
             limit: ModelCheckLimit::EvaluationMeter { counter },
@@ -1895,10 +1898,10 @@ pub(super) fn expansion_stopped(
             limit: ModelCheckLimit::MaxCandidates,
             value: max_candidates,
         },
-        None if stop.is_internal_failure() => return None,
-        None => return Some((IncompleteCause::ResourceExhausted, None)),
+        None if stop.is_internal_failure() => return Ok(None),
+        None => return Ok(Some((IncompleteCause::ResourceExhausted, None))),
     };
-    Some((IncompleteCause::ResourceExhausted, Some(limit)))
+    Ok(Some((IncompleteCause::ResourceExhausted, Some(limit))))
 }
 
 /// An outcome the reduction pre-check settles, with no state explored.
@@ -2535,7 +2538,7 @@ pub(super) fn precheck(
             }));
         }
         Err(reduce::ClosureRefusal::Stopped(stop)) => {
-            let (cause, limit) = expansion_stopped(stop, &system.meter(), system.max_candidates())
+            let (cause, limit) = expansion_stopped(stop, &system.meter(), system.max_candidates())?
                 .ok_or_else(|| fault("model-expansion-invariant"))?;
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
                 cause,
@@ -2599,6 +2602,7 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
         NotSimulated::RequiresBound(roots) => ModelCheckRefusal::RequiresBound(roots),
         NotSimulated::UnboundCapacity(names) => ModelCheckRefusal::UnboundCapacity(names),
         NotSimulated::Extent(failure) => ModelCheckRefusal::Extent(Box::new(failure)),
+        NotSimulated::KeyEncoding(error) => ModelCheckRefusal::Encoding(error),
         _ => fault("bounds-precheck-returns-only-requires-bound-or-extent"),
     }
 }
@@ -4667,10 +4671,11 @@ where
     fn expansion_stop(&self, stop: ExpansionStop) -> Halt {
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
-        expansion_stopped(stop, &self.meter, self.max_candidates).map_or_else(
-            || fault("model-expansion-invariant").into(),
-            |(cause, limit)| Finish::Stopped(cause, limit).into(),
-        )
+        match expansion_stopped(stop, &self.meter, self.max_candidates) {
+            Ok(Some((cause, limit))) => Finish::Stopped(cause, limit).into(),
+            Ok(None) => fault("model-expansion-invariant").into(),
+            Err(refusal) => refusal.into(),
+        }
     }
 
     /// The canonical path to node `at`: its breadth-first tree path,

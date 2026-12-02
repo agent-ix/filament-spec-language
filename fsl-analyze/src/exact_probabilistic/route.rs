@@ -57,7 +57,11 @@ pub(crate) fn timed_route(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
-    let conditions = conditions(system, timed, claim, cancel)?;
+    let conditions = match conditions(system, timed, claim, cancel) {
+        Ok(Some(conditions)) => conditions,
+        Ok(None) => return None,
+        Err(stop) => return Some(TimedRoute::Stopped(ProductStop::NativeConstruction(stop))),
+    };
     let lock = || match time_lock(timed, limits, cancel) {
         TimeLockFact::None => Ok(false),
         TimeLockFact::ReachableOrUnknown => Ok(true),
@@ -89,7 +93,9 @@ pub(crate) fn region_product(
     cancel: &Cancel,
 ) -> Result<bool, ProductStop> {
     let strict = digital::region_route(timed, claim);
-    let Some(conditions) = conditions(system, timed, claim, cancel) else {
+    let Some(conditions) =
+        conditions(system, timed, claim, cancel).map_err(ProductStop::NativeConstruction)?
+    else {
         return Ok(strict);
     };
     let lock = || match time_lock(timed, limits, cancel) {
@@ -111,25 +117,30 @@ pub(crate) fn conditions(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
-) -> Option<RouteConditions> {
-    let delays = delay_class(system, claim)?;
+) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
+    let Some(delays) = delay_class(system, claim) else {
+        return Ok(None);
+    };
     let (form, takes_event_maximum) = claim_form(claim);
     let read_from = match &claim.activation {
         ClaimActivation::Origin => match elapsed_from(claim) {
-            Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel) => {
+            Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
                 ReadFrom::Later
             }
             _ => ReadFrom::Origin,
         },
         _ => ReadFrom::Later,
     };
-    let evaluator_claim = system
+    let Some(evaluator_claim) = system
         .input()
         .probabilistic
         .claims()
         .iter()
-        .find(|candidate| candidate.name() == claim.name)?;
-    Some(RouteConditions {
+        .find(|candidate| candidate.name() == claim.name)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(RouteConditions {
         // FR-204 "Strict constraints" and FR-877 (`M < c`): strictness only,
         // as the certificate checker reads it. A closed formula the region
         // process alone reads is named by `form`.
@@ -148,7 +159,7 @@ pub(crate) fn conditions(
                 ..
             }
         ),
-    })
+    }))
 }
 
 /// Whether every operation of `claim`'s subject has a `discrete` delay, so
@@ -466,37 +477,40 @@ fn holds_at_every_initial(
     claim: &CheckedProbabilisticClaim,
     from: &CheckedPredicate,
     cancel: &Cancel,
-) -> bool {
+) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
     let bindings = match &claim.over {
         None => vec![None],
         Some(over) => {
             let ValueType::Reference(object) = &over.value_type else {
-                return false;
+                return Ok(false);
             };
             let Ok(instances) = system.instances(&over.value_type) else {
-                return false;
+                return Ok(false);
             };
             let mut bindings = Vec::with_capacity(instances.len());
             for instance in instances {
                 let Ok(reference) = system.written_reference(object.clone(), &instance) else {
-                    return false;
+                    return Ok(false);
                 };
                 bindings.push(Some(reference));
             }
             bindings
         }
     };
-    timed.initial().iter().all(|initial| {
-        bindings.iter().all(|binding| {
-            system
-                .state_predicates_with_cancel(
-                    initial.discrete(),
-                    &[(from, binding.as_ref())],
-                    cancel,
-                )
-                .is_ok_and(|readings| !readings.contains(&PredicateReading::False))
-        })
-    })
+    for initial in timed.initial()? {
+        for binding in &bindings {
+            match system.state_predicates_with_cancel(
+                initial.discrete(),
+                &[(from, binding.as_ref())],
+                cancel,
+            ) {
+                Ok(readings) if !readings.contains(&PredicateReading::False) => {}
+                Err(stop) if stop.allocation_requested.is_some() => return Err(stop),
+                _ => return Ok(false),
+            }
+        }
+    }
+    Ok(true)
 }
 
 enum TimeLockFact {
@@ -553,6 +567,9 @@ fn time_lock(
     );
     let stopped = |limit, value| TimeLockFact::Stopped(ProductStop::Limit { limit, value });
     match outcome {
+        Err(crate::zone_check::ZoneCheckRefusal::NativeConstruction(stop)) => {
+            TimeLockFact::Stopped(ProductStop::NativeConstruction(stop))
+        }
         Ok(
             ZoneCheckOutcome::Holds { .. }
             | ZoneCheckOutcome::Undecided {

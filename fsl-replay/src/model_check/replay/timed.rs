@@ -272,7 +272,9 @@ fn replay_prefix(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
 ) -> Result<Option<Vec<TimedPosition>>, ReplayRefusal> {
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .map_err(crate::model_check::replay::native_construction)?;
     let count = initial.len();
     let state = initial
         .into_iter()
@@ -692,6 +694,9 @@ fn timed_formula(
             },
             Ok(TemporalOutcome::Holds) => disagrees(Category::Success),
             Ok(_) => no_value(),
+            Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
+                return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
+            }
             Err(TemporalRefusal::Fault(_)) => return Err(fault("temporal-evaluation")),
             Err(_) => no_value(),
         },
@@ -743,6 +748,9 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
                 locus,
                 cause: undefined.cause,
             })))
+        }
+        Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {

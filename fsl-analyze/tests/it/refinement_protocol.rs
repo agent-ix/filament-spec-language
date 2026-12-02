@@ -125,7 +125,8 @@ fn a_twice_protocol_refinement_holds_uncertified() {
         },
         &Cancel::new(),
         |_| unreachable!("a holding result does not need replay"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         settled.value,
         TerminalValue::Proved {
@@ -501,7 +502,11 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     );
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
     protocol.bound_replay_retained(1);
-    let initial = systems.concrete.initial_states()[0].clone();
+    let initial = systems
+        .concrete
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let verdict = check_protocol_initial(
         world.refinement(),
         &systems.concrete,
@@ -1146,7 +1151,8 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
         replay_assumption,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(settled.label, fsl_replay::ResultLabel::Inconclusive);
     assert_eq!(settled.basis, SettlementBasis::Unsettled);
     assert!(matches!(
@@ -1172,7 +1178,8 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
         replay_assumption,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         parity.value,
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
@@ -1212,7 +1219,8 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         &Cancel::new(),
         |_| unreachable!("a product limit has no counterexample"),
         replay_assumption,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         incomplete.value,
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
@@ -1671,7 +1679,8 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
         replay_assumption,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(settled.label, fsl_replay::ResultLabel::Inconclusive);
     assert_eq!(settled.basis, SettlementBasis::Unsettled);
     assert!(matches!(
@@ -1697,7 +1706,8 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
         replay_assumption,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         parity.value,
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
@@ -1729,7 +1739,8 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         &Cancel::new(),
         |_| unreachable!("a product limit has no counterexample"),
         replay_assumption,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         incomplete.value,
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
@@ -2686,7 +2697,11 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     )
     .expect("the admitted abstract protocol subject opens");
     let protocol = systems.abstract_protocol.as_ref().unwrap();
-    let concrete_initial = systems.concrete.initial_states()[0].clone();
+    let concrete_initial = systems
+        .concrete
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let initial = check_protocol_initial(
         world.refinement(),
         &systems.concrete,
@@ -2805,7 +2820,11 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
     )
     .expect("the admitted abstract protocol subject opens");
     let protocol = systems.abstract_protocol.as_ref().unwrap();
-    let initial_state = systems.concrete.initial_states()[0].clone();
+    let initial_state = systems
+        .concrete
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let initial = check_protocol_initial(
         world.refinement(),
         &systems.concrete,
@@ -2897,7 +2916,11 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
     )
     .expect("the admitted abstract protocol subject opens");
     let protocol = systems.abstract_protocol.as_ref().unwrap();
-    let initial_state = systems.concrete.initial_states()[0].clone();
+    let initial_state = systems
+        .concrete
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let initial = check_protocol_initial(
         world.refinement(),
         &systems.concrete,
@@ -3016,7 +3039,11 @@ fn node_row_verdict(
         .abstract_protocol
         .as_ref()
         .expect("the abstract protocol opens");
-    let initial_state = systems.concrete.initial_states()[0].clone();
+    let initial_state = systems
+        .concrete
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let initial = check_protocol_initial(
         world.refinement(),
         &systems.concrete,
@@ -3574,7 +3601,11 @@ fn compensated_increment() -> &'static str {
 /// initial state: what the last one took on the abstract side.
 fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names: &[&str]) -> Taken {
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-    let mut state = systems.concrete.initial_states()[0].clone();
+    let mut state = systems
+        .concrete
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let initial = check_protocol_initial(
         world.refinement(),
         &systems.concrete,

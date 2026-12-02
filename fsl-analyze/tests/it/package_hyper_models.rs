@@ -244,7 +244,12 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     .expect("source letters");
     let mut reachable: Vec<Vec<ModelSimState>> = Vec::new();
     for system in &package_systems {
-        let initial = system.initial().into_iter().next().expect("initial Vault");
+        let initial = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .into_iter()
+            .next()
+            .expect("initial Vault");
         let mut seen = std::collections::BTreeSet::from([system
             .canonical_state_key(&initial)
             .expect("initial key")]);

@@ -486,6 +486,7 @@ fn listed(world: &World) -> SimulationCertificate {
         };
     let initial: Vec<u64> = concrete
         .initial_states()
+        .expect("the fixture native initial domain constructs")
         .iter()
         .map(|state| add(state, &mut states, &mut positions))
         .collect();
@@ -670,7 +671,8 @@ fn an_accepted_certificate_settles_certified() {
         &request(&world),
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Proved {
@@ -705,7 +707,8 @@ fn a_rejected_certificate_settles_inconclusive() {
         &request(&world),
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -741,7 +744,8 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
         &request(&world),
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         stopped.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -757,7 +761,8 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
         &request(&world),
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         stale.value,
         TerminalValue::Inconclusive(InconclusiveCause::StaleDependency {
@@ -1015,7 +1020,8 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
         &empty,
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)

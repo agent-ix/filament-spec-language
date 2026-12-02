@@ -292,13 +292,19 @@ pub(super) fn extrema(
                 .unwrap_or_else(|| (0..=space.bound * n).map(|k| ratio(k, n)).collect()),
             payoff,
         };
-        Extrema::or(timed.initial().iter().filter_map(|initial| {
-            walk.from(
-                initial,
-                &mut vec![initial.discrete().clone()],
-                &mut vec![whole(0)],
-            )
-        }))
+        Extrema::or(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .iter()
+                .filter_map(|initial| {
+                    walk.from(
+                        initial,
+                        &mut vec![initial.discrete().clone()],
+                        &mut vec![whole(0)],
+                    )
+                }),
+        )
     }))
 }
 

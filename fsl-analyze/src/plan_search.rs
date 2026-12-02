@@ -950,6 +950,7 @@ pub(crate) fn admission(
                         evaluation
                     {
                         return Err(ExpansionStop {
+                            allocation_requested: None,
                             cause: filament_semantic_value::catalog::CatalogCode::new(
                                 "resource_exhausted",
                                 "insufficient-next-charge",
@@ -1025,7 +1026,7 @@ pub fn search<R: PlanRules>(
     rules: &mut R,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
-    let initial = system.initial();
+    let initial = system.try_initial().map_err(PlanSearchError::Expansion)?;
     if initial.len() != 1 {
         return Err(PlanSearchError::InitialStates(initial.len()));
     }
@@ -1134,7 +1135,13 @@ impl<R: PlanRules> Search<'_, '_, R> {
 
     #[implements("FR-1012-AC-10")]
     fn explore(&mut self) -> Result<(), Stop> {
-        let Some(start) = self.system.initial().into_iter().next() else {
+        let Some(start) = self
+            .system
+            .try_initial()
+            .map_err(|stop| Stop::Error(PlanSearchError::Expansion(stop)))?
+            .into_iter()
+            .next()
+        else {
             return Err(Stop::Error(PlanSearchError::InitialStates(0)));
         };
         // FSpec FR-801 "Charge order" step 4: the initial node's admission
@@ -1362,6 +1369,12 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
+                        fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                            requested,
+                            ..
+                        } => Err(Stop::Error(PlanSearchError::Expansion(
+                            ExpansionStop::allocation(*requested),
+                        ))),
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::NotBoolean

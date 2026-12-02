@@ -45,8 +45,8 @@ use crate::model_check::counterexample::{
 };
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
 use crate::model_check::replay::{
-    close_loop, disagreement, fault, loop_states_of, no_value_cause, reexecute, refused,
-    timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
+    close_loop, disagreement, fault, loop_states_of, native_construction, no_value_cause,
+    reexecute, refused, timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
 use crate::refinement::RefinementRead;
 use crate::refinement::ReplayStop;
@@ -122,15 +122,21 @@ pub fn replay_protocol_assumption_witness(
             disagreement(Category::Success),
         ));
     }
-    let Some(mut concrete) = systems.concrete.initial().into_iter().find(|state| {
-        systems
-            .concrete
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .is_ok_and(|(_, key)| key == witness.path.concrete_initial)
-    }) else {
+    let Some(mut concrete) = systems
+        .concrete
+        .try_initial()
+        .map_err(super::replay::native_construction)?
+        .into_iter()
+        .find(|state| {
+            systems
+                .concrete
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .is_ok_and(|(_, key)| key == witness.path.concrete_initial)
+        })
+    else {
         return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
             disagreement(Category::Success),
         ));
@@ -1377,6 +1383,9 @@ fn settle_positions(
                         Ok(ProtocolStateRelation::Decided { failure: None, .. }) => {}
                         Err(ProtocolRelationError::Expansion(stop)) => {
                             match stop_verdict(protocol.model(), stop) {
+                                StepVerdict::NativeConstruction(stop) => {
+                                    return Err(native_construction(stop))
+                                }
                                 StepVerdict::Stopped(reached) => found = Found::Stopped(reached),
                                 StepVerdict::Undetermined(_) => found = Found::Undetermined,
                                 _ => return Err(fault("protocol-relation-expansion")),
@@ -1429,6 +1438,7 @@ fn settle_positions(
                 found = Found::Undetermined;
                 break;
             }
+            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
             StepVerdict::Stopped(reached) => {
                 found = Found::Stopped(reached);
                 break;
@@ -1468,6 +1478,7 @@ fn settle_positions(
                     }
                 }
                 Err(stop) => match stop_verdict(&systems.concrete, stop) {
+                    StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
                     StepVerdict::Stopped(reached) => found = Found::Stopped(reached),
                     StepVerdict::Undetermined(_) => found = Found::Undetermined,
                     _ => return Err(fault("concrete-contract-expansion")),
@@ -1570,6 +1581,7 @@ fn protocol_relation_edges(
         Ok(expansion) => expansion,
         Err(stop) => {
             return Ok(match stop_verdict(&systems.concrete, stop) {
+                StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
                 StepVerdict::Stopped(reached) => Err(Found::Stopped(reached)),
                 StepVerdict::Undetermined(_) => Err(Found::Undetermined),
                 _ => return Err(fault("protocol-replay-concrete-expansion")),
@@ -1611,6 +1623,7 @@ fn protocol_relation_edges(
             StepVerdict::Undetermined(_) | StepVerdict::ProtocolContractUndetermined { .. } => {
                 return Ok(Err(Found::Undetermined));
             }
+            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
             StepVerdict::Stopped(reached) => return Ok(Err(Found::Stopped(reached))),
             StepVerdict::Fault(_) => return Err(fault("protocol-replay-step")),
         }
@@ -1698,6 +1711,7 @@ fn replay_lasso(
                 walk.trail.push(*post);
                 walk.taken_by.push(*taken);
             }
+            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
             StepVerdict::Stopped(reached) => {
                 return Ok(RefinementTraceSettlement::Stopped(reached));
             }
@@ -1794,6 +1808,9 @@ fn replay_lasso(
                         let expansion = match systems.abstract_system.expand_state(candidate) {
                             Ok(expansion) => expansion,
                             Err(stop) => match stop_verdict(&systems.abstract_system, stop) {
+                                StepVerdict::NativeConstruction(stop) => {
+                                    return Err(native_construction(stop))
+                                }
                                 StepVerdict::Stopped(reached) => {
                                     return Ok(RefinementTraceSettlement::Stopped(reached));
                                 }
@@ -2329,6 +2346,7 @@ fn replay_protocol_divergence(
                     taken_by.push(*taken);
                 }
             }
+            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
             StepVerdict::Stopped(reached) => {
                 return Ok(RefinementTraceSettlement::Stopped(reached));
             }
@@ -2364,6 +2382,7 @@ fn replay_protocol_divergence(
                 trail.push(*post);
                 taken_by.push(*taken);
             }
+            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
             StepVerdict::Stopped(reached) => {
                 return Ok(RefinementTraceSettlement::Stopped(reached));
             }
@@ -2514,6 +2533,7 @@ fn protocol_enabled_at(
     let expansion = match protocol.successors(candidate) {
         Ok(expansion) => expansion,
         Err(stop) => match stop_verdict(protocol.model(), stop) {
+            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
             StepVerdict::Stopped(reached) => {
                 return Ok(Err(RefinementTraceSettlement::Stopped(reached)));
             }
@@ -2795,6 +2815,7 @@ fn abstract_enabled(
             Ok(expansion) => expansion,
             Err(stop) => {
                 return match stop_verdict(&systems.abstract_system, stop) {
+                    StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
                     StepVerdict::Stopped(reached) => Ok(Enabledness::Stopped(reached)),
                     _ => Err(fault("abstract-expansion")),
                 };
@@ -2853,7 +2874,11 @@ mod tests {
         )
         .expect("the compensating protocol opens");
         let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-        let state = systems.concrete.initial_states()[0].clone();
+        let state = systems
+            .concrete
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone();
         let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
             world.refinement(),
             &systems.concrete,
@@ -2967,7 +2992,11 @@ mod tests {
         )
         .expect("the compensating protocol opens");
         let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-        let state = systems.concrete.initial_states()[0].clone();
+        let state = systems
+            .concrete
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone();
         let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
             world.refinement(),
             &systems.concrete,

@@ -33,6 +33,13 @@ pub mod source;
 pub mod value;
 pub use check::StatePredicate;
 
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
+extern crate self as fsl_semantics;
+
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
+#[path = "../../tests/support/native_clock.rs"]
+pub(crate) mod test_native_clock;
+
 /// FR-286: the typed refusal pairs produced by semantic checking.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "ambiguous-backend"),

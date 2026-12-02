@@ -86,7 +86,8 @@ fn settled(
         },
         &Cancel::new(),
         replay,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     (replay(payload).expect("replays"), record)
 }
 

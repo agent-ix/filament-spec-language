@@ -104,6 +104,15 @@ impl<'a> ObservedWindowSource<'a> {
                 return Err(fault("window-expression-call-failed"));
             }
         };
+        if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+            let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
+                cause.as_ref(),
+                evaluation.location.as_ref(),
+            );
+            if outcome.allocation_stop().is_some() {
+                return Err(LetterStop::NativeConstruction(outcome));
+            }
+        }
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(WindowRead::Defined(value)),
             FamilyOutcome::Evaluated(Outcome::Undefined(undefined)) => {

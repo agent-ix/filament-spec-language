@@ -770,6 +770,9 @@ pub(super) fn graph_failure_at_claim(
             },
             subject,
         ),
+        ExactProbabilityGraphError::NativeConstruction(stop) => {
+            EngineReport::Refused(super::items::native_construction(stop))
+        }
         ExactProbabilityGraphError::ExpansionRefused
         | ExactProbabilityGraphError::ConflictingIdentity => not_yet(),
         ExactProbabilityGraphError::MissingSuccessor
@@ -883,9 +886,10 @@ fn precision_budget(lower: Rational, upper: Rational, subject: SubjectLimits<'_>
 }
 
 fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineReport {
-    EngineReport::Exact(Box::new(ExactReport::Settled(
-        fsl_replay::settle_exact_prob_build_issue(issue, subject),
-    )))
+    match fsl_replay::settle_exact_prob_build_issue(issue, subject) {
+        Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
+        Err(outcome) => EngineReport::Refused(super::items::native_evaluation(outcome)),
+    }
 }
 
 #[implements(
@@ -1542,7 +1546,10 @@ fn refute_window_subsystem(
         Ok(certificate) => certificate,
         Err(error) => return document_failure_at_claim(error, subject, claim),
     };
-    let initials = system.initial();
+    let initials = match system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
     let [first] = initials.as_slice() else {
         return not_yet();
     };
@@ -2275,6 +2282,7 @@ fn region_of(
 /// The issue a stopped time-lock search settles.
 fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
     match stop {
+        ProductStop::NativeConstruction(stop) => ExactProbBuildIssue::Expansion(stop),
         ProductStop::Limit { limit, value } => ExactProbBuildIssue::Limit { limit, value },
         ProductStop::Cancelled(cause) => ExactProbBuildIssue::Cancelled(cause),
     }
@@ -3886,9 +3894,9 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             subject,
         ),
         ProbabilityDocumentError::KeyEncoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { .. },
-        )
-        | ProbabilityDocumentError::KeySizeOverflow => {
+            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+        ) => EngineReport::Refused(Refusal::Allocation(requested)),
+        ProbabilityDocumentError::KeySizeOverflow => {
             EngineReport::Exact(Box::new(ExactReport::ResourceExhausted))
         }
         ProbabilityDocumentError::KeyEncoding(
@@ -3904,10 +3912,12 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         ProbabilityDocumentError::KeyDenied => broken(),
         ProbabilityDocumentError::Build(issue) => settled(&issue, subject),
         ProbabilityDocumentError::BuildOutput { issue, transition } => {
-            EngineReport::Exact(Box::new(ExactReport::Settled(
-                fsl_replay::settle_exact_prob_build_issue(&issue, subject)
-                    .with_backend_transition(transition),
-            )))
+            match fsl_replay::settle_exact_prob_build_issue(&issue, subject) {
+                Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(
+                    record.with_backend_transition(transition),
+                ))),
+                Err(outcome) => EngineReport::Refused(super::items::native_evaluation(outcome)),
+            }
         }
         ProbabilityDocumentError::ReferenceOutput(cause) => {
             EngineReport::Refused(Refusal::ReferenceOutput(cause))
@@ -5114,7 +5124,10 @@ fn replay_produced_witness(
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };
-    let initials = system.initial();
+    let initials = match system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
     let [first] = initials.as_slice() else {
         return not_yet();
     };
@@ -5806,7 +5819,10 @@ fn replay_timed_paths(
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };
-    let initials = system.initial();
+    let initials = match system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
     let [first] = initials.as_slice() else {
         return not_yet();
     };
@@ -5845,8 +5861,9 @@ fn replay_timed_paths(
         let mut state = first.clone();
         let mut walk = if region {
             match initial_walk(system, claim, &initial_key) {
-                Some(walk) => Some(walk),
-                None => return not_yet(),
+                Ok(Some(walk)) => Some(walk),
+                Ok(None) => return not_yet(),
+                Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
             }
         } else {
             None
@@ -6443,6 +6460,7 @@ mod threshold_tests {
         };
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let stop = fsl_eval::simulation::ExpansionStop {
+            allocation_requested: None,
             cause: filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",

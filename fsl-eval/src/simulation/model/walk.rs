@@ -23,13 +23,18 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 
 /// A stop with `cause`.
 pub(super) const fn stop(cause: filament_semantic_value::catalog::CatalogCode) -> ExpansionStop {
-    ExpansionStop { cause, limit: None }
+    ExpansionStop {
+        allocation_requested: None,
+        cause,
+        limit: None,
+    }
 }
 
 /// `resource_exhausted`/`insufficient-next-charge` naming the budget `limit`
 /// that ran out.
 pub(super) const fn exhausted(limit: ExpansionLimit) -> ExpansionStop {
     ExpansionStop {
+        allocation_requested: None,
         cause: EXHAUSTED,
         limit: Some(limit),
     }
@@ -297,7 +302,7 @@ impl<'s, 'a> Walk<'s, 'a> {
         &self,
         value_type: &filament_exact::ValueType,
         objects: &[ObjectReference],
-    ) -> Option<super::domain::Domain> {
+    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
         self.system
             .value_domain_with_clock_selectors(value_type, objects, self.clock_selectors)
     }
@@ -307,7 +312,7 @@ impl<'s, 'a> Walk<'s, 'a> {
         type_key: &DeclarationKey,
         field: &fsl_semantics::model::state::StateField,
         objects: &[ObjectReference],
-    ) -> Option<super::domain::Domain> {
+    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
         self.system.field_domain_with_clock_selectors(
             type_key,
             field,

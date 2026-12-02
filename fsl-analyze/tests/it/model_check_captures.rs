@@ -285,7 +285,10 @@ fn a_capture_initializer_joins_the_activation_footprint() {
             population: world.domain.key(world.domain.population),
             key: "c".to_owned(),
         };
-        let start = system.initial_states()[0].clone();
+        let start = system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone();
         if !captures.is_empty() {
             let reading = letters
                 .captures(&instance, &start, &mut Meter::new(UNLIMITED))
@@ -626,9 +629,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         for limits in [UNLIMITED, filament_exact::ScalarLimits { work_units: 0, ..UNLIMITED }] {
             let mut source_meter = Meter::new(limits);
             let mut bytes_meter = Meter::new(limits);
-            let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states()[0],
+            let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states().expect("the fixture native initial domain constructs")[0],
                 &mut source_meter);
-            let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states()[0],
+            let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states().expect("the fixture native initial domain constructs")[0],
                 &mut bytes_meter);
             if limits.work_units == UNLIMITED.work_units {
                 if key == "c" {
@@ -683,7 +686,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     form: "capture-budget-control",
                 }).expect("consume the remaining invocation work");
         }
-        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states()[0],
+        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states().expect("the fixture native initial domain constructs")[0],
             &mut Meter::new(UNLIMITED));
         assert!(denied.is_err(), "capture selection must stop at the native work ceiling");
         assert!(bytes_letters.take_use_failure().is_some(),

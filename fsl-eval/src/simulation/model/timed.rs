@@ -1645,33 +1645,32 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The initial timed states: each initial model state with every clock 0.
-    pub fn initial(&self) -> Vec<TimedState> {
+    pub fn initial(&self) -> Result<Vec<TimedState>, ExpansionStop> {
+        let initial = self.system.initial_states()?;
         if self.free_delay {
-            return self
-                .system
-                .initial_states()
+            return Ok(initial
                 .iter()
                 .cloned()
                 .map(|discrete| TimedState::new(discrete, ClockValuation::new(Vec::new())))
-                .collect();
+                .collect());
         }
         // A slot the initial state does not hold is not live; its value is
         // reset when the slot becomes live.
         let zero = ClockValuation(vec![zero(); self.places.len()]);
         let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
-        for state in self.system.initial_states() {
+        for state in initial {
             discrete.extend(self.unbounded_counts(state));
         }
         // Ascending count (FR-230 "Initial element count"), each base
         // state's own order kept among equal counts.
         discrete.sort_by_key(|(added, _)| *added);
-        discrete
+        Ok(discrete
             .into_iter()
             .map(|(_, discrete)| TimedState {
                 discrete,
                 clocks: zero.clone(),
             })
-            .collect()
+            .collect())
     }
 
     /// `state` with each element count of a pure-clock collection with no

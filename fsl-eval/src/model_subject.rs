@@ -121,6 +121,7 @@ impl From<Incomplete> for AtomStop {
 /// refused, named by the kind of outcome so that the diagnostic keeps it.
 pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
     match outcome {
+        ClauseOutcome::Allocation { .. } => "a-native-allocation-is-a-physical-stop",
         ClauseOutcome::KernelRefused(_) => "a-holds-atom-is-not-kernel-refused",
         ClauseOutcome::FamilyRefused(_) => "a-holds-atom-is-not-family-refused",
         ClauseOutcome::NotBoolean => "a-holds-atom-completes-a-boolean",
@@ -138,10 +139,20 @@ impl From<AtomStop> for LetterStop {
         match stop {
             AtomStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             AtomStop::Fault(fault) => Self::Fault(fault),
+            AtomStop::Refused(outcome @ ClauseOutcome::Allocation { .. }) => {
+                Self::NativeConstruction(outcome)
+            }
             AtomStop::Refused(outcome) => Self::Fault(InternalFault::new(
                 "model-letters",
                 refused_invariant(&outcome),
             )),
+            AtomStop::Unobservable(ExpansionStop {
+                allocation_requested: Some(requested),
+                ..
+            }) => Self::NativeConstruction(ClauseOutcome::Allocation {
+                requested,
+                location: None,
+            }),
             AtomStop::Unobservable(stop) => Self::Fault(InternalFault::new(
                 "model-letters",
                 if stop.is_internal_failure() {

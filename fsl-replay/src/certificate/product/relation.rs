@@ -218,7 +218,10 @@ fn reconstruct(
     };
     let mut queue = VecDeque::new();
     let mut initials = BTreeMap::new();
-    for state in system.initial() {
+    for state in system
+        .try_initial()
+        .map_err(ProductClosureRefusal::NativeConstruction)?
+    {
         let (_, key) = system
             .state_key(
                 &state,
@@ -244,6 +247,9 @@ fn reconstruct(
             .get(&key)
             .ok_or(ProductClosureRefusal::Recompute("queued-state"))?;
         let expansion = system.relation_successors(state, cancel).map_err(|stop| {
+            if stop.allocation_requested.is_some() {
+                return ProductClosureRefusal::NativeConstruction(stop);
+            }
             if let Some(source) = cancel.cause() {
                 return ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source });
             }

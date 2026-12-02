@@ -357,6 +357,8 @@ impl MonitorOutcome {
 /// Why a whole `monitor` request was refused; it holds no clause record.
 #[derive(Debug)]
 pub enum MonitorRefusal {
+    /// Original native failure data, including any checked expression point.
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// The trace document is defective.
     TraceDocument {
         /// The catalog record of the first defect.
@@ -441,6 +443,17 @@ impl MonitorRefusal {
             ])
         };
         match self {
+            Self::NativeConstruction(fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            }) => OutcomeDocument::native_allocation(
+                Operation::Monitor,
+                *requested,
+                location.as_ref(),
+            ),
+            Self::NativeConstruction(_) => {
+                OutcomeDocument::new(Operation::Monitor, None, Category::InternalFailure)
+            }
             Self::TraceDocument { record, pointer } => refused(
                 record.catalog,
                 format!("trace document defect at `{pointer}`"),
@@ -945,6 +958,9 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
             }
             _ => return None,
         },
+        D::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
+            StageFailure::Refused(MonitorRefusal::NativeConstruction(outcome.clone()))
+        }
         D::TemporalRefusal(TemporalTraceRefusal::Fault(fault)) => {
             StageFailure::Fault(fault.clone())
         }
