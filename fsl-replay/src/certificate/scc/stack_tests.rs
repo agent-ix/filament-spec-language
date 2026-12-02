@@ -102,7 +102,7 @@ fn corpus() -> Vec<Component<u32>> {
 }
 
 #[test]
-#[trace("FR-356-AC-11")]
+#[trace("FR-356-AC-14")]
 fn component_traits_match_derived_variants_fields_and_formats() {
     let samples = corpus();
     for sample in &samples {
@@ -167,7 +167,7 @@ fn logged(events: &Rc<RefCell<Vec<(u32, u32)>>>, value: u32) -> Component<Logged
 }
 
 #[test]
-#[trace("FR-356-AC-11")]
+#[trace("FR-356-AC-14")]
 fn component_payload_clone_and_equality_keep_preorder_and_short_circuit() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut root = logged(&events, 1);
@@ -206,7 +206,7 @@ fn certificate(component: Component) -> ComponentCertificate {
 }
 
 #[test]
-#[trace("FR-356-AC-11", "FR-126-AC-18")]
+#[trace("FR-356-AC-14")]
 fn component_native_bytes_match_serde_order_for_every_witness() {
     for sample in corpus() {
         fn convert(component: &Component<u32>) -> Component {
@@ -281,7 +281,7 @@ fn mixed(depth: usize, leaf: &[u8]) -> Component {
 }
 
 #[test]
-#[trace("FR-356-AC-8", "FR-356-AC-11", "FR-126-AC-18")]
+#[trace("FR-356-AC-14")]
 fn component_deep_mixed_refinements_clone_compare_print_encode_and_drop() {
     const DEPTH: usize = 100_000;
     std::thread::Builder::new()

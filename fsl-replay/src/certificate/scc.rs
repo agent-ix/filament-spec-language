@@ -96,7 +96,7 @@ impl ComponentCertificate {
     /// Deterministic ordered JSON bytes for comparing complete certificates.
     /// This representation is internal to certificate verification and is
     /// not a replay request schema.
-    #[implements("FR-356-AC-11", "FR-126-AC-18")]
+    #[implements("FR-356-AC-14", "FR-126-AC-18")]
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
         let mut bytes = Vec::new();
         let mut formatter = CompactFormatter;
@@ -189,7 +189,7 @@ enum Ordered<'a> {
     EndObject,
 }
 
-#[implements("FR-356-AC-11", "FR-126-AC-18")]
+#[implements("FR-356-AC-14", "FR-126-AC-18")]
 fn ordered_key(
     bytes: &mut Vec<u8>,
     formatter: &mut CompactFormatter,
@@ -259,7 +259,7 @@ pub enum ComponentWitness<K = ProductStateRef> {
 }
 
 impl<K> ComponentWitness<K> {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn refinement(&self) -> &[Component<K>] {
         match self {
             Self::UnfairVisibility { sub, .. } | Self::UnfairStrong { sub, .. } => sub,
@@ -267,7 +267,7 @@ impl<K> ComponentWitness<K> {
         }
     }
 
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn copied_head(&self) -> Self {
         match self {
             Self::Trivial => Self::Trivial,
@@ -286,7 +286,7 @@ impl<K> ComponentWitness<K> {
         }
     }
 
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn same_head(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Trivial, Self::Trivial) => true,
@@ -325,7 +325,7 @@ impl<'a, K: Clone + 'a> Fold for CopyComponents<&'a K> {
     type Out = Component<K>;
     type Err = Infallible;
 
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn enter(
         &mut self,
         node: Self::Node,
@@ -339,7 +339,7 @@ impl<'a, K: Clone + 'a> Fold for CopyComponents<&'a K> {
         Ok(Entered::Open(copied))
     }
 
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn exit(
         &mut self,
         mut node: Self::Frame,
@@ -363,7 +363,7 @@ impl<'a, K: Clone + 'a> Fold for CopyComponents<&'a K> {
 }
 
 impl<K: Clone> Clone for Component<K> {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn clone(&self) -> Self {
         let Ok(copy) = fold(&mut CopyComponents(PhantomData), self);
         copy
@@ -371,7 +371,7 @@ impl<K: Clone> Clone for Component<K> {
 }
 
 impl<K: Clone> Clone for ComponentWitness<K> {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn clone(&self) -> Self {
         let mut copy = self.copied_head();
         if let Self::UnfairVisibility { sub, .. } | Self::UnfairStrong { sub, .. } = &mut copy {
@@ -381,7 +381,7 @@ impl<K: Clone> Clone for ComponentWitness<K> {
     }
 }
 
-#[implements("FR-356-AC-11")]
+#[implements("FR-356-AC-14")]
 fn same_components<K: PartialEq>(left: &[Component<K>], right: &[Component<K>]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -402,14 +402,14 @@ fn same_components<K: PartialEq>(left: &[Component<K>], right: &[Component<K>]) 
 }
 
 impl<K: PartialEq> PartialEq for Component<K> {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn eq(&self, other: &Self) -> bool {
         same_components(std::slice::from_ref(self), std::slice::from_ref(other))
     }
 }
 
 impl<K: PartialEq> PartialEq for ComponentWitness<K> {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn eq(&self, other: &Self) -> bool {
         self.same_head(other) && same_components(self.refinement(), other.refinement())
     }
@@ -420,7 +420,7 @@ enum Shown<'a, K> {
     Witness(&'a ComponentWitness<K>),
 }
 
-#[implements("FR-356-AC-11")]
+#[implements("FR-356-AC-14")]
 fn show_components<K: fmt::Debug>(f: &mut fmt::Formatter<'_>, root: Shown<'_, K>) -> fmt::Result {
     debug_tree(f, root, |node| match node {
         Shown::Component(component) => DebugNode::record(
@@ -462,14 +462,14 @@ fn show_components<K: fmt::Debug>(f: &mut fmt::Formatter<'_>, root: Shown<'_, K>
 }
 
 impl<K: fmt::Debug> fmt::Debug for Component<K> {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         show_components(f, Shown::Component(self))
     }
 }
 
 impl<K: fmt::Debug> fmt::Debug for ComponentWitness<K> {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         show_components(f, Shown::Witness(self))
     }
@@ -489,8 +489,8 @@ fn take_nested<K>(witness: &mut ComponentWitness<K>, out: &mut Vec<Component<K>>
 
 impl<K> Drop for ComponentWitness<K> {
     /// Drops the nested components from a heap stack, so a refinement nested
-    /// deeply does not recurse (FR-356-AC-8).
-    #[implements("FR-356-AC-8")]
+    /// deeply does not recurse (FR-356-AC-14).
+    #[implements("FR-356-AC-14")]
     fn drop(&mut self) {
         let mut pending = Vec::new();
         take_nested(self, &mut pending);

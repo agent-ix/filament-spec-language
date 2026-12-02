@@ -349,7 +349,7 @@ fn safe_input_path(value: &str, pointer: &str) -> Result<PathBuf, Failure> {
     Ok(path.to_path_buf())
 }
 
-#[implements("FR-350-AC-1", "FR-356-AC-10")]
+#[implements("FR-356-AC-10")]
 fn collect_file_references(value: &Value, references: &mut Vec<String>) {
     struct FileReferences<'a>(&'a mut Vec<String>);
 
@@ -358,7 +358,7 @@ fn collect_file_references(value: &Value, references: &mut Vec<String>) {
         type Frame = ();
         type Stop = std::convert::Infallible;
 
-        #[implements("FR-350-AC-1", "FR-356-AC-10")]
+        #[implements("FR-356-AC-10")]
         fn enter(
             &mut self,
             (name, value): Self::Node,
