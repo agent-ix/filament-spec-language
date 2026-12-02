@@ -460,10 +460,10 @@ fn configured_with_starts<'s, 'a, 'c>(
         max_states: limits.model.limits.max_states,
         max_transitions: limits.model.limits.max_transitions,
         cancel,
-        locals: BTreeMap::new(),
+        locals: SourceMap::new(false),
         nodes: Vec::new(),
-        index: BTreeMap::new(),
-        pending_keys: BTreeSet::new(),
+        index: SourceMap::new(false),
+        pending_keys: SourceSet::new(false),
         readings: BTreeMap::new(),
         edges: Vec::new(),
         zero_delay: Vec::new(),
@@ -2605,6 +2605,9 @@ type SourceCapacity<'a, E> = Option<(
     &'a mut dyn FnMut(ModelKeyError) -> E,
 )>;
 
+mod source_collections;
+use source_collections::{SourceMap, SourceSet};
+
 struct Builder<'r, 'a, 'c> {
     claim: &'c CheckedProbabilisticClaim,
     system: &'r ModelSystem<'a>,
@@ -2628,10 +2631,10 @@ struct Builder<'r, 'a, 'c> {
     max_states: usize,
     max_transitions: usize,
     cancel: &'r Cancel,
-    locals: BTreeMap<Vec<u8>, Rc<Local>>,
+    locals: SourceMap<Vec<u8>, Rc<Local>>,
     nodes: Vec<Node>,
-    index: BTreeMap<ProbKey, usize>,
-    pending_keys: BTreeSet<ProbKey>,
+    index: SourceMap<ProbKey, usize>,
+    pending_keys: SourceSet<ProbKey>,
     readings: BTreeMap<(usize, Vec<u8>), Vec<fsl_eval::simulation::model::TimedReading>>,
     edges: Vec<ProbEdge>,
     zero_delay: Vec<bool>,
@@ -4119,7 +4122,9 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-45", "FR-196-AC-21")]
     fn local(&mut self, model: &ModelSimState) -> Step<Rc<Local>> {
         let key = self.model_key(model)?;
-        if let Some(known) = self.locals.get(&key) {
+        if let Some(known) = self.locals.get_by(&key, &mut |left, right| {
+            Self::source_bytes_compare(self.caller_admission.as_ref(), left, right)
+        })? {
             return Ok(Rc::clone(known));
         }
         super::observe_relation_construction();
@@ -4225,7 +4230,11 @@ impl<'c> Builder<'_, '_, 'c> {
             invariants,
             urgent,
         });
-        self.locals.insert(key, Rc::clone(&local));
+        let admission = self.caller_admission.as_ref();
+        self.locals
+            .insert_by(key, Rc::clone(&local), admission, &mut |left, right| {
+                Self::source_bytes_compare(admission, left, right)
+            })?;
         Ok(local)
     }
 
@@ -5409,8 +5418,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 starts.push((at, self.bindings[binding].instance.clone(), ProbStateId(id)));
             }
         }
-        while let Some(at) = self.queue.pop_front() {
+        while !self.queue.is_empty() {
             self.poll()?;
+            let at = self
+                .queue
+                .pop_front()
+                .expect("a nonempty source queue has a front");
             self.expand(at)?;
         }
         Ok(starts)
@@ -5424,7 +5437,9 @@ impl<'c> Builder<'_, '_, 'c> {
         step: Option<TraceStep>,
         initial: u32,
     ) -> Step<usize> {
-        if let Some(known) = self.index.get(&target.key) {
+        if let Some(known) = self.index.get_by(&target.key, &mut |left, right| {
+            Self::source_keys_compare(self.caller_admission.as_ref(), left, right)
+        })? {
             return Ok(*known);
         }
         if self.nodes.len() >= self.max_states {
@@ -5445,8 +5460,15 @@ impl<'c> Builder<'_, '_, 'c> {
                 .is_some_and(|residual| residual.decided().is_some())
             || target.state.tail == Tail::IdleEntry;
         Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.nodes, 1)?;
-        self.pending_keys.remove(&target.key);
-        self.index.insert(target.key.clone(), id);
+        let admission = self.caller_admission.as_ref();
+        self.pending_keys
+            .remove_by(&target.key, admission, &mut |left, right| {
+                Self::source_keys_compare(admission, left, right)
+            })?;
+        self.index
+            .insert_by(target.key.clone(), id, admission, &mut |left, right| {
+                Self::source_keys_compare(admission, left, right)
+            })?;
         self.nodes.push(Node {
             key: target.key,
             state: target.state,
@@ -5456,6 +5478,11 @@ impl<'c> Builder<'_, '_, 'c> {
             resolution: target.resolution,
         });
         if !decided {
+            Self::reserve_source_queue_capacity(
+                self.caller_admission.as_ref(),
+                &mut self.queue,
+                1,
+            )?;
             self.queue.push_back(id);
         }
         Ok(id)
@@ -5463,9 +5490,22 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// Reserve distinct target keys across the whole pending expansion.
     #[implements("FR-1042-AC-11")]
-    #[implements("FR-877-AC-10")]
+    #[implements("FR-877-AC-10", "FR-204-AC-45")]
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
-        if self.index.contains_key(key) || self.pending_keys.contains(key) {
+        let admission = self.caller_admission.as_ref();
+        if self
+            .index
+            .get_by(key, &mut |left, right| {
+                Self::source_keys_compare(admission, left, right)
+            })?
+            .is_some()
+            || self
+                .pending_keys
+                .get_by(key, &mut |left, right| {
+                    Self::source_keys_compare(admission, left, right)
+                })?
+                .is_some()
+        {
             return Ok(());
         }
         if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
@@ -5491,7 +5531,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 .saturating_add(u64::try_from(std::mem::size_of::<Node>()).unwrap_or(u64::MAX));
             self.reserve_working_bytes(reserved)?;
         }
-        self.pending_keys.insert(key.clone());
+        self.pending_keys
+            .insert_by(key.clone(), (), admission, &mut |left, right| {
+                Self::source_keys_compare(admission, left, right)
+            })?;
         Ok(())
     }
 
@@ -5840,7 +5883,7 @@ impl<'c> Builder<'_, '_, 'c> {
         // Decided states never enter the queue. A queued state needs an edge
         // allowance before querying its successor relation.
         self.admit_edge(0)?;
-        self.pending_keys.clear();
+        self.pending_keys.clear(self.caller_admission.as_ref())?;
         let planned = match self.nodes[at].resolution.take() {
             Some(resolution) => self.resolve(at, &resolution)?,
             None => self.moves(at)?,
@@ -5886,7 +5929,14 @@ impl<'c> Builder<'_, '_, 'c> {
                 let unit = filament_exact::UnitId::declared(self.timed.source().unit_node.clone());
                 rewards.push((name, Value::Quantity(Quantity::new(magnitude, unit))));
             }
-            if self.nodes.len() >= self.max_states && !self.index.contains_key(&edge.target.key) {
+            if self.nodes.len() >= self.max_states
+                && self
+                    .index
+                    .get_by(&edge.target.key, &mut |left, right| {
+                        Self::source_keys_compare(self.caller_admission.as_ref(), left, right)
+                    })?
+                    .is_none()
+            {
                 self.partial = true;
                 Self::reserve_source_capacity(
                     self.caller_admission.as_ref(),
@@ -5943,7 +5993,7 @@ impl<'c> Builder<'_, '_, 'c> {
             Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.zero_delay, 1)?;
             self.zero_delay.push(zero_delay);
         }
-        self.pending_keys.clear();
+        self.pending_keys.clear(self.caller_admission.as_ref())?;
         Ok(())
     }
 

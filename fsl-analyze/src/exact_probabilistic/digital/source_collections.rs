@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The source's original collection storage: legacy trees or admitted sorted
+//! vectors. Admission is always borrowed from the caller, never stored here.
+
+use super::*;
+use std::cmp::Ordering;
+
+pub(super) enum SourceMap<K, V> {
+    Legacy(BTreeMap<K, V>),
+    Admitted(Vec<(K, V)>),
+}
+pub(super) type SourceSet<K> = SourceMap<K, ()>;
+
+impl<K: Ord, V> SourceMap<K, V> {
+    pub(super) fn new(admitted: bool) -> Self {
+        if admitted {
+            Self::Admitted(Vec::new())
+        } else {
+            Self::Legacy(BTreeMap::new())
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Legacy(values) => values.len(),
+            Self::Admitted(values) => values.len(),
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(super) fn keys(&self) -> SourceKeys<'_, K, V> {
+        match self {
+            Self::Legacy(values) => SourceKeys::Legacy(values.keys()),
+            Self::Admitted(values) => SourceKeys::Admitted(values.iter()),
+        }
+    }
+
+    /// Query through the actual caller comparator, without introducing an
+    /// allocation or retaining an admission in the finished source graph.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn get_by<E>(
+        &self,
+        key: &K,
+        compare: &mut impl FnMut(&K, &K) -> Result<Ordering, E>,
+    ) -> Result<Option<&V>, E> {
+        match self {
+            Self::Legacy(values) => Ok(values.get(key)),
+            Self::Admitted(values) => Ok(Self::locate(values, key, compare)?
+                .ok()
+                .map(|at| &values[at].1)),
+        }
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn locate<E>(
+        values: &[(K, V)],
+        key: &K,
+        compare: &mut impl FnMut(&K, &K) -> Result<Ordering, E>,
+    ) -> Result<Result<usize, usize>, E> {
+        let (mut lower, mut upper) = (0, values.len());
+        while lower < upper {
+            let at = lower + (upper - lower) / 2;
+            match compare(&values[at].0, key)? {
+                Ordering::Less => lower = at + 1,
+                Ordering::Greater => upper = at,
+                Ordering::Equal => return Ok(Ok(at)),
+            }
+        }
+        Ok(Err(lower))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn insert_by(
+        &mut self,
+        key: K,
+        value: V,
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        compare: &mut impl FnMut(&K, &K) -> Step<Ordering>,
+    ) -> Step<Option<V>> {
+        match self {
+            Self::Legacy(values) => Ok(values.insert(key, value)),
+            Self::Admitted(values) => match Self::locate(values, &key, compare)? {
+                Ok(at) => {
+                    Builder::source_collection_work(admission, Some(1))?;
+                    Ok(Some(std::mem::replace(&mut values[at].1, value)))
+                }
+                Err(at) => {
+                    Builder::reserve_source_capacity(admission, values, 1)?;
+                    Builder::source_collection_work(
+                        admission,
+                        (values.len() - at).checked_mul(std::mem::size_of::<(K, V)>()),
+                    )?;
+                    values.insert(at, (key, value));
+                    Ok(None)
+                }
+            },
+        }
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn remove_by(
+        &mut self,
+        key: &K,
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        compare: &mut impl FnMut(&K, &K) -> Step<Ordering>,
+    ) -> Step<Option<V>> {
+        match self {
+            Self::Legacy(values) => Ok(values.remove(key)),
+            Self::Admitted(values) => match Self::locate(values, key, compare)? {
+                Ok(at) => {
+                    Builder::source_collection_work(
+                        admission,
+                        (values.len() - at - 1).checked_mul(std::mem::size_of::<(K, V)>()),
+                    )?;
+                    Builder::source_collection_work(admission, Some(1))?;
+                    Ok(Some(values.remove(at).1))
+                }
+                Err(_) => Ok(None),
+            },
+        }
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn clear(
+        &mut self,
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    ) -> Step<()> {
+        match self {
+            Self::Legacy(values) => values.clear(),
+            Self::Admitted(values) => {
+                Builder::source_collection_work(admission, Some(values.len()))?;
+                values.clear();
+            }
+        }
+        Ok(())
+    }
+
+    /// Legacy queries outside the caller-admitted constructor path.
+    pub(super) fn get(&self, key: &K) -> Option<&V> {
+        match self {
+            Self::Legacy(values) => values.get(key),
+            Self::Admitted(values) => values
+                .binary_search_by(|(held, _)| held.cmp(key))
+                .ok()
+                .map(|at| &values[at].1),
+        }
+    }
+    pub(super) fn contains(&self, key: &K) -> bool {
+        self.get(key).is_some()
+    }
+}
+
+pub(super) enum SourceKeys<'a, K, V> {
+    Legacy(std::collections::btree_map::Keys<'a, K, V>),
+    Admitted(std::slice::Iter<'a, (K, V)>),
+}
+impl<'a, K, V> Iterator for SourceKeys<'a, K, V> {
+    type Item = &'a K;
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Legacy(values) => values.next(),
+            Self::Admitted(values) => values.next().map(|(key, _)| key),
+        }
+    }
+}
+impl<K: Ord, V: PartialEq> PartialEq for SourceMap<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.keys().all(|key| self.get(key) == other.get(key))
+    }
+}
+impl<K: Ord + std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for SourceMap<K, V> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut map = formatter.debug_map();
+        for key in self.keys() {
+            if let Some(value) = self.get(key) {
+                map.entry(key, value);
+            }
+        }
+        map.finish()
+    }
+}
+
+impl Builder<'_, '_, '_> {
+    #[implements("FR-204-AC-45")]
+    pub(super) fn source_collection_work(
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        units: Option<usize>,
+    ) -> Step<()> {
+        let Some(admission) = admission else {
+            return Ok(());
+        };
+        let mut admission = admission.borrow_mut();
+        let units = units
+            .and_then(|units| u64::try_from(units).ok())
+            .ok_or_else(|| Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        admission
+            .work(units)
+            .map_err(|_| Self::admission_denied(&mut admission))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn source_bytes_compare(
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        left: &[u8],
+        right: &[u8],
+    ) -> Step<Ordering> {
+        Self::source_collection_work(admission, left.len().min(right.len()).checked_add(1))?;
+        Ok(left.cmp(right))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn source_keys_compare(
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        left: &ProbKey,
+        right: &ProbKey,
+    ) -> Step<Ordering> {
+        if admission.is_some() {
+            // SourceGraph::source fixes Labels and one unbound binding;
+            // certificate_key forbids Pending. These are checks on our own
+            // emitted keys, never an external query's eligibility test.
+            for key in [left, right] {
+                Self::source_collection_work(admission, Some(1))?;
+                if key.binding.is_some() {
+                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+                }
+                Self::source_collection_work(admission, Some(1))?;
+                if key.activation_binding.is_some() {
+                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+                }
+                Self::source_collection_work(admission, Some(1))?;
+                if key.monitor.is_some() {
+                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+                }
+                Self::source_collection_work(admission, Some(1))?;
+                if key.accumulator.is_some() {
+                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+                }
+                Self::source_collection_work(admission, Some(1))?;
+                if key.pending.is_some() {
+                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+                }
+            }
+            // The compared variable payload is the model byte slice. Fixed
+            // absent controls require one key-comparator visit, as in the
+            // existing byte owner (prefix bytes plus its terminating visit).
+            Self::source_collection_work(
+                admission,
+                left.model.len().min(right.model.len()).checked_add(1),
+            )?;
+        }
+        // Keep the declared comparator, including all of its fields. The
+        // certificate member is intentionally absent from ProbKey::Ord.
+        Ok(left.cmp(right))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn reserve_source_queue_capacity<T>(
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        values: &mut VecDeque<T>,
+        additional: usize,
+    ) -> Step<()> {
+        let Some(admission) = admission else {
+            return Ok(());
+        };
+        let mut admission = admission.borrow_mut();
+        admission
+            .work(1)
+            .map_err(|_| Self::admission_denied(&mut admission))?;
+        let needed = values
+            .len()
+            .checked_add(additional)
+            .ok_or_else(|| Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        if needed > values.capacity() {
+            let target = values
+                .capacity()
+                .checked_mul(2)
+                .map_or(needed, |n| n.max(needed));
+            let bytes = target
+                .checked_mul(std::mem::size_of::<T>())
+                .ok_or_else(|| {
+                    Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow))
+                })?;
+            let requested = u64::try_from(bytes).map_err(|_| {
+                Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow))
+            })?;
+            admission
+                .work(requested)
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            admission
+                .reserve_storage(requested)
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            values
+                .try_reserve_exact(target - values.len())
+                .map_err(|_| {
+                    Self::admission_error(admission.refusal(ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    )))
+                })?;
+        }
+        Ok(())
+    }
+    #[implements("FR-204-AC-45")]
+    pub(super) fn source_sort_usizes(
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        values: &mut [usize],
+    ) -> Step<()> {
+        if admission.is_none() {
+            values.sort_unstable();
+            return Ok(());
+        }
+        #[implements("FR-204-AC-45")]
+        fn sift(
+            admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+            values: &mut [usize],
+            mut root: usize,
+            end: usize,
+        ) -> Step<()> {
+            loop {
+                Builder::source_collection_work(admission, Some(1))?;
+                let Some(child) = root.checked_mul(2).and_then(|at| at.checked_add(1)) else {
+                    break;
+                };
+                if child >= end {
+                    break;
+                }
+                let mut largest = root;
+                Builder::source_collection_work(admission, Some(1))?;
+                if values[largest] < values[child] {
+                    largest = child;
+                }
+                if child + 1 < end {
+                    Builder::source_collection_work(admission, Some(1))?;
+                    if values[largest] < values[child + 1] {
+                        largest = child + 1;
+                    }
+                }
+                if largest == root {
+                    break;
+                }
+                Builder::source_collection_work(admission, Some(1))?;
+                values.swap(root, largest);
+                root = largest;
+            }
+            Ok(())
+        }
+        let length = values.len();
+        for root in (0..length / 2).rev() {
+            sift(admission, values, root, length)?;
+        }
+        for end in (1..length).rev() {
+            Self::source_collection_work(admission, Some(1))?;
+            values.swap(0, end);
+            sift(admission, values, 0, end)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+    use ix_trace_rs::trace;
+
+    fn numeric_compare(
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        left: &usize,
+        right: &usize,
+    ) -> Step<Ordering> {
+        Builder::source_collection_work(admission, Some(1))?;
+        Ok(left.cmp(right))
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn admitted_map_preserves_legacy_order_replacement_and_removal() {
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 19;
+        let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            1 << 20,
+            &cancel,
+        )));
+        let mut paid = SourceMap::new(true);
+        let mut legacy = SourceMap::new(false);
+        for (value, key) in [7, 2, 8, 2, 1].into_iter().enumerate() {
+            let found = paid
+                .insert_by(key, value, Some(&admission), &mut |left, right| {
+                    numeric_compare(Some(&admission), left, right)
+                })
+                .unwrap();
+            let expected = legacy
+                .insert_by(key, value, None, &mut |left, right| {
+                    numeric_compare(None, left, right)
+                })
+                .unwrap();
+            assert_eq!(found, expected);
+        }
+        assert_eq!(paid.keys().copied().collect::<Vec<_>>(), vec![1, 2, 7, 8]);
+        assert_eq!(paid, legacy);
+        assert_eq!(
+            paid.get_by(&2, &mut |left, right| {
+                numeric_compare(Some(&admission), left, right)
+            })
+            .unwrap(),
+            Some(&3)
+        );
+        assert_eq!(
+            paid.remove_by(&7, Some(&admission), &mut |left, right| {
+                numeric_compare(Some(&admission), left, right)
+            })
+            .unwrap(),
+            Some(0)
+        );
+        legacy
+            .remove_by(&7, None, &mut |left, right| {
+                numeric_compare(None, left, right)
+            })
+            .unwrap();
+        assert_eq!(paid, legacy);
+        let mut comparisons = 0;
+        let first = paid.get_by(&2, &mut |_, _| {
+            comparisons += 1;
+            Err::<Ordering, _>(71_u8)
+        });
+        assert_eq!(
+            first,
+            Err(71),
+            "the original generic comparator error is retained"
+        );
+        assert_eq!(comparisons, 1, "no comparison follows the first refusal");
+        drop(admission);
+        assert!(storage > 19 && work.consumed_work() > 0);
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn map_and_queue_deny_original_spent_prefix_before_growth() {
+        for case in 0..3 {
+            let mut scalar = crate::timed_world::METER;
+            if case == 1 {
+                scalar.work_units = 3;
+            }
+            let work = WorkScope::new(scalar);
+            let cancel = Cancel::new();
+            if case == 1 {
+                work.meter()
+                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
+                    .unwrap();
+            }
+            if case == 2 {
+                cancel.cancel(CancelCause::Deadline);
+            }
+            let mut meter = work.meter();
+            let mut storage = 23;
+            let bound = if case == 0 { 23 } else { 1 << 20 };
+            let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                bound,
+                &cancel,
+            )));
+            let mut map = SourceMap::new(true);
+            let error = map
+                .insert_by(2, 7, Some(&admission), &mut |left, right| {
+                    numeric_compare(Some(&admission), left, right)
+                })
+                .unwrap_err();
+            let mut queue: VecDeque<usize> = VecDeque::new();
+            let queue_error =
+                Builder::reserve_source_queue_capacity(Some(&admission), &mut queue, 1)
+                    .unwrap_err();
+            for error in [error, queue_error] {
+                match (case, error) {
+                    (
+                        0,
+                        Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
+                            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                            value: 23,
+                        })),
+                    ) => (),
+                    (
+                        1,
+                        Halt::Refusal(ProductRefusal::PredicateRefused(
+                            fsl_eval::simulation::model::ClauseOutcome::Incomplete(record),
+                        )),
+                    ) => assert_eq!(record.limit_kind, LimitKind::WorkUnits),
+                    (
+                        2,
+                        Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
+                            CancelCause::Deadline,
+                        ))),
+                    ) => (),
+                    _ => panic!("the original caller's refusal survives the collection owner"),
+                }
+            }
+            assert!(map.is_empty() && queue.is_empty());
+            let SourceMap::Admitted(entries) = &map else {
+                panic!("the actual admitted store");
+            };
+            assert_eq!(entries.capacity(), 0);
+            assert_eq!(queue.capacity(), 0);
+            drop(admission);
+            assert_eq!(storage, 23);
+            if case == 1 {
+                assert_eq!(work.consumed_work(), 3);
+            }
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn matched_map_cancellation_precedes_replacement_or_removal() {
+        for remove in [false, true] {
+            let work = WorkScope::new(crate::timed_world::METER);
+            let cancel = Cancel::new();
+            let mut meter = work.meter();
+            let mut storage = 0;
+            let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                1 << 20,
+                &cancel,
+            )));
+            let mut map = SourceMap::new(true);
+            for key in 1..8 {
+                map.insert_by(key, key, Some(&admission), &mut |left, right| {
+                    numeric_compare(Some(&admission), left, right)
+                })
+                .unwrap();
+            }
+            let before = map.keys().copied().collect::<Vec<_>>();
+            let mut compare = |left: &usize, right: &usize| {
+                let order = numeric_compare(Some(&admission), left, right)?;
+                if order.is_eq() {
+                    cancel.cancel(CancelCause::Deadline);
+                }
+                Ok(order)
+            };
+            let error = if remove {
+                map.remove_by(&4, Some(&admission), &mut compare)
+            } else {
+                map.insert_by(4, 99, Some(&admission), &mut compare)
+            }
+            .unwrap_err();
+            assert!(matches!(
+                error,
+                Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
+                    CancelCause::Deadline
+                )))
+            ));
+            assert_eq!(
+                map.keys().copied().collect::<Vec<_>>(),
+                before,
+                "the located key and shifted entries are untouched after cancellation"
+            );
+            assert_eq!(map.get(&4), Some(&4), "the original matched value survives");
+        }
+    }
+}

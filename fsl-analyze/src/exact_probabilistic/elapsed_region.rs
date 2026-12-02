@@ -17,7 +17,7 @@ use serde_json::{json, Value as JsonValue};
 use super::{
     configured, fault, lattice_undefined, one, zero, Builder, DState, DelayMove, ExactProbLimits,
     Form, Halt, MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction,
-    ProductRefusal, Tail,
+    ProductRefusal, SourceMap, SourceSet, Tail,
 };
 
 type SourceKey = Vec<u8>;
@@ -41,8 +41,8 @@ pub(crate) struct SourceGraph {
     keys: Vec<SourceKey>,
     fresh: Vec<bool>,
     choices: Vec<Vec<Choice>>,
-    ticks: BTreeSet<(usize, usize)>,
-    divergent: BTreeSet<SourceKey>,
+    ticks: SourceSet<(usize, usize)>,
+    divergent: SourceSet<SourceKey>,
     source_grid: Option<long_run::Grid>,
     clock_identities: Vec<Vec<u8>>,
 }
@@ -340,38 +340,68 @@ fn components(
     allowed: &BTreeSet<usize>,
     poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
 ) -> Result<Vec<Vec<usize>>, ProductRefusal> {
-    let mut seen = vec![false; adjacency.len()];
+    components_in(
+        adjacency,
+        allowed.iter().copied(),
+        &mut |state| allowed.contains(&state),
+        poll,
+        None,
+    )
+}
+
+/// The existing SCC walk with borrowed membership and original source admission.
+#[implements("FR-877-AC-14", "FR-877-AC-16", "FR-204-AC-45")]
+fn components_in<I: Iterator<Item = usize> + Clone>(
+    adjacency: &[Vec<usize>],
+    allowed: I,
+    contains: &mut impl FnMut(usize) -> bool,
+    poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+) -> Result<Vec<Vec<usize>>, ProductRefusal> {
+    let mut seen = traversal_buffer::<bool>(admission, adjacency.len())?;
+    traversal_work(admission, Some(adjacency.len()))?;
+    seen.resize(adjacency.len(), false);
     let mut order = Vec::new();
-    for root in allowed {
+    for root in allowed.clone() {
         poll()?;
-        if seen[*root] {
+        if seen[root] {
             continue;
         }
-        seen[*root] = true;
-        let mut stack = vec![(*root, 0)];
+        let mut stack = traversal_buffer(admission, 1)?;
+        seen[root] = true;
+        stack.push((root, 0));
         while let Some((state, cursor)) = stack.last_mut() {
             poll()?;
             if let Some(next) = adjacency[*state].get(*cursor).copied() {
                 *cursor += 1;
-                if allowed.contains(&next) && !seen[next] {
+                if contains(next) && !seen[next] {
+                    traversal_reserve(admission, &mut stack, 1)?;
                     seen[next] = true;
                     stack.push((next, 0));
                 }
             } else {
                 let (state, _) = stack.pop().expect("a frame exists");
+                traversal_reserve(admission, &mut order, 1)?;
                 order.push(state);
             }
         }
     }
-    let mut reverse = vec![Vec::new(); adjacency.len()];
+    let mut reverse = traversal_buffer(admission, adjacency.len())?;
+    traversal_work(admission, Some(adjacency.len()))?;
+    reverse.resize_with(adjacency.len(), Vec::new);
     for state in allowed {
         poll()?;
-        for next in &adjacency[*state] {
-            if allowed.contains(next) {
-                reverse[*next].push(*state);
+        for next in &adjacency[state] {
+            if admission.is_some() {
+                poll()?;
+            }
+            if contains(*next) {
+                traversal_reserve(admission, &mut reverse[*next], 1)?;
+                reverse[*next].push(state);
             }
         }
     }
+    traversal_work(admission, Some(seen.len()))?;
     seen.fill(false);
     let mut result = Vec::new();
     for root in order.into_iter().rev() {
@@ -380,21 +410,29 @@ fn components(
             continue;
         }
         let mut component = Vec::new();
-        let mut stack = vec![root];
+        let mut stack = traversal_buffer(admission, 1)?;
+        stack.push(root);
         seen[root] = true;
         while let Some(state) = stack.pop() {
             poll()?;
+            traversal_reserve(admission, &mut component, 1)?;
             component.push(state);
             for next in &reverse[state] {
+                if admission.is_some() {
+                    poll()?;
+                }
                 if !seen[*next] {
+                    traversal_reserve(admission, &mut stack, 1)?;
                     seen[*next] = true;
                     stack.push(*next);
                 }
             }
         }
-        component.sort_unstable();
+        Builder::source_sort_usizes(admission, &mut component).map_err(traversal_refusal)?;
+        traversal_reserve(admission, &mut result, 1)?;
         result.push(component);
     }
+    traversal_work(admission, Some(0))?;
     Ok(result)
 }
 
@@ -456,24 +494,130 @@ fn backwards(
     targets: &BTreeSet<usize>,
     poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
 ) -> Result<BTreeSet<usize>, ProductRefusal> {
-    let mut reverse = vec![Vec::new(); adjacency.len()];
+    let reached = backwards_in(
+        adjacency,
+        targets.iter().copied(),
+        &mut |_| true,
+        poll,
+        None,
+    )?;
+    Ok(reached
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, reached)| reached.then_some(at))
+        .collect())
+}
+
+#[implements("FR-877-AC-12", "FR-877-AC-16", "FR-204-AC-45")]
+fn backwards_in(
+    adjacency: &[Vec<usize>],
+    targets: impl Iterator<Item = usize>,
+    is_target: &mut impl FnMut(usize) -> bool,
+    poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+) -> Result<Vec<bool>, ProductRefusal> {
+    let mut reverse = traversal_buffer(admission, adjacency.len())?;
+    traversal_work(admission, Some(adjacency.len()))?;
+    reverse.resize_with(adjacency.len(), Vec::new);
     for (state, edges) in adjacency.iter().enumerate() {
         poll()?;
         for next in edges {
+            if admission.is_some() {
+                poll()?;
+            }
+            traversal_reserve(admission, &mut reverse[*next], 1)?;
             reverse[*next].push(state);
         }
     }
-    let mut reached = targets.clone();
-    let mut queue: VecDeque<_> = targets.iter().copied().collect();
-    while let Some(state) = queue.pop_front() {
+    let mut reached = traversal_buffer(admission, adjacency.len())?;
+    traversal_work(admission, Some(adjacency.len()))?;
+    reached.resize(adjacency.len(), false);
+    let mut queue = VecDeque::new();
+    for state in targets {
+        traversal_work(admission, Some(1))?;
+        if !is_target(state) {
+            continue;
+        }
+        Builder::reserve_source_queue_capacity(admission, &mut queue, 1)
+            .map_err(traversal_refusal)?;
+        reached[state] = true;
+        queue.push_back(state);
+    }
+    while !queue.is_empty() {
         poll()?;
+        let state = queue
+            .pop_front()
+            .expect("a nonempty reverse queue has a front");
         for next in &reverse[state] {
-            if reached.insert(*next) {
+            if admission.is_some() {
+                poll()?;
+            }
+            if !reached[*next] {
+                Builder::reserve_source_queue_capacity(admission, &mut queue, 1)
+                    .map_err(traversal_refusal)?;
+                reached[*next] = true;
                 queue.push_back(*next);
             }
         }
     }
+    traversal_work(admission, Some(0))?;
     Ok(reached)
+}
+
+fn traversal_refusal(halt: Halt) -> ProductRefusal {
+    match halt {
+        Halt::Refusal(refusal) => refusal,
+        Halt::Undefined(_) => fault("source-collection-does-not-read-predicates"),
+    }
+}
+
+#[implements("FR-204-AC-45")]
+fn traversal_work(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    count: Option<usize>,
+) -> Result<(), ProductRefusal> {
+    Builder::source_collection_work(admission, count).map_err(traversal_refusal)
+}
+
+#[implements("FR-204-AC-45")]
+fn traversal_reserve<T>(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    values: &mut Vec<T>,
+    count: usize,
+) -> Result<(), ProductRefusal> {
+    Builder::reserve_source_capacity(admission, values, count).map_err(traversal_refusal)
+}
+
+#[implements("FR-204-AC-45")]
+fn traversal_buffer<T>(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    count: usize,
+) -> Result<Vec<T>, ProductRefusal> {
+    if admission.is_none() {
+        return Ok(Vec::with_capacity(count));
+    }
+    let mut values = Vec::new();
+    traversal_reserve(admission, &mut values, count)?;
+    Ok(values)
+}
+
+#[implements("FR-204-AC-45")]
+fn traversal_sorted_find(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    values: &[usize],
+    state: usize,
+) -> Result<Result<usize, usize>, ProductRefusal> {
+    let (mut lower, mut upper) = (0, values.len());
+    while lower < upper {
+        traversal_work(admission, Some(1))?;
+        let at = lower + (upper - lower) / 2;
+        match values[at].cmp(&state) {
+            std::cmp::Ordering::Less => lower = at + 1,
+            std::cmp::Ordering::Greater => upper = at,
+            std::cmp::Ordering::Equal => return Ok(Ok(at)),
+        }
+    }
+    Ok(Err(lower))
 }
 
 impl SourceGraph {
@@ -658,7 +802,27 @@ impl SourceGraph {
             .iter()
             .zip(&self.fresh)
             .any(|(key, fresh)| *fresh && *key == projected);
-        Ok(fresh.then(|| !self.divergent.contains(&projected)))
+        if !fresh {
+            return Ok(None);
+        }
+        let found = self
+            .divergent
+            .get_by(&projected, &mut |left, right| {
+                admission
+                    .work(
+                        u64::try_from(left.len().min(right.len()))
+                            .unwrap_or(u64::MAX)
+                            .saturating_add(1),
+                    )
+                    .map_err(|_| {
+                        super::source_admission_refusal(
+                            admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                        )
+                    })?;
+                Ok::<_, ProductRefusal>(left.cmp(right))
+            })?
+            .is_some();
+        Ok(Some(!found))
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
@@ -805,10 +969,10 @@ impl SourceGraph {
             max_states,
             max_transitions,
             cancel,
-            locals: BTreeMap::new(),
+            locals: SourceMap::new(caller_admission.is_some()),
             nodes: Vec::new(),
-            index: BTreeMap::new(),
-            pending_keys: BTreeSet::new(),
+            index: SourceMap::new(caller_admission.is_some()),
+            pending_keys: SourceSet::new(caller_admission.is_some()),
             readings: BTreeMap::new(),
             edges: Vec::new(),
             zero_delay: Vec::new(),
@@ -872,21 +1036,29 @@ impl SourceGraph {
             });
             fresh.push(lattice_elapsed || node.state.deadline == Some(0));
         }
-        let ticks: BTreeSet<_> = source
-            .edges
-            .iter()
-            .filter(|edge| {
-                if lattice_elapsed {
-                    !edge.elapsed.is_zero()
-                } else {
-                    matches!(edge.choice, ProductAction::TerminalStutter)
-                        && source.nodes[edge.from.index()].state.deadline
-                            == Some(source.subdivisions)
-                        && source.nodes[edge.to.index()].state.deadline == Some(0)
-                }
-            })
-            .map(|edge| (edge.from.index(), edge.to.index()))
-            .collect();
+        let mut ticks = SourceSet::new(source.caller_admission.is_some());
+        for edge in &source.edges {
+            Builder::source_collection_work(source.caller_admission.as_ref(), Some(1))?;
+            let tick = if lattice_elapsed {
+                !edge.elapsed.is_zero()
+            } else {
+                matches!(edge.choice, ProductAction::TerminalStutter)
+                    && source.nodes[edge.from.index()].state.deadline == Some(source.subdivisions)
+                    && source.nodes[edge.to.index()].state.deadline == Some(0)
+            };
+            if tick {
+                let admission = source.caller_admission.as_ref();
+                ticks.insert_by(
+                    (edge.from.index(), edge.to.index()),
+                    (),
+                    admission,
+                    &mut |left, right| {
+                        Builder::source_collection_work(admission, Some(2))?;
+                        Ok(left.cmp(right))
+                    },
+                )?;
+            }
+        }
         let mut states = source.source_buffer::<ProbKey>(source.nodes.len())?;
         states.extend(source.nodes.iter().map(|node| node.key.clone()));
         let product = ProbProduct {
@@ -942,27 +1114,54 @@ impl SourceGraph {
             }
             adjacency.push(successors);
         }
-        let domain = (0..keys.len()).collect();
-        let mut accepting = BTreeSet::new();
-        let mut poll = || {
-            source.poll().map_err(|halt| match halt {
-                Halt::Refusal(refusal) => refusal,
-                Halt::Undefined(_) => fault("elapsed-poll-does-not-read-predicates"),
-            })
-        };
-        for component in components(&adjacency, &domain, &mut poll)? {
-            let members: BTreeSet<_> = component.iter().copied().collect();
-            if ticks
-                .iter()
-                .any(|(from, to)| members.contains(from) && members.contains(to))
-            {
-                accepting.extend(component);
+        let admission = source.caller_admission.as_ref();
+        let mut accepting = traversal_buffer(admission, keys.len())?;
+        traversal_work(admission, Some(keys.len()))?;
+        accepting.resize(keys.len(), false);
+        let mut poll = || source.poll().map_err(traversal_refusal);
+        for component in components_in(
+            &adjacency,
+            0..keys.len(),
+            &mut |_| true,
+            &mut poll,
+            admission,
+        )? {
+            let mut has_tick = false;
+            for &(from, to) in ticks.keys() {
+                traversal_work(admission, Some(1))?;
+                if traversal_sorted_find(admission, &component, from)?.is_ok()
+                    && traversal_sorted_find(admission, &component, to)?.is_ok()
+                {
+                    has_tick = true;
+                    break;
+                }
+            }
+            if has_tick {
+                for state in component {
+                    traversal_work(admission, Some(1))?;
+                    accepting[state] = true;
+                }
             }
         }
-        let divergent = backwards(&adjacency, &accepting, &mut poll)?
-            .into_iter()
-            .map(|state| keys[state].clone())
-            .collect();
+        let reached = backwards_in(
+            &adjacency,
+            0..accepting.len(),
+            &mut |state| accepting[state],
+            &mut poll,
+            admission,
+        )?;
+        let mut divergent = SourceSet::new(admission.is_some());
+        for (state, reached) in reached.into_iter().enumerate() {
+            traversal_work(admission, Some(1))?;
+            if !reached {
+                continue;
+            }
+            let mut key = source.source_buffer::<u8>(keys[state].len())?;
+            key.extend_from_slice(&keys[state]);
+            divergent.insert_by(key, (), admission, &mut |left, right| {
+                Builder::source_bytes_compare(admission, left, right)
+            })?;
+        }
         let source_grid = if source.caller_admission.is_some() {
             for cap in &mut source.caps {
                 *cap = cap.div_ceil(source.subdivisions);
@@ -975,6 +1174,9 @@ impl SourceGraph {
             None
         };
         let clock_identities = std::mem::take(&mut source.source_clock_identities);
+        if source.caller_admission.is_some() {
+            source.poll()?;
+        }
         Ok(Self {
             lattice: lattice_elapsed,
             keys,
@@ -1011,7 +1213,7 @@ impl SourceGraph {
         let mut accepting = BTreeSet::new();
         for component in mecs(&graph, domain.clone(), poll)? {
             let members: BTreeSet<_> = component.iter().copied().collect();
-            if self.ticks.iter().any(|(from, to)| {
+            if self.ticks.keys().any(|(from, to)| {
                 members.contains(from)
                     && members.contains(to)
                     && graph[*from].iter().any(|choice| {
@@ -1546,6 +1748,171 @@ mod source_admission_tests {
                 .unwrap(),
             None,
             "a known projection without a fresh source member is unavailable"
+        );
+    }
+}
+
+#[cfg(test)]
+mod source_traversal_tests {
+    use super::*;
+    use crate::exact_probabilistic::ProductStop;
+    use filament_exact::{CancelCause, Charge, ChargePoint, Integer};
+    use fsl_replay::ModelCheckLimit;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn admitted_scc_and_backwards_preserve_exact_components_and_positive_paths() {
+        let adjacency = vec![vec![1], vec![0, 2], vec![2], vec![4], vec![], vec![5]];
+        let domain = (0..adjacency.len()).collect();
+        let legacy = components(&adjacency, &domain, &mut || Ok(())).unwrap();
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 17;
+        let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            1 << 20,
+            &cancel,
+        )));
+        let mut poll = || traversal_work(Some(&admission), Some(1));
+        let paid = components_in(
+            &adjacency,
+            0..adjacency.len(),
+            &mut |_| true,
+            &mut poll,
+            Some(&admission),
+        )
+        .unwrap();
+        assert_eq!(
+            paid, legacy,
+            "canonical SCC contents and order use the same walk"
+        );
+        let mut normalized = paid;
+        normalized.sort();
+        assert_eq!(
+            normalized,
+            vec![vec![0, 1], vec![2], vec![3], vec![4], vec![5]]
+        );
+        let reached = backwards_in(
+            &adjacency,
+            0..adjacency.len(),
+            &mut |state| state == 2,
+            &mut poll,
+            Some(&admission),
+        )
+        .unwrap();
+        assert_eq!(reached, vec![true, true, true, false, false, false],
+            "the full positive path 0→1→2 is retained; unrelated cycles are not target predecessors");
+        let targets = [2].into_iter().collect();
+        assert_eq!(
+            backwards(&adjacency, &targets, &mut || Ok(())).unwrap(),
+            [0, 1, 2].into_iter().collect()
+        );
+        drop(admission);
+        assert!(storage > 17 && work.consumed_work() > 0);
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn admitted_large_reverse_component_sorts_within_original_work_ceiling() {
+        let count = 128;
+        let adjacency = (0..count)
+            .map(|state| vec![(state + 1) % count])
+            .collect::<Vec<_>>();
+        let mut scalar = crate::timed_world::METER;
+        scalar.work_units = 30_000;
+        let work = WorkScope::new(scalar);
+        work.meter()
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(17_u64)))
+            .unwrap();
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 0;
+        let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            1 << 20,
+            &cancel,
+        )));
+        let result = components_in(
+            &adjacency,
+            0..count,
+            &mut |_| true,
+            &mut || traversal_work(Some(&admission), Some(1)),
+            Some(&admission),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            vec![(0..count).collect::<Vec<_>>()],
+            "the reverse DFS order is sorted without quadratic insertion shifts"
+        );
+        assert!(work.consumed_work() > 17 && work.consumed_work() <= scalar.work_units);
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn admitted_traversal_retains_spent_storage_and_false_mask_cancellation() {
+        let adjacency = vec![Vec::new(); 8];
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            23,
+            &cancel,
+        )));
+        let error = components_in(
+            &adjacency,
+            0..8,
+            &mut |_| true,
+            &mut || Ok(()),
+            Some(&admission),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: 23,
+            })
+        ));
+        drop(admission);
+        assert_eq!(
+            storage, 23,
+            "the first traversal allocation uses the spent original prefix"
+        );
+
+        let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            1 << 20,
+            &cancel,
+        )));
+        let mut visited = 0;
+        let error = backwards_in(
+            &adjacency,
+            0..8,
+            &mut |_| {
+                visited += 1;
+                cancel.cancel(CancelCause::Deadline);
+                false
+            },
+            &mut || traversal_work(Some(&admission), Some(1)),
+            Some(&admission),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            ProductRefusal::Stopped(ProductStop::Cancelled(CancelCause::Deadline))
+        ));
+        assert_eq!(
+            visited, 1,
+            "false target-mask entries cannot bypass original cancellation"
         );
     }
 }
