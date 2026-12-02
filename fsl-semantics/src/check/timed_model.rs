@@ -2544,6 +2544,7 @@ impl Clocks<'_> {
     /// The clock place of an element selected by literal positions,
     /// `self.ts[0].ys[1]`, with the slot each selector names (FR-230
     /// "Selection"); `None` when `id` selects no element by literals.
+    #[implements("FR-230-AC-67")]
     fn selected(
         &self,
         form: &ExpressionForm,
@@ -3250,6 +3251,7 @@ const OPEN_SLOT: CollectionShape = CollectionShape {
 /// The place path of `self.f[i].g[j]…` at `id` with each literal selector a
 /// slot step, and the slot each names: at least one, every index an integer
 /// literal.
+#[implements("FR-230-AC-67")]
 fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, Vec<SlotTerm>)> {
     let mut steps = Vec::new();
     let mut selectors = Vec::new();
