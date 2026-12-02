@@ -1298,6 +1298,20 @@ mod tests {
             assert!(wire.get(member).is_none());
         }
         assert!(read_general_long_run_probability_certificate(&bytes, limits(), &cancel).is_err());
+        for kind in ["long-run", "conditional"] {
+            let mut wrong_role = wire.clone();
+            wrong_role["kind"] = json!(kind);
+            let wrong_role = super::super::canonical(&wrong_role, limits().bytes).unwrap();
+            assert!(matches!(
+                read_general_long_run_reset_probability_certificate(
+                    &wrong_role,
+                    2,
+                    limits(),
+                    &cancel
+                ),
+                Err(ProbabilityDocumentError::MalformedMember("kind"))
+            ));
+        }
         assert!(
             write_general_long_run_probability_certificate(&document, limits(), &cancel).is_err()
         );

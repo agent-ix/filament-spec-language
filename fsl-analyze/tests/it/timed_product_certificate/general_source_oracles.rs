@@ -1569,3 +1569,44 @@ fn general_each_given_and_mixed_activation_keep_the_original_causal_history() {
         }
     }
 }
+
+#[trace("FR-203-AC-29", "FR-204-AC-45", "FR-921-AC-33")]
+#[test]
+fn general_each_limits_stop_at_the_original_paid_source_prefix_without_numeric_evidence() {
+    let world = each_cycle(
+        "on each (q: M::Call) when (q.phase = 1)",
+        ">= rational(1, 3)",
+        true,
+    );
+    let engines = Engines::fsl().unwrap();
+    for (setting, expected) in [
+        (0, ModelCheckLimit::ExactProbMaxStates),
+        (1, ModelCheckLimit::ExactProbMaxTransitions),
+        (2, ModelCheckLimit::CertificateMaxWorkingBytes),
+        (3, ModelCheckLimit::ExactProbMaxRationalBits),
+        (4, ModelCheckLimit::ExactProbMaxClocks),
+    ] {
+        let mut input = request(&world, "Each");
+        match setting {
+            0 => input.limits.model.limits.max_states = 1,
+            1 => input.limits.model.limits.max_transitions = 1,
+            2 => input.limits.document.storage_bytes = 1,
+            3 => input.limits.max_rational_bits = 1,
+            4 => input.limits.max_clocks = 0,
+            _ => unreachable!(),
+        }
+        let record = analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(RequestIndex::new(0), input)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        let terminal = record.terminal().unwrap();
+        assert!(
+            matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) if *limit == expected),
+            "setting {setting}: {record:#?}"
+        );
+        assert!(terminal.exact_certificate_document().is_none());
+    }
+}

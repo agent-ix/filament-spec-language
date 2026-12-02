@@ -460,8 +460,17 @@ fn optimization(text: &str) -> Result<LongRunOptimization, ProbabilityDocumentEr
     }
 }
 
-#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
-fn check_metadata(wire: &Envelope) -> Result<(LongRunOptimization, u64), ProbabilityDocumentError> {
+#[derive(Clone, Copy)]
+enum Role {
+    General,
+    Reset,
+}
+
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13", "FSpec-FR-725-AC-15")]
+fn check_metadata(
+    wire: &Envelope,
+    role: Role,
+) -> Result<(LongRunOptimization, u64), ProbabilityDocumentError> {
     let timed = &wire.objective.timed;
     let optimization = optimization(&wire.objective.optimization)?;
     let scale = timed
@@ -473,7 +482,10 @@ fn check_metadata(wire: &Envelope) -> Result<(LongRunOptimization, u64), Probabi
     for (valid, member) in [
         (wire.objective.profile == TIMED_PROFILE, "profile"),
         (
-            matches!(wire.kind.as_str(), "long-run" | "conditional"),
+            match role {
+                Role::General => matches!(wire.kind.as_str(), "long-run" | "conditional"),
+                Role::Reset => wire.kind == "exact",
+            },
             "kind",
         ),
         (timed.route == "region", "route"),
@@ -598,7 +610,11 @@ fn read_role(
     if canonical(&wire, limits.bytes)? != bytes {
         return Err(ProbabilityDocumentError::Noncanonical);
     }
-    let (optimization, scale) = check_metadata(&wire)?;
+    let role = match reset_roots {
+        Some(_) => Role::Reset,
+        None => Role::General,
+    };
+    let (optimization, scale) = check_metadata(&wire, role)?;
     if reset_roots.is_some() {
         reset::check_members(&wire)?;
     } else {
