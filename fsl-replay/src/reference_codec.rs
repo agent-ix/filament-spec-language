@@ -3826,13 +3826,17 @@ mod tests {
             fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
         let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nobject Base { population bases; }\nobject Derived extends Base {}\nfunction keep using v(x: Derived): Derived pure { x }\n";
         let compile = |text: &str| {
-            crate::spine::compose(
+            crate::spine::compose_in_mode(
                 fsl_foundation::SourceIdentity::new("test", "source-catalog"),
                 "source.native",
                 text.as_bytes(),
                 &packages,
                 &crate::spine::DependencyInput::default(),
                 crate::spine::SpineLimits::default(),
+                crate::spine::ComposeModes {
+                    check_mode: Some(filament_semantic_value::checking::CheckMode::Linked),
+                    function_modes: &std::collections::BTreeMap::new(),
+                },
             )
             .unwrap()
         };
