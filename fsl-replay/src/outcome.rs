@@ -1608,7 +1608,15 @@ impl OutcomeItem {
                     | UnavailabilityCause::ConfidenceBeyondPrecision
                     | UnavailabilityCause::PunctualInterval { .. } => {}
                     UnavailabilityCause::NotStochastic { state, identity } => {
-                        item.state = Some(state.into());
+                        item.state = Some(match state {
+                            crate::proof_result::NotStochasticState::Model(state) => state.into(),
+                            crate::proof_result::NotStochasticState::Product(key) => {
+                                fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                    key.as_bytes().to_vec(),
+                                )
+                                .into()
+                            }
+                        });
                         item.identity = Some(record.backend_transition().map_or_else(
                             || CauseTransition::Native(TransitionIdentity::owned(identity.clone())),
                             |written| CauseTransition::Backend(written.clone()),

@@ -959,12 +959,14 @@ pub enum ProductRefusal {
         /// The states of the cycle's strongly connected component.
         states: Vec<ProbKey>,
     },
-    /// A digital timed state where no identity races and delay is bounded
-    /// (ADR-026 SD-4, ADR-028 TA-1a).
+    /// A digital timed state where a finite workload value depends on a
+    /// scheduler-chosen free delay (FR-203-AC-17).
     #[error("not stochastic at a digital timed state")]
     NotStochastic {
-        /// The product key of the state.
-        state: Box<ProbKey>,
+        /// The canonical digital product key of the state (FR-203-AC-17).
+        state: fsl_replay::ProbabilityProductKey,
+        /// The typed transition whose scheduler-chosen delay affects the value.
+        identity: filament_semantic_value::model_transition::ModelTransition,
     },
     /// A time-window fraction whose complete window weighs 0 in total, at a
     /// reachable state: it has no value (FSpec FR-407-AC-28) and the claim

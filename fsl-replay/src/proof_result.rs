@@ -924,10 +924,11 @@ pub enum UnavailabilityCause {
         /// The scaled total.
         total: Integer,
     },
-    /// A free delay raced in a timed statistical sample (FR-254).
+    /// A free delay is not stochastic for an exact EN-5 claim or races in a
+    /// timed statistical sample.
     NotStochastic {
-        /// The canonical timed-state key.
-        state: fsl_eval::simulation::StateKey,
+        /// The canonical timed-state or exact digital product key.
+        state: NotStochasticState,
         /// The typed transition identity whose delay is free.
         identity: filament_semantic_value::model_transition::ModelTransition,
     },
@@ -986,6 +987,15 @@ pub enum UnavailabilityCause {
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
     /// outside the `bounded-static` profile, spelled by its slug.
     ProtocolAnalysis(crate::protocol_analysis::UnsupportedCause),
+}
+
+/// The state key carried by the existing `not-stochastic` cause.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NotStochasticState {
+    /// FR-254's canonical timed model-state key.
+    Model(fsl_eval::simulation::StateKey),
+    /// FR-203-AC-17's canonical EN-5 digital product key.
+    Product(crate::ProbabilityProductKey),
 }
 
 /// One wire failure in FR-220's `WeakAccessShape.failures` list.

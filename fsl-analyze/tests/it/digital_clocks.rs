@@ -18,7 +18,7 @@ use fsl_analyze::exact_probabilistic::{
 };
 use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_replay::{OutcomeItem, TerminalValue, UnavailabilityCause};
+use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
 use fsl_semantics::check::{
     Bound, BoundedMeasure, CheckCause, Event, ProbForm, ProbabilisticCause, TimeTypeMismatchReason,
     Weighting,
@@ -1502,6 +1502,83 @@ fn time_locked_state_is_terminal() {
         time_locked.is_some(),
         "a pending deadline state has no move"
     );
+}
+
+/// FR-203-AC-17: an exact workload result that depends on selecting a free
+/// delay settles the existing `not-stochastic` cause with the digital product
+/// key and typed transition identity.
+#[trace("FR-203-AC-17")]
+#[test]
+fn free_delay_refusal_names_product_key_and_transition() {
+    let world = retx_with(
+        &[("send", &["late", "x"]), ("spin", &[])],
+        "",
+        true,
+        "post Spin using v on M::Call::spin { self.late = pre(self.late) }\n\
+         workload One on M { weight Call::send = 1; weight Call::spin = 1; }\n",
+        &deadline_claim("Under", "under One", ">= 0.99", "eventually"),
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Under")
+        .expect("the exact workload claim checks");
+    let item = exact_probabilistic_item(
+        fsl_foundation::RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        },
+    );
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record.terminal().expect("unsupported is terminal");
+    let TerminalValue::Unsupported(UnavailabilityCause::NotStochastic { state, identity }) =
+        terminal.value()
+    else {
+        panic!(
+            "the free-delay refusal has its typed cause: {:?}",
+            terminal.value()
+        );
+    };
+    use fsl_eval::simulation::TransitionSystem;
+    let system = world.system();
+    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+    let actions = system.actions(&initial).expect("expands").expect("decided");
+    assert!(actions
+        .iter()
+        .flat_map(|action| &action.draws)
+        .any(|draw| &draw.transition == identity));
+    let NotStochasticState::Product(state) = state else {
+        panic!("EN-5 reports its digital product key");
+    };
+    let product_key: serde_json::Value =
+        serde_json::from_slice(state.as_bytes()).expect("the cause carries canonical key bytes");
+    assert_eq!(product_key[0], "filament.probability-product-key/v1");
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+    let outcome = serde_json::to_value(OutcomeItem::from_terminal(terminal))
+        .expect("the unsupported outcome serializes");
+    assert_eq!(outcome["result"], "unsupported");
+    assert_eq!(outcome["cause"]["kind"], "not-stochastic");
+    assert!(outcome["cause"]["identity"].is_object());
+    let state_text = outcome["cause"]["state"]["key"]
+        .as_str()
+        .expect("the wire state locus contains its key");
+    let decoded = fsl_replay::shared_wire::state_key_from_text(state_text)
+        .expect("the wire key has canonical base64url spelling");
+    assert_eq!(decoded.as_bytes(), state.as_bytes());
 }
 
 /// FR-203-AC-3 / FR-204-AC-3 (TC-639): an exponential delay requested as

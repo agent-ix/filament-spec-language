@@ -225,7 +225,7 @@ pub fn settle_statistical(
                 }
                 StatisticalUnsupported::NotStochastic { state, identity } => {
                     UnavailabilityCause::NotStochastic {
-                        state: state.clone(),
+                        state: crate::proof_result::NotStochasticState::Model(state.clone()),
                         identity: identity.clone(),
                     }
                 }
