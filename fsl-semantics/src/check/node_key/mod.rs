@@ -1294,8 +1294,8 @@ impl<'a, M: FnMut(&NodeRef) -> NodeRef> Fold for Rebuild<'_, 'a, M> {
     }
 }
 
-#[implements("FR-356-AC-8")]
 impl Drop for AggregateTerm {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // `MemberTerm::Binding` -> `BindingValue::Aggregate` is the one cycle
         // among the terms: take nested members apart from a heap stack, not

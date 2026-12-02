@@ -148,8 +148,8 @@ pub struct ModelIndex {
     source_spellings: Arc<super::spelling::SourceSpellings>,
 }
 
-#[implements("FR-356-AC-8")]
 impl Drop for ModelIndex {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // Selected models nest as deep as the packages do: release them from
         // an explicit stack, not one native frame per level. A model another
