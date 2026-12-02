@@ -11,6 +11,12 @@ relationships:
     type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-230-AC-61
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-230-AC-74
+    type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-230-AC-75
+    type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-230-AC-76
+    type: verifies
 ---
 # TC-1334: Admit named populations in timed model predicates
 
@@ -43,6 +49,16 @@ time invariant body and the state-object rule stay as FR-230 states them.
    follow each predicate's references; run the I2 read-back.
 5. Check a time invariant and an `urgent when` in models whose populations
    cover no object type, two object types, and `Call` by two populations.
+6. Add Pair and Node to one selected model M, Pair holding shared phase/x/g
+   and one Pair population, plus a population of two Nodes. Write
+   `time M::Pair dense unit ms;` and
+   `time invariant Wait when { self.phase = 0 } { self.x <= 3 ms }`.
+   Retain Node::fire guards, resets and identities and an item over Node;
+   in a variant give Node a clock. Repeat with no Pair population, two
+   Pair populations, missing/non-object/foreign/ambiguous owners, two time
+   members naming different owners, and the tick/source-object cases of
+   FSpec FR-415-AC-31. Emit and read back the same-world and foreign-model
+   variants of FSpec FR-415-AC-32.
 
 ## Expected Results
 
@@ -72,3 +88,12 @@ time invariant body and the state-object rule stay as FR-230 states them.
    the declaration. Two object types: `ambiguous_declaration`/`ambiguous-name`
    at `Config` in `time Config dense unit ms` (FR-230-AC-38's check, before
    the declaration). Exactly one refusal and no `TimedModel` in each.
+5. Step 6 binds the invariant's self to Pair and its one context population,
+   while preserving shared state, both Nodes, their fire identities, the
+   item over Node and every clock in the same model world. No or duplicate
+   Pair population refuses at the invariant as FR-230-AC-75 states.
+   Owner-selection errors have FR-230-AC-74's segment loci and outcomes;
+   duplicate, tick and source-object forms have FR-230-AC-76's outcomes.
+   Same-world clock/operation/over bindings are retained; foreign or
+   unauthenticated bindings and mismatched point anchors are refused by
+   the existing package/type checks, never repaired to the root owner.
