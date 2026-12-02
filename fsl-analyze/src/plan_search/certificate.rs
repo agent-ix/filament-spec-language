@@ -837,6 +837,9 @@ fn check_probabilistic_successors<R: PlanRules>(
             }
             return Ok(false);
         }
+        Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
+            return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+        }
         Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
     };
     let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
@@ -882,6 +885,9 @@ fn check_probabilistic_successors<R: PlanRules>(
                     return Err(PlanStopCause::ContractUndefined { clause, state });
                 }
                 return Ok(false);
+            }
+            Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
+                return Err(PlanStopCause::FamilySemanticIncomplete(cause));
             }
             Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
         };

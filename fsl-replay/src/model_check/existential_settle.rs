@@ -273,9 +273,10 @@ fn settle_existential_from(
                     })
                 }
                 ProductClosureCheck::Stopped { cause, .. } => Row::stopped_run(cause, None),
-                ProductClosureCheck::FamilyIncomplete(cause) => {
-                    Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None)
-                }
+                ProductClosureCheck::FamilyIncomplete(cause) => Row::stopped_run(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    None,
+                ),
             }
         }
         ExistentialOutcome::WitnessedUnchecked {

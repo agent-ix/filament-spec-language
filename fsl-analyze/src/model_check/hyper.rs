@@ -1752,9 +1752,11 @@ impl<'a> Run<'_, 'a> {
             Halt::Cancelled(source) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
-            Halt::ConstraintFamilyIncomplete(cause) => {
-                Ending::Stopped(IncompleteCause::FamilySemanticIncomplete(cause), None, None)
-            }
+            Halt::ConstraintFamilyIncomplete(cause) => Ending::Stopped(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+                None,
+            ),
             Halt::Automaton(limit) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
