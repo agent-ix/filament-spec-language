@@ -82,6 +82,7 @@ struct UnownedIgnore {
 struct Scanner<'a> {
     ci: &'a BTreeSet<&'a str>,
     launched_children: &'a BTreeSet<(String, String)>,
+    modules: Vec<String>,
     rejected: Vec<UnownedIgnore>,
 }
 
@@ -103,7 +104,7 @@ impl Scanner<'_> {
                         Lit::Str(reason) => owned_reason(
                             &reason.value(),
                             self.ci,
-                            &function.to_string(),
+                            &self.function_path(function),
                             self.launched_children,
                         ),
                         _ => false,
@@ -120,9 +121,26 @@ impl Scanner<'_> {
             }
         }
     }
+
+    fn function_path(&self, function: &syn::Ident) -> String {
+        let mut path = self.modules.clone();
+        path.push(function.to_string());
+        path.join("::")
+    }
 }
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        let Some((_, items)) = &module.content else {
+            return;
+        };
+        self.modules.push(module.ident.to_string());
+        for item in items {
+            self.visit_item(item);
+        }
+        self.modules.pop();
+    }
+
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
         for attribute in &function.attrs {
             self.inspect(&function.sig.ident, &attribute.meta);
@@ -140,11 +158,23 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
 #[derive(Default)]
 struct LaunchedChildren {
+    modules: Vec<String>,
     parent: Option<String>,
     children: BTreeSet<(String, String)>,
 }
 
 impl<'ast> Visit<'ast> for LaunchedChildren {
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        let Some((_, items)) = &module.content else {
+            return;
+        };
+        self.modules.push(module.ident.to_string());
+        for item in items {
+            self.visit_item(item);
+        }
+        self.modules.pop();
+    }
+
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
         let is_test = function
             .attrs
@@ -155,7 +185,8 @@ impl<'ast> Visit<'ast> for LaunchedChildren {
             .iter()
             .any(|attribute| has_ignore_attribute(&attribute.meta));
         let previous = self.parent.clone();
-        self.parent = (is_test && !is_ignored).then(|| function.sig.ident.to_string());
+        let function_path = self.function_path(&function.sig.ident);
+        self.parent = (is_test && !is_ignored).then(|| function_path.clone());
         for statement in &function.block.stmts {
             self.visit_stmt(statement);
         }
@@ -176,13 +207,35 @@ impl<'ast> Visit<'ast> for LaunchedChildren {
                 (self.parent.as_ref(), call.args.first())
             {
                 if let Lit::Str(child_path) = &argument.lit {
-                    if let Some(child) = child_path.value().rsplit("::").next() {
-                        self.children.insert((parent.clone(), child.to_owned()));
+                    let child = self.function_path_from_call(&child_path.value());
+                    if let Some(child) = child {
+                        self.children.insert((parent.clone(), child));
                     }
                 }
             }
         }
         syn::visit::visit_expr_call(self, call);
+    }
+}
+
+impl LaunchedChildren {
+    fn function_path(&self, function: &syn::Ident) -> String {
+        let mut path = self.modules.clone();
+        path.push(function.to_string());
+        path.join("::")
+    }
+
+    fn function_path_from_call(&self, child_path: &str) -> Option<String> {
+        let path: Vec<_> = child_path.split("::").collect();
+        if self.modules.is_empty() {
+            return (path.len() == 1).then(|| path[0].to_owned());
+        }
+        let module_path: Vec<_> = self.modules.iter().map(String::as_str).collect();
+        let suffix = path.get(path.len().checked_sub(module_path.len() + 1)?..)?;
+        if suffix[..module_path.len()] != module_path {
+            return None;
+        }
+        Some(suffix.join("::"))
     }
 }
 
@@ -217,6 +270,7 @@ fn rejected_with_launchers(
     let mut scanner = Scanner {
         ci,
         launched_children,
+        modules: Vec::new(),
         rejected: Vec::new(),
     };
     scanner.visit_file(file);
@@ -265,37 +319,63 @@ fn fixtures_admit_ticket_and_ci_owned_ignore_attributes() {
 fn fixtures_admit_only_launched_child_test_ignores() {
     let accepted = rejected_names(
         r#"
-        #[test]
-        fn parent() { run_release_test_child("release::tests::child", &repo, &root); }
-        #[test]
-        #[ignore = "launched by parent"]
-        fn child() {}
+        mod tests {
+            #[test]
+            fn parent() { run_release_test_child("release::tests::child", &repo, &root); }
+            #[test]
+            #[ignore = "launched by tests::parent"]
+            fn child() {}
+        }
         "#,
     );
     assert!(accepted.is_empty(), "{accepted:?}");
 
     let rejected = rejected_names(
         r#"
-        #[test]
-        fn parent() {}
-        #[test]
-        #[ignore = "launched by parent"]
-        fn child() {}
+        mod tests {
+            #[test]
+            fn parent() {}
+            #[test]
+            #[ignore = "launched by tests::parent"]
+            fn child() {}
+        }
         "#,
     );
     assert_eq!(rejected, ["child"]);
 
     let ignored_parent = rejected_names(
         r#"
-        #[test]
-        #[cfg_attr(feature = "slow", ignore)]
-        fn parent() { run_release_test_child("release::tests::child", &repo, &root); }
-        #[test]
-        #[ignore = "launched by parent"]
-        fn child() {}
+        mod tests {
+            #[test]
+            #[cfg_attr(feature = "slow", ignore)]
+            fn parent() { run_release_test_child("release::tests::child", &repo, &root); }
+            #[test]
+            #[ignore = "launched by tests::parent"]
+            fn child() {}
+        }
         "#,
     );
     assert_eq!(ignored_parent, ["parent", "child"]);
+
+    let same_names_in_other_modules = rejected_names(
+        r#"
+        mod launcher {
+            #[test]
+            fn parent() { run_release_test_child("release::launcher::child", &repo, &root); }
+            #[test]
+            #[ignore = "launched by launcher::parent"]
+            fn child() {}
+        }
+        mod unrelated {
+            #[test]
+            fn parent() {}
+            #[test]
+            #[ignore = "launched by launcher::parent"]
+            fn child() {}
+        }
+        "#,
+    );
+    assert_eq!(same_names_in_other_modules, ["child"]);
 }
 
 /// Provenance: QSL-2109.
