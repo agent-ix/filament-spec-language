@@ -278,9 +278,12 @@ fn candidate_lasso_has_fair_run_inner(
 /// identity of an `each` constraint's operation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AbstractClass {
-    constraint: usize,
-    operation: String,
-    identity: Option<ModelTransition>,
+    /// The constraint's ordinal in the native fairness set.
+    pub constraint: usize,
+    /// The operation's native identity text.
+    pub operation: String,
+    /// The selected transition for an each-class member.
+    pub identity: Option<ModelTransition>,
 }
 
 impl AbstractClass {

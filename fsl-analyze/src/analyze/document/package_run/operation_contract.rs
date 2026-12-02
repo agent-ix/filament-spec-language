@@ -250,12 +250,17 @@ impl<'a> PackageOperationContractInput<'a> {
         let view = package
             .operation_contract_refinement_view(declaration)
             .map_err(|_| "admitted refinement view")?;
-        let refinement = PackageRefinement::read(view, package, input, OpenArgumentRows::Admit)
-            .map_err(|_| "admitted package refinement")?;
+        let refinement = crate::model_check::refinement_kernel::read_package_refinement(
+            view,
+            package,
+            input,
+            OpenArgumentRows::Admit,
+        )
+        .map_err(|_| "admitted package refinement")?;
         let facts = simulation_facts(view, input, &refinement, position_limit)?;
         let ordinal = usize::try_from(occurrence.origin().ordinal())
             .map_err(|_| "generated refinement ordinal")?;
-        if ordinal > refinement.steps().count() {
+        if ordinal > crate::model_check::refinement_kernel::step_mappings(&refinement).count() {
             return Err("generated refinement ordinal is outside its step family");
         }
         let extent = facts

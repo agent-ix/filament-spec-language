@@ -446,7 +446,7 @@ fn open<'a>(
 ) -> Result<Systems<'a>, ContractRefusal> {
     if let Some(simulation) = simulation {
         let abstract_initial = simulation.abstract_initial().to_vec();
-        return fsl_replay::open_systems(
+        return crate::model_check::refinement_kernel::open_systems(
             simulation.refinement(),
             &request.subject,
             simulation.world(),

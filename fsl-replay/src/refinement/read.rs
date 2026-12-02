@@ -35,6 +35,8 @@ pub trait RefinementWorld: sealed::Sealed {
     fn refinement_input(&self) -> ModelCheckInput<'_>;
     /// The original source package, only for existing source protocol execution.
     fn source_package(&self) -> Option<&CheckedPackage>;
+    /// The original admitted package model owner, when this is the package route.
+    fn package_model_input(&self) -> Option<&PackageModelInput<'_>>;
 }
 
 impl RefinementWorld for CheckedPackage {
@@ -43,6 +45,9 @@ impl RefinementWorld for CheckedPackage {
     }
     fn source_package(&self) -> Option<&CheckedPackage> {
         Some(self)
+    }
+    fn package_model_input(&self) -> Option<&PackageModelInput<'_>> {
+        None
     }
 }
 
@@ -53,10 +58,23 @@ impl RefinementWorld for PackageModelInput<'_> {
     fn source_package(&self) -> Option<&CheckedPackage> {
         None
     }
+    fn package_model_input(&self) -> Option<&PackageModelInput<'_>> {
+        Some(self)
+    }
+}
+
+/// A borrowed original row expression, without evaluating or projecting it.
+pub enum MappingExpressionView<'a> {
+    /// The checked source row.
+    Source(&'a CheckedRow),
+    /// The admitted package row and its stored evaluation bindings.
+    Package(&'a super::package::Expression<'a>),
 }
 
 /// An authenticated mapping expression, read under its model system's meter.
 pub trait MappingExpression: sealed::Sealed {
+    /// Borrow this expression's original data in its native representation.
+    fn member_view(&self) -> MappingExpressionView<'_>;
     /// Evaluate the actual expression against the generated current observation.
     ///
     /// # Errors
@@ -70,6 +88,9 @@ pub trait MappingExpression: sealed::Sealed {
 }
 
 impl MappingExpression for CheckedRow {
+    fn member_view(&self) -> MappingExpressionView<'_> {
+        MappingExpressionView::Source(self)
+    }
     fn read(
         &self,
         system: &ModelSystem<'_>,
@@ -121,7 +142,17 @@ impl FieldMapping for FieldRow {
 }
 
 /// A borrowed object association and its visible and hidden fields.
+pub enum ObjectMappingView<'a> {
+    /// The original checked source object row.
+    Source(&'a ObjectRow),
+    /// The original admitted package object row.
+    Package(&'a super::package::Object<'a>),
+}
+
+/// Borrowed members of an original object mapping.
 pub trait ObjectMapping: sealed::Sealed {
+    /// Borrow the original native row without assembling its fields.
+    fn member_view(&self) -> ObjectMappingView<'_>;
     /// The original abstract object declaration.
     fn abstract_type(&self) -> &DeclarationKey;
     /// The original concrete object declaration.
@@ -133,6 +164,9 @@ pub trait ObjectMapping: sealed::Sealed {
 }
 
 impl ObjectMapping for ObjectRow {
+    fn member_view(&self) -> ObjectMappingView<'_> {
+        ObjectMappingView::Source(self)
+    }
     fn abstract_type(&self) -> &DeclarationKey {
         &self.abstract_type
     }
@@ -179,7 +213,17 @@ pub enum MappingTarget<'a> {
 }
 
 /// One borrowed concrete class and its original abstract target.
+pub enum StepMappingView<'a> {
+    /// The original checked source step row.
+    Source(&'a StepRow),
+    /// The original admitted package step row.
+    Package(&'a super::package::Step<'a>),
+}
+
+/// Borrowed members of an original step mapping.
 pub trait StepMapping: sealed::Sealed {
+    /// Borrow the original native row without assembling its target.
+    fn member_view(&self) -> StepMappingView<'_>;
     /// The exact declared concrete class.
     fn class(&self) -> &StepClass;
     /// The actual target, without converting package data into checked source.
@@ -187,6 +231,9 @@ pub trait StepMapping: sealed::Sealed {
 }
 
 impl StepMapping for StepRow {
+    fn member_view(&self) -> StepMappingView<'_> {
+        StepMappingView::Source(self)
+    }
     fn class(&self) -> &StepClass {
         &self.class
     }
@@ -227,7 +274,17 @@ impl StepMapping for StepRow {
 }
 
 /// The one rule read interface used by mapping, step decisions and replay.
+pub enum RefinementMemberView<'a> {
+    /// The original checked source declaration.
+    Source(&'a CheckedRefinement),
+    /// The original admitted package declaration.
+    Package(&'a super::package::PackageRefinement<'a>),
+}
+
+/// Borrowed members of an original refinement declaration.
 pub trait RefinementRead: sealed::Sealed {
+    /// Borrow the original native declaration without deriving any member.
+    fn member_view(&self) -> RefinementMemberView<'_>;
     /// The original declared identifier.
     fn name(&self) -> &str;
     /// The abstract source alias or authenticated package model identity.
@@ -300,6 +357,9 @@ pub trait RefinementRead: sealed::Sealed {
 }
 
 impl RefinementRead for CheckedRefinement {
+    fn member_view(&self) -> RefinementMemberView<'_> {
+        RefinementMemberView::Source(self)
+    }
     fn name(&self) -> &str {
         self.name()
     }

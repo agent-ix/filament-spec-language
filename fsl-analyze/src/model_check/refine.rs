@@ -38,6 +38,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::refinement_kernel::{
+    abstract_classes, candidate_lasso_has_fair_run, check_initial,
+    check_protocol_initial_with_transition_limit, check_protocol_state_relations,
+    check_protocol_step_with_transition_limit, check_step_for_model,
+    open_protocol_systems_with_initial_limit, open_systems_with_initial_limit, AbstractClass,
+    AbstractProtocolSystem, RefinementSystems,
+};
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessKind};
@@ -56,22 +63,18 @@ use fsl_eval::simulation::{
     ExpansionLimit, ExpansionStop, InitialStateRefusal, SubjectSystem, TransitionSystem,
 };
 use fsl_replay::{
-    abstract_classes, candidate_lasso_has_fair_run, check_initial,
-    check_protocol_initial_with_transition_limit, check_protocol_state_relations,
-    check_protocol_step_with_transition_limit, check_step_for_model,
-    open_protocol_systems_with_initial_limit, open_systems_with_initial_limit, AbstractClass,
-    AbstractProtocolSystem, CandidateFairState, CandidateFairStep, CandidateLivenessError,
-    CertifiedEdge, CertifiedPosition, ConcreteStep, CounterexampleKind, IncompleteCause, Lasso,
-    LivenessHalf, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
-    ProtocolRelationError, ProtocolStateRelation, ProtocolSystemsRefusal, ReachedLimit,
-    RefinementFailure, RefinementOutcome, RefinementPosition, RefinementSystems, RunStats,
-    SafetyOutcome, SafetyUndecided, SimulationCertificate, StepResult, StepVerdict, SubjectRefusal,
-    Taken, TemporalCounterexample, UndecidedCause, UndefinedEvaluation, Undetermined,
+    CandidateFairState, CandidateFairStep, CandidateLivenessError, CertifiedEdge,
+    CertifiedPosition, ConcreteStep, CounterexampleKind, IncompleteCause, Lasso, LivenessHalf,
+    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ProtocolRelationError,
+    ProtocolStateRelation, ProtocolSystemsRefusal, ReachedLimit, RefinementFailure,
+    RefinementOutcome, RefinementPosition, RunStats, SafetyOutcome, SafetyUndecided,
+    SimulationCertificate, StepResult, StepVerdict, SubjectRefusal, Taken, TemporalCounterexample,
+    UndecidedCause, UndefinedEvaluation, Undetermined,
 };
 use ix_trace_rs::implements;
 
 #[cfg(test)]
-use fsl_replay::{check_protocol_initial, check_protocol_step};
+use super::refinement_kernel::{check_protocol_initial, check_protocol_step};
 
 use super::check::{fault, not_simulated, widen, ModelCheckRefusal, BOUND_POSITIONS};
 use super::fair_summary::{
@@ -262,7 +265,7 @@ fn check_with(
     let refinement = request.refinement;
     let max_states = request.limits.limits.max_states;
     let opened = match (
-        refinement.abstract_side(),
+        super::refinement_kernel::abstract_side(refinement),
         request.abstract_protocol_binding,
     ) {
         (fsl_semantics::check::AbstractSide::Model, _) => open_systems_with_initial_limit(
@@ -479,7 +482,10 @@ fn check_with(
             },
         }
     };
-    let liveness = if refinement.abstract_operation_fairness().next().is_none() {
+    let liveness = if super::refinement_kernel::abstract_operation_fairness(refinement)
+        .next()
+        .is_none()
+    {
         None
     } else if matches!(
         safety,
@@ -1010,9 +1016,7 @@ impl Run<'_, '_> {
             return Ok(None);
         };
         self.validate_candidate_graph()?;
-        let internal: BTreeSet<&str> = self
-            .refinement
-            .abstract_internal()
+        let internal: BTreeSet<&str> = super::refinement_kernel::abstract_internal(self.refinement)
             .iter()
             .map(|class| class.spelling())
             .collect();
@@ -1066,7 +1070,7 @@ impl Run<'_, '_> {
                     .successors
                     .iter()
                     .filter_map(|(transition, _)| {
-                        fsl_replay::protocol_transition_class(protocol, transition)
+                        super::refinement_kernel::protocol_transition_class(protocol, transition)
                     })
                     .filter(|class| !internal.contains(class.as_str()))
                     .collect();
@@ -1197,11 +1201,10 @@ impl Run<'_, '_> {
         let Some(protocol) = self.abstract_protocol else {
             return Ok(());
         };
-        let concrete_fairness: Vec<_> = self
-            .refinement
-            .concrete_operation_fairness()
-            .cloned()
-            .collect();
+        let concrete_fairness: Vec<_> =
+            super::refinement_kernel::concrete_operation_fairness(self.refinement)
+                .cloned()
+                .collect();
         if concrete_fairness.is_empty() {
             return Ok(());
         }
@@ -1932,15 +1935,17 @@ impl Run<'_, '_> {
                 .last()
                 .map(|step| step.concrete_post.clone())
                 .unwrap_or_else(|| path.concrete_initial.clone());
-            let internal: BTreeSet<_> = self
-                .refinement
-                .abstract_internal()
-                .iter()
-                .map(|class| class.spelling())
-                .collect();
+            let internal: BTreeSet<_> =
+                super::refinement_kernel::abstract_internal(self.refinement)
+                    .iter()
+                    .map(|class| class.spelling())
+                    .collect();
             let mut concrete_attached = false;
             for (protocol_transition, reached) in trace.transitions.iter().zip(&trace.candidates) {
-                let class = fsl_replay::protocol_transition_class(protocol, protocol_transition);
+                let class = super::refinement_kernel::protocol_transition_class(
+                    protocol,
+                    protocol_transition,
+                );
                 let visible = class.is_some_and(|class| !internal.contains(class.as_str()));
                 let concrete = if !concrete_attached && visible {
                     concrete_edge
@@ -2068,9 +2073,7 @@ impl Run<'_, '_> {
             initial_state,
             prefix,
             over_binding: None,
-            fairness: self
-                .refinement
-                .concrete_operation_fairness()
+            fairness: super::refinement_kernel::concrete_operation_fairness(self.refinement)
                 .cloned()
                 .collect(),
             kind: CounterexampleKind::Formula,
@@ -2300,8 +2303,7 @@ impl Run<'_, '_> {
             else {
                 return None;
             };
-            self.refinement
-                .concrete_operation_fairness()
+            super::refinement_kernel::concrete_operation_fairness(self.refinement)
                 .find(|assumption| {
                     let operation = assumption.operation();
                     self.concrete
@@ -2311,16 +2313,15 @@ impl Run<'_, '_> {
                 .map(|_| (transition.clone(), clause.clone()))
         }) {
             if let Some(protocol) = self.abstract_protocol {
-                let Some(assumption) =
-                    self.refinement
-                        .concrete_operation_fairness()
-                        .find(|assumption| {
-                            let operation = assumption.operation();
-                            self.concrete
-                                .operation_text(operation.declaring_type(), operation.name())
-                                == Some(transition.operation())
-                        })
-                else {
+                let Some(assumption) = super::refinement_kernel::concrete_operation_fairness(
+                    self.refinement,
+                )
+                .find(|assumption| {
+                    let operation = assumption.operation();
+                    self.concrete
+                        .operation_text(operation.declaring_type(), operation.name())
+                        == Some(transition.operation())
+                }) else {
                     return Err(End::Fault(InternalFault::new(
                         "refinement-check",
                         "undetermined-assumption-has-a-checked-class",
@@ -2956,11 +2957,10 @@ impl Run<'_, '_> {
                 .or_insert_with(|| transition.clone());
         }
         let identities: Vec<ModelTransition> = identities.into_values().collect();
-        let abstract_fairness: Vec<_> = self
-            .refinement
-            .abstract_operation_fairness()
-            .cloned()
-            .collect();
+        let abstract_fairness: Vec<_> =
+            super::refinement_kernel::abstract_operation_fairness(self.refinement)
+                .cloned()
+                .collect();
         let classes = (self.classes_of)(self.abstract_system, &abstract_fairness, &identities)
             .map_err(End::Fault)?;
         let transitions: Vec<ModelTransition> = self
@@ -2982,17 +2982,14 @@ impl Run<'_, '_> {
                 .copied()
                 .ok_or_else(|| fault("every-edge-transition-is-numbered"))
         };
-        let concrete_fairness: Vec<_> = self
-            .refinement
-            .concrete_operation_fairness()
-            .cloned()
-            .collect();
+        let concrete_fairness: Vec<_> =
+            super::refinement_kernel::concrete_operation_fairness(self.refinement)
+                .cloned()
+                .collect();
         let constraints =
             fairness_constraints(self.concrete, &concrete_fairness, &transitions, identity)?;
         if self.abstract_protocol.is_some()
-            || self
-                .refinement
-                .objects()
+            || super::refinement_kernel::object_mappings(self.refinement)
                 .any(|object| !object.hidden().is_empty())
         {
             return self.hidden_candidate_liveness(
@@ -3688,9 +3685,7 @@ impl Run<'_, '_> {
                 initial_state,
                 prefix,
                 over_binding: None,
-                fairness: self
-                    .refinement
-                    .concrete_operation_fairness()
+                fairness: super::refinement_kernel::concrete_operation_fairness(self.refinement)
                     .cloned()
                     .collect(),
                 kind: CounterexampleKind::Formula,
@@ -3845,15 +3840,11 @@ impl Run<'_, '_> {
         if stutters > 0 && stutters != walk.len() {
             return Err(fault("a-loop-is-all-stutter-or-all-model-steps").into());
         }
-        let constraint = self
-            .refinement
-            .abstract_operation_fairness()
+        let constraint = super::refinement_kernel::abstract_operation_fairness(self.refinement)
             .nth(class.constraint())
             .ok_or_else(|| fault("a-class-names-a-constraint-of-the-set"))?
             .clone();
-        let has_hidden = self
-            .refinement
-            .objects()
+        let has_hidden = super::refinement_kernel::object_mappings(self.refinement)
             .any(|object| !object.hidden().is_empty());
         let failure = if has_hidden {
             RefinementFailure::HiddenUnfair { constraint }
@@ -3870,9 +3861,7 @@ impl Run<'_, '_> {
                 initial_state,
                 prefix,
                 over_binding: None,
-                fairness: self
-                    .refinement
-                    .concrete_operation_fairness()
+                fairness: super::refinement_kernel::concrete_operation_fairness(self.refinement)
                     .cloned()
                     .collect(),
                 kind: CounterexampleKind::Formula,
@@ -4011,7 +4000,7 @@ mod tests {
     #[test]
     fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         let world = failing_compensation();
-        let systems = fsl_replay::open_protocol_systems(
+        let systems = super::refinement_kernel::open_protocol_systems(
             world.refinement(),
             &world.concrete_request(UNLIMITED),
             world.package(),
@@ -4064,14 +4053,16 @@ mod tests {
         };
         let traces = match *taken {
             Taken::ProtocolTraces(traces) => traces,
-            Taken::ProtocolPathRefs(paths) => paths.iter().map(|path| path.to_trace()).collect(),
+            Taken::ProtocolPathRefs(paths) => paths
+                .iter()
+                .map(super::refinement_kernel::materialize_protocol_path)
+                .collect(),
             other => panic!("bump takes protocol traces: {other:?}"),
         };
-        let fairness: Vec<_> = world
-            .refinement()
-            .abstract_operation_fairness()
-            .cloned()
-            .collect();
+        let fairness: Vec<_> =
+            super::refinement_kernel::abstract_operation_fairness(world.refinement())
+                .cloned()
+                .collect();
         let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
             .expect("both constraints name declared operations");
         let cancel = Cancel::new();

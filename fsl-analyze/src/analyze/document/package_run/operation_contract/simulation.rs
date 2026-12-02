@@ -47,8 +47,7 @@ pub fn simulation_facts(
 ) -> Result<SimulationFacts, &'static str> {
     let package = input.package();
     let model = input.refinement_model();
-    let lifting = refinement
-        .objects()
+    let lifting = crate::model_check::refinement_kernel::object_mappings(refinement)
         .map(|object| {
             let abstract_type = model
                 .type_identity(object.abstract_type())
@@ -250,7 +249,7 @@ fn shared_domains(
         .into_iter()
         .collect();
     let mut shared = Domains::new();
-    for object in refinement.objects() {
+    for object in crate::model_check::refinement_kernel::object_mappings(refinement) {
         let concrete = model
             .type_identity(object.concrete_type())
             .ok_or("simulation concrete object identity")?;

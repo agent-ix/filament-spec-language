@@ -32,6 +32,7 @@ mod product;
 mod quotient;
 mod reduce;
 mod refine;
+pub(crate) mod refinement_kernel;
 mod relation;
 mod request;
 mod scc;

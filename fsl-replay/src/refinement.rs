@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-020 §2: the layer-6 decisions of a refinement between two state
-//! models. [`map_state`] (FR-140) is the one function that computes the
-//! abstract state a concrete state stands for; [`check_initial`] and
-//! [`check_step`] (FR-141) decide each initial state and step with it. The
-//! product, the step check and replay all call these, so a verdict and its
-//! replay never disagree about what the abstract model saw.
+//! models. The certificate and replay checkers use [`map_state`] (FR-140),
+//! [`check_initial`] and [`check_step`] (FR-141) to rederive the abstract
+//! states and step decisions. Producer search owns its mapping and step
+//! implementation in `fsl-analyze`.
 
 mod clock_enabled;
 mod clock_rows;
+pub mod data;
 mod failure;
 mod history;
 mod liveness;

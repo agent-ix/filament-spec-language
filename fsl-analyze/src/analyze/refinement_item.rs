@@ -13,6 +13,7 @@
 
 use ix_trace_rs::implements;
 
+use crate::model_check::refinement_kernel::open_systems;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -21,9 +22,9 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    open_systems, replay_refinement_trace, settle_refinement, settle_refinement_refusal,
-    AbstractInitial, RefinementReplayRequest, RefinementTraceSettlement,
-    SimulationCertificateRequest, TemporalCounterexample,
+    replay_refinement_trace, settle_refinement, settle_refinement_refusal, AbstractInitial,
+    RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
+    TemporalCounterexample,
 };
 use fsl_semantics::check::{AbstractSide, Capability, CheckedRefinement, DeclarationFamily};
 use fsl_semantics::model::state::ModelState;
@@ -271,7 +272,7 @@ impl<'a> PackageRefinementSubject<'a> {
             .package()
             .refinement(declaration)
             .map_err(|refusal| fsl_replay::PackageRefinementRefusal::Unsupported(refusal.fact))?;
-        let refinement = fsl_replay::PackageRefinement::read(
+        let refinement = crate::model_check::refinement_kernel::read_package_refinement(
             view,
             input.package(),
             input,

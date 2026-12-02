@@ -56,14 +56,17 @@ pub enum ProtocolCandidate {
 
 /// The abstract protocol transition system used by refinement.
 pub struct AbstractProtocolSystem<'a> {
-    inner: ProtocolSystemKind<'a>,
-    required_temporal_fairness: Vec<RequiredTemporalFairness>,
-    replay_transitions: ReplayTransitions,
+    /// The admitted concrete protocol execution variant.
+    pub inner: ProtocolSystemKind<'a>,
+    /// The admitted operation fairness rows and their source identities.
+    pub required_temporal_fairness: Vec<RequiredTemporalFairness>,
+    /// The original transition and retained-byte ledgers.
+    pub replay_transitions: ReplayTransitions,
 }
 
 /// Why a replay charge was not made.
 #[derive(Debug)]
-pub(crate) enum ReplayStop {
+pub enum ReplayStop {
     /// A limit of the replay's allowance was reached.
     Limit(ReachedLimit),
     /// The run was cancelled; it decides nothing.
@@ -79,10 +82,13 @@ pub(crate) enum ReplayStop {
 /// `analysis.retained_bytes` (FR-255), so a direct caller of
 /// `check_protocol_initial` and `check_protocol_step` is limited too.
 #[derive(Debug)]
-struct ReplayTransitions {
-    max: std::cell::Cell<u64>,
-    consumed: std::cell::Cell<u64>,
-    retained: std::cell::RefCell<Budget>,
+pub struct ReplayTransitions {
+    /// The original transition ceiling.
+    pub max: std::cell::Cell<u64>,
+    /// Transitions already charged to this ledger.
+    pub consumed: std::cell::Cell<u64>,
+    /// The original retained-byte ledger.
+    pub retained: std::cell::RefCell<Budget>,
 }
 
 /// At most one caller value, for `analysis.retained_bytes`: every other row,
@@ -129,9 +135,13 @@ impl Default for ReplayTransitions {
     }
 }
 
-enum ProtocolSystemKind<'a> {
+/// The admitted protocol system's selected memory model.
+pub enum ProtocolSystemKind<'a> {
+    /// Sequential consistency.
     Sc(ProtocolSystem<'a, Sc>),
+    /// Total store order.
     Tso(ProtocolSystem<'a, Tso>),
+    /// Release-acquire.
     Ra(ProtocolSystem<'a, Ra>),
 }
 

@@ -146,6 +146,7 @@ mod product_action;
 mod proof_result;
 pub mod protocol_analysis;
 mod refinement;
+pub use refinement::data as refinement_data;
 mod refinement_query;
 mod request;
 mod result;
@@ -483,12 +484,11 @@ pub use refinement_query::{
 };
 
 pub use refinement::{
-    abstract_classes, abstract_step_arguments, candidate_edge_target_ordinal,
-    candidate_lasso_has_fair_run, candidate_lasso_has_fair_run_with_recurring_edge,
-    candidate_stutter_target_ordinal, check_initial, check_protocol_initial,
-    check_protocol_initial_with_transition_limit, check_protocol_state_relations,
-    check_protocol_step, check_protocol_step_with_transition_limit, check_step,
-    check_step_for_model, initial_history, map_state, open_protocol_systems,
+    abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run,
+    candidate_lasso_has_fair_run_with_recurring_edge, candidate_stutter_target_ordinal,
+    check_initial, check_protocol_initial, check_protocol_initial_with_transition_limit,
+    check_protocol_state_relations, check_protocol_step, check_protocol_step_with_transition_limit,
+    check_step, check_step_for_model, initial_history, map_state, open_protocol_systems,
     open_protocol_systems_with_initial_limit, open_systems, open_systems_with_initial_limit,
     protocol_observation_label, protocol_transition_class, step_history, step_view_over,
     AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,
