@@ -159,10 +159,12 @@ dependencies = [
  "ix-trace-rs 0.1.2",
  "proc-macro2",
  "quote",
+ "serde",
  "serde_json",
  "syn 2.0.119",
  "tempfile",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
