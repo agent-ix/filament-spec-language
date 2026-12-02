@@ -13,8 +13,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use filament_contract_model::{
-    CheckedBindingNameKind, CheckedNodeId, CheckedOccurrenceRole, CheckedSemanticNodeV2,
-    CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, PathConditionFrame, PathConditionFrameId,
+    CheckedBindingNameKind, CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm,
+    PathConditionFrame, PathConditionFrameId,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -173,11 +174,82 @@ fn positions(nodes: &[CheckedSemanticNodeV2]) -> IdMap<'_, usize> {
         .collect()
 }
 
+/// Retain the scanned prefix as package-wide visits advance. A guard can peek
+/// the same expression before its node visit consumes it.
+#[derive(Clone, Copy, Default)]
+struct ExpressionCursor {
+    expression: usize,
+    occurrence: usize,
+}
+
+#[cfg(test)]
+mod expression_cursor_tests {
+    use super::ExpressionCursor;
+    use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
+    #[test]
+    fn expression_lookups_preserve_ordinals_across_guard_peeks_and_exhaustion() {
+        use CheckedOccurrenceRole::{Declaration, Expression};
+        let occurrences = [
+            (Declaration, 0),
+            (Expression, 7),
+            (Declaration, 1),
+            (Expression, 12),
+            (Expression, 90),
+            (Declaration, 2),
+        ]
+        .map(|(role, ordinal)| CheckedOccurrence { role, ordinal });
+        let mut cursor = ExpressionCursor::default();
+        for (nth, expected) in [
+            (0, Some(7)),
+            (0, Some(7)),
+            (1, Some(12)),
+            (1, Some(12)),
+            (2, Some(90)),
+            (3, None),
+            (3, None),
+            (10, None),
+            (0, Some(7)),
+            (2, Some(90)),
+            (1, Some(12)),
+        ] {
+            assert_eq!(
+                cursor.ordinal(&occurrences, nth),
+                expected,
+                "expression visit {nth}"
+            );
+        }
+        assert_eq!(ExpressionCursor::default().ordinal(&[], 0), None);
+    }
+}
+
+impl ExpressionCursor {
+    #[implements("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
+    fn ordinal(&mut self, occurrences: &[CheckedOccurrence], nth: usize) -> Option<u64> {
+        if nth < self.expression {
+            *self = Self::default();
+        }
+        while let Some(occurrence) = occurrences.get(self.occurrence) {
+            if occurrence.role == CheckedOccurrenceRole::Expression {
+                if self.expression == nth {
+                    return Some(occurrence.ordinal);
+                }
+                self.expression += 1;
+            }
+            self.occurrence += 1;
+        }
+        None
+    }
+}
+
 /// The walk of one owner's body over the emitted graph.
 struct Walk<'a> {
     nodes: &'a [CheckedSemanticNodeV2],
     index: &'a IdMap<'a, usize>,
     resolved: HashMap<*const CheckedNodeId, usize>,
+    expression_cursors: Vec<ExpressionCursor>,
 }
 
 impl<'a> Walk<'a> {
@@ -193,13 +265,9 @@ impl<'a> Walk<'a> {
     }
 
     /// The `nth` expression occurrence ordinal of the node at `position`.
-    fn expression_ordinal(&self, position: usize, nth: usize) -> Option<u64> {
-        self.nodes[position]
-            .occurrences
-            .iter()
-            .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Expression)
-            .nth(nth)
-            .map(|occurrence| occurrence.ordinal)
+    #[implements("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
+    fn expression_ordinal(&mut self, position: usize, nth: usize) -> Option<u64> {
+        self.expression_cursors[position].ordinal(&self.nodes[position].occurrences, nth)
     }
 
     /// The guard of `term` as its node position and the expression occurrence
@@ -457,6 +525,7 @@ pub(super) fn visits(
         nodes,
         index: &index,
         resolved: HashMap::new(),
+        expression_cursors: vec![ExpressionCursor::default(); nodes.len()],
     };
     let mut kept_visit = |visit: Visit| {
         if keep[visit.node] {
@@ -570,6 +639,7 @@ pub(super) fn derive(
         nodes,
         index: &index,
         resolved: HashMap::new(),
+        expression_cursors: vec![ExpressionCursor::default(); nodes.len()],
     };
     // The reader walks every function owner, in FR-322's package-wide order
     // (declaration source position, then node id), with each node's
@@ -674,6 +744,7 @@ pub(super) fn rederive(
         nodes,
         index: &index,
         resolved: HashMap::new(),
+        expression_cursors: vec![ExpressionCursor::default(); nodes.len()],
     };
     let mut wanted = HashMap::<usize, Vec<(usize, usize, u64)>>::new();
     for (at, record) in records.iter().enumerate() {
