@@ -156,6 +156,7 @@ pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) models: &'a [super::lowering::AdmittedModel],
     pub(crate) probabilistic: &'a [super::ProbabilisticDeclaration],
     pub(crate) time_sources: &'a [super::temporal_clause::ModelTimeSource],
+    pub(crate) hybrids: &'a [super::HybridDeclaration],
     pub(crate) dispatch_tables: &'a [super::DispatchTable],
     pub(crate) sealing_meter: &'a mut filament_exact::Meter,
     /// The check's own `s3.*` limits, which each synthesis body is typed
@@ -170,6 +171,7 @@ pub(crate) type CheckedForms = (Vec<CheckedSynthesis>, u64);
 
 #[implements("FR-255-AC-54")]
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements("FR-1021-AC-3")]
 pub(crate) fn check_forms(
     forms: &[fsl_forms::SynthesisForm],
     context: SynthesisCheckContext<'_>,
@@ -183,6 +185,7 @@ pub(crate) fn check_forms(
         models,
         probabilistic,
         time_sources,
+        hybrids,
         dispatch_tables,
         sealing_meter,
         limits,
@@ -207,15 +210,30 @@ pub(crate) fn check_forms(
                 cause: Box::new(CheckCause::MissingQualifiedName(form.domain.clone())),
             }]);
         };
-        let Some(grammar) = named_type(
-            scope,
-            source_owners.get(&form.name.name),
-            &form.grammar.name,
-        ) else {
-            return Err(vec![SemanticCheckRefusal {
-                location,
-                cause: Box::new(CheckCause::MissingQualifiedName(form.grammar.clone())),
-            }]);
+        let hybrid = hybrids.iter().find(|hybrid| {
+            hybrid.form.name.name == form.grammar.name
+                || hybrid.form.name.name
+                    == form
+                        .grammar
+                        .name
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or(&form.grammar.name)
+        });
+        let grammar = if let Some(hybrid) = hybrid {
+            ValueType::String
+        } else {
+            let Some(grammar) = named_type(
+                scope,
+                source_owners.get(&form.name.name),
+                &form.grammar.name,
+            ) else {
+                return Err(vec![SemanticCheckRefusal {
+                    location,
+                    cause: Box::new(CheckCause::MissingQualifiedName(form.grammar.clone())),
+                }]);
+            };
+            grammar
         };
         let model_name = form.grammar.name.rsplit_once("::").map(|(model, _)| model);
         let time_source =
@@ -224,43 +242,52 @@ pub(crate) fn check_forms(
         // FSpec FR-800: a grammar that is a model object type selects plan
         // synthesis, whose candidate is the plan and whose domain is the
         // plan lengths, never negative.
-        let mut plan = match &grammar {
-            ValueType::Reference(object) => {
-                if let Some(component) = first_unbounded_component(scope.types(), &domain) {
-                    return Err(vec![SemanticCheckRefusal {
-                        location: location.clone(),
-                        cause: Box::new(CheckCause::SynthesisUnboundedDomain {
-                            component,
-                            span: form.domain.span,
-                        }),
-                    }]);
-                }
-                let lengths =
-                    matches!(&domain, ValueType::Int(lengths) if !lengths.lower().is_negative());
-                if !lengths {
-                    return Err(vec![SemanticCheckRefusal::ill_typed(
-                        &location,
-                        IllTypedCause::TypeMismatch,
-                    )]);
-                }
-                Some(
-                    super::plan_value::declare(
-                        scope,
-                        super::plan_value::PlanValueContext {
-                            named: &named,
-                            form,
-                            grammar: object,
-                            random_parameters: &random_parameters,
-                            time_source,
-                            source: source_owners.get(&form.name.name).unwrap_or(source),
-                            package_name,
-                            location: &location,
-                        },
-                    )
-                    .map_err(|refusal| vec![refusal])?,
+        let mut plan = if let Some(hybrid) = hybrid {
+            Some(
+                super::plan_value::declare_hybrid(
+                    scope,
+                    form,
+                    &hybrid.form,
+                    source_owners.get(&form.name.name).unwrap_or(source),
+                    package_name,
+                    &location,
                 )
+                .map_err(|refusal| vec![refusal])?,
+            )
+        } else {
+            match &grammar {
+                ValueType::Reference(object) => {
+                    if let Some(component) = first_unbounded_component(scope.types(), &domain) {
+                        return Err(vec![SemanticCheckRefusal {
+                            location: location.clone(),
+                            cause: Box::new(CheckCause::SynthesisUnboundedDomain {
+                                component,
+                                span: form.domain.span,
+                            }),
+                        }]);
+                    }
+                    let lengths = matches!(&domain, ValueType::Int(lengths) if !lengths.lower().is_negative());
+                    if !lengths {
+                        return Err(vec![SemanticCheckRefusal::ill_typed(
+                            &location,
+                            IllTypedCause::TypeMismatch,
+                        )]);
+                    }
+                    Some(
+                        super::plan_value::declare(
+                            scope,
+                            &named,
+                            form,
+                            object,
+                            source_owners.get(&form.name.name).unwrap_or(source),
+                            package_name,
+                            &location,
+                        )
+                        .map_err(|refusal| vec![refusal])?,
+                    )
+                }
+                _ => None,
             }
-            _ => None,
         };
         if let Some(plan) = &mut plan {
             if let Some(handle) = plan.shape.receiver_union.clone() {

@@ -3543,6 +3543,7 @@ impl PackageDeclarations {
                 models: &self.models,
                 probabilistic: &self.probabilistic,
                 time_sources: &self.time_sources,
+                hybrids: &self.hybrids,
                 dispatch_tables: &dispatch_tables,
                 sealing_meter: &mut contract_meter,
                 limits,
