@@ -87,7 +87,9 @@ fn omitting_one_given_branch_cannot_refute_a_mixed_elapsed_quantile() {
     let mut witness = refutation(&world, "Refuted", ratio(1, 2));
     assert_eq!(witness.paths.len(), 2, "the complete two-draw policy tree");
     witness.paths.pop();
-    parity(&settle_witness_tampered(&world, "Refuted", &witness));
+    parity(&settle_witness_tampered(&world, "Refuted", |offered| {
+        *offered = witness.clone();
+    }));
 }
 
 #[trace("FR-877-AC-9", "FR-877-AC-22")]
