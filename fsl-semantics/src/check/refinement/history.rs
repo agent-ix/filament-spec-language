@@ -608,6 +608,114 @@ mod stack_safe_history_tests {
             }
         }
         assert!(accepted > 8 && refused > 8, "{accepted} {refused}");
+        let (more_accepted, more_refused) = exact_text_and_enum_literals_match_recursive();
+        assert!(
+            more_accepted > 20 && more_refused > 20,
+            "{more_accepted} {more_refused}"
+        );
+    }
+
+    /// `written` as an `Option` of `name` in `layers` layers, or no form.
+    fn written_form(name: Option<&str>, layers: usize) -> Option<TypeForm> {
+        name.map(|name| wrapped(TypeForm::name(name, SPAN), layers))
+    }
+
+    /// The arms the Boolean/Integer/None inputs never reach: exact decimal
+    /// and rational literals, text, and enum members with the `written` form
+    /// handed down one `Option` layer at a time, matched and mismatched.
+    fn exact_text_and_enum_literals_match_recursive() -> (usize, usize) {
+        use filament_exact::{
+            DecimalType, EnumShape, IntegerInterval, NodeKey, PathSegment, RationalDomain,
+            RoundingMode, TextProfile, TextType, VariantId,
+        };
+        use fsl_forms::{ExactNumberForm, StringLiteral};
+
+        let interval = |low: i64, high: i64| {
+            IntegerInterval::new(Integer::from(low), Integer::from(high)).expect("ordered")
+        };
+        let declaration =
+            NodeKey::new("p", vec![PathSegment::Text("Colour".to_owned())], 0).expect("a node key");
+        let shape = EnumShape::new(
+            false,
+            ["Red", "Green"].map(|case| VariantId::new(declaration.clone(), case).expect("a case")),
+        );
+        let exact = |kind, first: i64, second: i64| {
+            HistoryLiteralForm::Exact(ExactNumberForm {
+                kind,
+                first: Integer::from(first),
+                second: Integer::from(second),
+                span: SPAN,
+            })
+        };
+        let text = |spelling: &str| {
+            HistoryLiteralForm::Text(StringLiteral::from_spelling(spelling).expect("quoted text"))
+        };
+        let member = |name: &str| HistoryLiteralForm::EnumMember(NameForm::new(name, SPAN));
+        let literals = [
+            exact(ExactNumberKind::Decimal, 5, 2),
+            exact(ExactNumberKind::Decimal, 5, i64::MAX),
+            exact(ExactNumberKind::Decimal, 5, -1),
+            exact(ExactNumberKind::Rational, 1, 2),
+            exact(ExactNumberKind::Rational, 1, 0),
+            text("\"abc\""),
+            text("\"far too long a text\""),
+            member("Colour::Red"),
+            member("Colour::Green"),
+            member("Colour::Blue"),
+            member("Other::Red"),
+            member("Red"),
+            HistoryLiteralForm::Boolean(false),
+            HistoryLiteralForm::None,
+        ];
+        let declared_leaves = [
+            ValueType::Decimal(
+                DecimalType::new(
+                    Integer::from(0_i64),
+                    Integer::from(999_i64),
+                    0,
+                    3,
+                    RoundingMode::default(),
+                )
+                .expect("a decimal type"),
+            ),
+            ValueType::Rational(
+                RationalDomain::new(interval(0, 9), interval(1, 4)).expect("a rational domain"),
+            ),
+            ValueType::Text(TextType::new(0, 8, TextProfile::UnicodeScalars).expect("a text type")),
+            ValueType::Enum(shape),
+            ValueType::Boolean,
+        ];
+        let writtens = [None, Some("Colour"), Some("Other")];
+        let (mut accepted, mut refused) = (0, 0);
+        for literal in &literals {
+            for leaf in &declared_leaves {
+                for layers in 0..4 {
+                    let declared = options(leaf.clone(), layers);
+                    for name in writtens {
+                        // The form has as many layers as the type, one
+                        // fewer, or none, so the hand-down runs out too.
+                        for written_layers in [layers, layers.saturating_sub(1), 0] {
+                            let written = written_form(name, written_layers);
+                            let new = format!(
+                                "{:?}",
+                                Checker::literal(literal, &declared, written.as_ref())
+                            );
+                            let old = format!(
+                                "{:?}",
+                                literal_recursive(literal, &declared, written.as_ref())
+                            );
+                            assert_eq!(new, old, "{literal:?} {declared:?} {written:?}");
+                            if new.starts_with("Ok") {
+                                accepted += 1;
+                            } else {
+                                refused += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (accepted, refused)
     }
 
     /// A 20,000-deep `Option` row literal on 512 KiB. The depth is below
