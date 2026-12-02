@@ -254,7 +254,7 @@ fn a_related_by_clause_enables_only_related_steps_and_refuses_an_unrelated_repla
             max_live_instances: None,
         },
         &envelope_at(forged, node, occurrence),
-        &NO_ATOMS,
+        None,
         ReplayLimits::default(),
     );
     let Err(ReplayRefusal::ModelTrace(refusal)) = replayed else {
@@ -337,7 +337,7 @@ fn replay_does_not_call_a_false_node_constraint_a_related_by_failure() {
             max_live_instances: None,
         },
         &envelope_at(counterexample, node, occurrence),
-        &NO_ATOMS,
+        None,
         ReplayLimits::default(),
     );
     let Err(ReplayRefusal::ModelTrace(refusal)) = replayed else {
@@ -434,7 +434,7 @@ fn replay_names_a_failed_relation_on_an_attempt_result_binder() {
             max_live_instances: None,
         },
         &envelope_at(counterexample, node, occurrence),
-        &NO_ATOMS,
+        None,
         ReplayLimits::default(),
     );
     let Err(ReplayRefusal::ModelTrace(refusal)) = replayed else {

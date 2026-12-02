@@ -102,12 +102,8 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
          temporal NoLate using inf over (c: M::Call) clock \"model-steps\" on origin \
          { always holds(not c.late) }\n",
     );
-    let system = world.system();
     // Two live clocks: `z` and one element's `x`.
     let max_clocks = NonZeroU64::MIN.saturating_add(1);
-    let timed = TimedSystem::with_max_clocks(&system, "M", max_clocks).expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     let counterexample = TemporalCounterexample {
         over_binding: None,
         fairness: Vec::new(),
@@ -115,17 +111,23 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
         closure_stutters: Vec::new(),
         ..payload(&world, Vec::new(), CounterexampleKind::TimeLock, None)
     };
-    let (settlement, _) = fsl_replay::replay_timed_counterexample(
-        &timed,
-        &counterexample,
-        None,
-        &letters,
-        system.meter_limits(),
-        &Limits::default(),
+    let request = world.request();
+    let subject =
+        fsl_replay::checked_subject(&request, Vec::new()).expect("the native timed subject");
+    let (key, occurrence) = crate::model_settle_support::model_anchor(crate::timed_world::PACKAGE);
+    let result = fsl_replay::replay_timed_counterexample(
+        &subject,
+        &fsl_replay::TimedReplay {
+            model: "M".to_owned(),
+            exploration: Limits::default(),
+            max_clocks,
+            digital: false,
+        },
+        &crate::model_settle_support::envelope_at(counterexample, key, occurrence),
     )
     .expect("replays");
     assert_eq!(
-        settlement,
+        result.settlement,
         ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None,

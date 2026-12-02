@@ -521,7 +521,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
             ),
             &subject,
             &envelope_at(payload, identity.clone(), occurrence.clone()),
-            &letters,
+            None,
             ReplayLimits::default(),
         )
         .expect("replays")

@@ -168,7 +168,7 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
     use fsl_analyze::analyze::{analyze_items, zone_item, Engines, TimedItem};
     use fsl_analyze::zone_check::{ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
     use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
-    use fsl_replay::{CertificateCheckLimits, CertifiedItem, ModelTraceReplayResult};
+    use fsl_replay::{CertificateCheckLimits, CertifiedItem};
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
     use fsl_route::reductions::{ObligationReductions, Reductions};
 
@@ -203,20 +203,23 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
         },
         certificate_limits: CertificateCheckLimits::default(),
         replay: Box::new(|payload| {
-            let evaluator_clause = node.clause().evaluator_view();
+            let request = world.request();
+            let subject = fsl_replay::checked_subject(&request, Vec::new())
+                .expect("the native timed subject");
             fsl_replay::replay_timed_counterexample(
-                &timed,
-                payload,
-                Some(&evaluator_clause),
-                &letters,
-                system.meter_limits(),
-                &fsl_eval::simulation::Limits::default(),
+                &subject,
+                &fsl_replay::TimedReplay {
+                    model: "M".to_owned(),
+                    exploration: fsl_eval::simulation::Limits::default(),
+                    max_clocks: DEFAULT_MAX_CLOCKS,
+                    digital: false,
+                },
+                &crate::model_settle_support::envelope_at(
+                    payload.clone(),
+                    node.identity(),
+                    node_occurrence(node),
+                ),
             )
-            .map(|(settlement, hints)| ModelTraceReplayResult {
-                settlement,
-                hints,
-                terminals: world.package.graph().terminal_keys(),
-            })
         }),
     };
     let mut records = analyze_items(

@@ -1112,7 +1112,7 @@ fn replay_both(
         wire.clone(),
         &trace,
         &envelope,
-        &letters,
+        None,
         ReplayLimits::default(),
     ));
     let emission =
@@ -1140,7 +1140,7 @@ fn replay_both(
         },
         &trace,
         &envelope,
-        &letters,
+        None,
         ReplayLimits::default(),
     ));
 }

@@ -37,7 +37,7 @@ fn replay_bounded(
         ),
         &subject,
         &envelope_at(payload, clause, occurrence),
-        case.letters,
+        None,
         ReplayLimits::default(),
     )
 }

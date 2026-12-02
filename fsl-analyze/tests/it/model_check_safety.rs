@@ -785,7 +785,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
             ),
             &subject,
             &envelope_at(payload, node.identity().clone(), occurrence(node)),
-            &letters,
+            None,
             &[],
             ReplayLimits::default(),
         )
@@ -1947,7 +1947,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             ),
             &subject,
             &envelope_at(payload, identity.clone(), occurrence.clone()),
-            &letters,
+            None,
             &selections,
             ReplayLimits::default(),
         )

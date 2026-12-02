@@ -264,7 +264,7 @@ impl Chatter {
                 max_live_instances: None,
             },
             &envelope_at(payload, clause_node, occurrence),
-            self.letters,
+            None,
             ReplayLimits::default(),
         )
     }

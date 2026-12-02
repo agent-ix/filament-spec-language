@@ -176,7 +176,7 @@ impl Case {
                     max_live_instances: None,
                 },
                 &envelope_at(payload.clone(), clause_node.clone(), occurrence.clone()),
-                letters,
+                None,
                 &self.temporal_clock_selections,
                 ReplayLimits::default(),
             )
@@ -487,7 +487,7 @@ impl Case {
                     max_live_instances: None,
                 },
                 &envelope_at(payload.clone(), clause_node.clone(), occurrence.clone()),
-                letters,
+                None,
                 &self.temporal_clock_selections,
                 ReplayLimits::default(),
             )
@@ -636,6 +636,52 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
             assert_ne!(
                 case.record("Fill", &letters, &outcome).label,
                 ResultLabel::Proved
+            );
+        }
+    }
+}
+
+/// A producer's all-false readings cannot refute a true protocol clause;
+/// the same genuine counted prefix does refute the authored false control.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
+    let letters = CellV(|_| false);
+    for (formula, refuted) in [
+        ("eventually[0,2] holds(k.v >= 0)", false),
+        ("eventually[0,2] holds(k.v >= 3)", true),
+    ] {
+        let case = repaired_fill(formula);
+        let outcome = case.check("Fill", &letters);
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the all-false producer writes a counterexample: {outcome:?}");
+        };
+        assert!(
+            !counterexample.prefix.is_empty(),
+            "the counted prefix executes real steps"
+        );
+        let item = case.replaying_protocol_item("Fill", &letters);
+        let replayed = (item.replay)(&counterexample).expect("the native protocol witness replays");
+        if refuted {
+            assert!(
+                matches!(
+                    replayed.settlement,
+                    fsl_replay::ModelTraceSettlement::Reproduced {
+                        value: fsl_replay::ModelTraceValue::Truth(false),
+                        ..
+                    }
+                ),
+                "{replayed:?}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    replayed.settlement,
+                    fsl_replay::ModelTraceSettlement::Inconclusive(
+                        fsl_replay::DisagreementCause::Verdicts { .. }
+                    )
+                ),
+                "{replayed:?}"
             );
         }
     }

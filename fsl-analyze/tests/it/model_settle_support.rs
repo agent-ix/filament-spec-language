@@ -218,7 +218,7 @@ pub(crate) fn replay(
         ),
         &trace_subject(case),
         &envelope(payload),
-        &NO_ATOMS,
+        None,
         ReplayLimits::default(),
     )
 }

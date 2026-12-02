@@ -52,7 +52,7 @@ fn replay(
             stutter_closure: false,
         },
         &envelope_at(payload, clause_node, occurrence),
-        &letters,
+        None,
         ReplayLimits::default(),
     )
 }

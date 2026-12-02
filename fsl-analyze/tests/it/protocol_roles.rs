@@ -318,7 +318,7 @@ impl World {
                         max_live_instances: None,
                     },
                     &envelope_at(payload.clone(), node, occurrence),
-                    &crate::counter::Letters { atom: |_| None },
+                    None,
                     ReplayLimits::default(),
                 )
             },
@@ -366,7 +366,7 @@ impl World {
                 max_live_instances,
             },
             &envelope_at(payload, clause_node, occurrence),
-            letters,
+            None,
             ReplayLimits::default(),
         )
     }

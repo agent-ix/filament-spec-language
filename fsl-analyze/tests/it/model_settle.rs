@@ -200,7 +200,7 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
             ),
             &trace_subject(&case),
             &envelope_at(payload, node, occurrence),
-            &NO_ATOMS,
+            None,
             ReplayLimits::default(),
         )
     };
@@ -761,7 +761,7 @@ fn a_race_counterexample_over_a_model_subject_refuses_the_replay() {
         ),
         &trace_subject(&case),
         &envelope_at(payload, node, occurrence),
-        &NO_ATOMS,
+        None,
         ReplayLimits::default(),
     );
     let (refused, _, _) = refusal(result);
@@ -836,7 +836,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
             ),
             &trace_subject(&case),
             &envelope_at(payload, node.clone(), occurrence.clone()),
-            &NO_ATOMS,
+            None,
             ReplayLimits::default(),
         )
     };

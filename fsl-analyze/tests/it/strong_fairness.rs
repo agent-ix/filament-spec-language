@@ -307,11 +307,11 @@ pub(crate) fn mutex_lasso_for(fairness: &str) -> (Fixture, TemporalCounterexampl
 fn a_weakly_fair_lasso_is_refused_under_strong_each() {
     for fairness in [WEAK_EACH, STRONG_WHOLE] {
         let (fixture, payload) = mutex_lasso_for(fairness);
-        replay_with(&fixture, payload, is_one).expect("reproduces");
+        replay_with(&fixture, payload).expect("reproduces");
     }
 
     let (fixture, payload) = mutex_lasso_for(STRONG_EACH);
-    let error = replay_with(&fixture, payload, is_one).expect_err("unfair");
+    let error = replay_with(&fixture, payload).expect_err("unfair");
     let ReplayRefusal::UnfairLasso { constraint } = &error else {
         panic!("expected an unfair lasso, got {error:?}");
     };
@@ -323,7 +323,7 @@ fn a_weakly_fair_lasso_is_refused_under_strong_each() {
 
     let (fixture, mut payload) = mutex_lasso_for(WEAK_EACH);
     payload.prefix.pop();
-    let (cause, code, tag) = refusal(replay_with(&fixture, payload, is_one));
+    let (cause, code, tag) = refusal(replay_with(&fixture, payload));
     assert!(
         matches!(cause, ModelTraceRefusal::LoopOpen { .. }),
         "{cause:?}"
@@ -341,7 +341,7 @@ fn a_weakly_fair_lasso_is_refused_under_strong_each() {
 fn a_loop_that_enables_nothing_starved_and_a_stutter_loop_are_fair() {
     let fixture = handoff(STRONG_EACH);
     let payload = found(&fixture, is_one);
-    replay_with(&fixture, payload, is_one).expect("reproduces");
+    replay_with(&fixture, payload).expect("reproduces");
 
     let stutter = counter(
         crate::counter::document(false),
@@ -353,7 +353,7 @@ fn a_loop_that_enables_nothing_starved_and_a_stutter_loop_are_fair() {
         .lasso
         .as_ref()
         .is_some_and(|lasso| lasso.terminal_stutter));
-    let result = replay_with(&stutter, payload, is_zero).expect("reproduces");
+    let result = replay_with(&stutter, payload).expect("reproduces");
     assert!(matches!(
         result.settlement,
         ModelTraceSettlement::Reproduced { .. }
@@ -391,7 +391,7 @@ pub(crate) fn settle_en1(
         )
         .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
-        |payload| replay_with(fixture, payload.clone(), atom),
+        |payload| replay_with(fixture, payload.clone()),
     )
 }
 

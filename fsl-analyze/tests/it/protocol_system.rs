@@ -252,7 +252,7 @@ impl Case {
                 max_live_instances: None,
             },
             &envelope_at(payload, node, occurrence),
-            &NO_ATOMS,
+            None,
             selections,
             ReplayLimits::default(),
         )

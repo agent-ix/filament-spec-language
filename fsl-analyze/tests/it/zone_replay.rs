@@ -57,19 +57,26 @@ fn replay_with_hints(
     derived: bool,
     exploration: &Limits,
 ) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
-    let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
-    let evaluator_clause = node.clause().evaluator_view();
-    fsl_replay::replay_timed_counterexample(
-        &timed,
-        payload,
-        (!derived).then_some(&evaluator_clause),
-        &letters,
-        system.meter_limits(),
-        exploration,
-    )
+    let request = world.request();
+    let subject =
+        fsl_replay::checked_subject(&request, Vec::new()).expect("the native timed subject");
+    let (key, occurrence) = if derived {
+        crate::model_settle_support::model_anchor(crate::timed_world::PACKAGE)
+    } else {
+        (node.identity(), fsl_replay::node_occurrence(node))
+    };
+    let replayed = fsl_replay::replay_timed_counterexample(
+        &subject,
+        &fsl_replay::TimedReplay {
+            model: "M".to_owned(),
+            exploration: *exploration,
+            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            digital: false,
+        },
+        &crate::model_settle_support::envelope_at(payload.clone(), key, occurrence),
+    )?;
+    Ok((replayed.settlement, replayed.hints))
 }
 
 pub(crate) fn replay(
@@ -333,7 +340,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
                 node.identity(),
                 fsl_replay::OccurrenceKey::new(node.identity(), node.claim().clone()),
             ),
-            &letters,
+            None,
             fsl_replay::ReplayLimits::default(),
         );
         let (cause, code) = refusal(refused.map(|result| result.settlement));

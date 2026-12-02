@@ -743,7 +743,7 @@ pub(crate) fn replay_unit_result(
         wire,
         subject,
         &envelope,
-        letters,
+        None,
         &unit.temporal_clock_selections,
         ReplayLimits::default(),
     )

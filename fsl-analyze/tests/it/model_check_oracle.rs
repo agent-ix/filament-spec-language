@@ -136,7 +136,6 @@ mod catalogue_verdicts {
         payload: fsl_replay::TemporalCounterexample,
         node: filament_exact::NodeKey,
         occurrence: filament_semantic_value::provenance::OccurrenceKey,
-        letters: &dyn fsl_eval::model_subject::ModelLetters,
     ) -> fsl_replay::ModelTraceReplayResult {
         fsl_replay::replay_model_trace(
             crate::model_settle_support::request(
@@ -148,7 +147,7 @@ mod catalogue_verdicts {
             ),
             &world.model_trace_subject(&["x"]),
             &crate::model_settle_support::envelope_at(payload, node, occurrence),
-            letters,
+            None,
             fsl_replay::ReplayLimits::default(),
         )
         .expect("the counterexample replays through fsl-replay")
@@ -332,7 +331,6 @@ mod catalogue_verdicts {
             *finite.clone(),
             invariant_node,
             invariant_occurrence,
-            &crate::model_settle_support::NO_ATOMS,
         );
         assert!(matches!(
             finite_replay.settlement,
@@ -370,7 +368,6 @@ mod catalogue_verdicts {
             *deadlock.clone(),
             deadlock_node,
             deadlock_occurrence,
-            &crate::model_settle_support::NO_ATOMS,
         );
         assert!(matches!(
             deadlock_replay.settlement,
@@ -449,7 +446,6 @@ mod catalogue_verdicts {
             *lasso.clone(),
             liveness_node,
             liveness_occurrence,
-            &letters,
         );
         assert!(matches!(
             liveness_replay.settlement,

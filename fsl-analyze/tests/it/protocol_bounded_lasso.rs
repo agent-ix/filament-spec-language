@@ -117,7 +117,7 @@ fn replay_selecting(
             max_live_instances: None,
         },
         &envelope_at(payload.clone(), clause_node, occurrence),
-        letters,
+        None,
         &case.temporal_clock_selections,
         ReplayLimits::default(),
     )

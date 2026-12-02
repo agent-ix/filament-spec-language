@@ -489,7 +489,7 @@ impl Case {
             ),
             &self.trace_subject(selection),
             &envelope_at(payload, node, occurrence),
-            self.letters,
+            None,
             ReplayLimits::default(),
         )
     }
@@ -538,7 +538,7 @@ impl Case {
             ),
             &self.trace_subject(selection),
             &envelope_at(payload, clause_node, occurrence),
-            self.letters,
+            None,
             ReplayLimits::default(),
         )
     }
