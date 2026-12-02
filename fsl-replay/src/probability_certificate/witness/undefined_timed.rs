@@ -183,7 +183,7 @@ pub(super) fn replay(
     let mut current = current.clone();
     let monitor_phase = String::from("pending");
     let mut mass = rational(1);
-    let mut edges = 0;
+    let mut edges: usize = 0;
     let mut elapsed_total = rational(0);
     let mut current_tail = crate::DigitalTail::Running;
     let mut seen_product = BTreeSet::new();

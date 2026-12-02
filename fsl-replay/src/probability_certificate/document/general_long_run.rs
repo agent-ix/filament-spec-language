@@ -1680,6 +1680,26 @@ mod tests {
             .unwrap(),
             expected
         );
+        for infinity in [true, false] {
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            if infinity {
+                wire["values"][0]["value"] = json!({"positive_infinity": true});
+            } else {
+                wire["values"].as_array_mut().unwrap().reverse();
+            }
+            let changed = super::super::canonical(&wire, limits().bytes).unwrap();
+            assert!(
+                matches!(
+                    super::super::read_general_activation_probability_certificate(
+                        &changed,
+                        limits(),
+                        &cancel
+                    ),
+                    Err(ProbabilityDocumentError::MalformedMember("values"))
+                ),
+                "activation probabilities remain finite and canonically ordered"
+            );
+        }
         let mut meter = limits().accounting_meter(&cancel);
         let mut storage = limits().storage_bytes;
         assert!(

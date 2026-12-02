@@ -1077,7 +1077,9 @@ impl LawCell {
                 budget.cancel,
             )?;
             crate::probability_certificate::document::check_scalar(&difference, budget.limits)?;
-            if difference.numerator().is_positive() || (strict && difference.is_zero()) {
+            if (!difference.numerator().is_negative() && !difference.is_zero())
+                || (strict && difference.is_zero())
+            {
                 return Ok(false);
             }
         }

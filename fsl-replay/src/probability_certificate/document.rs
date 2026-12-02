@@ -1936,6 +1936,24 @@ fn read_document_profile_in_role(
             }
         }
     }
+    // The activation role retains its original strict row ordering. The
+    // ordinary mixed finite/infinite reward role has its separate key union.
+    if general_activation {
+        for pair in values.windows(2) {
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+            let scope = ModelKeyScope::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                cancel,
+            );
+            let order = scope.compare(pair[0].state.as_bytes(), pair[1].state.as_bytes());
+            drop(scope);
+            if !order.map_err(|error| admission.refusal(error))?.is_lt() {
+                return Err(ProbabilityDocumentError::MalformedMember("values"));
+            }
+        }
+    }
     let mut value_keys = values
         .iter()
         .map(|row| row.state.clone())
