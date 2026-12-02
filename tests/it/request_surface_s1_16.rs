@@ -1563,7 +1563,7 @@ fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_sel
         vec![(
             "model_based_test",
             json!({"clause":node_id,"seed":7,"max_cases":20,
-                "initial":"spine-snapshot.json"}),
+                "max_trace_length":8,"initial":"spine-snapshot.json"}),
         )],
         Some(&model),
     );
