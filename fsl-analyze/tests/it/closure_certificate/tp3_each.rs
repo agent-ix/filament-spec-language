@@ -136,13 +136,10 @@ fn claim(
     reads: Vec<Reading>,
     guard: Option<Reading>,
 ) -> Invariant {
-    let (package, clause) = package_with_activated_clause(
-        &world.documents.document,
-        &world.body,
-        "C",
-        activation,
-        formula,
-    );
+    let body = world.body.clone() + &crate::counter::clause_text_on("C", activation, formula);
+    let package =
+        crate::counter::package_with_mode(&world.documents.document, &body, world.check_mode);
+    let clause = package.graph().temporal_clauses()[0].clause().clone();
     let letters = ValueLetters::of(&clause, reads, guard);
     world.declared_with(package, clause, Box::new(letters))
 }
