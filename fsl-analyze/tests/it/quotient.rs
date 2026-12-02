@@ -1102,11 +1102,9 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     };
     assert_eq!(last(counterexample).1, 2, "q.v reaches 2");
     assert_eq!(last(counterexample).1, last(plain).1);
-    assert!(reproduced_any(&fixture.replay(
-        Some(0),
-        crate::partial_order::below_two(),
-        counterexample.as_ref().clone()
-    )));
+    assert!(reproduced_any(
+        &fixture.replay(Some(0), counterexample.as_ref().clone())
+    ));
 
     // The constrained counterexample.
     let counting = count(&[
