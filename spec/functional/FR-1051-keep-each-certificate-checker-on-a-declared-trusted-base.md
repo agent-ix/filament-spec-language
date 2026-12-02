@@ -3,6 +3,8 @@ id: FR-1051
 title: "Keep each certificate checker on a declared trusted base"
 type: FR
 relationships:
+  - target: ix://agent-ix/filament-spec-language/FR-205
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-282
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-921

@@ -547,7 +547,9 @@ pub fn settle_protocol_check(
             value: ra.max_messages(),
         }),
     };
-    match load_buffering_warnings(&certificate.subject.protocol_subject()) {
+    match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
+        &certificate.subject,
+    )) {
         Ok(warnings) => record.warnings = warnings,
         // FR-220, FR-126: the pre-check stopped on the budget the run's own
         // construction stopped on, before any state was explored. It decided

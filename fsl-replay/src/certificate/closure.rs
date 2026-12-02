@@ -105,7 +105,7 @@ use crate::certificate::check::{
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
 use crate::certificate::subject::{
-    own_item, own_item_clause, CheckedSubject, ProtocolCheckSubject,
+    own_item, own_item_clause, protocol_subject, CheckedSubject, ProtocolCheckSubject,
 };
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::identity::ClauseRootRefusal;
@@ -495,7 +495,7 @@ fn check_protocol(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let subject = request.subject.protocol_subject();
+    let subject = protocol_subject(&request.subject);
     let model = admit(
         subject.model.simulation.clone(),
         &subject.model.proof_bounds,

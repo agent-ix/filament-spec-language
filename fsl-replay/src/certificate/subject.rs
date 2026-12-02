@@ -15,14 +15,11 @@ use filament_exact::{NodeKey, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::model_subject::{
-    CapacityBinding, ModelInstance, ModelLetters, ModelSubject, RoleBinding,
-};
+use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject, ProtocolSubjectData};
 use fsl_eval::simulation::model::{
     ClauseLetters, ExpansionLimits, LettersRefusal, ModelCheckInput, ModelSimulationRequest,
     ModelSystem, PackageModelInput, PopulationUniverse,
 };
-use fsl_eval::simulation::protocol::ResolvedMemory;
 use fsl_foundation::bound::ProofBound;
 use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
 use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
@@ -147,35 +144,18 @@ impl<'a> CheckedSubject<'a> {
 /// A check entry's protocol subject (FR-205, ADR-027 PS-1): a
 /// [`CheckedSubject`] together with one protocol clause of its package and
 /// the clause's bindings, all plain data.
-#[derive(Clone)]
-#[implements("FR-1051-AC-4")]
-pub struct ProtocolCheckSubject<'a> {
-    /// The model subject the protocol's roles act on.
-    pub model: CheckedSubject<'a>,
-    /// The declared name of one protocol clause of the subject's package.
-    pub protocol: String,
-    /// The selected object for a reference-typed `over` parameter.
-    pub over: ModelInstance,
-    /// A binding for each static role.
-    pub roles: Vec<RoleBinding>,
-    /// A binding for each `symbolic(<name>)` queue capacity (FSpec FR-785).
-    pub capacities: Vec<CapacityBinding>,
-    /// The resolved memory model of each outermost `parallel` (FR-219).
-    pub memory: ResolvedMemory,
-}
+pub type ProtocolCheckSubject<'a> = ProtocolSubjectData<CheckedSubject<'a>>;
 
-impl<'a> ProtocolCheckSubject<'a> {
-    /// The protocol subject rebuilt over the checked package's own model input.
-    #[implements("FR-1051-AC-4", "FR-338-AC-1")]
-    pub(crate) fn protocol_subject(&self) -> fsl_eval::model_subject::ProtocolSubject<'a> {
-        fsl_eval::model_subject::ProtocolSubject {
-            model: self.model.model_subject(),
-            protocol: self.protocol.clone(),
-            over: self.over.clone(),
-            roles: self.roles.clone(),
-            capacities: self.capacities.clone(),
-            memory: self.memory.clone(),
-        }
+/// The protocol subject rebuilt over the checked package's own model input.
+#[implements("FR-1051-AC-4", "FR-338-AC-1")]
+pub(crate) fn protocol_subject<'a>(subject: &ProtocolCheckSubject<'a>) -> ProtocolSubject<'a> {
+    ProtocolSubject {
+        model: subject.model.model_subject(),
+        protocol: subject.protocol.clone(),
+        over: subject.over.clone(),
+        roles: subject.roles.clone(),
+        capacities: subject.capacities.clone(),
+        memory: subject.memory.clone(),
     }
 }
 
