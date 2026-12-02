@@ -3672,10 +3672,12 @@ fn a_run_of_zero_delay_cycles_takes_the_unweighted_fraction() {
 }
 
 /// FSpec FR-407 "Time windows": a delay adds no position. The sampled and the
-/// exact route read the same hand-computed value on each one-behaviour model.
+/// exact route read the same hand-computed value on each one-behaviour model,
+/// the exact one over the region route FR-204-AC-47 states.
 /// `send` is the only step. At 5 ms and 6 ms it lands after the window; at
 /// 4 ms it is the position at 4 ms; under a time invariant the state after
 /// `send` at 2 ms is not quiescent, so it has no stutter position either.
+#[trace("FR-204-AC-47")]
 #[test]
 fn a_timed_formula_reads_no_position_inside_a_delay_on_either_route() {
     const HELD: &str = "time invariant Held when { self.phase = 1 } { self.x <= 10 ms }\n";
@@ -3754,13 +3756,31 @@ fn a_timed_formula_reads_no_position_inside_a_delay_on_either_route() {
         expected.push((name, Some(ratio(i64::from(holds), 1)), holds));
     }
     assert_eq!(sampled, expected, "sampled route");
-    // Each window starts above 0 ms, so ADR-038 reads the claim over clock
-    // regions: until that process is built the exact route stops
-    // `incomplete` (QSL-3495). The hand values above stand.
-    let exact_expected: Vec<_> = expected
-        .iter()
-        .map(|(name, _, _)| (*name, "incomplete".to_owned()))
-        .collect();
+    // Every delay is given and every interval closed, and no window opens at
+    // 0 ms, so FSpec FR-421 "Closed and strict conditions" reads each claim
+    // over clock regions; ADR-038 builds that single-window region process
+    // for given delays. Its value is the hand probability above, the same on
+    // every idle-tail choice, so `>= 0.5` settles `proved` at 1 and
+    // `refuted` at 0 (FR-416 "How claims read a time-lock"):
+    // - Eventually: positions at 0 ms and 5 ms, none at 4 ms: 0, refuted.
+    // - Always: no position at 4 ms, the `always` holds vacuously: 1, proved.
+    // - Until: no position at 4 ms where the right operand holds: 0, refuted.
+    // - Window: positions at 0 ms and 6 ms, none in [3 ms, 5 ms]: 0, refuted.
+    // - AtHorizon: `send`'s post-state at 4 ms has `phase = 1`: 1, proved;
+    //   its idle tail's stutters follow a positive delay, so after 4 ms.
+    // - Invariant: the run ends in a time-lock at the 2 ms position, the
+    //   last one it has, so none is stamped 4 ms: 0, refuted.
+    let exact_expected: Vec<_> = [
+        ("Eventually", "refuted"),
+        ("Always", "proved"),
+        ("Until", "refuted"),
+        ("Window", "refuted"),
+        ("AtHorizon", "proved"),
+        ("Invariant", "refuted"),
+    ]
+    .into_iter()
+    .map(|(name, word)| (name, word.to_owned()))
+    .collect();
     assert_eq!(exact, exact_expected, "exact route");
 }
 
