@@ -1180,11 +1180,16 @@ mod stack_safe_tests {
         ModelSubjectRef, OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
         ProbScheduler,
     };
+    use crate::check::timed_model::{ClockConstraint, ClockId};
     use crate::check::{AdmittedModel, OccurrenceKey};
     use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::domain_package::DomainPackage;
+    use crate::model::domain_package::{
+        DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord, ValueTypeRef,
+    };
     use crate::model::normalize::{normalize, NormalizeOutcome};
     use crate::small_stack::on_small_stack;
+    use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::{Meter, Origin, Role};
     use filament_semantic_value::selection::DefinitionRef;
@@ -1315,22 +1320,83 @@ mod stack_safe_tests {
         }
     }
 
-    /// A claim predicate: an admitted package predicate (which has no source
-    /// body to lower, so refuses), or a clock-reading one whose parts each
-    /// hold a nested predicate or none (`true`). No part names a clock
-    /// constraint: those need a model with clock places.
+    /// One part of a clock predicate: a nested data predicate (`None` is
+    /// `true`) and its atomic clock constraints, each `(clock, op, bound)`.
+    #[derive(Clone, Debug)]
+    struct Part {
+        data: Option<Shape>,
+        clocks: Vec<(usize, ClockOp, i64)>,
+    }
+
+    /// A claim predicate: a data predicate over a source-checked body (which
+    /// lowers), an admitted package predicate (which has no source body to
+    /// lower, so refuses), or a clock-reading one whose parts each hold a
+    /// nested predicate or none (`true`) and clock constraints.
     #[derive(Clone, Debug)]
     enum Shape {
+        Data,
         Package,
-        Clocked(Vec<Option<Shape>>),
+        Clocked(Vec<Part>),
     }
 
     fn occurrence() -> OccurrenceKey {
         OccurrenceKey::new(fixture_key("claim"), Origin::new(Role::new("claim"), 0))
     }
 
+    fn constraint(&(clock, op, bound): &(usize, ClockOp, i64)) -> ClockConstraint {
+        ClockConstraint::from_parts(
+            ClockId::from_index(clock),
+            Vec::new(),
+            Vec::new(),
+            None,
+            op,
+            Rational::from_integer(filament_exact::Integer::from(bound)),
+            fsl_foundation::Span { start: 0, end: 0 },
+            None,
+        )
+    }
+
+    /// The checked body of a closed Boolean function, the body of every
+    /// data predicate (built once for each test thread).
+    fn data_body() -> crate::check::ir::CheckedBody {
+        thread_local! {
+            static BODY: crate::check::ir::CheckedBody = {
+                let parser = fsl_cst::ParserContext::new();
+                let text = "language \"ix:native\" edition \"1-draft\";\n\
+                     profile v = \"filament.value.complete/v1\";\n\
+                     function f using v(): Boolean pure { true and false }";
+                let parsed = fsl_cst::parse(
+                    &parser,
+                    fsl_foundation::SourceIdentity::new("predicate", "unit"),
+                    "unit.native",
+                    text.as_bytes(),
+                    fsl_cst::Limits::default(),
+                )
+                .expect("the source parses");
+                let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
+                let graph = crate::check::PackageDeclarations::assemble(
+                    parsed.source().reference().clone(),
+                    "fixture".to_owned(),
+                    unit,
+                    crate::model::intake::SelectedModels::default(),
+                    Vec::new(),
+                )
+                .expect("the source assembles")
+                .check(
+                    filament_semantic_value::checking::CheckMode::Linked,
+                    filament_semantic_value::checking::CheckingLimits::default(),
+                    &crate::check::test_support::ZeroRewardEvaluator,
+                )
+                .expect("the source checks");
+                graph.function_state(0).expect("f").body.body().clone()
+            };
+        }
+        BODY.with(Clone::clone)
+    }
+
     fn predicate(shape: &Shape) -> CheckedPredicate {
         match shape {
+            Shape::Data => CheckedPredicate::of_source_body(data_body(), 0),
             Shape::Package => {
                 CheckedPredicate::of_package(occurrence(), fixture_key("predicate"), 0)
             }
@@ -1338,30 +1404,81 @@ mod stack_safe_tests {
                 0,
                 parts
                     .iter()
-                    .map(|part| (part.as_ref().map(predicate), Vec::new()))
+                    .map(|part| {
+                        (
+                            part.data.as_ref().map(predicate),
+                            part.clocks.iter().map(constraint).collect(),
+                        )
+                    })
                     .collect(),
             ),
         }
     }
 
-    /// Every shape of nesting up to `depth`, parts of up to two.
-    fn shapes(depth: usize) -> Vec<Shape> {
-        let mut found = vec![
-            Shape::Package,
-            Shape::Clocked(vec![]),
-            Shape::Clocked(vec![None]),
-            Shape::Clocked(vec![None, None]),
-        ];
-        if depth == 0 {
-            return found;
+    /// Whether a part of `shape` (or of a predicate below it) holds a
+    /// constraint on one of the model's two clocks.
+    fn constrained(shape: &Shape) -> bool {
+        match shape {
+            Shape::Data | Shape::Package => false,
+            Shape::Clocked(parts) => parts.iter().any(|part| {
+                part.clocks.iter().any(|(clock, _, _)| *clock < 2)
+                    || part.data.as_ref().is_some_and(constrained)
+            }),
         }
-        let inner = shapes(depth - 1);
-        let options: Vec<Option<Shape>> = std::iter::once(None)
-            .chain(inner.iter().take(9).cloned().map(Some))
+    }
+
+    /// The constraint lists a part may hold: none; one; three out of order
+    /// over two clocks (the walk sorts them by place, then comparison, then
+    /// bound); a repeated one (deduplicated); one on a clock the model does
+    /// not have (refused); and one of each comparison (ranked).
+    fn clock_menu() -> Vec<Vec<(usize, ClockOp, i64)>> {
+        vec![
+            vec![],
+            vec![(0, ClockOp::GreaterOrEqual, 1)],
+            vec![
+                (1, ClockOp::LessOrEqual, 2),
+                (0, ClockOp::GreaterOrEqual, 5),
+                (0, ClockOp::GreaterOrEqual, 3),
+            ],
+            vec![
+                (0, ClockOp::GreaterOrEqual, 1),
+                (0, ClockOp::GreaterOrEqual, 1),
+            ],
+            vec![(2, ClockOp::Equal, 1)],
+            vec![
+                (0, ClockOp::Less, 2),
+                (0, ClockOp::Greater, 2),
+                (0, ClockOp::Equal, 2),
+                (0, ClockOp::LessOrEqual, 2),
+            ],
+        ]
+    }
+
+    /// Every shape of nesting up to `depth`, with parts of up to two.
+    fn shapes(depth: usize) -> Vec<Shape> {
+        let mut found = vec![Shape::Data, Shape::Package, Shape::Clocked(vec![])];
+        let datas: Vec<Option<Shape>> = if depth == 0 {
+            vec![None, Some(Shape::Data), Some(Shape::Package)]
+        } else {
+            let inner = shapes(depth - 1);
+            let step = (inner.len() / 8).max(1);
+            std::iter::once(None)
+                .chain([Some(Shape::Data)])
+                .chain(inner.iter().step_by(step).take(8).cloned().map(Some))
+                .collect()
+        };
+        let parts: Vec<Part> = datas
+            .iter()
+            .flat_map(|data| {
+                clock_menu().into_iter().map(|clocks| Part {
+                    data: data.clone(),
+                    clocks,
+                })
+            })
             .collect();
-        for first in &options {
+        for first in &parts {
             found.push(Shape::Clocked(vec![first.clone()]));
-            for second in &options {
+            for second in parts.iter().take(10) {
                 found.push(Shape::Clocked(vec![first.clone(), second.clone()]));
             }
         }
@@ -1374,25 +1491,59 @@ mod stack_safe_tests {
         model: bool,
         over: bool,
         unit: bool,
+        /// Whether the model's clock places are lowered first (so that a
+        /// constraint finds its place).
+        places: bool,
     }
 
     const FULL: Context = Context {
         model: true,
         over: true,
         unit: true,
+        places: true,
     };
 
+    fn declared(label: &str) -> DeclarationKey {
+        DeclarationKey::fixture(label)
+    }
+
+    /// An admitted model of one object type `R` with two clock fields, the
+    /// places `R/c0` and `R/c1`.
     fn admitted_model() -> AdmittedModel {
+        let object = declared("R");
+        let mut records = vec![DomainPackageRecord::ObjectType(ObjectTypeRecord {
+            key: object.clone(),
+            interface_features: None,
+            abstract_type: false,
+            supertypes: Vec::new(),
+        })];
+        for index in 0..2 {
+            records.push(DomainPackageRecord::FieldMember(FieldMemberRecord {
+                key: declared(&format!("R/c{index}")),
+                owner: object.clone(),
+                value_type: ValueTypeRef::Clock,
+                multiplicity: Multiplicity {
+                    lower: 1,
+                    upper: Some(1),
+                    ordered: false,
+                    unique: true,
+                },
+                presence: filament_exact::Presence::Required,
+                subsets: Vec::new(),
+                redefines: None,
+                position: index,
+            }));
+        }
         let package = DomainPackage::new(
             DomainPackageRef {
                 identity: "test/orders".to_owned(),
             },
-            vec![],
+            records,
         );
         let NormalizeOutcome::Completed(view) =
             normalize(&package, ModelNormalizationLimits::UNLIMITED)
         else {
-            panic!("the empty package normalizes");
+            panic!("the package normalizes");
         };
         AdmittedModel::new(&package, &view)
             .expect("the view is the package's own")
@@ -1472,6 +1623,12 @@ mod stack_safe_tests {
         let boolean = lowering
             .type_node(&ValueType::Boolean, &at)
             .expect("the Boolean type lowers");
+        if context.places && context.model {
+            let fields = clock_fields(&models[0]);
+            lowering
+                .clock_places(&fields, fixture_key("model"), &at)
+                .expect("the model's clock places lower");
+        }
         let claim = claim(context);
         let binders = vec![Binder {
             slot: 0,
@@ -1501,14 +1658,19 @@ mod stack_safe_tests {
 
     /// FR-254-AC-14: the walk of `predicate_statement` lowers every clock
     /// predicate of nesting up to three to the node, the refusal and the
-    /// inserted nodes of the recursive body, with the model, the `over`
-    /// parameter and the time unit each present and absent (the first
-    /// refusal wins, after the nodes lowered before it).
+    /// inserted nodes of the recursive body. The parts carry clock
+    /// constraints on the model's two clocks (listed out of order, repeated,
+    /// one of each comparison, one on a clock the model lacks), and the
+    /// model, the `over` parameter, the time unit and the lowered clock
+    /// places are each present and absent in turn (the first refusal wins,
+    /// after the nodes lowered before it). A data predicate lowers a
+    /// source-checked closed Boolean body, where the old body and the walk
+    /// alike insert its nodes and refer to the result.
     #[trace("FR-254-AC-14")]
     #[test]
     fn stack_safe_predicate_statement_matches_recursive() {
         let all = shapes(2);
-        let (mut keyed, mut refused) = (0_usize, 0_usize);
+        let (mut keyed, mut refused, mut constraining) = (0_usize, 0_usize, 0_usize);
         for context in [
             FULL,
             Context {
@@ -1523,6 +1685,10 @@ mod stack_safe_tests {
                 unit: false,
                 ..FULL
             },
+            Context {
+                places: false,
+                ..FULL
+            },
         ] {
             for shape in &all {
                 let checked = predicate(shape);
@@ -1534,12 +1700,16 @@ mod stack_safe_tests {
                 );
                 if walked.0.is_ok() {
                     keyed += 1;
+                    constraining += usize::from(constrained(shape));
                 } else {
                     refused += 1;
                 }
             }
         }
-        assert!(keyed > 50 && refused > 100, "{keyed} {refused}");
+        assert!(
+            keyed > 50 && refused > 100 && constraining > 50,
+            "{keyed} {refused} {constraining}"
+        );
     }
 
     /// FR-254-AC-14: a clock predicate whose first part holds the next one,

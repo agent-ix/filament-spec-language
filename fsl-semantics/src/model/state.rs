@@ -2719,6 +2719,19 @@ mod stack_safe_tests {
         )
     }
 
+    /// A map of `false` to `first` and `true` to `second`.
+    fn map_of(first: Value, second: Value) -> Value {
+        filament_exact::from_admitted_map(
+            filament_exact::MapType::new(ValueType::Boolean, ValueType::Boolean, None)
+                .expect("a Boolean key does not nest"),
+            vec![
+                (Value::Boolean(false), first),
+                (Value::Boolean(true), second),
+            ],
+        )
+        .expect("the keys are distinct Booleans")
+    }
+
     /// Every value of nesting up to `depth`: quantities within and over the
     /// bound, an absent and a present option, and sequences of up to three
     /// elements.
@@ -2737,6 +2750,7 @@ mod stack_safe_tests {
             found.push(option_of(first.clone()));
             found.push(sequence_of(vec![first.clone()]));
             for second in &inner {
+                found.push(map_of(first.clone(), second.clone()));
                 found.push(sequence_of(vec![first.clone(), second.clone()]));
                 for third in inner.iter().take(5) {
                     found.push(sequence_of(vec![
@@ -2807,6 +2821,16 @@ mod stack_safe_tests {
                     "T",
                     CompositeShape::Tuple(vec![ValueType::Boolean, ValueType::Boolean]),
                 ),
+                filament_semantic_value::declaration::CompositeDeclaration::new(
+                    node("U"),
+                    "U",
+                    CompositeShape::Union(vec![
+                        filament_semantic_value::declaration::UnionMemberDeclaration::resolved(
+                            filament_exact::Identifier::new("m").expect("an identifier"),
+                            vec![ValueType::Boolean],
+                        ),
+                    ]),
+                ),
             ],
             [],
         )
@@ -2839,7 +2863,7 @@ mod stack_safe_tests {
             &["c"],
         ];
         let (mut composite_hits, mut composite_misses) = (0_usize, 0_usize);
-        for label in ["R", "T", "X"] {
+        for label in ["R", "T", "U", "X"] {
             for first in &slots {
                 for second in &slots {
                     let value = composite(label, first.clone(), second.clone());
@@ -2864,6 +2888,19 @@ mod stack_safe_tests {
         assert!(
             composite_hits > 20 && composite_misses > 100,
             "{composite_hits} {composite_misses}"
+        );
+        // A union composite reads as no violation, below any path, in the
+        // old body and in the walk alike: its payload is never entered.
+        let union = composite("U", present(quantity(9)), present(quantity(9)));
+        for rest in [vec![], vec!["m".to_owned()], vec!["0".to_owned()]] {
+            assert_eq!(violation_at(&bound, &union, &rest, &types), None);
+            assert_eq!(violation_at_recursive(&bound, &union, &rest, &types), None);
+        }
+        // A map reports the position of the entry (entries ascend by key).
+        let map = map_of(quantity(1), quantity(9));
+        assert_eq!(
+            violation_at(&bound, &map, &[], &types),
+            Some(vec![PathStep::Index(1)])
         );
     }
 
