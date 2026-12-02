@@ -357,7 +357,8 @@ fn check_universal_atoms_and_certificate<'a>(
         instance,
     }];
     let initial = package_system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");

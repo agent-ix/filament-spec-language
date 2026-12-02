@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Arc;
 
 use super::causes::{
-    ClockIdentityAllocation, ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal,
-    NamedPopulationIncomplete, NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause,
+    ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
+    NativeAllocation, NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause,
     ProtocolClauseSnapshot, UnsupportedConstruct,
 };
 use super::consequent::{
@@ -409,6 +409,22 @@ fn unavailable_clock_origin(origins: &ReferenceOrigins) -> Halt {
     })))
 }
 
+fn integer_copy_using(
+    integer: &Integer,
+    funding: (&mut dyn filament_exact::Reservation, &dyn Fn() -> Halt),
+) -> Result<Integer, Halt> {
+    let (allocation, denied) = funding;
+    let bytes = integer.copy_footprint().bytes;
+    if bytes != 0 {
+        allocation.reserve(bytes).map_err(|_| denied())?;
+    }
+    integer.try_clone().map_err(|failure| match failure {
+        filament_exact::IntegerCopyError::Allocation { requested } => {
+            Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
+        }
+    })
+}
+
 fn clock_identity_halt(
     error: fsl_semantics::model::clock_reference::identity::IdentityError,
 ) -> Halt {
@@ -421,9 +437,9 @@ fn clock_identity_halt(
                 u128::from(limit.required),
             ))),
         ),
-        IdentityError::Canonical(quire_canonical::Error::Allocation { requested }) => Halt::Family(
-            FamilyResult::Refused(Box::new(ClockIdentityAllocation(requested))),
-        ),
+        IdentityError::Canonical(quire_canonical::Error::Allocation { requested }) => {
+            Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
+        }
         IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
             invariant("checked-clock-place-identity-is-canonical")
         }
@@ -932,11 +948,19 @@ enum EvaluationFamily {
     Protocol,
 }
 
+/// The ordinary native construction capability; borrowing one does not
+/// introduce a quota, accounting counter, debit or cancellation observer.
+enum NativeFunding<'call> {
+    OrdinaryNoQuota(fsl_foundation::native_allocation::NoQuotaReservation),
+    BorrowedOrdinary(&'call mut dyn filament_exact::Reservation),
+}
+
 pub(crate) struct Machine<'a, 'm, N> {
     /// The package the body evaluates against: a checked package's scope
     /// and function table, or a bytes-only package's own world (FR-533).
     world: World<'a>,
     objects: &'a ObjectEnvironment,
+    native_funding: Option<NativeFunding<'m>>,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -1287,6 +1311,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Self {
             world,
             objects,
+            native_funding: Some(NativeFunding::OrdinaryNoQuota(
+                fsl_foundation::native_allocation::NoQuotaReservation,
+            )),
             clock_declarations: world
                 .graph()
                 .map(|graph| graph.clock_declaration_table().clone()),
@@ -1336,6 +1363,40 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
+    /// Lend the ordinary native allocator policy to the same task loop.
+    /// Callers supply the explicit no-quota capability; physical allocator
+    /// failures remain the original native errors.
+    pub(crate) fn with_ordinary_allocation(
+        mut self,
+        allocation: &'m mut dyn filament_exact::Reservation,
+    ) -> Self {
+        self.native_funding = Some(NativeFunding::BorrowedOrdinary(allocation));
+        self
+    }
+
+    fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
+        let mut funding = self
+            .native_funding
+            .take()
+            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
+        let result = match &mut funding {
+            NativeFunding::OrdinaryNoQuota(allocation) => integer_copy_using(
+                integer,
+                (allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            ),
+            NativeFunding::BorrowedOrdinary(allocation) => integer_copy_using(
+                integer,
+                (*allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            ),
+        };
+        self.native_funding = Some(funding);
+        result
+    }
+
     /// Attach the admitted package's atomic Clock declaration context.
     pub(crate) fn with_clock_declarations(
         mut self,
@@ -1347,13 +1408,53 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     #[implements("FR-230-AC-71")]
     fn clock_place_reference(
-        &self,
+        &mut self,
         node: N,
         owner: &ObjectReference,
         origins: &ReferenceOrigins,
         place: &NodeKey,
         selectors: Vec<Value>,
     ) -> Result<ClockPlaceReference, Halt> {
+        let mut funding = self
+            .native_funding
+            .take()
+            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
+        let result = match &mut funding {
+            NativeFunding::OrdinaryNoQuota(allocation) => self.clock_place_reference_using(
+                node,
+                owner,
+                origins,
+                place,
+                selectors,
+                (allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            ),
+            NativeFunding::BorrowedOrdinary(allocation) => self.clock_place_reference_using(
+                node,
+                owner,
+                origins,
+                place,
+                selectors,
+                (*allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            ),
+        };
+        self.native_funding = Some(funding);
+        result
+    }
+
+    fn clock_place_reference_using(
+        &self,
+        node: N,
+        owner: &ObjectReference,
+        origins: &ReferenceOrigins,
+        place: &NodeKey,
+        selectors: Vec<Value>,
+        funding: (&mut dyn filament_exact::Reservation, &dyn Fn() -> Halt),
+    ) -> Result<ClockPlaceReference, Halt> {
+        let (allocation, denied) = funding;
         use fsl_semantics::model::clock_reference::identity::{
             Decimal, PathEntry, PlaceIdentity, SlotIndex,
         };
@@ -1380,10 +1481,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let source = declarations.source_declarations();
         let population = match source.declaration_scope_for_node(population_node) {
             Some(scope) => scope.clone(),
-            None => source
-                .catalog_scope(provenance.declaration())
-                .cloned()
-                .ok_or_else(unavailable)?,
+            None => match source.catalog_scope(provenance.declaration()) {
+                Some(scope) => scope.clone(),
+                None => source
+                    .scope(provenance.declaration())
+                    .map_err(Halt::Fault)?,
+            },
         };
         let positions = run
             .template
@@ -1431,8 +1534,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ))
             .map_err(clock_identity_halt)?;
-        ClockPlaceReference::new(owner.universe().clone(), &text)
-            .map_err(|_| invariant("checked-clock-place-identity-is-canonical"))
+        use filament_exact::{ClockPlaceReferenceError, ClockPlaceReferenceReserveError};
+        ClockPlaceReference::new(owner.universe().clone(), &text, allocation).map_err(|failure| {
+            match failure {
+                ClockPlaceReferenceError::Construction(_) => {
+                    invariant("checked-clock-place-identity-is-canonical")
+                }
+                ClockPlaceReferenceError::Reservation(
+                    ClockPlaceReferenceReserveError::Allocation { requested },
+                ) => Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested)))),
+                ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Denied) => {
+                    denied()
+                }
+            }
+        })
     }
 
     /// FR-1000: evaluate against the reference literals admitted with the
@@ -3104,7 +3219,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 return Ok(());
             }
             NodeKind::Literal(literal) => {
-                self.push_value(N::literal(literal).clone(), false);
+                let value = match N::literal(literal) {
+                    Value::Integer(integer) => Value::Integer(self.native_integer_copy(integer)?),
+                    other => other.clone(),
+                };
+                self.push_value(value, false);
                 return Ok(());
             }
             NodeKind::Local(slot) => return self.eval_local(*slot),
@@ -7894,5 +8013,185 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_has_no_size() {
         assert!(size_of(clock_reference()).is_err());
+    }
+
+    /// The actual authenticated Machine constructor retains physical
+    /// failure without charging its scalar or live-occurrence meters.
+    #[trace("FR-1040-AC-13")]
+    #[test]
+    fn ordinary_machine_clock_preserves_real_allocation_and_usage() {
+        use super::*;
+        use fsl_semantics::model::object_environment::ReferenceOccurrence;
+
+        let checked = crate::test_native_clock::checked();
+        let package = fsl_package::CheckedPackage::link(checked.graph);
+        let snapshots = crate::test_native_clock::snapshots();
+        let system = crate::simulation::model::ModelSystem::new(
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots),
+        )
+        .expect("the actual complete snapshot admits");
+        let initial = system
+            .generated_initial()
+            .next()
+            .transpose()
+            .expect("the original initial domain constructs")
+            .expect("one initial state");
+        let observation = system
+            .observe(initial.state())
+            .expect("the original observation");
+        let objects = observation.environment();
+        let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
+        let owner = objects
+            .population_members(&population)
+            .expect("actual population")
+            .first()
+            .expect("actual admitted owner")
+            .clone();
+        let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
+            path: Vec::new(),
+            population: objects
+                .population_node(&population)
+                .expect("original admitted population authority")
+                .clone(),
+        }]);
+        let graph = package.graph();
+        let mut nodes = vec![graph
+            .state_clause("Stored")
+            .expect("checked invariant")
+            .body()
+            .evaluator_node()];
+        let (node, place) = loop {
+            let node = nodes
+                .pop()
+                .expect("the checked invariant contains ref(self.x)");
+            if let NodeKind::PlaceReference { place, .. } = node.kind() {
+                break (node, place.clone());
+            }
+            nodes.extend(node.children());
+        };
+        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let mut machine = Machine::new(
+            graph.evaluator_scope(),
+            graph,
+            objects,
+            &mut meter,
+            graph.evaluator_dispatch_tables(),
+        );
+        let before = machine.meter.admitted_charges().to_vec();
+        let live = (machine.live_occurrences, machine.peak_live_occurrences);
+        let failed = machine.clock_place_reference_using(
+            node,
+            &owner,
+            &origins,
+            &place,
+            Vec::new(),
+            (&mut crate::test_native_clock::FailNativeAllocation, &|| {
+                invariant("ordinary-no-quota-reservation-never-denies")
+            }),
+        );
+        let requested =
+            fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
+        let Err(Halt::Family(FamilyResult::Refused(cause))) = failed else {
+            panic!("the original native failure must reach the Machine's family exit");
+        };
+        assert_eq!(
+            cause.catalog_code(),
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        );
+        assert_eq!(
+            cause
+                .catalog_fields()
+                .expect("original allocation metadata")
+                .get("requested"),
+            Some(&requested.to_string())
+        );
+        assert_eq!(machine.meter.admitted_charges(), before);
+        assert_eq!(
+            (machine.live_occurrences, machine.peak_live_occurrences),
+            live
+        );
+        let retry = match machine.clock_place_reference(node, &owner, &origins, &place, Vec::new())
+        {
+            Ok(value) => value,
+            Err(_) => panic!("disarmed retry uses the same authenticated place"),
+        };
+        let candidates = system
+            .clock_reference_identities()
+            .expect("actual model domain");
+        assert!(candidates
+            .iter()
+            .any(|candidate| candidate.object().as_str() == retry.text()
+                && candidate.universe() == retry.universe()));
+        assert_eq!(machine.meter.admitted_charges(), before);
+    }
+
+    /// The checked native literal's original limb copy can physically fail
+    /// without inventing an evaluation charge or replacing its value.
+    #[trace("FR-262-AC-14")]
+    #[test]
+    fn ordinary_integer_literal_preserves_real_allocation_and_usage() {
+        use super::*;
+
+        let checked = crate::test_native_clock::checked();
+        let graph = &checked.graph;
+        let function = graph
+            .function_by_identity(
+                graph
+                    .function_identity("huge")
+                    .expect("the source function's original identity"),
+            )
+            .expect("the actual checked function");
+        let mut node = function.body.evaluator_node();
+        while let NodeKind::Coerce(operand, _) = node.kind() {
+            node = node.at(*operand);
+        }
+        let NodeKind::Literal(literal) = node.kind() else {
+            panic!("the checked source body is the native Integer literal");
+        };
+        let expected = literal.0.clone();
+        let objects = ObjectEnvironment::default();
+        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let mut machine = Machine::new(
+            graph.evaluator_scope(),
+            graph,
+            &objects,
+            &mut meter,
+            graph.evaluator_dispatch_tables(),
+        );
+        let before = machine.meter.admitted_charges().to_vec();
+        let live = (machine.live_occurrences, machine.peak_live_occurrences);
+
+        fsv_failing_allocator::arm(0);
+        let failed = machine.eval(node);
+        let requested = fsv_failing_allocator::disarm()
+            .expect("the original native limb allocator actually failed");
+        let Err(Halt::Family(FamilyResult::Refused(cause))) = failed else {
+            panic!("native Integer copy failure reaches the original family exit");
+        };
+        assert_eq!(
+            cause.catalog_code(),
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        );
+        assert_eq!(
+            cause
+                .catalog_fields()
+                .expect("original allocation metadata")
+                .get("requested"),
+            Some(&requested.to_string())
+        );
+        assert!(machine.values.is_empty());
+        assert_eq!(machine.meter.admitted_charges(), before);
+        assert_eq!(
+            (machine.live_occurrences, machine.peak_live_occurrences),
+            live
+        );
+        if machine.eval(node).is_err() {
+            panic!("disarmed native Integer copy succeeds");
+        }
+        assert_eq!(
+            filament_exact::compare_keys(machine.values.last().expect("original value"), &expected),
+            Some(std::cmp::Ordering::Equal)
+        );
+        assert_eq!(machine.meter.admitted_charges(), before);
     }
 }

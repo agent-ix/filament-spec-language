@@ -40,10 +40,10 @@ impl TransitionSystem for RelationSystem<'_, '_> {
     type Key = ModelKey;
     type Finding = ModelFinding;
 
-    type InitialError = std::convert::Infallible;
+    type InitialError = ExpansionStop;
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.system.initial_states().to_vec().into_iter().map(Ok)
+        self.system.generated_initial()
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {

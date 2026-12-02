@@ -662,7 +662,10 @@ pub(crate) fn settle_model_relation_evaluation(
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause)) => {
             Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::FamilyRefused(cause.catalog_code()),
+                crate::simulation::model::ClauseOutcome::family_refusal(
+                    cause.as_ref(),
+                    evaluation.location.as_ref(),
+                ),
             ))
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(cause)) => {
@@ -3197,6 +3200,68 @@ fn evaluate_hyper_holds_inner(
         .map_err(CallFailure::Fault)
 }
 
+/// Original source clause admission, S6a dispatch and raw result adapter,
+/// with the explicitly lent ordinary native allocation capability.
+pub(super) fn evaluate_source_clause_with_observation_using_allocation(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    meter: &mut Meter,
+    limits: Option<ConsequentObservationLimits>,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<ClauseEvaluation, CallFailure> {
+    let mut setup = ClauseSetup::of(package, clause, observations)?;
+    setup.trail.consequents = limits.map(ConsequentObservation::new);
+    let identity = setup.declaration.identity();
+    // FR-380-AC-7: an observation listing more objects of a bounded
+    // population the clause ranges over than its maximum refuses before
+    // any charge, whether or not a `reaches` of the body is evaluated.
+    for bound in setup.declaration.population_bounds() {
+        for instant in [&observations.current, &observations.pre, &observations.post]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(refusal) = evaluate::authored_bound_refusal(&instant.environment, bound)
+                .map_err(CallFailure::Fault)?
+            {
+                return Ok(ClauseEvaluation::new(
+                    evaluate::refused_evaluation(refusal),
+                    setup.trail,
+                    setup.receiver_path,
+                ));
+            }
+        }
+    }
+    let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
+        package.graph(),
+        Some(setup.declaration),
+        setup.current,
+        setup.pre,
+        setup.bindings,
+        setup.trail,
+    )
+    .with_reference_origins(setup.reference_origins)
+    .with_ordinary_allocation(allocation);
+    let evaluation = evaluate_declaration(
+        S6aFamilyKind::ProtocolClause,
+        &identity,
+        EvaluationTarget::ProtocolClause(&mut env),
+        meter,
+    )
+    .map_err(CallFailure::Fault)?;
+    let trail = env.trail.take().ok_or_else(|| {
+        CallFailure::Fault(InternalFault::new(
+            "S6a",
+            "clause-evaluation-environment-carries-a-trail",
+        ))
+    })?;
+    Ok(ClauseEvaluation::new(
+        evaluation,
+        trail,
+        setup.receiver_path,
+    ))
+}
+
 impl CheckedPackageEvaluation for CheckedPackage {
     fn call(
         &self,
@@ -3898,55 +3963,14 @@ impl CheckedPackageEvaluation for CheckedPackage {
         meter: &mut Meter,
         limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        let mut setup = ClauseSetup::of(self, clause, observations)?;
-        setup.trail.consequents = limits.map(ConsequentObservation::new);
-        let identity = setup.declaration.identity();
-        // FR-380-AC-7: an observation listing more objects of a bounded
-        // population the clause ranges over than its maximum refuses before
-        // any charge, whether or not a `reaches` of the body is evaluated.
-        for bound in setup.declaration.population_bounds() {
-            for instant in [&observations.current, &observations.pre, &observations.post]
-                .into_iter()
-                .flatten()
-            {
-                if let Some(refusal) = evaluate::authored_bound_refusal(&instant.environment, bound)
-                    .map_err(CallFailure::Fault)?
-                {
-                    return Ok(ClauseEvaluation::new(
-                        evaluate::refused_evaluation(refusal),
-                        setup.trail,
-                        setup.receiver_path,
-                    ));
-                }
-            }
-        }
-        let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
-            self.graph(),
-            Some(setup.declaration),
-            setup.current,
-            setup.pre,
-            setup.bindings,
-            setup.trail,
-        )
-        .with_reference_origins(setup.reference_origins);
-        let evaluation = evaluate_declaration(
-            S6aFamilyKind::ProtocolClause,
-            &identity,
-            EvaluationTarget::ProtocolClause(&mut env),
+        evaluate_source_clause_with_observation_using_allocation(
+            self,
+            clause,
+            observations,
             meter,
+            limits,
+            &mut fsl_foundation::native_allocation::NoQuotaReservation,
         )
-        .map_err(CallFailure::Fault)?;
-        let trail = env.trail.take().ok_or_else(|| {
-            CallFailure::Fault(InternalFault::new(
-                "S6a",
-                "clause-evaluation-environment-carries-a-trail",
-            ))
-        })?;
-        Ok(ClauseEvaluation::new(
-            evaluation,
-            trail,
-            setup.receiver_path,
-        ))
     }
 
     fn evaluate_clause_set(
@@ -4113,6 +4137,9 @@ pub(crate) fn source_post_targets(
         },
     )
 }
+
+#[cfg(test)]
+mod native_allocation_tests;
 
 #[cfg(test)]
 mod union_admission;

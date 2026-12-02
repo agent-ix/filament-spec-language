@@ -169,6 +169,7 @@ impl<'r, 'a> Por<'r, 'a> {
     /// nothing, or a transition names no identity of the state (FR-162).
     fn broken(&self) -> ExpansionStop {
         ExpansionStop {
+            allocation_requested: None,
             cause: BROKEN,
             limit: None,
         }

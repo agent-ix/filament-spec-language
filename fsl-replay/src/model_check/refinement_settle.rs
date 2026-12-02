@@ -88,14 +88,18 @@ pub fn settle_refinement_refusal(
 /// rows. The safety half's certificate is checked by
 /// [`check_simulation_certificate`] over `certified`, and each `Violated`
 /// half's counterexample is handed to `replay` (FR-145).
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_refinement(
     outcome: &RefinementOutcome,
     limits: &ModelCheckLimits,
     certified: &SimulationCertificateRequest<'_>,
     cancel: &Cancel,
     mut replay: impl FnMut(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> RefinementRecord {
-    let safety = settle_refinement_safety(&outcome.safety, limits, certified, cancel, &mut replay);
+) -> Result<RefinementRecord, fsl_eval::simulation::ExpansionStop> {
+    let safety = settle_refinement_safety(&outcome.safety, limits, certified, cancel, &mut replay)?;
     let liveness = match &outcome.liveness {
         None => None,
         Some(LivenessHalf::Unsupported(cause)) => Some(record_of(
@@ -104,10 +108,10 @@ pub fn settle_refinement(
             None,
             None,
         )),
-        Some(LivenessHalf::Checked(checked)) => Some(settle_liveness(checked, limits, replay)),
+        Some(LivenessHalf::Checked(checked)) => Some(settle_liveness(checked, limits, replay)?),
     };
     let proved = matches!(safety.value, TerminalValue::Proved { .. });
-    RefinementRecord {
+    Ok(RefinementRecord {
         safety: Some(safety.value.clone()),
         liveness: liveness.as_ref().map(|record| record.value.clone()),
         fault: None,
@@ -115,11 +119,15 @@ pub fn settle_refinement(
             Some(liveness) if proved => liveness,
             _ => safety,
         },
-    }
+    })
 }
 
 /// FR-144/FR-145: settle a refinement while replaying typed protocol
 /// assumption-relation witnesses in its safety half.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_refinement_with_assumption_replay(
     outcome: &RefinementOutcome,
     limits: &ModelCheckLimits,
@@ -129,7 +137,7 @@ pub fn settle_refinement_with_assumption_replay(
     replay_assumption: impl FnOnce(
         &ProtocolAssumptionWitness,
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
-) -> RefinementRecord {
+) -> Result<RefinementRecord, fsl_eval::simulation::ExpansionStop> {
     let safety = settle_refinement_safety_with_assumption_replay(
         &outcome.safety,
         limits,
@@ -137,7 +145,7 @@ pub fn settle_refinement_with_assumption_replay(
         cancel,
         &mut replay,
         replay_assumption,
-    );
+    )?;
     let liveness = match &outcome.liveness {
         None => None,
         Some(LivenessHalf::Unsupported(cause)) => Some(record_of(
@@ -146,10 +154,10 @@ pub fn settle_refinement_with_assumption_replay(
             None,
             None,
         )),
-        Some(LivenessHalf::Checked(checked)) => Some(settle_liveness(checked, limits, replay)),
+        Some(LivenessHalf::Checked(checked)) => Some(settle_liveness(checked, limits, replay)?),
     };
     let proved = matches!(safety.value, TerminalValue::Proved { .. });
-    RefinementRecord {
+    Ok(RefinementRecord {
         safety: Some(safety.value.clone()),
         liveness: liveness.as_ref().map(|record| record.value.clone()),
         fault: None,
@@ -157,7 +165,7 @@ pub fn settle_refinement_with_assumption_replay(
             Some(liveness) if proved => liveness,
             _ => safety,
         },
-    }
+    })
 }
 
 /// The liveness half's record: `proved` `Uncertified` when it holds, `refuted`
@@ -167,7 +175,7 @@ fn settle_liveness(
     outcome: &ModelCheckOutcome,
     limits: &ModelCheckLimits,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> ModelCheckRecord {
+) -> Result<ModelCheckRecord, fsl_eval::simulation::ExpansionStop> {
     let mut counterexample = None;
     let row = match outcome {
         // No core checker covers the liveness half (ADR-020 CT-4).
@@ -190,7 +198,7 @@ fn settle_liveness(
             Ok(RefinementTraceSettlement::Stopped(reached)) => {
                 Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
-            Err(refusal) => Row::refused(&refusal),
+            Err(refusal) => Row::refused(&refusal)?,
         },
         ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(match cause {
             UndecidedCause::UndecidedSuccessor => InconclusiveCause::UndecidedSuccessor,
@@ -227,7 +235,7 @@ fn settle_liveness(
         | ModelCheckOutcome::RecoveryView { .. }
         | ModelCheckOutcome::BoundReached { .. } => Row::failed(),
     };
-    record_of(row, limits, None, counterexample)
+    Ok(record_of(row, limits, None, counterexample))
 }
 
 /// The record of `row` for a run under `limits`.
@@ -263,13 +271,17 @@ fn record_of(
 /// [`check_simulation_certificate`] over `certified`, under `limits` and
 /// `cancel`. A `Violated` outcome's counterexample is handed to `replay`
 /// (FR-145) and settles by its result.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_refinement_safety(
     outcome: &SafetyOutcome,
     limits: &ModelCheckLimits,
     certified: &SimulationCertificateRequest<'_>,
     cancel: &Cancel,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> ModelCheckRecord {
+) -> Result<ModelCheckRecord, fsl_eval::simulation::ExpansionStop> {
     let mut counterexample = None;
     let mut depth = None;
     let row = match outcome {
@@ -295,11 +307,17 @@ pub fn settle_refinement_safety(
                     declared,
                 }) => Row::stale_refinement(certificate, declared),
                 Err(SimulationRefusal::Subject(refusal)) => Row::of_check(Err(refusal), || {
-                    Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
-                }),
+                    Ok(Row::proved(
+                        ProofBasis::Exhaustive,
+                        SettlementBasis::ClosedScope,
+                    ))
+                })?,
                 Ok(check) => Row::of_check(Ok(check), || {
-                    Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
-                }),
+                    Ok(Row::proved(
+                        ProofBasis::Exhaustive,
+                        SettlementBasis::ClosedScope,
+                    ))
+                })?,
             }
         }
         SafetyOutcome::Violated {
@@ -316,7 +334,7 @@ pub fn settle_refinement_safety(
             Ok(RefinementTraceSettlement::Stopped(reached)) => {
                 Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
-            Err(refusal) => Row::refused(&refusal),
+            Err(refusal) => Row::refused(&refusal)?,
         },
         SafetyOutcome::BoundReached { depth: reached, .. } => {
             depth = Some(*reached);
@@ -326,13 +344,17 @@ pub fn settle_refinement_safety(
         SafetyOutcome::Stopped { cause, limit, .. } => Row::stopped_run(cause.clone(), *limit),
         SafetyOutcome::Fault { .. } => Row::failed(),
     };
-    record_of(row, limits, depth, counterexample)
+    Ok(record_of(row, limits, depth, counterexample))
 }
 
 /// FR-144/FR-145: settle a protocol refinement's safety half, replaying
 /// typed assumption-relation witnesses before retaining their inconclusive
 /// cause. A witness that does not replay settles by `ReplayParity`; a
 /// replay limit remains V-7.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_refinement_safety_with_assumption_replay(
     outcome: &SafetyOutcome,
     limits: &ModelCheckLimits,
@@ -342,7 +364,7 @@ pub fn settle_refinement_safety_with_assumption_replay(
     replay_assumption: impl FnOnce(
         &ProtocolAssumptionWitness,
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
-) -> ModelCheckRecord {
+) -> Result<ModelCheckRecord, fsl_eval::simulation::ExpansionStop> {
     let SafetyOutcome::Undecided {
         cause: SafetyUndecided::ProtocolAssumptionNotEstablished(witness),
         ..
@@ -360,7 +382,7 @@ pub fn settle_refinement_safety_with_assumption_replay(
         Ok(ProtocolAssumptionReplaySettlement::Stopped(reached)) => {
             Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
         }
-        Err(refusal) => Row::refused(&refusal),
+        Err(refusal) => Row::refused(&refusal)?,
     };
-    record_of(row, limits, None, None)
+    Ok(record_of(row, limits, None, None))
 }

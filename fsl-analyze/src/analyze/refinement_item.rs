@@ -204,7 +204,10 @@ fn run(
         }
         Ok(settled)
     };
-    let settled = settle_refinement(&outcome, &form.limits, &certified, cancel, replay);
+    let settled = match settle_refinement(&outcome, &form.limits, &certified, cancel, replay) {
+        Ok(settled) => settled,
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
     match output {
         Ok(output) => EngineReport::Refinement(Box::new(settled.record), steps, output),
         Err(cause) => EngineReport::Refused(cause),

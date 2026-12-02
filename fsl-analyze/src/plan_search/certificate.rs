@@ -333,7 +333,12 @@ pub(crate) fn check<R: PlanRules>(
     let reject = |rule, entry| Ok(CertificateOutcome::Rejected { rule, entry });
     let entries = &certificate.entries;
     // Rule `initial`: entry 0 is the initial node.
-    let Some(start) = system.initial().into_iter().next() else {
+    let Some(start) = system
+        .try_initial()
+        .map_err(PlanSearchError::Expansion)?
+        .into_iter()
+        .next()
+    else {
         return reject(CertificateRule::Initial, 0);
     };
     let Some(start_admissible) = invariants_hold(system, &start)? else {

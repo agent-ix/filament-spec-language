@@ -578,7 +578,12 @@ mod tests {
 
     fn distinct_state(system: &ModelSystem<'_>, group: &SymmetryGroup) -> ModelSimState {
         let class = &group.classes[0];
-        let mut state = system.initial().into_iter().next().expect("initial state");
+        let mut state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .into_iter()
+            .next()
+            .expect("initial state");
         let objects = state
             .state_mut()
             .populations
@@ -801,7 +806,12 @@ mod tests {
     fn initial_projection_renames_relationship_extent_endpoints() {
         let (world, group) = fixture();
         let system = world.system();
-        let mut state = system.initial().into_iter().next().expect("initial state");
+        let mut state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .into_iter()
+            .next()
+            .expect("initial state");
         let class = &group.classes[0];
         let object_type = state
             .state()

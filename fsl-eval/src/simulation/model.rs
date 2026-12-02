@@ -516,6 +516,14 @@ pub struct WrittenSlots {
 /// clauses"), kept as data so a finding is `Clone + Eq`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ClauseOutcome {
+    /// An original native allocation failed at this evaluation's available
+    /// checked location, without reaching a configured limit.
+    Allocation {
+        /// Bytes physically requested by the original native allocator.
+        requested: usize,
+        /// The evaluation's original point, absent when its reader has none.
+        location: Option<filament_semantic_value::location::ExpressionLocation>,
+    },
     /// A kernel evaluation was undefined.
     KernelUndefined(Undefined),
     /// A kernel evaluation was refused.
@@ -570,6 +578,37 @@ impl ClauseOutcome {
         }
     }
 
+    /// Retain native allocator metadata before the ordinary verdict adapter
+    /// reduces a family's other refusals to their catalog pair.
+    pub fn family_refusal(
+        cause: &(impl filament_semantic_value::catalog::CatalogCoded + ?Sized),
+        location: Option<&filament_semantic_value::location::ExpressionLocation>,
+    ) -> Self {
+        if cause.catalog_code() != fsl_foundation::diagnostic::ALLOCATION_FAILED {
+            return Self::FamilyRefused(cause.catalog_code());
+        }
+        let Some(fields) = cause.catalog_fields() else {
+            return Self::Stopped(BROKEN);
+        };
+        let Some(spelling) = fields.get("requested") else {
+            return Self::Stopped(BROKEN);
+        };
+        let Ok(requested) = spelling.parse::<usize>() else {
+            return Self::Stopped(BROKEN);
+        };
+        Self::Allocation {
+            requested,
+            location: location.cloned(),
+        }
+    }
+
+    /// Preserve a native physical failure at ordinary expansion boundaries.
+    pub fn allocation_stop(&self) -> Option<ExpansionStop> {
+        match self {
+            Self::Allocation { requested, .. } => Some(ExpansionStop::allocation(*requested)),
+            _ => None,
+        }
+    }
     /// `resource_exhausted`/`insufficient-next-charge` for an incomplete
     /// evaluation; `None` otherwise.
     pub fn incomplete_code(&self) -> Option<CatalogCode> {
@@ -589,7 +628,8 @@ impl ClauseOutcome {
                     fields: BTreeMap::new(),
                 },
             )),
-            Self::KernelRefused(_)
+            Self::Allocation { .. }
+            | Self::KernelRefused(_)
             | Self::FamilyRefused(_)
             | Self::FamilyIncomplete(_)
             | Self::Incomplete(_)
@@ -796,6 +836,9 @@ fn trace_view<'s, 'a>(
                     choice: 0,
                 },
             )
+            .map_err(|stop| {
+                ModelShrinkError::NotSimulated(NotSimulated::native_construction(stop))
+            })?
             .map(|state| system.state_key(&state, identity_limits()))
             .transpose()
             .map_err(|e| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(e)))?
@@ -1014,6 +1057,9 @@ pub enum NativeCandidateVisit {
 /// stop while checking the rewards against its run allowance (FR-120).
 #[derive(Debug, thiserror::Error)]
 pub enum ProbabilityAdmissionFailure {
+    /// Original native construction stopped before a reward value existed.
+    #[error("native probability construction stopped: {0:?}")]
+    NativeConstruction(ExpansionStop),
     /// The ordinary structural or reward-sign admission failure.
     #[error("model admission failed: {0:?}")]
     Admission(AdmissionFailure),
@@ -1079,6 +1125,9 @@ pub struct ModelSystem<'a> {
     /// The generated initial states, built by the first caller that needs a
     /// slice or an index; [`TransitionSystem::initial_iter`] never builds it.
     initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
+    /// Serializes fallible cache construction; only complete states enter
+    /// `initial_all`, so a native allocation failure can be retried.
+    initial_generation: std::sync::Mutex<()>,
     /// The checked finite scalar layout, or `None` when this model requires
     /// canonical-key fallback.
     packed_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
@@ -1431,6 +1480,7 @@ impl ModelSystem<'_> {
             .expect("evaluation meter lock")
             .charge(Charge::new(ChargePoint::GraphEdge).work(filament_exact::Integer::one()))
             .map_err(|incomplete| ExpansionStop {
+                allocation_requested: None,
                 cause: EXHAUSTED,
                 limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
             })
@@ -1487,6 +1537,7 @@ impl ModelSystem<'_> {
                 .is_some_and(filament_exact::Cancel::poll)
             {
                 return Err(crate::simulation::ExpansionStop {
+                    allocation_requested: None,
                     cause: EXHAUSTED,
                     limit: Some(crate::simulation::ExpansionLimit::EvaluationMeter(
                         filament_exact::LimitKind::WorkUnits,
@@ -1504,6 +1555,7 @@ impl ModelSystem<'_> {
                     | filament_exact::WorkScopeTicketError::Cancelled,
                 ) => {
                     return Err(crate::simulation::ExpansionStop {
+                        allocation_requested: None,
                         cause: BROKEN,
                         limit: None,
                     });
@@ -1725,7 +1777,7 @@ impl<'a> ModelSystem<'a> {
         type_key: &DeclarationKey,
         field: &StateField,
         references: &[ObjectReference],
-    ) -> Option<domain::Domain> {
+    ) -> Result<Option<domain::Domain>, ExpansionStop> {
         self.field_domain_with_clock_selectors(type_key, field, references, None)
     }
 
@@ -1736,39 +1788,44 @@ impl<'a> ModelSystem<'a> {
         field: &StateField,
         references: &[ObjectReference],
         selectors: Option<&domain::ClockSelectorMaxima>,
-    ) -> Option<domain::Domain> {
+    ) -> Result<Option<domain::Domain>, ExpansionStop> {
         let infeasible = self.clock_counts.iter().any(|(key, count, min, max)| {
             key == type_key && count.key == field.key && max.is_some_and(|max| max < *min)
         });
         if infeasible {
-            return Some(domain::Domain::Listed(Vec::new()));
+            return Ok(Some(domain::Domain::Listed(Vec::new())));
         }
         if !field.optional && matches!(&field.value_type, ValueType::Integer) {
-            let effective_type = self
-                .types
-                .object_types()
-                .map(|declaration| declaration.key())
-                .find(|owner| self.model.type_key(owner.clone()) == Some(type_key))?;
-            let attributes = self.types.attributes(effective_type)?;
-            let attribute = attributes
-                .into_iter()
-                .find(|attribute| attribute.field().name() == field.name)?;
-            let owner = attribute.owner();
-            let original = owner.original();
-            let node = fsl_semantics::model::key::model_node_key(
-                original.package(),
-                "model",
-                "object_type",
-                original.node(),
-            )
-            .ok()?;
-            let ordinal = self
-                .evaluator()
-                .own_field_ordinal(&owner, &field.name)
-                .and_then(|ordinal| u32::try_from(ordinal).ok())?;
-            let key = DomainKey::Node {
-                node,
-                path: vec![0, ordinal],
+            let key = (|| {
+                let effective_type = self
+                    .types
+                    .object_types()
+                    .map(|declaration| declaration.key())
+                    .find(|owner| self.model.type_key(owner.clone()) == Some(type_key))?;
+                let attributes = self.types.attributes(effective_type)?;
+                let attribute = attributes
+                    .into_iter()
+                    .find(|attribute| attribute.field().name() == field.name)?;
+                let owner = attribute.owner();
+                let original = owner.original();
+                let node = fsl_semantics::model::key::model_node_key(
+                    original.package(),
+                    "model",
+                    "object_type",
+                    original.node(),
+                )
+                .ok()?;
+                let ordinal = self
+                    .evaluator()
+                    .own_field_ordinal(&owner, &field.name)
+                    .and_then(|ordinal| u32::try_from(ordinal).ok())?;
+                Some(DomainKey::Node {
+                    node,
+                    path: vec![0, ordinal],
+                })
+            })();
+            let Some(key) = key else {
+                return Ok(None);
             };
             if let Some(range) = self.proof_integer_ranges.get(&key) {
                 return self.value_domain_with_clock_selectors(
@@ -2612,6 +2669,7 @@ impl<'a> ModelSystem<'a> {
             #[cfg(feature = "test-support")]
             generated_initial: std::sync::atomic::AtomicU64::new(0),
             initial_all: std::sync::OnceLock::new(),
+            initial_generation: std::sync::Mutex::new(()),
             packed_layout: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
@@ -3300,8 +3358,9 @@ impl<'a> ModelSystem<'a> {
     /// Whether the current native evaluator can enumerate a numeric result
     /// type with its active bounds. Source planning uses this capability
     /// before search rather than treating a missing domain as no outcomes.
-    pub fn has_native_result_domain(&self, value_type: &ValueType) -> bool {
-        self.value_domain(value_type, &[]).is_some()
+    pub fn has_native_result_domain(&self, value_type: &ValueType) -> Result<bool, ExpansionStop> {
+        self.value_domain(value_type, &[])
+            .map(|domain| domain.is_some())
     }
 
     /// The active FR-190 bounded domain for one value type. Without a
@@ -3310,7 +3369,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         value_type: &ValueType,
         objects: &[ObjectReference],
-    ) -> Option<domain::Domain> {
+    ) -> Result<Option<domain::Domain>, ExpansionStop> {
         self.value_domain_with_clock_selectors(value_type, objects, None)
     }
 
@@ -3319,8 +3378,10 @@ impl<'a> ModelSystem<'a> {
         value_type: &ValueType,
         objects: &[ObjectReference],
         selectors: Option<&domain::ClockSelectorMaxima>,
-    ) -> Option<domain::Domain> {
-        let clock_references = self.clock_references_for(value_type, selectors)?;
+    ) -> Result<Option<domain::Domain>, ExpansionStop> {
+        let Some(clock_references) = self.clock_references_for(value_type, selectors)? else {
+            return Ok(None);
+        };
         let bits = match self
             .max_value_bits
             .load(std::sync::atomic::Ordering::Relaxed)
@@ -3328,14 +3389,14 @@ impl<'a> ModelSystem<'a> {
             0 => None,
             bits => Some(bits),
         };
-        domain::Domain::of_bounded_with_clock_references(
+        Ok(domain::Domain::of_bounded_with_clock_references(
             value_type,
             objects,
             &clock_references,
             self.types,
             &self.record_orders,
             bits,
-        )
+        ))
     }
 
     pub(super) fn reset_value_bound_cuts(&self) {
@@ -4406,10 +4467,10 @@ impl TransitionSystem for ModelSystem<'_> {
     type Key = ModelKey;
     type Finding = ModelFinding;
 
-    type InitialError = std::convert::Infallible;
+    type InitialError = ExpansionStop;
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.generated_initial().map(Ok)
+        self.generated_initial()
     }
 
     #[implements("FR-120-AC-4")]
@@ -4532,6 +4593,7 @@ impl TransitionSystem for ModelSystem<'_> {
     ) -> Option<Result<Footprint, ExpansionStop>> {
         Some(
             ModelSystem::footprint(self, transition).map_err(|_| ExpansionStop {
+                allocation_requested: None,
                 cause: BROKEN,
                 limit: None,
             }),
@@ -4570,15 +4632,16 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     type Key = ModelKey;
     type Finding = ModelFinding;
 
-    type InitialError = std::convert::Infallible;
+    type InitialError = ExpansionStop;
 
     #[implements("FR-752-AC-12")]
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        let states: Box<dyn Iterator<Item = ModelSimState> + '_> = match &self.initial_override {
-            Some(state) => Box::new(std::iter::once(state.clone())),
-            None => self.system.generated_initial(),
-        };
-        states.map(Ok)
+        let states: Box<dyn Iterator<Item = Result<ModelSimState, ExpansionStop>> + '_> =
+            match &self.initial_override {
+                Some(state) => Box::new(std::iter::once(Ok(state.clone()))),
+                None => self.system.generated_initial(),
+            };
+        states
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -4912,6 +4975,7 @@ pub(super) fn sample_model_with_omitted_clause(
                     choice: 0,
                 },
             )
+            .map_err(NotSimulated::native_construction)?
             .ok_or(NotSimulated::EmptyInitial)?,
         );
     }
@@ -5006,6 +5070,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
         omitted_clause.clone(),
     )?;
     replay(&view, &trace.trace, identity_limits()).map_err(|error| match error {
+        ReplayError::Initial(refusal) => ModelShrinkError::NotSimulated(refusal),
         ReplayError::KeyEncoding(refusal) => {
             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
         }
@@ -5145,7 +5210,7 @@ fn rebuild_model_trace(
         Some(root)
     } else {
         sorted_initial(&view, identity_limits())
-            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?
+            .map_err(ModelShrinkError::NotSimulated)?
             .into_iter()
             .find(|initial| initial.key == *initial_key)
             .map(|initial| initial.state)
@@ -5247,6 +5312,7 @@ fn rebuild_model_trace(
         provenance,
     };
     replay(&view, &trace, identity_limits()).map_err(|error| match error {
+        ReplayError::Initial(refusal) => ModelShrinkError::NotSimulated(refusal),
         ReplayError::KeyEncoding(refusal) => {
             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
         }
@@ -5627,8 +5693,8 @@ pub fn sample_model_walk_keyed(
     end: impl FnMut(&ModelSimState, &crate::simulation::StateKey) -> bool,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
-        .generated_initial()
-        .nth(initial)
+        .generated_initial_at(initial)
+        .map_err(NotSimulated::native_construction)?
         .ok_or(NotSimulated::EmptyInitial)?;
     let view = OneInitial { system, start };
     check_model_bounds(system, settings.position_limit)?;
@@ -5769,8 +5835,8 @@ pub fn sample_model_walk(
     mut end: impl FnMut(&ModelSimState) -> bool,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
-        .generated_initial()
-        .nth(initial)
+        .generated_initial_at(initial)
+        .map_err(NotSimulated::native_construction)?
         .ok_or(NotSimulated::EmptyInitial)?;
     let view = OneInitial { system, start };
     check_model_bounds(system, position_limit)?;
@@ -5820,7 +5886,7 @@ fn effects_of_with_omitted_clause(
     let identity = identity_limits();
     let encoding = |error| ModelSampleError::NotSimulated(NotSimulated::KeyEncoding(error));
     let mut current = sorted_initial(&view, identity)
-        .map_err(encoding)?
+        .map_err(ModelSampleError::NotSimulated)?
         .into_iter()
         .find(|item| item.key == trace.initial)
         .map(|item| item.state)

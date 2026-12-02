@@ -30,9 +30,28 @@ pub struct ExpansionStop {
     /// The caller-raisable budget the expansion ran out of, when one did:
     /// a model check names it in its stopped outcome (FR-126).
     pub limit: Option<ExpansionLimit>,
+    /// Bytes of the original physically refused native allocation, if any.
+    /// This is measured failure data, never a configured bound or counter.
+    pub allocation_requested: Option<usize>,
 }
 
 impl ExpansionStop {
+    /// The original ordinary physical failure as the shared admission record.
+    /// No configured limit, allowance or verdict counter is introduced.
+    pub fn allocation_record(&self) -> Option<fsl_semantics::model::observation::AdmissionRecord> {
+        self.allocation_requested
+            .map(fsl_semantics::model::observation::allocation_failed_record)
+    }
+
+    /// Preserve an original physical allocation failure without a limit.
+    pub const fn allocation(requested: usize) -> Self {
+        Self {
+            cause: fsl_foundation::diagnostic::ALLOCATION_FAILED,
+            limit: None,
+            allocation_requested: Some(requested),
+        }
+    }
+
     /// Whether an invariant of the system broke (ADR-013 O-17
     /// `internal-failure`), rather than a budget or input stopping it.
     pub fn is_internal_failure(&self) -> bool {

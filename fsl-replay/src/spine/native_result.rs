@@ -3049,6 +3049,24 @@ impl Disposition {
                 result.temporal = Some(serde_json::to_value(wire)?);
                 result.outcome = outcome;
             }
+            ClauseDisposition::TemporalRefusal(
+                super::TemporalTraceRefusal::NativeConstruction(
+                    fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                        requested,
+                        location,
+                    },
+                ),
+            ) => {
+                let fields = BTreeMap::from([("requested", requested.to_string())]);
+                let code = fsl_foundation::diagnostic::ALLOCATION_FAILED;
+                result.outcome = Some(Outcome::Refused {
+                    code: code.code().to_owned(),
+                    cause: code.cause().to_owned(),
+                    fields: Some(wire::text_fields(&fields)),
+                    locus: None,
+                    location: location.as_ref().map(|at| Box::new(CallLocation::from(at))),
+                });
+            }
             ClauseDisposition::TemporalRefusal(refusal) => match temporal::refusal_wire(refusal) {
                 Some((wire, outcome)) => {
                     result.temporal = Some(serde_json::to_value(wire)?);

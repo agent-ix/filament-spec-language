@@ -71,7 +71,9 @@ fn an_atom_is_evaluated_over_its_components_and_is_deterministic() {
         &non_interference(EQUAL_INPUTS),
     );
     let system = system(&world);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let [low_zero, low_one] = &initial[..] else {
         panic!("two initial states");
     };
@@ -135,7 +137,9 @@ fn an_exact_sqrt_refusal_reaches_the_hyper_atom_boundary() {
          float64(bits: 0x3ff6a09e667f3bcd))) }";
     let world = World::new(Vault::Secure, false, &[(0, 0)], declaration);
     let system = system(&world);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let [state] = &initial[..] else {
         panic!("one initial state");
     };
@@ -167,7 +171,9 @@ fn an_atom_dividing_by_zero_in_one_component_is_undefined() {
         KERNEL_MOD_FUNCTION,
     );
     let system = system(&world);
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let [high, low] = &initial[..] else {
         panic!("two initial states");
     };
@@ -210,7 +216,10 @@ fn a_later_unproved_divisor_gets_its_own_source_span() {
 /// `world`.
 fn steps(world: &World) -> (ModelTransition, ModelTransition) {
     let system = system(world);
-    let state = system.initial()[0].clone();
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut found = [None, None];
     for (transition, _) in system.successors(&state).expect("expands").successors {
         match input_of(&StepLabel::Operation(&transition)) {
@@ -425,7 +434,10 @@ fn a_call_in_a_conjunct_receives_the_argument_as_an_option() {
 /// `reset`: the transition of each of `step(0)` and `reset`.
 fn reset_step(world: &World) -> ModelTransition {
     let system = system(world);
-    let state = system.initial()[0].clone();
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     system
         .successors(&state)
         .expect("expands")
@@ -489,7 +501,10 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
         &non_interference(EQUAL_INPUTS),
     );
     let system = system(&world);
-    let state = system.initial()[0].clone();
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let successors = system.successors(&state).expect("expands").successors;
     assert!(!successors.is_empty());
     let Some(SourceStepRead::Argument(source_read)) =

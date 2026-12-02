@@ -110,7 +110,12 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "BFp").expect("checked task product");
-    let mut state = product.initial().into_iter().next().expect("initial state");
+    let mut state = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
 
     for task in ["t1", "t2", "t3"] {
         state = product

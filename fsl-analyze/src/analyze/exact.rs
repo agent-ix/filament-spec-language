@@ -1120,6 +1120,9 @@ pub(super) fn graph_failure_at_claim(
             },
             subject,
         ),
+        ExactProbabilityGraphError::NativeConstruction(stop) => {
+            EngineReport::Refused(super::items::native_construction(stop))
+        }
         ExactProbabilityGraphError::ExpansionRefused
         | ExactProbabilityGraphError::ConflictingIdentity => not_yet(),
         ExactProbabilityGraphError::MissingSuccessor
@@ -1233,9 +1236,10 @@ fn precision_budget(lower: Rational, upper: Rational, subject: SubjectLimits<'_>
 }
 
 fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineReport {
-    EngineReport::Exact(Box::new(ExactReport::Settled(
-        fsl_replay::settle_exact_prob_build_issue(issue, subject),
-    )))
+    match fsl_replay::settle_exact_prob_build_issue(issue, subject) {
+        Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
+        Err(outcome) => EngineReport::Refused(super::items::native_evaluation(outcome)),
+    }
 }
 
 #[implements(
@@ -2131,8 +2135,10 @@ fn refute_window_subsystem(
         Ok(certificate) => certificate,
         Err(error) => return document_failure_at_claim(error, subject, claim),
     };
-    let Some(initial_model) = model_initial_state(system, product, start) else {
-        return broken();
+    let initial_model = match model_initial_state(system, product, start) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
     };
     let Some(initial_key) = product
         .states
@@ -2904,6 +2910,7 @@ fn region_of(
 /// The issue a stopped time-lock search settles.
 fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
     match stop {
+        ProductStop::NativeConstruction(stop) => ExactProbBuildIssue::Expansion(stop),
         ProductStop::Limit { limit, value } => ExactProbBuildIssue::Limit { limit, value },
         ProductStop::Cancelled(cause) => ExactProbBuildIssue::Cancelled(cause),
     }
@@ -4418,13 +4425,19 @@ pub(super) fn model_initial_state(
     system: &ModelSystem<'_>,
     product: &ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
-) -> Option<fsl_eval::simulation::model::ModelSimState> {
-    let (index, _, _) = product
+) -> Result<Option<fsl_eval::simulation::model::ModelSimState>, fsl_eval::simulation::ExpansionStop> {
+    let Some((index, _, _)) = product
         .initial
         .iter()
-        .find(|(_, _, initial)| *initial == start)?;
-    let index = usize::try_from(*index).ok()?;
-    system.initial().get(index).cloned()
+        .find(|(_, _, initial)| *initial == start)
+    else {
+        return Ok(None);
+    };
+    let Ok(index) = usize::try_from(*index) else {
+        return Ok(None);
+    };
+    let initials = system.try_initial()?;
+    Ok(initials.get(index).cloned())
 }
 
 /// Whether the subject's model graph is acyclic. The reading admits the model
@@ -4694,9 +4707,9 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             subject,
         ),
         ProbabilityDocumentError::KeyEncoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { .. },
-        )
-        | ProbabilityDocumentError::KeySizeOverflow => {
+            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+        ) => EngineReport::Refused(Refusal::Allocation(requested)),
+        ProbabilityDocumentError::KeySizeOverflow => {
             EngineReport::Exact(Box::new(ExactReport::ResourceExhausted))
         }
         ProbabilityDocumentError::KeyEncoding(
@@ -4712,10 +4725,12 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         ProbabilityDocumentError::KeyDenied => broken(),
         ProbabilityDocumentError::Build(issue) => settled(&issue, subject),
         ProbabilityDocumentError::BuildOutput { issue, transition } => {
-            EngineReport::Exact(Box::new(ExactReport::Settled(
-                fsl_replay::settle_exact_prob_build_issue(&issue, subject)
-                    .with_backend_transition(transition),
-            )))
+            match fsl_replay::settle_exact_prob_build_issue(&issue, subject) {
+                Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(
+                    record.with_backend_transition(transition),
+                ))),
+                Err(outcome) => EngineReport::Refused(super::items::native_evaluation(outcome)),
+            }
         }
         ProbabilityDocumentError::ReferenceOutput(cause) => {
             EngineReport::Refused(Refusal::ReferenceOutput(cause))
@@ -5936,8 +5951,10 @@ fn replay_produced_witness(
     let Some(initial_state) = product.states.get(initial.index()) else {
         return broken();
     };
-    let Some(initial_model) = model_initial_state(system, product, initial) else {
-        return broken();
+    let initial_model = match model_initial_state(system, product, initial) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
     };
     let initial_key = match key_of(initial_state) {
         Ok(key) => key,
@@ -6655,8 +6672,10 @@ fn replay_timed_paths(
     let Some(initial_state) = product.states.get(initial.index()) else {
         return broken();
     };
-    let Some(initial_model) = model_initial_state(system, product, initial) else {
-        return broken();
+    let initial_model = match model_initial_state(system, product, initial) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
     };
     let initial_key = match key_of(initial_state) {
         Ok(key) => key,
@@ -6684,8 +6703,9 @@ fn replay_timed_paths(
         let mut state = initial_model.clone();
         let mut walk = if region {
             match initial_walk(system, claim, &initial_key, &initial_model) {
-                Some(walk) => Some(walk),
-                None => return not_yet(),
+                Ok(Some(walk)) => Some(walk),
+                Ok(None) => return not_yet(),
+                Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
             }
         } else {
             None
@@ -7351,6 +7371,7 @@ mod threshold_tests {
         };
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let stop = fsl_eval::simulation::ExpansionStop {
+            allocation_requested: None,
             cause: filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",

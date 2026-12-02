@@ -229,7 +229,8 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             observed = Some(replay.clone());
             Ok(replay)
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let replay = observed.expect("a trap must replay before settlement");
     assert_eq!(replay.settlement, GraphReplaySettlement::Reproduced);
     assert_eq!(replay.closure_nodes, Some(1));
@@ -356,7 +357,11 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         if let Some(guarded) = &undefined.transition {
             let system = system(&world, keys);
             let other = system
-                .successors(&system.initial()[0])
+                .successors(
+                    &system
+                        .try_initial()
+                        .expect("the fixture native initial domain constructs")[0],
+                )
                 .expect("expands")
                 .successors
                 .into_iter()
@@ -421,7 +426,11 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
             system.state_clause_locus("Guard")
         } else {
             let dead_end = system
-                .successors(&system.initial()[0])
+                .successors(
+                    &system
+                        .try_initial()
+                        .expect("the fixture native initial domain constructs")[0],
+                )
                 .and_then(|first| system.successors(&first.successors[0].1))
                 .expect("expands")
                 .successors

@@ -317,7 +317,7 @@ impl<'a> Run<'_, 'a> {
                 Explored::Product(product, end) => {
                     let initials = self
                         .system
-                        .initial()
+                        .try_initial().map_err(|stop| not_simulated(fsl_eval::simulation::NotSimulated::native_construction(stop)))?
                         .iter()
                         .map(|state| {
                             self.system
@@ -1600,7 +1600,14 @@ fn decide_closed(
     };
     stats.product_states = widen(executions.len());
     stats.depth = depth;
-    let initials = system.initial().len();
+    let initials = system
+        .try_initial()
+        .map_err(|stop| {
+            not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
+                stop,
+            ))
+        })?
+        .len();
     let matcher = Unmatched;
     let mut outcomes = Vec::with_capacity(bindings.len());
     for binding in bindings {
@@ -1674,6 +1681,14 @@ fn decide_closed(
                             },
                         ));
                         break 'initials;
+                    }
+                    ClosedVerdict::NativeConstruction(outcome) => {
+                        return Err(match outcome.allocation_stop() {
+                            Some(stop) => not_simulated(
+                                fsl_eval::simulation::NotSimulated::native_construction(stop),
+                            ),
+                            None => fault("a-native-construction-outcome-retains-its-allocation"),
+                        });
                     }
                     ClosedVerdict::Fault(internal) => {
                         return Err(ModelCheckRefusal::Fault(internal));

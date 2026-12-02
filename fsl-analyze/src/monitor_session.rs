@@ -349,6 +349,9 @@ fn state_fault(what: &'static str) -> Failure {
 /// A carried clause state's refusal as the session's failure.
 fn clause_failure(refusal: ClauseRefusal) -> Failure {
     match refusal {
+        ClauseRefusal::NativeConstruction(outcome) => {
+            StageFailure::Refused(MonitorRefusal::NativeConstruction(outcome))
+        }
         ClauseRefusal::Cancelled(cause) => StageFailure::Cancelled(cause),
         ClauseRefusal::Contradiction(refusal) => {
             StageFailure::Refused(MonitorRefusal::Contradiction(refusal))

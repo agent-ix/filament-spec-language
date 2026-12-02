@@ -212,7 +212,9 @@ impl World {
     fn reachable(&self) -> Vec<(fsl_eval::simulation::StateKey, Vec<i64>)> {
         let system = self.system();
         let mut seen: Vec<(fsl_eval::simulation::StateKey, Vec<i64>)> = Vec::new();
-        let mut queue: Vec<ModelSimState> = system.initial();
+        let mut queue: Vec<ModelSimState> = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs");
         while let Some(state) = queue.pop() {
             let (bytes, _) = system
                 .state_key(
@@ -822,7 +824,8 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Failed);
     assert_eq!(record.label, ResultLabel::Failed);
     assert_eq!(record.execution, Execution::Failed);
@@ -841,6 +844,7 @@ fn settled(
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// A TP-3 past clause is keyed by its monitor's viable configurations: over
@@ -1188,6 +1192,7 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
             cancel,
             |_| panic!("a proof replays nothing"),
         )
+        .expect("the fixture native construction succeeds")
     };
     let proved = settle(&outcome, &Cancel::new());
     assert_eq!(
@@ -1273,6 +1278,7 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
                 cancel,
                 |_| panic!("a proof replays nothing"),
             )
+            .expect("the fixture native construction succeeds")
         };
     let defaults = ModelCheckLimits::default();
 
@@ -1407,6 +1413,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
             cancel,
             |_| panic!("a proof replays nothing"),
         )
+        .expect("the fixture native construction succeeds")
     };
     let counted = |run: &dyn Fn(&Cancel)| {
         let polls = Arc::new(AtomicU32::new(0));
@@ -1520,7 +1527,8 @@ fn a_stopped_check_names_what_stopped_it() {
 
     let record = settle_model_check(&outcome, &states, &request, &Cancel::new(), |_| {
         panic!("a proof replays nothing")
-    });
+    })
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -1590,7 +1598,8 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
         &request,
         &Cancel::new(),
         |_| panic!("no instance replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
@@ -1630,7 +1639,8 @@ fn a_subject_with_no_initial_state_is_never_certified() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
@@ -1773,7 +1783,8 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
             &request,
             &Cancel::new(),
             |_| panic!("a proof replays nothing"),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         assert_eq!(
             record.value,
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {

@@ -234,7 +234,14 @@ pub(super) fn hyper_item<'a>(
                         Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                         Err(cause) => EngineReport::Refused(cause),
                     },
-                    Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    Err(refusal) => match refusal.allocation_requested() {
+                        Some(requested) => {
+                            EngineReport::Refused(super::items::native_construction(
+                                fsl_eval::simulation::ExpansionStop::allocation(requested),
+                            ))
+                        }
+                        None => EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    },
                 }
             },
         )
@@ -321,7 +328,14 @@ fn single(
     for instance in &run.instances {
         let settled = match fsl_replay::settle_existential(&request, instance, &method, cancel) {
             Ok(settled) => settled,
-            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            Err(refusal) => {
+                return EngineReport::Refused(match refusal.allocation_requested() {
+                    Some(requested) => super::items::native_construction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    ),
+                    None => Refusal::Failed(BROKEN),
+                })
+            }
         };
         let mut wire = None;
         if let Some(evidence) = settled.evidence.as_ref() {

@@ -211,7 +211,7 @@ impl Instances {
                 .collect(),
         };
         Ok(Self {
-            initials: system.initial(),
+            initials: system.try_initial()?,
             overs,
             each: references(system, value_type)?,
         })

@@ -700,6 +700,17 @@ impl RunRefusal {
             _ => None,
         };
         match self {
+            Self::ObjectEnvironment(record)
+                if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED =>
+            {
+                Some(
+                    record
+                        .fields
+                        .iter()
+                        .map(|(name, value)| ((*name).to_owned(), Value::String(value.clone())))
+                        .collect(),
+                )
+            }
             Self::ReferenceCatalog(_) => None,
             Self::SourceEnum(error) => match error.as_ref() {
                 fsl_package::SourceEnumCatalogError::UnsupportedSourceScope(scope) => {

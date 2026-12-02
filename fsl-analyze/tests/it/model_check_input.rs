@@ -154,11 +154,15 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             package.clock_place_identity(0),
             "the package joins the same Armed clock-place identity"
         );
-        let source_initial_states = source.initial();
+        let source_initial_states = source
+            .try_initial()
+            .expect("the fixture native initial domain constructs");
         let [source_initial] = source_initial_states.as_slice() else {
             panic!("one source initial state")
         };
-        let package_initial_states = package.initial();
+        let package_initial_states = package
+            .try_initial()
+            .expect("the fixture native initial domain constructs");
         let [package_initial] = package_initial_states.as_slice() else {
             panic!("one package initial state")
         };
@@ -333,8 +337,12 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         assert_eq!(source.object(), bytes.object());
         assert_eq!(source.clock(), bytes.clock());
     }
-    let source_initial = source.initial();
-    let bytes_initial = bytes.initial();
+    let source_initial = source
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
+    let bytes_initial = bytes
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(source_initial.len(), 1);
     assert_eq!(source_initial[0].clocks().values().len(), 2);
     assert!(source_initial[0]
@@ -788,7 +796,8 @@ fn bare(handoff: &Handoff) -> BarePackage<'_> {
 /// The state keys of `system`'s initial states, in order.
 fn initial_keys(system: &ModelSystem<'_>) -> Vec<Vec<u8>> {
     system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .iter()
         .map(|state| {
             system
@@ -895,7 +904,11 @@ fn package_operation_parameters_read_admitted_unit_names() {
 fn terminal_classes(
     system: &ModelSystem<'_>,
 ) -> Vec<(Vec<u8>, fsl_eval::simulation::model::TerminalClass)> {
-    let mut queue: std::collections::VecDeque<_> = system.initial().into_iter().collect();
+    let mut queue: std::collections::VecDeque<_> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .collect();
     let mut seen: Vec<Vec<u8>> = Vec::new();
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
@@ -1042,7 +1055,11 @@ fn reachable(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
             .expect("a state key")
             .0
     };
-    let mut queue: std::collections::VecDeque<_> = system.initial().into_iter().collect();
+    let mut queue: std::collections::VecDeque<_> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .collect();
     let mut seen = Vec::new();
     while let Some(state) = queue.pop_front() {
         let at = key(&state);

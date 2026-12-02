@@ -353,6 +353,7 @@ fn conditional_workload_has_literal_three_fifths_value() {
 
     let initial = system
         .initial_states()
+        .expect("the fixture native initial domain constructs")
         .first()
         .expect("the model has its literal initial state");
     let (initial_model, _) = system

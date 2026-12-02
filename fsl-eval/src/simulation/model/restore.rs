@@ -241,7 +241,16 @@ impl Restore<'_, '_, '_> {
         )?;
         self.system
             .clock_reference_candidates(None)
-            .map_err(|_| bad())?
+            .map_err(|failure| match failure {
+                super::ClockDomainRefusal::NativeConstruction(
+                    filament_exact::ClockPlaceReferenceError::Reservation(
+                        filament_exact::ClockPlaceReferenceReserveError::Allocation { requested },
+                    ),
+                ) => ModelRestoreError::Key(ModelKeyError::Encoding(
+                    crate::simulation::EncodingRefusal::Allocation { requested },
+                )),
+                _ => bad(),
+            })?
             .iter()
             .find(|reference| reference.text() == place_id)
             .cloned()

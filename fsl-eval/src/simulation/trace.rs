@@ -5,10 +5,11 @@
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 
-use crate::simulation::expansion::StateFindings;
+use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::order::{expand, sorted_initial, Expanded};
+use crate::simulation::NotSimulated;
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 /// One executed transition and the ordinal of the chosen matching successor.
@@ -75,6 +76,9 @@ pub struct Trace<T, F> {
 /// Why a trace refused to replay.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReplayError<T: std::fmt::Debug> {
+    /// The original initial-state constructor did not produce its domain.
+    #[error(transparent)]
+    Initial(#[from] NotSimulated),
     /// No state returned by `TransitionSystem::initial` has this key.
     #[error("no initial state has key {expected:?}")]
     UnknownInitial {
@@ -135,7 +139,7 @@ pub enum ReplayError<T: std::fmt::Debug> {
 /// # Errors
 ///
 /// The first [`ReplayError`] reached, in step order.
-pub fn replay<S: TransitionSystem<InitialError = std::convert::Infallible>>(
+pub fn replay<S: TransitionSystem>(
     system: &S,
     trace: &Trace<S::TransitionId, S::Finding>,
     identity: IdentityLimits,
@@ -169,6 +173,14 @@ pub fn replay<S: TransitionSystem<InitialError = std::convert::Infallible>>(
                 successors,
                 findings,
             } => (successors, findings),
+            Expanded::Stopped(ExpansionStop {
+                allocation_requested: Some(requested),
+                ..
+            }) => {
+                return Err(ReplayError::KeyEncoding(EncodingRefusal::Allocation {
+                    requested,
+                }));
+            }
             Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
                 check.expanded(index, system.findings_at_stop(&current))?;
                 break;

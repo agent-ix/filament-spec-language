@@ -49,7 +49,7 @@ use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
 use crate::simulation::model::FootprintError;
 use crate::simulation::model::{
-    verdict, Applied, CandidateCount, ClauseOutcome, FirstApplication, ModelFinding, ModelSimState,
+    Applied, CandidateCount, ClauseOutcome, FirstApplication, ModelFinding, ModelSimState,
     Observed, ObservedIdentities, OperationRef, Verdict, EXHAUSTED,
 };
 use crate::simulation::subject::Cut;
@@ -1523,10 +1523,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .evaluator
                 .evaluate_join_predicate(function, arguments, &mut self.model.fresh_meter())
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
-            return match verdict(&evaluation.outcome) {
+            return match super::evaluation_verdict(evaluation)? {
                 Verdict::True => Ok(true),
                 Verdict::False => Ok(false),
                 Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => Err(ExpansionStop {
+                    allocation_requested: None,
                     cause: EXHAUSTED,
                     limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
                 }),

@@ -1875,7 +1875,13 @@ fn digital_clocks_pass_an_undefined_time_locked_initial_state() {
         },
     );
     let system = fsl_eval::simulation::model::ModelSystem::new(request).expect("admits");
-    assert_eq!(system.initial_states().len(), 2);
+    assert_eq!(
+        system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")
+            .len(),
+        2
+    );
     let outcome = digital_on(&world, &system);
     assert!(
         matches!(outcome, ModelCheckOutcome::HoldsReduced { .. }),

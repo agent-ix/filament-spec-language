@@ -276,6 +276,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::FamilyIncomplete(cause)) => {
                         return Ok(TemporalOutcome::FamilyIncomplete(cause));
                     }
+                    Err(LetterStop::NativeConstruction(outcome)) => {
+                        return Err(TemporalRefusal::NativeConstruction(outcome))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -307,6 +310,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::FamilyIncomplete(cause)) => {
                         return Ok(TemporalOutcome::FamilyIncomplete(cause));
                     }
+                    Err(LetterStop::NativeConstruction(outcome)) => {
+                        return Err(TemporalRefusal::NativeConstruction(outcome))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -321,6 +327,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
             }
             if !clause.captures().is_empty() {
                 letters.select_activation(at).map_err(|stop| match stop {
+                    LetterStop::NativeConstruction(outcome) => {
+                        TemporalRefusal::NativeConstruction(outcome)
+                    }
                     LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
                     _ => TemporalRefusal::Fault(InternalFault::new(
                         "temporal.timed",
@@ -1133,6 +1142,15 @@ impl ObservedLetters<'_> {
                 return Err(stop(failed));
             }
         };
+        if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+            let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
+                cause.as_ref(),
+                evaluation.location.as_ref(),
+            );
+            if outcome.allocation_stop().is_some() {
+                return Err(LetterStop::NativeConstruction(outcome));
+            }
+        }
         let refused = matches!(
             evaluation.outcome,
             FamilyOutcome::Evaluated(Outcome::Refused(_))

@@ -675,7 +675,9 @@ fn reexecute(
     if !trace.results.is_empty() && trace.results.len() != trace.steps.len() {
         return Err(shape_error("has one result slot per transition"));
     }
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(crate::model_check::replay::native_construction)?;
     let count = initial.len();
     let index = usize::try_from(trace.initial).unwrap_or(usize::MAX);
     let state = initial
@@ -914,6 +916,14 @@ fn universal_lasso(
     for joint in 1..=steps {
         match matched(replay, counterexample, joint)? {
             Some(MatchReading::Holds) => {}
+            Some(MatchReading::Refused {
+                outcome: fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                ..
+            }) => {
+                return Err(crate::model_check::replay::native_construction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                ))
+            }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
             Some(_) => {
                 return Err(refused(ModelTraceRefusal::HyperUnmatched {
@@ -968,7 +978,12 @@ fn lockstep(
         &mut letters,
         &mut meter,
     )
-    .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
+    .map_err(|refusal| match refusal {
+        refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
+            ReplayRefusal::ObservedTemporalRefusal(refusal)
+        }
+        _ => fault("the-evaluator-reads-the-lasso"),
+    })?;
     Ok(match outcome {
         TemporalOutcome::Violated { at } => ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
@@ -1272,6 +1287,15 @@ fn undefined(
                         joint: u64::try_from(joint).unwrap_or(u64::MAX),
                     }));
                 }
+                Some(MatchReading::Refused {
+                    outcome:
+                        fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                    ..
+                }) => {
+                    return Err(crate::model_check::replay::native_construction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    ))
+                }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
             }
@@ -1293,6 +1317,15 @@ fn undefined(
                     return Ok(ModelTraceSettlement::Inconclusive(disagreement(
                         Category::Success,
                     )));
+                }
+                Some(MatchReading::Refused {
+                    outcome:
+                        fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                    ..
+                }) => {
+                    return Err(crate::model_check::replay::native_construction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    ))
                 }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
@@ -1737,6 +1770,14 @@ fn projected(
         };
         match reading {
             Some(MatchReading::Holds) => {}
+            Some(MatchReading::Refused {
+                outcome: fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                ..
+            }) => {
+                return Err(crate::model_check::replay::native_construction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                ))
+            }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
             Some(_) => {
                 return Err(refused(ModelTraceRefusal::HyperUnmatched {
@@ -1770,7 +1811,12 @@ fn projected(
             &mut letters,
             &mut meter,
         )
-        .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))
+        .map_err(|refusal| match refusal {
+            refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
+                ReplayRefusal::ObservedTemporalRefusal(refusal)
+            }
+            _ => fault("the-evaluator-reads-the-projected-prefix"),
+        })
     };
     let longest = projected + 1;
     // FR-183 and ADR-023 PA-7 differ on the kind of an inconclusive projected

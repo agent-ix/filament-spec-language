@@ -175,7 +175,8 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 },
                 meter: &meter,
             },
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let StatisticalOutcome::Stopped {
             stop:
                 StatisticalStop::PreflightLimit {

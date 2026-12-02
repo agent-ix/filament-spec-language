@@ -347,6 +347,10 @@ pub fn encode_hyper_script(
                     undefined: true,
                 });
             }
+            Ok(MatchReading::Refused {
+                outcome: crate::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                ..
+            }) => return Err(SmtEncodingRefusal::Allocation { requested }),
             Ok(MatchReading::Refused { conjunct, .. }) => return Err(refused(conjunct, &digits)),
             Ok(MatchReading::Fault(internal)) => return Err(SmtEncodingRefusal::Fault(internal)),
             Err(incomplete) => return Err(refused(incomplete.conjunct, &digits)),
@@ -639,9 +643,16 @@ impl Product<'_, '_> {
         // An atom that breaks an invariant is a fault however many other
         // constructs of the stage are refused.
         let mut refused = self.pending.clone();
+        if let Some(SmtEncodingRefusal::Allocation { requested }) = &refused {
+            return Err(SmtEncodingRefusal::Allocation {
+                requested: *requested,
+            });
+        }
         for atom in self.holds() {
             match self.atom(atom, 0) {
-                Err(fault @ SmtEncodingRefusal::Fault(_)) => return Err(fault),
+                Err(
+                    fault @ (SmtEncodingRefusal::Fault(_) | SmtEncodingRefusal::Allocation { .. }),
+                ) => return Err(fault),
                 Err(refusal) => {
                     refused.get_or_insert(refusal);
                 }

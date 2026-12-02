@@ -321,7 +321,11 @@ impl Handoff {
 
 /// The class of every state `system` reaches, breadth first.
 fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
-    let mut queue: std::collections::VecDeque<_> = system.initial().into_iter().collect();
+    let mut queue: std::collections::VecDeque<_> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .collect();
     let mut seen: Vec<Vec<u8>> = Vec::new();
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
@@ -1176,7 +1180,12 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
     let package_system =
         ModelSystem::new(world.simulation(input.input())).expect("the package admits");
     let classify = |system: &ModelSystem<'_>| {
-        let state = system.initial().into_iter().next().expect("initial state");
+        let state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .into_iter()
+            .next()
+            .expect("initial state");
         let expansion = system.successors(&state).expect("expands");
         system
             .terminal_class(&state, !expansion.successors.is_empty())

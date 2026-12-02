@@ -2980,7 +2980,8 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
         )
     };
     let initial = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("one literal initial w state");
@@ -3415,7 +3416,9 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
     );
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("coin2 model system");
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let identity = system
         .actions(initial)
         .expect("initial actions")
@@ -3609,7 +3612,9 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("checked W model");
     let subject = world.checker();
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let actions = system
         .actions(initial)
         .expect("initial actions")
@@ -6011,7 +6016,8 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
         );
 
         let initial = system
-            .initial()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("one initial state");

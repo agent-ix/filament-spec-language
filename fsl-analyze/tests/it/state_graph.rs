@@ -194,7 +194,10 @@ pub(crate) fn reachable(
     let system = system(world, keys);
     let mut seen = BTreeMap::new();
     let mut edges = 0;
-    let mut queue: VecDeque<ModelSimState> = system.initial().into();
+    let mut queue: VecDeque<ModelSimState> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into();
     while let Some(state) = queue.pop_front() {
         let (bytes, _) = system
             .state_key(
@@ -384,7 +387,11 @@ fn possible_under_por_returns_holds_reduced_with_witnesses() {
     let system = system(&world, &["a", "b", "c"]);
     assert_eq!(
         system
-            .successors(&system.initial()[0])
+            .successors(
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0]
+            )
             .unwrap()
             .successors
             .len(),
@@ -441,7 +448,11 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
     let subject_system = system(&world, &["a", "b", "c"]);
     assert_eq!(
         subject_system
-            .successors(&subject_system.initial()[0])
+            .successors(
+                &subject_system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0]
+            )
             .unwrap()
             .successors
             .len(),
@@ -797,7 +808,10 @@ fn combined_reductions_are_reported_in_canonical_order() {
 fn positions(world: &World, keys: &[&str], path: &ModelPath) -> Vec<ModelSimState> {
     let system = system(world, keys);
     let index = usize::try_from(path.initial).expect("fits");
-    let mut current = system.initial()[index].clone();
+    let mut current = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[index]
+        .clone();
     let mut states = vec![current.clone()];
     for step in &path.steps {
         current = system
@@ -984,7 +998,10 @@ fn expected_steps(
     ops: &[(&str, &str)],
 ) -> Vec<ModelStep> {
     let system = system(world, keys);
-    let mut current = system.initial()[start].clone();
+    let mut current = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[start]
+        .clone();
     let mut steps = Vec::new();
     for (name, key) in ops {
         let (transition, next) = system

@@ -2935,7 +2935,14 @@ mod tests {
                 pointer,
             }) if pointer == "/identity"
         ));
-        let observation = system.observe(system.initial_states()[0].state()).unwrap();
+        let observation = system
+            .observe(
+                system
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+                    .state(),
+            )
+            .unwrap();
         let codec = codec.with_observation(&observation).unwrap();
         use fsl_eval::simulation::TransitionSystem;
         let check_created = |identity_codec: &ReferenceCodec<'_, '_, '_>,
@@ -2947,7 +2954,9 @@ mod tests {
             let wire = identity_codec
                 .encode_reference(&native, &mut budget, &cancel, 64)
                 .unwrap();
-            let initial = runtime.initial();
+            let initial = runtime
+                .try_initial()
+                .expect("the fixture native initial domain constructs");
             let before = runtime.observe(initial[0].state()).unwrap();
             let before_codec = ReferenceCodec::new(identity_codec.catalog, runtime)
                 .unwrap()
@@ -3361,7 +3370,12 @@ mod tests {
         )
         .expect("model-stage authenticated admitted catalog");
         let package_observation = package_system
-            .observe(package_system.initial_states()[0].state())
+            .observe(
+                package_system
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+                    .state(),
+            )
             .unwrap();
         assert!(matches!(
             ReferenceCodec::new(&source_catalog, &system)

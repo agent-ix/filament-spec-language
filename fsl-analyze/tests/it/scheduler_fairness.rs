@@ -290,6 +290,7 @@ impl Chatter {
             &Cancel::new(),
             |payload| self.replay(payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 }
 

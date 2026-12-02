@@ -181,23 +181,31 @@ pub(super) fn initial_walk(
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
     selected: &ModelSimState,
-) -> Option<Walk> {
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
+) -> Result<Option<Walk>, fsl_eval::simulation::ExpansionStop> {
+    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject) else {
+        return Ok(None);
+    };
     let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
-    let selected_key = system.state_key(selected, limits).ok()?.0;
+    let Some(selected_key) = system.state_key(selected, limits).ok().map(|key| key.0) else {
+        return Ok(None);
+    };
     // Timed initial enumeration may expand and reorder collection counts;
     // select by concrete identity rather than an ordinal in that enumeration.
-    let initial = timed.initial().into_iter().find(|initial| {
+    let Some(initial) = timed.initial()?.into_iter().find(|initial| {
         initial.discrete().anchor() == selected.anchor()
             && initial.discrete().reached_by() == selected.reached_by()
             && system
                 .state_key(initial.discrete(), limits)
                 .ok()
                 .is_some_and(|key| key.0 == selected_key)
-    })?;
+    }) else {
+        return Ok(None);
+    };
     let window = match window_member(key) {
         Some(member) => {
-            let places = region_key_places(system, claim, key)?;
+            let Some(places) = region_key_places(system, claim, key) else {
+                return Ok(None);
+            };
             Some(crate::exact_probabilistic::window_run(
                 system,
                 &timed,
@@ -208,11 +216,11 @@ pub(super) fn initial_walk(
         }
         None => None,
     };
-    Some(Walk {
+    Ok(Some(Walk {
         clocks: initial.clocks().clone(),
         z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
         window,
-    })
+    }))
 }
 
 impl Walk {

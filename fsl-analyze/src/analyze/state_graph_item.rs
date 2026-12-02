@@ -355,7 +355,11 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     }
-    let instances = match timed_instances(read, &system, timed.initial().len()) {
+    let initial_count = match timed.initial() {
+        Ok(initials) => initials.len(),
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
+    let instances = match timed_instances(read, &system, initial_count) {
         Ok(instances) => instances,
         Err(settled) => return *settled,
     };
@@ -534,7 +538,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                 let mut reading = reading;
                 reading.state_key = match timed_path_state_key(&timed, &stem) {
                     Ok(key) => key,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+                    Err(refusal) => return stopped(refusal, read, cancel),
                 };
                 let Ok(key) = timed.state_key(&graph.nodes[node]) else {
                     return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
@@ -1282,7 +1286,11 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let instances = match timed_instances(read, &system, timed.initial().len()) {
+    let initial_count = match timed.initial() {
+        Ok(initials) => initials.len(),
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
+    let instances = match timed_instances(read, &system, initial_count) {
         Ok(instances) => instances,
         Err(settled) => return *settled,
     };
@@ -1546,6 +1554,9 @@ fn stopped(refusal: ZoneCheckRefusal, read: &Run<'_, '_>, cancel: &Cancel) -> En
     let incomplete = |cause| EngineReport::Refused(Refusal::Incomplete(cause));
     let broken = || EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     match refusal {
+        ZoneCheckRefusal::NativeConstruction(stop) => {
+            EngineReport::Refused(super::items::native_construction(stop))
+        }
         ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(limit)) => {
             let (limit, value) = match limit {
                 ZoneCheckLimit::MaxSymbolicStates(value) => {
@@ -1637,9 +1648,7 @@ fn timed_evidence(
         } => {
             let stem = model_path(timed, graph, &stem, node)?;
             let mut reading = reading;
-            reading.state_key = timed_path_state_key(timed, &stem).map_err(|_| {
-                crate::zone_check::ZoneCheckRefusal::Fault("state-graph-undefined-key")
-            })?;
+            reading.state_key = timed_path_state_key(timed, &stem)?;
             Ok(Some(GraphEvidence::Undefined {
                 stem,
                 undefined: reading,
@@ -1652,13 +1661,17 @@ fn timed_evidence(
 fn timed_path_state_key(
     timed: &TimedSystem<'_, '_>,
     path: &fsl_replay::ModelPath,
-) -> Result<fsl_eval::simulation::StateKey, ()> {
+) -> Result<fsl_eval::simulation::StateKey, ZoneCheckRefusal> {
     if let Some(step) = path.steps.last() {
         return Ok(step.post_state.clone());
     }
-    let initial_states = timed.initial();
-    let initial = initial_states.get(path.initial as usize).ok_or(())?;
-    timed.state_key(initial).map_err(|_| ())
+    let initial_states = timed.initial()?;
+    let initial = initial_states
+        .get(path.initial as usize)
+        .ok_or(ZoneCheckRefusal::Fault("state-graph-undefined-initial"))?;
+    timed
+        .state_key(initial)
+        .map_err(|_| ZoneCheckRefusal::Fault("state-graph-undefined-key"))
 }
 
 fn model_path(
@@ -2060,6 +2073,9 @@ fn graph_limit_refusal(limit: fsl_replay::DigitalGraphLimit, cancel: &Cancel) ->
         }))
     };
     match limit {
+        DigitalGraphLimit::NativeConstruction(stop) => {
+            EngineReport::Refused(super::items::native_construction(stop))
+        }
         DigitalGraphLimit::States(value) => limit_reached(ModelCheckLimit::MaxStates, value),
         DigitalGraphLimit::Transitions(value) => {
             limit_reached(ModelCheckLimit::MaxTransitions, value)

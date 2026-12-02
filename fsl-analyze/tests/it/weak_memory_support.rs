@@ -296,7 +296,8 @@ impl Case {
             .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(selection, payload.clone()),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         (outcome, record)
     }
 
@@ -409,6 +410,7 @@ impl Case {
             &Cancel::new(),
             |payload| self.replay(selection, payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 
     pub(crate) fn settle_with_messages(
@@ -443,6 +445,7 @@ impl Case {
             &Cancel::new(),
             |payload| self.replay(selection, payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// FR-127's record of `outcome` over the race-freedom item (FR-224), its
@@ -468,6 +471,7 @@ impl Case {
             &Cancel::new(),
             |payload| self.replay_race(selection, payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// FR-217's replay of `payload`, a counterexample to the race-freedom

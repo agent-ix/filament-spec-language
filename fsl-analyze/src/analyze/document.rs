@@ -4460,6 +4460,9 @@ pub struct AnalyzeRun<'a> {
 /// Why no FR-621 document could be written.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeDocumentError {
+    /// Original native physical failure, retaining its available expression point.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
@@ -5103,6 +5106,9 @@ pub fn settle_run_with_temporal_smt_outcomes(
     for item in &simulations {
         match super::simulation_item::simulate(&source_input, &binding, &limits, item, cancel) {
             Ok(written) => simulated.push(written),
+            Err(super::simulation_item::SimulationFault::NativeConstruction(outcome)) => {
+                return Err(AnalyzeDocumentError::NativeConstruction(outcome))
+            }
             Err(super::simulation_item::SimulationFault::Binding(failure)) => {
                 return Err(AnalyzeDocumentError::Refused(
                     super::AnalyzeRefusal::Binding(failure),

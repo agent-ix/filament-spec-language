@@ -874,7 +874,7 @@ fn canonical_initials(
 ) -> Result<Vec<ModelSimState>, ProbabilityDocumentError> {
     let mut ordered = BTreeMap::new();
     let mut storage = 0_u64;
-    for state in system.initial() {
+    for state in system.try_initial()? {
         poll(cancel)?;
         let (key, _) = system
             .state_key(
@@ -919,7 +919,7 @@ impl Instances {
                 .collect(),
         };
         Ok(Self {
-            initials: system.initial(),
+            initials: system.try_initial()?,
             overs,
             each: instances_of(system, value_type)?,
         })
@@ -2879,7 +2879,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         }
         _ => return Ok(ProbabilityWitnessReplay::Parity),
     };
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     let Some(start) = initial.iter().find(|state| {
         system
             .state_key(

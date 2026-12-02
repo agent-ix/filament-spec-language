@@ -1005,7 +1005,7 @@ pub(super) fn scheduled_choices(
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState.into());
     }
@@ -1154,7 +1154,7 @@ pub(super) fn randomized_scheduled_choices(
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState.into());
     }
@@ -1266,7 +1266,7 @@ pub(super) fn enabled_schedules(
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState.into());
     }

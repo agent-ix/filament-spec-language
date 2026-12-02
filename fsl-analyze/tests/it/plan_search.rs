@@ -1078,7 +1078,8 @@ fn source_policy_reads_share_the_request_work_counter() {
     let world = source_policy_world(&[("c", json!({"value": {"integer": "0"}}))]);
     let system = world_system(&world);
     let state = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("one initial state");
@@ -1142,7 +1143,8 @@ fn source_policy_instances_share_the_request_work_counter() {
     let system = ModelSystem::new(both.subject(&["c", "d"], UNLIMITED).simulation)
         .expect("both objects are in the universe");
     let state = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("one initial state");
@@ -1207,7 +1209,8 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
         let system = ModelSystem::new(world.subject(&keys, UNLIMITED).simulation)
             .expect("the declared population is complete");
         let state = system
-            .initial()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("one initial state");
@@ -1456,7 +1459,9 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
     let mut rows = Vec::new();
     system
         .visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["move"]),
             None,
             &mut |event| {
@@ -1612,7 +1617,9 @@ fn finite_reference_arguments_over_an_empty_population_have_no_invocations() {
     let mut began = 0;
     system
         .visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["choose"]),
             None,
             &mut |event| {
@@ -1675,7 +1682,9 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
     let mut values = Vec::new();
     system
         .visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["select"]),
             None,
             &mut |event| {
@@ -1700,7 +1709,11 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
         "both conforming receivers and both conforming targets"
     );
     let mut expected: Vec<_> = system
-        .invocation_receivers(&system.initial()[0])
+        .invocation_receivers(
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .unwrap()
         .into_iter()
         .map(|(_, reference)| reference)
@@ -1761,7 +1774,10 @@ fn finite_reference_arguments_exclude_objects_deleted_by_an_earlier_step() {
             .simulation,
     )
     .unwrap();
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut historical = None;
     system.visit_plan_candidates(&initial,&native_order(&system,&["choose"]),None,&mut |event| {
         if let Event::Completed { arguments, .. }=event {
@@ -1839,7 +1855,9 @@ fn finite_argument_retention_denies_the_exact_named_occurrence_bound() {
     let mut completed = 0;
     let stop = system
         .visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["move"]),
             None,
             &mut |event| {
@@ -1943,7 +1961,7 @@ fn finite_payload_retention_stops_after_a_real_completed_invocation() {
     };
     system.begin_plan_replay(limits);
     let mut completed = 0;
-    system.visit_plan_candidates(&system.initial()[0],&native_order(&system,&["move"]),None,&mut|event| {
+    system.visit_plan_candidates(&system.try_initial().expect("the fixture native initial domain constructs")[0],&native_order(&system,&["move"]),None,&mut|event| {
         if let Event::Completed { receiver,arguments,.. }=event {
             assert!(matches!(arguments,[filament_exact::Value::Reference(target),filament_exact::Value::Enum(case)] if target==receiver && case.rank()==0));
             completed+=1;
@@ -2086,7 +2104,9 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
     let mut completed_at = None;
     system
         .visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["move"]),
             None,
             &mut |event| {
@@ -2182,7 +2202,9 @@ fn native_invocation_gate_precedes_contract_evaluation() {
     let mut began = 0;
     let visit = system
         .visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["apply"]),
             None,
             &mut |event| match event {
@@ -2225,7 +2247,9 @@ fn rejected_native_frame_trials_do_not_become_extra_invocations() {
         let (mut began, mut outcomes) = (0, Vec::new());
         let visit = system
             .visit_plan_candidates(
-                &system.initial()[0],
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0],
                 &native_order(&system, &["apply"]),
                 None,
                 &mut |event| {
@@ -2271,7 +2295,9 @@ fn native_invocations_follow_operation_receiver_and_typed_argument_order() {
     let operations = system.operations();
     let visit = system
         .visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["zeta", "alpha"]),
             None,
             &mut |event| {
@@ -2346,7 +2372,9 @@ fn native_outcomes_keep_all_results_in_result_then_state_order() {
         let mut outcomes = Vec::new();
         let visit = system
             .visit_plan_candidates(
-                &system.initial()[0],
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0],
                 &native_order(&system, &["choose"]),
                 None,
                 &mut |event| {
@@ -2584,7 +2612,9 @@ fn native_outcome_collection_names_its_retained_value_limit() {
         let mut began = 0;
         let mut outcomes = Vec::new();
         let visit = system.visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["choose"]),
             None,
             &mut |event| {
@@ -3103,7 +3133,10 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
     let system = world_system(&world);
     let order = native_order(&system, &["right", "left", "combine", "settle"]);
     let operations = system.operations();
-    let mut pending = vec![system.initial()[0].clone()];
+    let mut pending = vec![system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone()];
     let mut seen = std::collections::BTreeSet::new();
     while let Some(state) = pending.pop() {
         let before = world.domain.integer(&state, "c", "number");
@@ -3164,9 +3197,14 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
         ..UNLIMITED
     });
     let stopped = system
-        .visit_plan_candidates(&system.initial()[0], &order, None, &mut |_| {
-            Control::Continue
-        })
+        .visit_plan_candidates(
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+            &order,
+            None,
+            &mut |_| Control::Continue,
+        )
         .unwrap_err();
     assert_eq!(
         stopped.limit,
@@ -3180,9 +3218,14 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
         system.cancel_plan_with(&cancel);
         cancel.cancel(cause);
         let stopped = system
-            .visit_plan_candidates(&system.initial()[0], &order, Some(&cancel), &mut |_| {
-                Control::Continue
-            })
+            .visit_plan_candidates(
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0],
+                &order,
+                Some(&cancel),
+                &mut |_| Control::Continue,
+            )
             .unwrap_err();
         assert_eq!(
             stopped.limit,
@@ -3234,7 +3277,9 @@ population counters: Counter;
     let mut completed = Vec::new();
     system
         .visit_plan_candidates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &native_order(&system, &["choose", "stay"]),
             None,
             &mut |event| {
@@ -3558,7 +3603,10 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
     let world = positive_policy_world("always holds(c.number >= 0)");
     let system = world_system(&world);
     let node = &world.package.graph().temporal_clauses()[0];
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     for (counter, limits) in [
         (
             "work_units",
@@ -3673,7 +3721,10 @@ fn positive_source_policy_instances_preserve_order_and_original_denials() {
             UNLIMITED,
         )
         .unwrap();
-        let state = system.initial().remove(0);
+        let state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let MonitorStep::Continue(bytes) = rules.policy_start(0, &state).unwrap() else {
             panic!("all admitted instances are safe")
         };
@@ -3814,12 +3865,19 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
     let order = native_order(&system, &["inc"]);
     let mut next = None;
     system
-        .visit_plan_candidates(&system.initial()[0], &order, None, &mut |event| {
-            if let Event::Completed { state, .. } = event {
-                next = Some(state.clone());
-            }
-            Control::Continue
-        })
+        .visit_plan_candidates(
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+            &order,
+            None,
+            &mut |event| {
+                if let Event::Completed { state, .. } = event {
+                    next = Some(state.clone());
+                }
+                Control::Continue
+            },
+        )
         .unwrap();
     let mut undefined = Vec::new();
     system

@@ -469,10 +469,15 @@ fn refuse_unsupported(
 #[implements("FR-1048-AC-2", "FR-1048-AC-5")]
 fn refuse_unenumerable_records<'a>(
     model: &ModelSystem<'_>,
-    mut records: impl Iterator<Item = &'a ValueType>,
+    records: impl Iterator<Item = &'a ValueType>,
 ) -> Result<(), ProtocolRefusal> {
-    if records.any(|value_type| !model.enumerates(value_type)) {
-        return Err(unsupported(Unsupported::UnenumerableRecord));
+    for value_type in records {
+        if !model
+            .enumerates(value_type)
+            .map_err(ProtocolRefusal::InitialStop)?
+        {
+            return Err(unsupported(Unsupported::UnenumerableRecord));
+        }
     }
     Ok(())
 }

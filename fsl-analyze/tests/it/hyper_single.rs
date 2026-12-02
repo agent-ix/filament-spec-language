@@ -212,7 +212,12 @@ impl<'w> Expansions<'w> {
     }
 
     fn initial(&self, index: usize) -> Rc<Node> {
-        self.node(self.system.initial_states()[index].clone())
+        self.node(
+            self.system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[index]
+                .clone(),
+        )
     }
 
     fn successors(&self, node: &Node) -> Edges {

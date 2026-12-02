@@ -485,9 +485,10 @@ fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
             .unwrap();
         assert_eq!(evaluated.outcome, ClauseSetOutcome::Incomplete);
         assert_eq!(evaluated.results.len(), 2);
-        let contracts::Verdict::Undecided(ClauseOutcome::Incomplete(denied)) =
-            contracts::verdict(&evaluated.results[1].evaluation.evaluation.outcome)
-        else {
+        let contracts::Verdict::Undecided(ClauseOutcome::Incomplete(denied)) = contracts::verdict(
+            &evaluated.results[1].evaluation.evaluation.outcome,
+            evaluated.results[1].evaluation.evaluation.location.as_ref(),
+        ) else {
             panic!("the second clause is unpaid")
         };
         assert_eq!(denied.limit_kind, LimitKind::WorkUnits);
@@ -757,9 +758,10 @@ fn probability_candidate_then_current_clause_and_reward_share_scope_on_both_rout
         let [entry] = unpaid.results.as_slice() else {
             panic!("one unpaid clause")
         };
-        let contracts::Verdict::Undecided(ClauseOutcome::Incomplete(denied)) =
-            contracts::verdict(&entry.evaluation.evaluation.outcome)
-        else {
+        let contracts::Verdict::Undecided(ClauseOutcome::Incomplete(denied)) = contracts::verdict(
+            &entry.evaluation.evaluation.outcome,
+            entry.evaluation.evaluation.location.as_ref(),
+        ) else {
             panic!("{route}: expected the original scalar stop")
         };
         assert_eq!(denied.limit_kind, LimitKind::WorkUnits);

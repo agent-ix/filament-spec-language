@@ -45,7 +45,12 @@ pub fn replay<R: PlanRules>(
     if rules.probabilistic() {
         return replay_probabilistic(system, rules, plan, lengths, kind);
     }
-    let Some(start) = system.initial().into_iter().next() else {
+    let Some(start) = system
+        .try_initial()
+        .map_err(PlanSearchError::Expansion)?
+        .into_iter()
+        .next()
+    else {
         return Err(PlanSearchError::InitialStates(0));
     };
     let key = |state: &ModelSimState| {
@@ -349,7 +354,12 @@ pub fn substitute<R: PlanRules>(
     lengths: PlanLengths,
     kind: ObjectiveKind,
 ) -> Result<(ReportedPlan, Rational), PlanSearchError> {
-    let Some(start) = system.initial().into_iter().next() else {
+    let Some(start) = system
+        .try_initial()
+        .map_err(PlanSearchError::Expansion)?
+        .into_iter()
+        .next()
+    else {
         return Err(PlanSearchError::InitialStates(0));
     };
     let mut plan = ReportedPlan {
