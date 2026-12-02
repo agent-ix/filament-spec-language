@@ -215,6 +215,7 @@ impl<'a> ClauseSubject<'a> {
     /// The `temporal-satisfaction` item that runs the clause on EN-1 and
     /// settles it by `settle_model_check` (FR-127), replaying a
     /// counterexample through the production `replay_model_trace`.
+    #[implements("FR-1051-AC-4")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
@@ -969,6 +970,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// The `temporal-satisfaction` item that runs the package-form clause
     /// on EN-1 and settles it as [`ClauseSubject::item`] settles the source
     /// form, replaying a counterexample from the package bytes.
+    #[implements("FR-1051-AC-4")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
@@ -1250,6 +1252,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
 impl<'a> PackageProtocolWork<'a> {
     #[ix_trace_rs::string_edge]
     #[implements("FR-1048-AC-4")]
+    #[implements("FR-1051-AC-4")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let family = match self.form.item_kind {

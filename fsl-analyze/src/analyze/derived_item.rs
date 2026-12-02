@@ -25,6 +25,7 @@ use fsl_replay::{
 };
 use fsl_route::request::ItemKind;
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
+use ix_trace_rs::implements;
 
 use super::clause_item::{replay_over, request_and_envelope, ReplayInputs, ReplayShape, WireParts};
 use super::items::{joined_replay, run_model_item, CounterexampleReplayFn, ModelItem};
@@ -112,6 +113,7 @@ pub(super) fn deadlock_item<'a>(
 /// at `claim`, its certificate check and its replay over the source
 /// provision, which [`super::derived_model_item`] settles against the
 /// request item; `None` when the derived replay target is not formed.
+#[implements("FR-1051-AC-4")]
 pub fn deadlock_model_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -258,6 +260,7 @@ impl<'a> PackageDeadlockSubject<'a> {
     /// [`super::derived_model_item`] settles against the request item; no
     /// `max_depth`, since a derived item is an exhaustive search (FSpec
     /// FR-368-AC-20).
+    #[implements("FR-1051-AC-4")]
     pub fn model_item(self) -> ModelItem<'a> {
         let subject = || ModelSubject {
             simulation: self.simulation(),

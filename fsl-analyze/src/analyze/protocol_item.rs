@@ -26,6 +26,7 @@ use fsl_replay::{
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
+use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, replay_wire, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::derived_item::{derived_target, NoLetters};
@@ -160,6 +161,7 @@ pub(super) fn has_non_atomic_access(
 /// derived item `form.item_kind` names anchored there. `None` when the
 /// package holds neither.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1051-AC-4")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,

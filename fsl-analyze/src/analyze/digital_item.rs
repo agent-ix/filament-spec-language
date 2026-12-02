@@ -39,6 +39,7 @@ use crate::model_check::manifest as en1;
 /// FR-243's digital-clock item for the authored clause at `key` over the
 /// timed subject of `package`, or `None` when the package holds no such
 /// clause or no timed model.
+#[implements("FR-1051-AC-4")]
 pub(super) fn digital_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
