@@ -1061,7 +1061,7 @@ fn a_value_synthesis_refuses_an_observation_override_before_admission() {
 /// but together exceed it are refused naming `s3.nodes`, as one body over the
 /// bound is; the bound is the package's, not each body's.
 #[test]
-#[trace("FR-255-AC-54")]
+#[trace("FR-255-AC-54", "FR-255-AC-56")]
 fn synthesis_claim_bodies_share_the_packages_s3_nodes_bound() {
     let one = pick("Pick = 7", "");
     let two = format!(

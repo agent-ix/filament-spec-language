@@ -685,6 +685,11 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     let error = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
         .expect_err("the request entry cannot be applied");
     let envelope = error.value().unwrap();
+    assert_eq!(envelope["code"], "invalid-request", "{envelope}");
+    assert!(
+        envelope.to_string().contains("unknown-member"),
+        "{envelope}"
+    );
     assert!(
         envelope.to_string().contains("analysis.retained_bytes"),
         "{envelope}"

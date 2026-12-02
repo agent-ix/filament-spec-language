@@ -1015,6 +1015,49 @@ fn a_plan_synthesis_runs_the_plan_search_not_the_enumerator() {
     assert!(outcome.get("candidates").is_none(), "{value}");
 }
 
+/// FR-255-AC-55: a plan synthesis applies a caller's observation setting: one
+/// byte refuses the initial snapshot naming `observation.input_bytes`, and a
+/// generous setting lets the plan search run.
+#[test]
+#[trace("FR-255-AC-55")]
+fn a_plan_synthesis_applies_the_callers_observation_setting() {
+    let unit = format!(
+        "{PLAN_HEADER}type Lengths = Int[0, 3];\n\
+         synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
+         satisfies {{ Reach.length >= 1 }};\n"
+    );
+    let run_under = |bytes: u64| {
+        let directory = tempfile::tempdir().unwrap();
+        crate::support::plan_model::write(directory.path());
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let limits = std::collections::BTreeMap::from([(Setting::ObservationInputBytes, bytes)]);
+        write_request_overridden(
+            directory.path(),
+            &json!({"format": "native-run/1", "request": {
+                "models": [{"format": "semantic-ir/2.0.0", "source": source("planning-model.semantic-ir.json")}],
+                "program": {"source": source("unit.native")},
+                "synthesis": {"declaration": "Reach", "initial": "planning-initial.json"}
+            }}),
+            &fsl_command::command::RequestOverrides {
+                limits: Some(&limits),
+                ..Default::default()
+            },
+        )
+    };
+    let (exit, value) = run_under(1_048_576);
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(
+        value["synthesis"]["format"], "filament.plan-outcome/v1",
+        "{value}"
+    );
+    let (exit, value) = run_under(1);
+    assert_ne!(exit, 0, "{value}");
+    assert!(
+        value.to_string().contains("observation.input_bytes"),
+        "{value}"
+    );
+}
+
 /// FSpec FR-194-AC-10: a search stopped by its work limit is `incomplete`
 /// naming the limit, never `no-candidate`.
 #[test]
