@@ -369,57 +369,64 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
     );
     let run = crate::protocol_compensation::pay_run(&extra)
         .replace("contracts [IncPre, IncPost]", "contracts []");
-    let template =
-        crate::protocol_compensation::refund("Main::Paid", "touch", 2, "false", "never", "true")
-            .replace("clock \"c\"", "clock \"model-steps\"");
-    let body = crate::fill::protocol("Pay", &template, &run, "true")
-        + "\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(true) }\n";
-    let checked = crate::fill::package_with(
-        "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
-        &body,
-    );
-    let protocol = checked.graph().protocol("Pay").expect("Pay");
-    let repeats = ["First", "Second"].map(|name| {
-        protocol
-            .controls
-            .controls
-            .iter()
-            .find(|control| control.name == name)
-            .expect("authored repeat")
-    });
-    assert!(repeats[0].node.0 < repeats[1].node.0);
-    let expected = repeats
-        .iter()
-        .flat_map(|repeat| {
-            [
-                (
-                    u64::try_from(repeat.node.0).expect("ordinal"),
-                    "loop-invariant",
-                ),
-                (
-                    u64::try_from(repeat.node.0).expect("ordinal"),
-                    "loop-termination",
-                ),
-            ]
-        })
-        .collect::<Vec<_>>();
+    let mut first_ordinals = Vec::new();
     for defaults in [false, true] {
-        let ws = Workspace::new(&format!("package-nested-proof-ordinals-{defaults}"));
-        let path = compensation_request(&ws, &body);
-        ws.write(
-            "program.fsl",
-            crate::fill::unit_text_with(
+        let (template, authored, profiles) = if defaults {
+            (
+                String::new(),
+                "\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(true) }\n",
                 "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
-                &body,
             )
-            .as_bytes(),
-        );
+        } else {
+            (
+                crate::protocol_compensation::refund(
+                    "Main::Paid",
+                    "touch",
+                    2,
+                    "false",
+                    "never",
+                    "true",
+                ),
+                "",
+                "profile t0 = \"filament.temporal.event-position.false-extension/v1\";\n",
+            )
+        };
+        let body = crate::fill::protocol("Pay", &template, &run, "true") + authored;
+        let checked = crate::fill::package_with(profiles, &body);
+        let protocol = checked.graph().protocol("Pay").expect("Pay");
+        let repeats = ["First", "Second"].map(|name| {
+            protocol
+                .controls
+                .controls
+                .iter()
+                .find(|control| control.name == name)
+                .expect("authored repeat")
+        });
+        assert!(repeats[0].node.0 < repeats[1].node.0);
+        first_ordinals.push(repeats[0].node.0);
+        let expected = repeats
+            .iter()
+            .flat_map(|repeat| {
+                [
+                    (
+                        u64::try_from(repeat.node.0).expect("ordinal"),
+                        "loop-invariant",
+                    ),
+                    (
+                        u64::try_from(repeat.node.0).expect("ordinal"),
+                        "loop-termination",
+                    ),
+                ]
+            })
+            .collect::<Vec<_>>();
+        let ws = Workspace::new(&format!("package-nested-proof-ordinals-{defaults}"));
+        let path = if defaults {
+            request(&ws, &body, "Pay", &["w"])
+        } else {
+            compensation_request(&ws, &body)
+        };
         let mut document: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
-        document["request"]
-            .as_object_mut()
-            .expect("request")
-            .remove("clocks");
         if defaults {
             document["request"]
                 .as_object_mut()
@@ -474,6 +481,10 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
         assert_eq!(package.exit, source.exit, "{}", package.document());
         assert_eq!(package.document()["items"], result["items"]);
     }
+    assert!(
+        first_ordinals[0] > first_ordinals[1],
+        "leading compensation declarations contribute to explicit proof ordinals"
+    );
 }
 
 #[test]
@@ -837,7 +848,11 @@ fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
 fn unenumerable_activation_records_preserve_the_source_refusal() {
     use fsl_eval::simulation::protocol::{ProtocolRefusal, Unsupported};
 
-    for (record_type, enumerable) in [("Integer", false), ("Text[0, 8; nfc]", true)] {
+    for (record_type, enumerable) in [
+        ("Integer", false),
+        ("Option<Integer>", false),
+        ("Text[0, 8; nfc]", true),
+    ] {
         let body = crate::protocol_roles::unit(
             &format!("on each (trigger: {record_type}) when (true)"),
             "",

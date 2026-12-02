@@ -31,8 +31,8 @@ use crate::protocol_view::{
     ControlOperation, ViewRefusal,
 };
 use crate::reader_protocol_projection::{
-    node_value_type, BareWalker, FunctionSelector, ReaderProtocolProjection, TypeError, TypeReader,
-    UnsupportedView, WalkFailure,
+    declared_value_type, node_value_type, BareWalker, FunctionSelector, ReaderProtocolProjection,
+    TypeError, TypeReader, UnsupportedView, WalkFailure,
 };
 use crate::source_operation::SourceOperationClause;
 use crate::wire_form::{has_tag, WireTag};
@@ -759,7 +759,17 @@ impl<'p> BarePackage<'p> {
             projections: self.exact_type_projections(),
             source_object_ids: None,
         };
-        match node_value_type(&reader, binder) {
+        // A carrier's exact projection can be unavailable while its admitted
+        // type declaration has a native reader (for example Text bounds or
+        // Option<Integer>). Reuse that reader without widening its refusals.
+        let value_type = match node_value_type(&reader, binder) {
+            Err(TypeError::Unsupported) => match nodes.get(binder) {
+                Some(parameter) => declared_value_type(&reader, &parameter.semantic_type),
+                None => Err(TypeError::Unsupported),
+            },
+            result => result,
+        };
+        match value_type {
             Ok(value_type) => Ok(value_type),
             Err(TypeError::Unsupported) => {
                 let key = graph
