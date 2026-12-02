@@ -244,6 +244,8 @@ pub struct SettlementRequest {
     pub(crate) fixed_point: Option<Vec<FixedPointGroup>>,
     /// Pool entries compared while admitting the exact SCC result keys.
     pub(crate) fixed_point_comparisons: u64,
+    /// Admission reached the request work limit before resolving every SCC key.
+    pub(crate) fixed_point_exhausted: bool,
     /// The explicit discharge claims (composition only).
     pub(crate) discharges: Vec<Discharge>,
     /// `limits.max_work`, when the request sets it.
@@ -496,13 +498,18 @@ fn admit_parsed(
 
     // Step 7: each discharge entry.
     let discharges = admit_discharges(declaration, top, &request_slots, &guarantees)?;
-    let (fixed_point, fixed_point_comparisons) = admit_fixed_point(declaration, &guarantees)?;
+    let (fixed_point, fixed_point_comparisons, fixed_point_exhausted) = admit_fixed_point(
+        declaration,
+        &guarantees,
+        max_work.unwrap_or(DEFAULT_MAX_WORK),
+    )?;
     Ok(SettlementRequest {
         package: declaration.package.clone(),
         item,
         slots: request_slots,
         fixed_point,
         fixed_point_comparisons,
+        fixed_point_exhausted,
         guarantees,
         discharges,
         max_work,
@@ -746,9 +753,10 @@ fn admit_fill(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), F
 fn admit_fixed_point(
     declaration: &PlannerDeclaration,
     guarantees: &[PremiseResult],
-) -> Result<(Option<Vec<FixedPointGroup>>, u64), Fault> {
+    max_comparisons: u64,
+) -> Result<(Option<Vec<FixedPointGroup>>, u64, bool), Fault> {
     if !declaration.cyclic {
-        return Ok((None, 0));
+        return Ok((None, 0, false));
     }
     let Some(profile) = declaration.composition_profile.as_ref() else {
         return Err(Fault::invalid("/item/node".to_owned()));
@@ -759,13 +767,14 @@ fn admit_fixed_point(
         return Err(Fault::invalid("/item/node".to_owned()));
     }
     if declaration.mismatch.is_some() {
-        return Ok((Some(Vec::new()), 0));
+        return Ok((Some(Vec::new()), 0, false));
     }
 
     let layout = source_sccs(declaration)?;
     let mut global_proved = BTreeSet::new();
     let mut groups = Vec::with_capacity(layout.len());
     let mut comparisons = 0u64;
+    let mut exhausted = false;
     for (scc, layout) in layout.into_iter().enumerate() {
         let mut group = FixedPointGroup {
             scc,
@@ -801,8 +810,20 @@ fn admit_fixed_point(
                 } else {
                     base.clone()
                 };
-                let pool_index =
-                    find_fixed_point_result(base, &expected, guarantees, &mut comparisons)?;
+                let pool_index = match find_fixed_point_result(
+                    base,
+                    &expected,
+                    guarantees,
+                    &mut comparisons,
+                    max_comparisons,
+                )? {
+                    PoolResultSearch::Found(pool_index) => pool_index,
+                    PoolResultSearch::WorkLimit => {
+                        group_terminal = true;
+                        exhausted = true;
+                        break;
+                    }
+                };
                 let result = guarantees
                     .get(pool_index)
                     .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
@@ -814,6 +835,9 @@ fn admit_fixed_point(
                 if ItemLabel::of(result.record.value()) == ItemLabel::Proved {
                     next.insert(*slot_index);
                 }
+            }
+            if exhausted {
+                break;
             }
             group.rounds.push(FixedPointRound {
                 round,
@@ -858,7 +882,7 @@ fn admit_fixed_point(
             }
             local_prior = next;
         }
-        if group.rounds.is_empty() {
+        if group.rounds.is_empty() && !exhausted {
             return Err(Fault::invalid("/guarantees".to_owned()));
         }
         groups.push(group);
@@ -866,7 +890,7 @@ fn admit_fixed_point(
             break;
         }
     }
-    Ok((Some(groups), comparisons))
+    Ok((Some(groups), comparisons, exhausted))
 }
 
 struct SourceScc {
@@ -994,15 +1018,24 @@ fn source_assumptions(base: &ItemKey) -> Result<Vec<usize>, KeyWireError> {
     }
 }
 
-#[implements("FR-530-AC-12")]
+enum PoolResultSearch {
+    Found(usize),
+    WorkLimit,
+}
+
+#[implements("FR-530-AC-12", "FR-530-AC-13")]
 fn find_fixed_point_result(
     base: &ItemKey,
     expected: &ItemKey,
     guarantees: &[PremiseResult],
     comparisons: &mut u64,
-) -> Result<usize, Fault> {
+    max_comparisons: u64,
+) -> Result<PoolResultSearch, Fault> {
     let mut matched = None;
     for (pool_index, result) in guarantees.iter().enumerate() {
+        if *comparisons >= max_comparisons {
+            return Ok(PoolResultSearch::WorkLimit);
+        }
         *comparisons = (*comparisons)
             .checked_add(1)
             .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
@@ -1013,7 +1046,9 @@ fn find_fixed_point_result(
             }
         }
     }
-    matched.ok_or_else(|| Fault::invalid("/guarantees".to_owned()))
+    matched
+        .map(PoolResultSearch::Found)
+        .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))
 }
 
 #[implements("FR-530-AC-12")]

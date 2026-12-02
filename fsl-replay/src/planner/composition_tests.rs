@@ -484,6 +484,54 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
     }
 }
 
+/// Pool-key admission stops at the request work limit and settlement reports
+/// the consumed comparison budget as incomplete.
+#[trace("TC-1330", "FR-530-AC-13")]
+#[test]
+fn a_selected_cycle_stops_pool_key_admission_at_max_work() {
+    let (_fixture, declaration) = selected_cycle();
+    let base = declaration
+        .slots
+        .iter()
+        .find(|slot| slot.role == SlotRole::ComponentGuarantee)
+        .and_then(|slot| match &slot.key {
+            SlotKey::Item(key) => Some(key),
+            _ => None,
+        })
+        .expect("the selected cycle has a component guarantee");
+    let expected = with_assumptions(base, &[]);
+    let mut request = selected_cycle_request(
+        &declaration,
+        vec![
+            cycle_candidate(&expected, 900, "proved"),
+            cycle_candidate(&expected, 901, "proved"),
+        ],
+    );
+    request["limits"] = json!({"max_work": 1});
+
+    let admitted = read(&declaration, &request).expect("the bounded request is admitted");
+    assert_eq!(admitted.fixed_point_comparisons, 1);
+    assert!(admitted.fixed_point_exhausted);
+    assert!(admitted
+        .fixed_point
+        .as_ref()
+        .and_then(|groups| groups.first())
+        .is_some_and(|group| group.rounds.is_empty()));
+
+    let result = settle_declared(&declaration, &admitted, Budget::default()).expect("settles");
+    assert_eq!(result.value, PlannerValue::Incomplete);
+    assert!(result.slots.is_empty());
+    assert_eq!(
+        result.to_wire().expect("wire")["cause"],
+        json!({
+            "type": "limit-reached",
+            "limit": "max_work",
+            "value": 1,
+            "setting": "planner.max_work",
+        })
+    );
+}
+
 #[trace("TC-1330", "FR-530-AC-12")]
 #[test]
 fn selected_cycle_rejects_a_foreign_assumption_key() {

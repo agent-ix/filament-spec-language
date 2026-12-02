@@ -337,7 +337,7 @@ fn settle_fixed_point(
         max: max_work,
     };
     let item = (declaration.role, declaration.node.clone());
-    if meter.charge_n(request.fixed_point_comparisons).is_err() {
+    if meter.charge_n(request.fixed_point_comparisons).is_err() || request.fixed_point_exhausted {
         return Ok(PlannerResult {
             item,
             value: PlannerValue::Incomplete,
