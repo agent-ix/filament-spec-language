@@ -53,6 +53,7 @@ pub mod kernel;
 pub mod mc;
 pub mod model;
 pub mod package;
+pub mod package_read;
 pub mod parse;
 #[cfg(feature = "property-generators")]
 pub mod prop;

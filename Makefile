@@ -404,9 +404,15 @@ ci-docs:
 # FSL's crates forbid `unsafe`, so the run checks panics, aborts
 # and stack overflows. Needs `cargo install cargo-fuzz`. Not part of `ci:`.
 FUZZ_RUNS ?= 10000
+FUZZ_SECONDS ?= 60
 fuzz-deep-input:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -s none deep_input -- -runs=$(FUZZ_RUNS) -max_len=64
+
+.PHONY: fuzz-package_read
+fuzz-package_read:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -s none package_read -- -max_total_time=$(FUZZ_SECONDS)
 
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
