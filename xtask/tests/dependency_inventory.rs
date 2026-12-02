@@ -84,24 +84,54 @@ fn direct_dependencies<'value>(
         .collect()
 }
 
+/// Verifier-toolchain crates are not Cargo dependencies; the package manifest
+/// records their root and the cfg that must guard every import.
+fn verifier_only_dependencies(package: &Value) -> BTreeMap<String, String> {
+    package["metadata"]["ix-dependency-inventory"]["verifier-only"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, cfg)| {
+            (
+                name.clone(),
+                cfg.as_str()
+                    .unwrap_or_else(|| panic!("verifier dependency `{name}` cfg is a string"))
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
 /// The crate roots a set of source files imports, and the names those files
 /// declare themselves.
 #[derive(Default)]
 struct Imports {
     roots: BTreeSet<String>,
     declared: BTreeSet<String>,
+    unguarded_verifier_imports: Vec<String>,
+    verifier_cfg: bool,
+    source_path: String,
 }
 
 impl Imports {
     fn read(&mut self, path: &str, source: &str) {
         let file = syn::parse_file(source).unwrap_or_else(|error| panic!("{path}: {error}"));
+        let previous_source_path = std::mem::replace(&mut self.source_path, path.to_owned());
+        let previous_verifier_cfg = self.verifier_cfg;
+        self.verifier_cfg |= has_verus_keep_ghost_cfg(&file.attrs);
         self.visit_file(&file);
+        self.verifier_cfg = previous_verifier_cfg;
+        self.source_path = previous_source_path;
     }
 
     /// The imported roots that are neither declared dependencies, names the
     /// sources declare, the sysroot, nor path keywords. A root starting with
     /// an upper-case letter is a type in scope, never a crate.
-    fn undeclared(&self, dependencies: &BTreeSet<String>) -> Vec<&str> {
+    fn undeclared(
+        &self,
+        dependencies: &BTreeSet<String>,
+        verifier_dependencies: &BTreeSet<String>,
+    ) -> Vec<&str> {
         const BUILT_IN: [&str; 8] = [
             "alloc",
             "core",
@@ -118,6 +148,7 @@ impl Imports {
                 !root.starts_with(|first: char| first.is_ascii_uppercase())
                     && !BUILT_IN.contains(&root.as_str())
                     && !dependencies.contains(root.as_str())
+                    && !verifier_dependencies.contains(root.as_str())
                     && !self.declared.contains(root.as_str())
             })
             .map(String::as_str)
@@ -128,14 +159,14 @@ impl Imports {
     fn use_roots(&mut self, tree: &syn::UseTree) {
         match tree {
             syn::UseTree::Path(path) => {
-                self.roots.insert(path.ident.to_string());
+                self.record_import(&path.ident.to_string());
                 self.use_names(&path.tree);
             }
             syn::UseTree::Name(name) => {
-                self.roots.insert(name.ident.to_string());
+                self.record_import(&name.ident.to_string());
             }
             syn::UseTree::Rename(rename) => {
-                self.roots.insert(rename.ident.to_string());
+                self.record_import(&rename.ident.to_string());
                 self.declared.insert(rename.rename.to_string());
             }
             syn::UseTree::Group(group) => {
@@ -144,6 +175,16 @@ impl Imports {
                 }
             }
             syn::UseTree::Glob(_) => {}
+        }
+    }
+
+    fn record_import(&mut self, root: &str) {
+        self.roots.insert(root.to_owned());
+        if root == "vstd" && !self.verifier_cfg {
+            self.unguarded_verifier_imports.push(format!(
+                "{}: `vstd` import is not under `cfg(verus_keep_ghost)`",
+                self.source_path
+            ));
         }
     }
 
@@ -178,7 +219,10 @@ impl Imports {
 
 impl<'ast> Visit<'ast> for Imports {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        let previous_verifier_cfg = self.verifier_cfg;
+        self.verifier_cfg |= has_verus_keep_ghost_cfg(&item.attrs);
         self.use_roots(&item.tree);
+        self.verifier_cfg = previous_verifier_cfg;
     }
 
     fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
@@ -189,8 +233,11 @@ impl<'ast> Visit<'ast> for Imports {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        let previous_verifier_cfg = self.verifier_cfg;
+        self.verifier_cfg |= has_verus_keep_ghost_cfg(&item.attrs);
         self.declared.insert(item.ident.to_string());
         syn::visit::visit_item_mod(self, item);
+        self.verifier_cfg = previous_verifier_cfg;
     }
 
     fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
@@ -222,6 +269,15 @@ impl<'ast> Visit<'ast> for Imports {
         }
         syn::visit::visit_path(self, path);
     }
+}
+
+fn has_verus_keep_ghost_cfg(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .parse_args::<syn::Ident>()
+                .is_ok_and(|cfg| cfg == "verus_keep_ghost")
+    })
 }
 
 /// The Rust sources of the package in `directory`: its target directories and
@@ -260,6 +316,7 @@ fn every_imported_crate_is_a_declared_and_locked_dependency() {
     for member in members {
         let id = member.as_str().expect("member id");
         let package = package(&metadata, id);
+        let package_name = text(package, "name");
         let mut dependencies: BTreeSet<String> = direct_dependencies(&metadata, id)
             .keys()
             .map(|name| (*name).to_owned())
@@ -270,6 +327,14 @@ fn every_imported_crate_is_a_declared_and_locked_dependency() {
                 .iter()
                 .map(|target| text(target, "name").replace('-', "_")),
         );
+        let verifier_only = verifier_only_dependencies(package);
+        for (name, cfg) in &verifier_only {
+            assert_eq!(
+                (package_name, name.as_str(), cfg.as_str()),
+                ("fsl-eval", "vstd", "verus_keep_ghost"),
+                "unreviewed verifier-only dependency declaration"
+            );
+        }
         let directory = Path::new(text(package, "manifest_path"))
             .parent()
             .expect("manifest directory");
@@ -281,12 +346,17 @@ fn every_imported_crate_is_a_declared_and_locked_dependency() {
                 .unwrap_or_else(|error| panic!("{}: {error}", source.display()));
             imports.read(&source.display().to_string(), &content);
         }
+        let verifier_roots: BTreeSet<String> = verifier_only.keys().cloned().collect();
         findings.extend(
             imports
-                .undeclared(&dependencies)
+                .undeclared(&dependencies, &verifier_roots)
                 .into_iter()
-                .map(|root| format!("{}: `{root}`", text(package, "name"))),
+                .map(|root| format!("{package_name}: `{root}`")),
         );
+        findings.extend(imports.unguarded_verifier_imports);
+        findings.extend(verifier_roots.difference(&imports.roots).map(|root| {
+            format!("{package_name}: verifier-only crate `{root}` is declared but not imported")
+        }));
     }
     assert!(
         findings.is_empty(),
@@ -295,6 +365,7 @@ fn every_imported_crate_is_a_declared_and_locked_dependency() {
 }
 
 #[test]
+#[trace("NFR-002-M-1")]
 fn the_import_scan_reports_only_undeclared_crates() {
     let mut imports = Imports::default();
     imports.read(
@@ -311,13 +382,33 @@ fn the_import_scan_reports_only_undeclared_crates() {
          fn hidden() { use missing_cfg::{a, b}; let _ = ::missing_path::value(); }",
     );
     assert_eq!(
-        imports.undeclared(&BTreeSet::from(["serde".to_owned()])),
+        imports.undeclared(&BTreeSet::from(["serde".to_owned()]), &BTreeSet::new()),
         [
             "missing_cfg",
             "missing_extern",
             "missing_path",
             "missing_use"
         ]
+    );
+
+    let verifier_roots = BTreeSet::from(["vstd".to_owned()]);
+    let mut guarded_verifier_import = Imports::default();
+    guarded_verifier_import.read(
+        "ghost.rs",
+        "#![cfg(verus_keep_ghost)]\nuse vstd::prelude::*;",
+    );
+    assert!(guarded_verifier_import
+        .unguarded_verifier_imports
+        .is_empty());
+    assert!(guarded_verifier_import
+        .undeclared(&BTreeSet::new(), &verifier_roots)
+        .is_empty());
+
+    let mut unguarded_verifier_import = Imports::default();
+    unguarded_verifier_import.read("ordinary.rs", "use vstd::prelude::*;");
+    assert_eq!(
+        unguarded_verifier_import.unguarded_verifier_imports,
+        ["ordinary.rs: `vstd` import is not under `cfg(verus_keep_ghost)`"]
     );
 }
 
