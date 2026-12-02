@@ -810,6 +810,7 @@ pub(super) fn ordered_tree(
     prefire: &Frame,
     ages: &[law_cell::Age],
     original: &[Schedule],
+    initial_choices: &[super::PhysicalChoice],
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
@@ -820,15 +821,25 @@ pub(super) fn ordered_tree(
         Vec<Schedule>,
     )>())?;
     let mut pending = vec![(prefire.clone(), ages.to_vec(), original.to_vec())];
+    let mut initial_choices = Some(initial_choices);
     while let Some((frame, before, remaining)) = pending.pop() {
         budget.work(1)?;
         let point = frame.physical(timed, scale, budget)?;
         let pre_live = budget.live_places(timed, &frame.state)?;
-        let mut choices = physical_choices(&frame, timed, scale, budget)?;
-        choices.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
+        let rebuilt;
+        let choices = match initial_choices.take() {
+            Some(choices) => choices,
+            None => {
+                rebuilt = physical_choices(&frame, timed, scale, budget)?;
+                &rebuilt
+            }
+        };
         // Identities disabled by a previous actual operation are discarded;
         // no fresh identity or random Given race is introduced into the tie.
-        for choice in choices {
+        for choice in choices
+            .iter()
+            .filter(|choice| remaining.binary_search(&choice.schedule).is_ok())
+        {
             let rest = remaining
                 .iter()
                 .filter(|schedule| *schedule != &choice.schedule)
@@ -837,11 +848,11 @@ pub(super) fn ordered_tree(
             if rest.len() >= remaining.len() {
                 return Err(unavailable());
             }
-            for draw in choice.draws {
+            for draw in &choice.draws {
                 if draw.posts.is_empty() {
                     return Ok(false);
                 }
-                for post in draw.posts {
+                for post in &draw.posts {
                     budget.work(1)?;
                     let Some(part) = post
                         .parts()
@@ -854,12 +865,12 @@ pub(super) fn ordered_tree(
                         return Ok(false);
                     }
                     let after =
-                        law_cell::post_ages(timed, &pre_live, &before, &post, scale, budget)?;
+                        law_cell::post_ages(timed, &pre_live, &before, post, scale, budget)?;
                     let invariants = budget.invariants(timed, post.post())?;
                     if !cell.constraints(None, &after, &invariants, scale, budget)? {
                         return Ok(false);
                     }
-                    let after_frame = frame.post(timed, &post, caps, scale, budget)?;
+                    let after_frame = frame.post(timed, post, caps, scale, budget)?;
                     if !after_frame.lawful_region(timed, scale, budget)? {
                         return Ok(false);
                     }

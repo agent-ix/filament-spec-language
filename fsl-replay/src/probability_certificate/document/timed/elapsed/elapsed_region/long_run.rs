@@ -2014,7 +2014,7 @@ fn discrete_key(
 
 /// Complete positive current argument draws and every feasible physical post
 /// on the ACTUAL ordinary region, including qualified clock selectors.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 fn physical_choices(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,
@@ -2022,6 +2022,20 @@ fn physical_choices(
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     let templates = physical_templates(frame, timed, budget)?;
+    physical_choices_from_templates(frame, &templates, timed, scale, budget)
+}
+
+/// The discrete state and original draw law do not change during a race's
+/// physical wait. Reuse that complete law while independently qualifying each
+/// actual clock point through the existing timed step owner.
+#[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn physical_choices_from_templates(
+    frame: &Frame,
+    templates: &[PhysicalChoice],
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
     let point = frame.physical(timed, scale, budget)?;
     let enabled = timed.steps(&point).map_err(reset_long_run::timed_stop)?;
     budget.retain(enabled.len().saturating_mul(384))?;
@@ -2029,10 +2043,11 @@ fn physical_choices(
     for (step, post) in &enabled {
         keyed.push((step, discrete_key(timed, post.discrete(), budget)?));
     }
-    let mut result = Vec::new();
-    for mut template in templates {
+    let mut result = budget.vector(templates.len())?;
+    for template in templates {
         let mut complete = true;
-        for draw in &mut template.draws {
+        let mut draws = budget.vector(template.draws.len())?;
+        for draw in &template.draws {
             let mut posts = Vec::new();
             for step in &draw.posts {
                 let post_key = discrete_key(timed, step.post(), budget)?;
@@ -2051,10 +2066,43 @@ fn physical_choices(
                 }
             }
             complete &= !posts.is_empty();
-            draw.posts = posts;
+            draws.push(PhysicalDraw {
+                probability: budget.rational_copy(timed, &draw.probability)?,
+                pending: budget.copy_slice(&draw.pending)?,
+                posts,
+            });
         }
         if complete {
-            result.push(template);
+            let (identity, schedule) = {
+                let mut admission = ProbabilityKeyAdmission::new(
+                    budget.meter,
+                    budget.storage,
+                    budget.limits.storage_bytes,
+                    budget.cancel,
+                );
+                let identity = timed
+                    .system()
+                    .clone_scheduled_identity_with_budget(
+                        &template.identity,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &mut admission,
+                        budget.cancel,
+                    )
+                    .map_err(|error| admission.refusal(error))?;
+                let schedule = Schedule::read_canonical_with_budget(
+                    template.schedule.as_bytes(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    budget.cancel,
+                )
+                .map_err(|error| admission.refusal(error))?;
+                (identity, schedule)
+            };
+            result.push(PhysicalChoice {
+                schedule,
+                identity,
+                draws,
+            });
         }
     }
     Ok(result)
@@ -2255,6 +2303,96 @@ fn schedule_of_transition(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_reused_race_templates_requalify_each_actual_clock_point() {
+        let document = crate::timed_world::document(&["x"], &[("tick", &["x"])]);
+        let body = format!(
+            "{}\n\
+            pre Tick using v on M::Call::tick {{ self.x = 1 ms }}\n\
+            post Ticked using v on M::Call::tick {{ self.x = 0 ms }}\n\
+            probabilistic Upper using inf on M under every scheduler on origin \
+            {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Upper")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let mut frame = Frame::initial(&timed, &initial, &[2], &mut budget).unwrap();
+        let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+        assert_eq!(
+            templates.len(),
+            1,
+            "the original law retains the later-enabled racer"
+        );
+        let mut saw_enabled = false;
+        let mut saw_disabled = false;
+        for _ in 0..5 {
+            let before = *budget.storage;
+            let reused =
+                physical_choices_from_templates(&frame, &templates, &timed, 1, &mut budget)
+                    .unwrap();
+            let reused_bytes = *budget.storage - before;
+            let before = *budget.storage;
+            let rebuilt = physical_choices(&frame, &timed, 1, &mut budget).unwrap();
+            assert!(
+                *budget.storage - before > reused_bytes,
+                "fresh reconstruction includes the original paid law expansion"
+            );
+            assert_eq!(reused.len(), rebuilt.len());
+            saw_enabled |= !reused.is_empty();
+            saw_disabled |= reused.is_empty();
+            for (left, right) in reused.iter().zip(&rebuilt) {
+                assert_eq!(left.schedule, right.schedule);
+                assert_eq!(left.draws.len(), right.draws.len());
+                for (left, right) in left.draws.iter().zip(&right.draws) {
+                    assert_eq!(left.probability, right.probability);
+                    assert_eq!(left.pending, right.pending);
+                    assert_eq!(left.posts.len(), right.posts.len());
+                    for (left, right) in left.posts.iter().zip(&right.posts) {
+                        assert_eq!(left.transition(), right.transition());
+                        assert_eq!(left.resets(), right.resets());
+                        assert_eq!(left.carries(), right.carries());
+                        assert_eq!(
+                            discrete_key(&timed, left.post(), &mut budget).unwrap(),
+                            discrete_key(&timed, right.post(), &mut budget).unwrap()
+                        );
+                    }
+                }
+            }
+            let Some((next, _)) = frame.wait_successor(&timed, 1, &mut budget).unwrap() else {
+                break;
+            };
+            frame = next;
+        }
+        assert!(
+            saw_enabled && saw_disabled,
+            "reusing the draw law never reuses earlier clock enabledness"
+        );
+    }
 
     #[trace("FR-204-AC-45", "FR-921-AC-33")]
     #[test]

@@ -2,8 +2,8 @@
 //! Whole original free/Given proposal completions before physical waiting.
 
 use super::{
-    given, law_cell, physical_choices, physical_templates, unavailable, Budget, Error, Frame,
-    PhysicalChoice,
+    given, law_cell, physical_choices_from_templates, physical_templates, unavailable, Budget,
+    Error, Frame, PhysicalChoice,
 };
 use crate::{ClockPlace, Schedule};
 use fsl_eval::simulation::model::TimedSystem;
@@ -254,7 +254,7 @@ pub(super) fn enumerate(
     let destinations = targets(ready, bound, deadline, caps, timed, scale, budget)?;
     let mut result = Vec::new();
     for target in destinations {
-        let actual = physical_choices(&target, timed, scale, budget)?;
+        let actual = physical_choices_from_templates(&target, &eligible, timed, scale, budget)?;
         let mut selected = vec![false; eligible.len()];
         loop {
             let mut at = 0;
@@ -303,6 +303,7 @@ pub(super) fn enumerate(
                     &target,
                     &ages,
                     &tie,
+                    &actual,
                     &super::SourceContext { timed, caps, scale },
                     budget,
                 )? {
