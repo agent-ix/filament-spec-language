@@ -3159,6 +3159,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
+    #[implements("FSpec-FR-322-AC-659")]
     fn apply(&mut self, node: N) -> Result<(), Halt> {
         self.apply_as(node, Application::Standalone, None)
     }
@@ -4477,7 +4478,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .map(|pair| (pair[0].clone(), pair[1].clone()))
                     .collect();
                 let value = filament_exact::from_admitted_map(map_type.clone(), values)
-                    .map_err(invariant)?;
+                    .map_err(|_| invariant("map-construction-rejected"))?;
                 self.note_built(node, &value);
                 value
             }
