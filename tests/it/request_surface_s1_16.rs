@@ -116,6 +116,25 @@ fn run_with_model(
     )
 }
 
+/// Run a request with one checked native library dependency. The importing
+/// source and dependency use the same healthy spine fixtures as `run`.
+fn run_with_library(unit: &str, library: &str, member: (&str, Value)) -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    spine::write(directory.path(), Case::Healthy).unwrap();
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    std::fs::write(directory.path().join("library.native"), library).unwrap();
+    let mut request = json!({
+        "models":[{"format":"semantic-ir/2.0.0","source":source("spine-model.semantic-ir.json")}],
+        "program":{"source":source("unit.native")},
+        "libraries":[{"identity":"test/lib","source":source("library.native")}]
+    });
+    request[member.0] = member.1;
+    write_request(
+        directory.path(),
+        &json!({"format":"native-run/1","request":request}),
+    )
+}
+
 /// Run with the explicitly named, authored four-value planning model.
 fn run_plan(unit: &str, mut synthesis: Value) -> (u8, Value) {
     let directory = tempfile::tempdir().unwrap();
@@ -1445,6 +1464,93 @@ fn model_based_test_request_rules() {
         }),
         "{conflict}"
     );
+}
+
+/// FR-190 accepts the exact structural identity of a callable declared in an
+/// imported package; FR-192 emits the same identity for an alias-qualified
+/// verification-plan claim.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-29", "FSpec-FR-190-AC-48")]
+#[trace("FSpec-TC-1600", "FSpec-FR-192-AC-13")]
+fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_testing() {
+    let library = format!(
+        "{}predicate Nonneg using v (x: Int[0, 3]): Boolean {{ x >= 0 }}\n",
+        MODEL_HEADER
+    );
+    let unit = format!(
+        "{MODEL_HEADER}import \"test/lib\" as l;\n\
+         verify Release using v {{\n\
+           check tested claim l::Nonneg method model_based_test domain Config::ConfigVersion bound 20;\n\
+         }}\n"
+    );
+    let (exit, emitted) = run_with_library(
+        &unit,
+        &library,
+        (
+            "verification_plan",
+            json!({"plan":"Release","emit":true,"execute":false}),
+        ),
+    );
+    assert_eq!(exit, 0, "{emitted}");
+    let node_id = emitted["verification_plan"]["document"]["nodes"][0]["claim"]["node"].clone();
+    assert!(node_id.is_object(), "{emitted}");
+
+    let (exit, direct) = run_with_library(
+        &format!("{MODEL_HEADER}import \"test/lib\" as l;\n"),
+        &library,
+        (
+            "model_based_test",
+            json!({"clause":node_id,"seed":7,"max_cases":20}),
+        ),
+    );
+    assert_eq!(exit, 0, "{direct}");
+    assert_eq!(direct["model_based_test"]["result"], "tested", "{direct}");
+
+    let (exit, refusal) = run_with_library(
+        &format!("{MODEL_HEADER}import \"test/lib\" as l;\n"),
+        &library,
+        (
+            "model_based_test",
+            json!({"clause":{"package":"test/lib","path":[],"ordinal":0},
+                "seed":7,"max_cases":20}),
+        ),
+    );
+    assert_eq!(exit, 20, "{refusal}");
+    assert_eq!(refusal["cause"], "invalid-value", "{refusal}");
+}
+
+/// FR-192 permits the model-qualified operation anchor only for
+/// `model_based_test`, and the emitted node is the operation frame identity.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-192-AC-14")]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-37")]
+fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_selection() {
+    let unit = format!(
+        "{MODEL_HEADER}verify Release using v {{\n\
+           check tested claim Config::ConfigVersion::attemptUpdate method model_based_test domain Config::ConfigVersion bound 20;\n\
+         }}\n"
+    );
+    let (exit, emitted) = run(
+        &unit,
+        true,
+        (
+            "verification_plan",
+            json!({"plan":"Release","emit":true,"execute":false}),
+        ),
+    );
+    assert_eq!(exit, 0, "{emitted}");
+    let node_id = emitted["verification_plan"]["document"]["nodes"][0]["claim"]["node"].clone();
+    assert!(node_id.is_object(), "{emitted}");
+
+    let (exit, direct) = run(
+        &format!("{MODEL_HEADER}"),
+        true,
+        (
+            "model_based_test",
+            json!({"clause":node_id,"seed":7,"max_cases":20}),
+        ),
+    );
+    assert_ne!(exit, 20, "an eligible frame selector is resolved: {direct}");
 }
 
 /// A state clause's initial snapshot holding a population marked incomplete
