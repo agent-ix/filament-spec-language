@@ -147,6 +147,8 @@ pub enum ExactWorkPhase {
     CertificateCheck,
     /// Producing a counterexample witness.
     WitnessProduction,
+    /// Searching a bounded early-refutation path set on a partial product.
+    EarlyRefutationSearch,
     /// Independently replaying a produced witness.
     WitnessReplay,
     /// Independently replaying an undefined witness.
@@ -689,6 +691,7 @@ fn try_early_bounded_always_refutation(
         tamper,
         work,
     } = request;
+    record_work_checkpoint(ExactWorkPhase::EarlyRefutationSearch, work, false);
     let ProbForm::Probability {
         bound: Bound::AtLeast(threshold),
         event: Event::Formula { formula, .. },
@@ -920,6 +923,7 @@ fn try_early_bounded_always_refutation(
             }
             Err(_) => return None,
         };
+        record_work_checkpoint(ExactWorkPhase::EarlyRefutationSearch, work, true);
         let report = replay_produced_witness(
             &system,
             &checker,
@@ -949,6 +953,7 @@ fn try_early_bounded_always_refutation(
             report => Some(report),
         };
     }
+    record_work_checkpoint(ExactWorkPhase::EarlyRefutationSearch, work, true);
     None
 }
 
