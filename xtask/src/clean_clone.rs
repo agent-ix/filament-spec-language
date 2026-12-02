@@ -707,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1397")]
+    #[trace("TC-1397", "NFR-017-AC-3")]
     fn test_tempdir_uses_the_explicit_override() {
         let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
         let base = fixture.path().join("chosen-temp-root");
@@ -723,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1397")]
+    #[trace("TC-1397", "NFR-017-AC-3")]
     fn test_tempdir_refuses_an_explicit_override_with_ancestor_cargo_config() {
         let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
         let base = fixture.path().join("chosen-temp-root");
