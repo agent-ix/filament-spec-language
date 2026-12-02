@@ -320,6 +320,13 @@ const ROOT_DOCTESTS_EMPTY: &[EmptySuite] = &[EmptySuite {
     reason: "no doc example without the `checked-handoff` feature",
 }];
 
+/// `default-fsl-cst` selects only this package; its library has no doctests.
+const FSL_CST_DOCTESTS_EMPTY: &[EmptySuite] = &[EmptySuite {
+    source: "fsl-cst/src/lib.rs",
+    kind: SuiteKind::Doctests,
+    reason: NO_DOC_EXAMPLE,
+}];
+
 /// The `cargo test` invocations of `make ci`, one lane each. The two `-p`
 /// lanes declare nothing: every suite they run has tests.
 pub const LANES: &[Lane] = &[
@@ -336,7 +343,7 @@ pub const LANES: &[Lane] = &[
     Lane {
         name: "default-fsl-cst",
         empty: &[],
-        extra: &[],
+        extra: FSL_CST_DOCTESTS_EMPTY,
     },
     Lane {
         name: "all-features-workspace",
@@ -3497,6 +3504,15 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             assert_eq!(ids.len(), declared.len(), "{}", lane.name);
             assert!(declared.iter().all(|empty| !empty.reason.trim().is_empty()));
         }
+
+        let cst_doctests = lane_named("default-fsl-cst")
+            .expect("the default fsl-cst lane exists")
+            .declared();
+        assert!(cst_doctests.iter().any(|empty| {
+            empty.source == "fsl-cst/src/lib.rs"
+                && empty.kind == SuiteKind::Doctests
+                && empty.reason == NO_DOC_EXAMPLE
+        }));
     }
 
     #[test]
