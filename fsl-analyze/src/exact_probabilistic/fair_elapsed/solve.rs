@@ -219,7 +219,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-198-AC-11", "FR-922-AC-16")]
+    #[trace("FR-198-AC-11", "FR-922-AC-15", "FR-922-AC-16")]
     #[test]
     fn bounded_root_equations_preserve_retry_expectations_on_both_sides() {
         let half =
@@ -279,6 +279,37 @@ mod tests {
         assert_eq!(
             maximum,
             vec![Rational::from_integer(Integer::from(4_i64)), zero()]
+        );
+        super::super::correspondence::check(
+            &graph,
+            &[false, true],
+            &minimum,
+            UnboundedObjective::Min,
+            &mut cx,
+        )
+        .expect("every minimum row has correct cost");
+        super::super::correspondence::check(
+            &graph,
+            &[false, true],
+            &maximum,
+            UnboundedObjective::Max,
+            &mut cx,
+        )
+        .expect("every maximum row has correct cost");
+        let mut forged = product.clone();
+        forged.edges[0].elapsed = Rational::from_integer(Integer::from(2_i64));
+        let forged_graph =
+            super::super::kernel::graph(&forged, &mut cx).expect("same finite topology");
+        assert!(
+            super::super::correspondence::check(
+                &forged_graph,
+                &[false, true],
+                &minimum,
+                UnboundedObjective::Min,
+                &mut cx
+            )
+            .is_err(),
+            "changed elapsed destroys tightness"
         );
     }
 }
