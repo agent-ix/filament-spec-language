@@ -144,7 +144,7 @@ fn render_model(
             let guard = source_expression(source, &transition.guard)?;
             let reset = source_expression(source, &transition.reset)?;
             output.push_str(&format!(
-                "  transition to {} when {{ ({guard}) and {stage} = {position} and {clock} = {} }} reset {{ {reset}; {clock} = 0; {stage} = {}; {goal_flag} = {} }};\n",
+                "  transition to {} when {{ ({guard}) and {stage} = {position} and {clock} = {} }} reset {{ ({reset}) and {clock} = 0 and {stage} = {} and {goal_flag} = {} }};\n",
                 transition.target.name,
                 rational_text(&step.dwell),
                 position + 1,
