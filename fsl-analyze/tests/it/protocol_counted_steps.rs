@@ -14,7 +14,8 @@ use filament_exact::{Cancel, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::ProtocolItem;
 use fsl_analyze::model_check::{
-    check_model, check_protocol, ModelCheckRequest, ProtocolCheckRequest,
+    check_model, check_protocol, inject_spill_failure_once, FingerprintBits, FingerprintOptions,
+    FingerprintSeed, ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState};
@@ -103,6 +104,8 @@ impl Case {
     ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(protocol),
@@ -200,6 +203,204 @@ impl Case {
     }
 }
 
+/// FR-126-AC-34 (TC-3245): the temporal-satisfaction EN-1 route preserves
+/// exact and fingerprinted violation replay when both retained indexes spill.
+#[trace("FR-126-AC-34", "TC-3245")]
+#[test]
+fn protocol_en1_spill_preserves_temporal_violation_replay() {
+    let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid fingerprint seed");
+    let run = |fingerprint, spill_memory_ceiling_bytes| {
+        let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+        let letters = CellV(|value| value == 3);
+        let outcome = check_protocol(
+            ProtocolCheckRequest {
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                workers: 1,
+                temporal_clock_selections: &case.temporal_clock_selections,
+                subject: case.subject("Fill"),
+                item: ModelCheckItem::Clause {
+                    clause: case.clause(),
+                    letters: &letters,
+                },
+                max_depth: None,
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: None,
+                limits: ModelCheckLimits::default(),
+                ignore_memory_constraints: false,
+            },
+            &Cancel::new(),
+        )
+        .expect("protocol check");
+        let label = case.label("Fill", &letters, &outcome);
+        (outcome, label)
+    };
+
+    let (exact, exact_label) = run(None, None);
+    let (exact_spilled, exact_spilled_label) = run(None, Some(1024));
+    let (
+        ModelCheckOutcome::Violated {
+            counterexample: exact_counterexample,
+            stats: exact_stats,
+        },
+        ModelCheckOutcome::Violated {
+            counterexample: spilled_counterexample,
+            stats: spilled_stats,
+        },
+    ) = (&exact, &exact_spilled)
+    else {
+        panic!("expected exact and spilled temporal violations");
+    };
+    assert_eq!(spilled_counterexample, exact_counterexample);
+    assert_eq!(spilled_stats.product_states, exact_stats.product_states);
+    assert_eq!(spilled_stats.product_edges, exact_stats.product_edges);
+    assert_eq!(spilled_stats.depth, exact_stats.depth);
+    assert_eq!(exact_spilled_label, exact_label);
+
+    let fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed,
+    });
+    let (fingerprinted, fingerprinted_label) = run(fingerprint, None);
+    let (fingerprinted_spilled, fingerprinted_spilled_label) = run(fingerprint, Some(1024));
+    let (
+        ModelCheckOutcome::Violated {
+            counterexample: fingerprinted_counterexample,
+            stats: fingerprinted_stats,
+        },
+        ModelCheckOutcome::Violated {
+            counterexample: spilled_fingerprinted_counterexample,
+            stats: spilled_fingerprinted_stats,
+        },
+    ) = (&fingerprinted, &fingerprinted_spilled)
+    else {
+        panic!("expected exact and spilled fingerprinted temporal violations");
+    };
+    assert_eq!(
+        spilled_fingerprinted_counterexample,
+        fingerprinted_counterexample
+    );
+    assert_eq!(
+        spilled_fingerprinted_stats.product_states,
+        fingerprinted_stats.product_states
+    );
+    assert_eq!(
+        spilled_fingerprinted_stats.product_edges,
+        fingerprinted_stats.product_edges
+    );
+    assert_eq!(fingerprinted_label, exact_label);
+    assert_eq!(fingerprinted_spilled_label, exact_label);
+}
+
+/// FR-126-AC-35 (TC-3245): storage faults on the temporal EN-1 route retain
+/// their typed store, operation and category.
+#[trace("FR-126-AC-35", "TC-3245")]
+#[test]
+fn protocol_en1_spill_storage_failure_is_typed() {
+    let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+    let letters = CellV(|value| value == 3);
+    inject_spill_failure_once("seen-set", "write");
+    let refusal = check_protocol(
+        ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: Some(1024),
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Fill"),
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect_err("the injected spill failure refuses the EN-1 run");
+    let ModelCheckRefusal::SpillStorage(error) = refusal else {
+        panic!("typed spill failure: {refusal:?}");
+    };
+    assert_eq!(error.store, "seen-set");
+    assert_eq!(error.operation, "write");
+    assert_eq!(error.category, "other");
+}
+
+/// FR-126-AC-34 (TC-3245): a ceiling below the minimum retained working set
+/// stops the EN-1 route with its configured value.
+#[trace("FR-126-AC-34", "TC-3245")]
+#[test]
+fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
+    let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+    let letters = CellV(|value| value == 3);
+    let outcome = check_protocol(
+        ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: Some(32),
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Fill"),
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect("a low spill ceiling is a typed stopped outcome");
+    assert!(matches!(
+        outcome,
+        ModelCheckOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                value: 32,
+            }),
+            ..
+        }
+    ));
+}
+
+/// FR-331-AC-75/76: spill and fingerprint options are refused for a
+/// protocol EN-1 item outside temporal satisfaction.
+#[trace("FR-331-AC-75", "FR-331-AC-76")]
+#[test]
+fn protocol_en1_rejects_search_options_for_non_temporal_items() {
+    let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+    let refusal = check_protocol(
+        ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: Some(1024),
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Fill"),
+            item: ModelCheckItem::DeadlockFreedom,
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect_err("non-temporal protocol items refuse spill options");
+    assert!(matches!(
+        refusal,
+        ModelCheckRefusal::SearchOptionsUnsupported
+    ));
+}
+
 impl Case {
     /// The `temporal-satisfaction` request item EN-1 runs over `protocol`'s
     /// claim; its replay is for a claim that holds, so it is never called.
@@ -214,6 +415,8 @@ impl Case {
         };
         ProtocolItem {
             request: ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(protocol),
@@ -762,6 +965,8 @@ fn a_model_subject_counts_every_step() {
         let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&case.checked);
         let outcome = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: model_subject(

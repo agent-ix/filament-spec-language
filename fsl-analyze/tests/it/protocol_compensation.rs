@@ -1449,6 +1449,8 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
     stop_limits.limits.max_transitions = 1;
     let stopped = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Pay"),
@@ -1484,6 +1486,8 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
         limits.limits.max_transitions = 40_000;
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("Pay"),
@@ -1847,6 +1851,8 @@ fn requires_bound(attempts: &str) -> Vec<(Vec<u32>, DomainKind)> {
     let case = Case::new(&body, &[0]);
     let refused = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Pay"),
@@ -1944,6 +1950,8 @@ fn an_attempt_type_is_bound_at_its_own_templates_node() {
     let case = Case::new(&body, &[0]);
     let refused = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Pay"),

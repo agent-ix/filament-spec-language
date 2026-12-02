@@ -491,6 +491,16 @@ pub enum StateGraphOutcome {
         /// initial state. `None` for `AlwaysPossible`.
         witnesses: Option<Vec<GraphWitness>>,
     },
+    /// The fingerprinted exploration completed without a decisive witness;
+    /// collisions make its clean closure insufficient for a proof.
+    FingerprintComplete {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact run seed used by HMAC-SHA-256.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+    },
     /// A selected reduction's preservation table rejects this form before
     /// expansion (FR-169, ADR-021 RV-2).
     ReductionNotPreserving {

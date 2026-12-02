@@ -421,7 +421,7 @@ pub fn replay_model_graph_from_package(
             .map(|artifact| artifact.bytes.len()),
     )?;
     let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
+        fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = caller.spine.imports;

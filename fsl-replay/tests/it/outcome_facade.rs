@@ -78,7 +78,6 @@ fn plugin_proof_json_keeps_the_trusted_certification() {
 /// refused over a collection of unproved size (`undefined_expression`/`unproved-range`), so no
 /// literal of this generator reaches it.
 mod determinism {
-    use std::collections::BTreeMap;
 
     use filament_exact::Cancel;
     use fsl_bench::prop;
@@ -190,7 +189,7 @@ mod determinism {
             "fixture".to_owned(),
             "program.native",
             text.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -290,7 +289,7 @@ mod determinism {
             "fixture".to_owned(),
             "program.native",
             text.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,

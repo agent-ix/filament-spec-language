@@ -513,7 +513,9 @@ fn status(record: &TerminalRecord) -> PlanStatus {
         TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
         TerminalValue::Incomplete(_) => PlanStatus::Incomplete,
         TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
-        TerminalValue::Failed | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
+        TerminalValue::Failed
+        | TerminalValue::SpillStorageFailed(_)
+        | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
     }
 }
 

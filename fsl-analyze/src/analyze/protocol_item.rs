@@ -9,6 +9,8 @@
 //! subject are built inside its work, where they live as long as the run, its
 //! settlement and its replay.
 
+use ix_trace_rs::implements;
+
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
@@ -162,6 +164,7 @@ pub(super) fn has_non_atomic_access(
 /// package holds neither.
 #[ix_trace_rs::string_edge]
 #[implements("FR-1051-AC-4")]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -237,16 +240,6 @@ pub(super) fn protocol_clause_item<'a>(
                         detail,
                     ));
                 };
-                if !form.reductions.symmetry.is_empty() || form.reductions.partial_order {
-                    let mut detail = serde_json::Map::new();
-                    detail.insert("member".to_owned(), serde_json::json!("reductions"));
-                    return EngineReport::Refused(Refusal::declined_with_detail(
-                        ProofRefusalCause::InvalidInput,
-                        DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                        CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                        detail,
-                    ));
-                }
                 let over = over_instance(&binding, &(population, key));
                 let subject = |max_candidates| {
                     subject_of(&input, &binding, &limits, max_candidates, &protocol, &over)
@@ -359,6 +352,10 @@ pub(super) fn protocol_clause_item<'a>(
                 settle_protocol_item(
                     ProtocolItem {
                         request: ProtocolCheckRequest {
+                            fingerprint: limits.model_check_search.fingerprint,
+                            spill_memory_ceiling_bytes: limits
+                                .model_check_search
+                                .spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: run_subject,
@@ -375,6 +372,7 @@ pub(super) fn protocol_clause_item<'a>(
                         replay: Box::new(replay),
                     },
                     form.reductions.constraint.as_deref(),
+                    &form.reductions,
                     cancel,
                 )
             },

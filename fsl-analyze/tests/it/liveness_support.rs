@@ -135,6 +135,8 @@ impl Fixture {
         let letters = self.letters(atom);
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: subject(

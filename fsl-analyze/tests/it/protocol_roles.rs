@@ -197,6 +197,8 @@ impl World {
         );
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject,
@@ -244,6 +246,8 @@ impl World {
     fn deadlock(&self) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(),
@@ -1576,6 +1580,8 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
     limits.limits.max_states = 1;
     let outcome = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             temporal_clock_selections: &temporal_clock_selections,
             subject,
             item,
@@ -1835,6 +1841,8 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
     let letters = CellV { holds: |v| v <= 3 };
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.checked);
     let request = |max_live_instances| ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         workers: 1,
         temporal_clock_selections: &temporal_clock_selections,
         subject: world.subject(),
@@ -1952,6 +1960,8 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
             crate::fill::tcb_01_event_position_selection(&world.checked);
         let item = ProtocolItem {
             request: ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(),

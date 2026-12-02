@@ -238,7 +238,9 @@ impl ItemLabel {
             TerminalValue::Declined { .. } => Self::Declined,
             TerminalValue::Unsupported(_) => Self::Unsupported,
             TerminalValue::Incomplete(_) => Self::Incomplete,
-            TerminalValue::Failed | TerminalValue::ToolFailed(_) => Self::Failed,
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
         }
     }
@@ -480,6 +482,21 @@ pub struct ItemDiagnostic {
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
+    /// A provider failure's FR-331 cause type.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    provider_type: Option<&'static str>,
+    /// The failed spill store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store: Option<&'static str>,
+    /// The failed spill operation.
+    #[serde(rename = "operation", skip_serializing_if = "Option::is_none")]
+    spill_operation: Option<&'static str>,
+    /// The stable spill error category.
+    #[serde(rename = "category", skip_serializing_if = "Option::is_none")]
+    storage_category: Option<&'static str>,
+    /// The spill segment, when named by the operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    segment: Option<u64>,
     /// A `bounded-search-incomplete`, `idle-tail-undecided` or
     /// `route-unavailable` cause's reason.
     #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
@@ -549,6 +566,15 @@ pub struct ItemCause {
     /// An `insufficient-data` cause's `min_count`.
     #[serde(skip_serializing_if = "Option::is_none")]
     min_count: Option<u64>,
+    /// The selected width of an inexact fingerprint search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_bits: Option<u8>,
+    /// The run-specific HMAC key as 64 lowercase hexadecimal digits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_seed: Option<String>,
+    /// Every canonical-key input occurrence counted by an inexact search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_key_inputs: Option<u64>,
     /// An accounting limit's attempted counter value, as a decimal string.
     #[serde(skip_serializing_if = "Option::is_none")]
     counter: Option<String>,
@@ -860,6 +886,11 @@ impl ItemCause {
     fn kind(kind: &'static str) -> Self {
         Self {
             kind: Some(kind),
+            provider_type: None,
+            store: None,
+            spill_operation: None,
+            storage_category: None,
+            segment: None,
             search_reason: None,
             at: None,
             locus: None,
@@ -885,6 +916,9 @@ impl ItemCause {
             required: None,
             count: None,
             min_count: None,
+            fingerprint_bits: None,
+            fingerprint_seed: None,
+            fingerprint_key_inputs: None,
             counter: None,
             lower: None,
             upper: None,
@@ -942,7 +976,7 @@ impl ItemCause {
     }
 
     #[implements("FR-290-AC-16")]
-    #[implements("FR-940-AC-61")]
+    #[implements("FR-127-AC-20", "FR-940-AC-61")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
@@ -968,6 +1002,15 @@ impl ItemCause {
             }) => {
                 item.count = Some(*count);
                 item.min_count = Some(*min_count);
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+            }) => {
+                item.fingerprint_bits = Some(*fingerprint_bits);
+                item.fingerprint_seed = Some(hex_bytes(fingerprint_seed));
+                item.fingerprint_key_inputs = Some(*fingerprint_key_inputs);
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::HypothesesNotEstablished {
                 hypothesis,
@@ -1513,6 +1556,7 @@ impl OutcomeItem {
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6")]
+    #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
@@ -1540,6 +1584,9 @@ impl OutcomeItem {
                     ..ItemCause::kind(cause.as_str())
                 };
                 match cause {
+                    UnavailabilityCause::UnsupportedReduction { reduction } => {
+                        item.reduction = Some(reduction.as_str());
+                    }
                     UnavailabilityCause::NotMarkov(cause) => {
                         item.state = Some((&cause.state).into());
                         item.transition = Some(record.backend_transition().map_or_else(
@@ -1602,13 +1649,20 @@ impl OutcomeItem {
                     | UnavailabilityCause::BackendAbsent
                     | UnavailabilityCause::Disposition
                     | UnavailabilityCause::MissingFairnessPremise { .. }
-                    | UnavailabilityCause::UnsupportedReduction { .. }
                     | UnavailabilityCause::UnsupportedHyperForm { .. }
                     | UnavailabilityCause::UnsupportedSmtFragment
                     | UnavailabilityCause::ConfidenceBeyondPrecision
                     | UnavailabilityCause::PunctualInterval { .. } => {}
                     UnavailabilityCause::NotStochastic { state, identity } => {
-                        item.state = Some(state.into());
+                        item.state = Some(match state {
+                            crate::proof_result::NotStochasticState::Model(state) => state.into(),
+                            crate::proof_result::NotStochasticState::Product(key) => {
+                                fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                    key.as_bytes().to_vec(),
+                                )
+                                .into()
+                            }
+                        });
                         item.identity = Some(record.backend_transition().map_or_else(
                             || CauseTransition::Native(TransitionIdentity::owned(identity.clone())),
                             |written| CauseTransition::Backend(written.clone()),
@@ -1670,6 +1724,15 @@ impl OutcomeItem {
                 code: Some(diagnostic.code().to_owned()),
                 ..ItemCause::kind(diagnostic.cause())
             }),
+            TerminalValue::SpillStorageFailed(failure) => Some(ItemCause {
+                kind: None,
+                provider_type: Some("spill-storage-failed"),
+                store: Some(failure.store),
+                spill_operation: Some(failure.operation),
+                storage_category: Some(failure.category),
+                segment: failure.segment,
+                ..ItemCause::kind("spill-storage-failed")
+            }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
         };
         let (basis, certification) = match value {
@@ -1696,6 +1759,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_)
             | TerminalValue::Measured(_) => (None, None),
         };
@@ -1709,6 +1773,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => None,
         };
         let diagnostic = match (
@@ -2601,6 +2666,16 @@ fn accounting_limit_cause(
         setting: Some(setting),
         ..ItemCause::kind(kind)
     }
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+    }
+    encoded
 }
 
 /// A diagnostic's position (ADR-013 T-5), as the document writes it.
@@ -4486,6 +4561,7 @@ mod tests {
 
     use super::*;
     use crate::identity::QualifiedName;
+    use crate::SpillStorageFailure;
 
     #[trace("TC-3136", "FR-621-AC-15")]
     #[test]
@@ -4516,6 +4592,59 @@ mod tests {
             json!({"code": "witnesses-beyond-limit",
                 "details": {"kept": "2", "found": "5"}})
         );
+    }
+
+    #[test]
+    #[trace("TC-3244", "FR-127-AC-20")]
+    fn fingerprint_collision_cause_reports_its_selected_parameters() {
+        let seed = [0xab; 32];
+        let cause =
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: 64,
+                fingerprint_seed: seed,
+                fingerprint_key_inputs: 19,
+            });
+
+        let written = serde_json::to_value(ItemCause::inconclusive(&cause))
+            .expect("the fingerprint cause serializes");
+
+        assert_eq!(written["kind"], "fingerprint-collision-bound");
+        assert_eq!(written["fingerprint_bits"], 64);
+        assert_eq!(written["fingerprint_seed"], "ab".repeat(32));
+        assert_eq!(written["fingerprint_key_inputs"], 19);
+    }
+
+    /// FR-331-AC-77 (TC-3245): spill storage failures settle as failed with
+    /// the provider cause's complete, path-free payload.
+    #[trace("TC-3245", "FR-331-AC-77")]
+    #[test]
+    fn spill_storage_failure_serializes_the_provider_cause() {
+        let record = TerminalRecord::spill_storage_failed(
+            RequestIndex::new(0),
+            BackendId::new("fsl-model-check"),
+            SpillStorageFailure {
+                store: "frontier",
+                operation: "write",
+                category: "no-space",
+                segment: Some(3),
+            },
+        );
+        let item = OutcomeItem::from_terminal(&record);
+        let written = serde_json::to_value(item).expect("the failure cause serializes");
+
+        assert_eq!(written["result"], "failed");
+        assert_eq!(
+            written["cause"],
+            json!({
+                "type": "spill-storage-failed",
+                "store": "frontier",
+                "operation": "write",
+                "category": "no-space",
+                "segment": 3,
+            })
+        );
+        assert!(written.get("basis").is_none());
+        assert!(written.get("certificate").is_none());
     }
 
     fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {
@@ -5083,7 +5212,7 @@ mod tests {
         let parsed = parse(&request, limits.source, &cancel)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
             .expect("selects")
             .into_value();
         let checked = check(
@@ -5264,7 +5393,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6758,7 +6887,7 @@ mod tests {
                 "fixture".to_owned(),
                 "unit.native",
                 FIXTURE.as_bytes(),
-                &BTreeMap::new(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
@@ -6803,7 +6932,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6835,7 +6964,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
@@ -6870,7 +6999,7 @@ mod tests {
         let parsed = parse(&request, limits.source, &live)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
             .expect("selects")
             .into_value();
         let cancelled = Cancel::new();
@@ -7151,7 +7280,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             text.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &Call {

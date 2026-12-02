@@ -320,7 +320,10 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         let mut evidence = super::read_evidence(&emission);
         for document in packages.values() {
             evidence
-                .insert_domain_package_document(package_identity(document), document.clone())
+                .insert_domain_package_document(
+                    package_identity(document),
+                    document.as_ref().clone(),
+                )
                 .expect("the actual selected Model document is supplied once");
         }
         let admitted = read_checked_package_v2(

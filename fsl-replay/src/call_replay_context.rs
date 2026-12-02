@@ -428,7 +428,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             source.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             limits,
             &call,
@@ -533,7 +533,7 @@ mod tests {
         )
         .expect("parses")
         .into_value();
-        let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+        let models = spine::select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
             .expect("selects")
             .into_value();
         let checked = spine::check(
@@ -646,7 +646,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             b"this is not valid source",
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
             &call,

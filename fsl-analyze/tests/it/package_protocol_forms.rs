@@ -103,7 +103,10 @@ fn with_case_routes(
     let mut evidence = emission.evidence().clone();
     for (identity, document) in source.model.simulation.packages {
         evidence
-            .insert_domain_package_document(identity.clone(), document.clone())
+            .insert_domain_package_document(
+                identity.clone(),
+                document.as_ref().clone().into_boxed_slice(),
+            )
             .expect("domain evidence");
     }
     let admitted = match filament_contract_model::read_checked_package(
@@ -179,14 +182,14 @@ fn with_graphs(
     with_case_routes(&case, protocol, |source, package, _| {
         let source_system = ProtocolSystem::new(
             ModelSystem::new(source.model.simulation.clone()).expect("source model"),
-            &source,
+            source,
             Sc,
         )
         .expect("source protocol")
         .with_max_live_instances(2);
         let package_system = ProtocolSystem::new_package(
             ModelSystem::new(package.model.simulation.clone()).expect("package model"),
-            &package,
+            package,
             Sc,
         )
         .expect("package protocol")
@@ -635,6 +638,8 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                         subject,
                         item: ModelCheckItem::DeadlockFreedom,
                         max_depth: None,
+                        fingerprint: None,
+                        spill_memory_ceiling_bytes: None,
                         max_store_buffer: None,
                         max_messages: None,
                         max_live_instances: None,
@@ -949,6 +954,8 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                         subject,
                         item,
                         max_depth: None,
+                        fingerprint: None,
+                        spill_memory_ceiling_bytes: None,
                         max_store_buffer: None,
                         max_messages: None,
                         max_live_instances: Some(2),

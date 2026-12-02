@@ -3197,7 +3197,7 @@ fn derive_consequent_source_events(
                 node.kind(),
                 NodeKind::Query { .. } | NodeKind::Fold { .. } | NodeKind::Seq { .. }
             );
-        for (position, child) in node.children().into_iter().enumerate().rev() {
+        for (position, child) in node.children_iter().enumerate().rev() {
             pending.push((
                 child,
                 unreached || skipped_child == Some(position),

@@ -259,6 +259,11 @@ impl<'a> ClauseSubject<'a> {
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
+                            fingerprint: subject.limits.model_check_search.fingerprint,
+                            spill_memory_ceiling_bytes: subject
+                                .limits
+                                .model_check_search
+                                .spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &subject.selections,
                             subject: subject.model_subject(),
@@ -1015,6 +1020,11 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
+                            fingerprint: subject.limits.model_check_search.fingerprint,
+                            spill_memory_ceiling_bytes: subject
+                                .limits
+                                .model_check_search
+                                .spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: subject.model_subject(),
@@ -1251,6 +1261,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
 
 impl<'a> PackageProtocolWork<'a> {
     #[ix_trace_rs::string_edge]
+    #[implements("FR-159-AC-2", "FR-159-AC-3")]
     #[implements("FR-1048-AC-4")]
     #[implements("FR-1051-AC-4")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
@@ -1287,9 +1298,7 @@ impl<'a> PackageProtocolWork<'a> {
                         | fsl_route::request::ItemKind::LoopInvariant
                         | fsl_route::request::ItemKind::LoopTermination
                         | fsl_route::request::ItemKind::RaceFreedom
-                ) || !self.form.reductions.symmetry.is_empty()
-                    || self.form.reductions.partial_order
-                {
+                ) {
                     return unsupported();
                 }
                 let Some(over) = self
@@ -1469,6 +1478,11 @@ impl<'a> PackageProtocolWork<'a> {
                 let run_subject = make_subject();
                 let certificate_subject = make_subject();
                 let request = ProtocolCheckRequest {
+                    fingerprint: self.limits.model_check_search.fingerprint,
+                    spill_memory_ceiling_bytes: self
+                        .limits
+                        .model_check_search
+                        .spill_memory_ceiling_bytes,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject: run_subject,
@@ -1514,6 +1528,7 @@ impl<'a> PackageProtocolWork<'a> {
                         replay,
                     },
                     constraint.as_deref(),
+                    &self.form.reductions,
                     cancel,
                 );
                 match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) {

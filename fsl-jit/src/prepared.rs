@@ -747,6 +747,7 @@ impl<'p> PreparedJit<'p> {
 }
 
 /// The 64-bit register image of `arguments` for `compiled`.
+#[implements("FR-560-AC-2")]
 fn registers(
     compiled: &Compiled,
     arguments: &[Value],
@@ -759,9 +760,9 @@ fn registers(
         .zip(arguments)
         .map(|(kind, argument)| match (kind, argument) {
             (Some(RegisterKind::Boolean), Value::Boolean(value)) => Ok(i64::from(*value)),
-            (Some(RegisterKind::Integer), Value::Integer(value)) => {
-                crate::translate::integer_to_i64(value).ok_or_else(broken)
-            }
+            (Some(RegisterKind::Integer), value @ Value::Integer(_)) => frame
+                .store_value(value.clone())
+                .map_err(|invariant| CallFailure::Fault(InternalFault::new("FR-560", invariant))),
             (Some(RegisterKind::ExactValue), value) => frame
                 .store_value(value.clone())
                 .map_err(|invariant| CallFailure::Fault(InternalFault::new("FR-560", invariant))),
@@ -773,11 +774,14 @@ fn registers(
         .collect()
 }
 
+#[implements("FR-560-AC-2")]
 fn result_value(compiled: &Compiled, frame: &EntryFrame<'_>) -> Option<Value> {
     if compiled.result_is_boolean {
         Some(Value::Boolean(frame.result() != 0))
     } else if compiled.result_is_integer {
-        Some(Value::Integer(Integer::from(frame.result())))
+        frame
+            .result_value()
+            .filter(|value| matches!(value, Value::Integer(_)))
     } else {
         frame.result_value()
     }

@@ -27,6 +27,8 @@ use crate::refinement_aux::{
 fn run(world: &World<'_>) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -370,6 +372,8 @@ fn the_product_key_holds_the_candidate_set() {
     let world = unit.world(&coin_refines_extended(""));
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -477,6 +481,8 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
     assert_eq!(systems.abstract_system.initial_states().len(), 2);
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: hidden.refinement(),
             concrete: ModelSubject {
                 simulation: hidden.concrete_request(UNLIMITED),
@@ -509,6 +515,8 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
     concrete.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 };
     let RefinementOutcome { safety, liveness } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: concrete,

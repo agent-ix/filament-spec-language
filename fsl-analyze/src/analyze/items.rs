@@ -344,16 +344,25 @@ pub(super) fn run_protocol_item(
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel| settle_protocol_item(item, None, cancel),
+        move |cancel| {
+            settle_protocol_item(
+                item,
+                None,
+                &fsl_route::reductions::Reductions::default(),
+                cancel,
+            )
+        },
     )
 }
 
 /// Run `item` on EN-1 over its protocol subject and settle it (FR-215,
 /// FR-217).
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 pub(super) fn settle_protocol_item(
     item: ProtocolItem<'_>,
     constraint: Option<&str>,
+    reductions: &fsl_route::reductions::Reductions,
     cancel: &Cancel,
 ) -> EngineReport {
     let ProtocolItem {
@@ -385,7 +394,7 @@ pub(super) fn settle_protocol_item(
         .collect();
     let over = request.subject.over.clone();
     let simulation = request.subject.model.simulation.clone();
-    match check_protocol_retaining(request, constraint, cancel, &retained) {
+    match check_protocol_retaining(request, constraint, reductions, cancel, &retained) {
         Ok(outcome) => {
             let allocation = super::document::effect_decision::ReplayAllocation::default();
             let record = fsl_replay::settle_protocol_check(
@@ -1385,6 +1394,14 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(
             fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause.clone()),
         ),
+        ModelCheckRefusal::SpillStorage(error) => {
+            Refusal::SpillStorage(fsl_replay::SpillStorageFailure {
+                store: error.store,
+                operation: error.operation,
+                category: error.category,
+                segment: error.segment,
+            })
+        }
         // A refused `holds` evaluation settles as FR-203 and FR-192 settle
         // the same outcome: `failed` with the refusal's own code and cause,
         // and a broken invariant for a refusal that names none or an outcome
@@ -1439,6 +1456,8 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         // wrongly, or the race-freedom item over a model subject.
         ModelCheckRefusal::RaceOverModel
         | ModelCheckRefusal::Workers
+        | ModelCheckRefusal::SpillMemoryCeiling
+        | ModelCheckRefusal::SearchOptionsUnsupported
         | ModelCheckRefusal::LoopProofOverModel
         | ModelCheckRefusal::InvariantOverProtocol
         | ModelCheckRefusal::Liveness(LivenessRefusal::UnknownOperation { .. })
@@ -1615,6 +1634,7 @@ mod tests {
             | Refusal::NotEmitted
             | Refusal::UnsupportedConstruct(_)
             | Refusal::Incomplete(_)
+            | Refusal::SpillStorage(_)
             | Refusal::Allocation(_) => None,
         }
     }

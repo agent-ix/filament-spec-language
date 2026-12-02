@@ -840,7 +840,7 @@ fn unbounded_eventually_atom(clause: &CheckedTemporalClause) -> Option<FormulaNo
     };
     matches!(
         clause.formula().nodes().get(operand.index()),
-        Some(FormulaNode::Holds { .. })
+        Some(FormulaNode::Holds)
     )
     .then_some(*operand)
 }

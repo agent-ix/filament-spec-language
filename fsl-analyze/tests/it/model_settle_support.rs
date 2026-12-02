@@ -91,6 +91,8 @@ impl Case {
     pub(crate) fn model_item(&self) -> fsl_analyze::analyze::ModelItem<'_> {
         fsl_analyze::analyze::ModelItem {
             request: ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: subject(
@@ -166,6 +168,8 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
         .collect();
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(&checked, &documents, initial.clone(), &["c"], UNLIMITED),

@@ -146,6 +146,8 @@ pub fn deadlock_model_item<'a>(
     let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
     let replay_binding = binding.clone();
     let request = ModelCheckRequest {
+        fingerprint: limits.model_check_search.fingerprint,
+        spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
         workers: 1,
         temporal_clock_selections: &[],
         subject: subject(&binding),
@@ -267,6 +269,8 @@ impl<'a> PackageDeadlockSubject<'a> {
             proof_bounds: self.form.proof_bounds.clone(),
         };
         let request = ModelCheckRequest {
+            fingerprint: self.limits.model_check_search.fingerprint,
+            spill_memory_ceiling_bytes: self.limits.model_check_search.spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(),

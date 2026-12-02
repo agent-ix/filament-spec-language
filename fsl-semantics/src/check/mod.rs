@@ -543,10 +543,11 @@ pub use family::fixtures::{
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
-    EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
-    EqualityProducerData, EqualityProducerIdentity, EqualityUnitIdentityFact,
-    EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
+    CheckedBody, CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity,
+    EqualityDimensionIdentity, EqualityDimensionRole, EqualityDimensionTermIdentity,
+    EqualityOperandTypeFact, EqualityOperandTypeIdentity, EqualityProducerData,
+    EqualityProducerIdentity, EqualityUnitIdentityFact, EqualityUnitOperandRole,
+    EqualityUnitTypeFact, Node, NodeChildIds, NodeId, Slot,
 };
 
 pub(crate) use assemble::dense_model_data_environment;
@@ -3543,6 +3544,7 @@ impl PackageDeclarations {
                 models: &self.models,
                 probabilistic: &self.probabilistic,
                 time_sources: &self.time_sources,
+                hybrids: &self.hybrids,
                 dispatch_tables: &dispatch_tables,
                 sealing_meter: &mut contract_meter,
                 limits,

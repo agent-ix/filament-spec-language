@@ -13,6 +13,8 @@ pub(crate) enum Code {
     /// matching, enclosing-function resolution) could not parse or tokenize
     /// a source file as Rust.
     SourceParse,
+    /// A recursion candidate is unclassified or its allowance is invalid.
+    RecursionScan,
 }
 
 impl Code {
@@ -23,6 +25,7 @@ impl Code {
             Self::CargoMetadata => "cargo-metadata-failed",
             Self::InvalidMetadata => "invalid-metadata",
             Self::SourceParse => "source-parse-failed",
+            Self::RecursionScan => "recursion-scan",
         }
     }
 }
@@ -61,6 +64,7 @@ impl Error {
     /// covers only the errors that stop the tool before it can report.
     pub(crate) fn exit_code(&self) -> u8 {
         match self.code {
+            Code::RecursionScan => 1,
             Code::Usage => 2,
             Code::Io | Code::CargoMetadata | Code::InvalidMetadata | Code::SourceParse => 3,
         }

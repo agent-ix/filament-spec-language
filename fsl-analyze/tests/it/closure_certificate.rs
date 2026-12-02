@@ -247,6 +247,8 @@ impl World {
     fn run_in(&self, package: &CheckedPackage, item: ModelCheckItem<'_>) -> ModelCheckOutcome {
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: subject(
@@ -285,6 +287,8 @@ impl Invariant {
     ) -> fsl_analyze::analyze::ModelItem<'w> {
         fsl_analyze::analyze::ModelItem {
             request: ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: subject(
@@ -786,6 +790,8 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     }
     let refused = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -1132,6 +1138,8 @@ fn a_loop_proof_item_is_refused_over_a_model_subject() {
     ] {
         let refused = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: subject(
@@ -2380,7 +2388,13 @@ fn hyper_product_zero_universal_keys_preserve_their_witness_sets() {
             })
             .expect("the product reaches the expected witness set");
         assert!(explored.states[index].components.is_empty());
-        let key = ProductStateKey(StateKey::from_canonical_bytes(member.key.clone()));
+        let key = ProductStateKey(StateKey::from_canonical_bytes(
+            member
+                .key
+                .as_ref()
+                .expect("exact graph retains keys")
+                .clone(),
+        ));
         let bytes = serde_json::to_vec(&key).expect("serialize actual product key");
         let read: serde_json::Value = serde_json::from_slice(&bytes).expect("read key document");
         assert_eq!(read["states"], serde_json::json!([]));
@@ -2423,7 +2437,15 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
         .graph
         .states()
         .iter()
-        .map(|member| ProductStateKey(StateKey::from_canonical_bytes(member.key.clone())))
+        .map(|member| {
+            ProductStateKey(StateKey::from_canonical_bytes(
+                member
+                    .key
+                    .as_ref()
+                    .expect("exact graph retains keys")
+                    .clone(),
+            ))
+        })
         .collect();
     product_members_mut(&mut proof).sort();
     assert!(product_members(&proof).len() > secure.explore().graph.states().len());

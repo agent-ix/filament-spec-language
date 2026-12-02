@@ -42,7 +42,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Barrier, OnceLock};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
@@ -113,6 +113,55 @@ fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, fsl_foundation::Code::MissingDeclaration);
     assert_eq!(errors[0].cause.as_str(), "missing-name");
+}
+
+#[trace("NFR-141-AC-28")]
+#[test]
+fn package_input_and_admission_parse_each_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = package_input([bytes.as_slice()]).expect("package input parses");
+    let (_, document) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("package admits");
+    let (_, reused) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the cached package admits again");
+
+    assert_eq!(packages.parse_count(), 1);
+    assert!(std::sync::Arc::ptr_eq(&document, &reused));
+    assert_eq!(document.tree()["package"]["identity"], "acme/orders");
+}
+
+#[trace("NFR-141-AC-28")]
+#[test]
+fn concurrent_admission_parses_each_package_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = std::sync::Arc::new(
+        std::iter::once(("acme/orders".to_owned(), bytes.to_vec())).collect::<PackageInput>(),
+    );
+    let barrier = std::sync::Arc::new(Barrier::new(16));
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            let packages = std::sync::Arc::clone(&packages);
+            let barrier = std::sync::Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                admit(
+                    "acme/orders",
+                    &packages,
+                    fsl_foundation::IntakeLimits::default(),
+                )
+                .expect("concurrent package admission succeeds");
+            });
+        }
+    });
+    assert_eq!(packages.parse_count(), 1);
 }
 
 fn package_with_dimension_and_unit_graph() -> Value {

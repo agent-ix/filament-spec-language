@@ -687,6 +687,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
     Some(UnavailabilityCause::WeakAccessShape { failures })
 }
 
+#[implements("FR-159-AC-3", "FR-159-AC-4")]
 fn settle<T: SubjectTransition>(
     outcome: &ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -711,6 +712,16 @@ fn settle<T: SubjectTransition>(
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
         ),
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         ModelCheckOutcome::Reduction { cause, .. } => match cause {
             ReductionCause::Unsupported { reduction } => {
                 Row::unsupported(UnavailabilityCause::UnsupportedReduction {
@@ -809,7 +820,10 @@ fn settle<T: SubjectTransition>(
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::FamilyIncomplete(cause),
                 ..
-            }) => Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None),
+            }) => Row::stopped_run(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
@@ -856,7 +870,13 @@ fn settle<T: SubjectTransition>(
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
-        exploration: Some(outcome.stats()),
+        exploration: match outcome {
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+                ..
+            } => None,
+            _ => Some(outcome.stats()),
+        },
         checker,
     }
 }
@@ -1023,9 +1043,10 @@ impl Row {
                 };
                 Self::incomplete(cause, limit_reached)
             }
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
-                Self::incomplete(IncompleteCause::FamilySemanticIncomplete(cause), None)
-            }
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => Self::incomplete(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
                 Self::inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
             }
@@ -1157,7 +1178,7 @@ mod family_incomplete_settlement_tests {
         assert!(matches!(
             row.value,
             TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
-                if actual == cause
+                if actual.as_ref() == &cause
         ));
     }
 }

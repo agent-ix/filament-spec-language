@@ -205,6 +205,8 @@ fn unset_bounds_default_to_four_and_stay_out_of_the_obligation() {
         let temporal_clock_selections =
             crate::fill::tcb_01_event_position_selection(case.checked());
         let request = ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
             subject: case.subject(&tso),

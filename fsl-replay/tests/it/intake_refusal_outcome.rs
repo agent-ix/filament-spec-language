@@ -4,15 +4,15 @@
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, OutcomeDocument, SourceIdentity};
+use fsl_semantics::model::intake::PackageInput;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.model.complete/v1\";\n\
     model M = \"acme/orders\";\n";
 
-fn check(text: &str, packages: &BTreeMap<String, Vec<u8>>) -> spine::FrontEndFailure {
+fn check(text: &str, packages: &PackageInput) -> spine::FrontEndFailure {
     let source = SourceIdentity::new("test", "refused-model");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -42,7 +42,7 @@ fn check(text: &str, packages: &BTreeMap<String, Vec<u8>>) -> spine::FrontEndFai
     .expect_err("the unit refuses")
 }
 
-fn package(operations: usize, duplicate_identity: bool) -> BTreeMap<String, Vec<u8>> {
+fn package(operations: usize, duplicate_identity: bool) -> PackageInput {
     let mut document: Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/spine-model.semantic-ir.json"
     ))
@@ -66,7 +66,7 @@ fn package(operations: usize, duplicate_identity: bool) -> BTreeMap<String, Vec<
             "frame": {"modifies": [], "creates": [], "deletes": []}
         })
     }).collect());
-    BTreeMap::from([(
+    PackageInput::from([(
         "acme/orders".to_owned(),
         serde_json::to_vec(&document).unwrap(),
     )])
@@ -100,7 +100,7 @@ fn a_refused_model_lists_every_violation() {
     for count in [3, 1] {
         let mut packages = package(3, false);
         if count == 1 {
-            let bytes = packages.get_mut("acme/orders").unwrap();
+            let bytes = std::sync::Arc::make_mut(packages.get_mut("acme/orders").unwrap());
             let mut document: Value = serde_json::from_slice(bytes).unwrap();
             for index in [1, 2] {
                 document["types"][0]["operations"][index]["params"][1]["name"] = "other".into();
@@ -171,7 +171,10 @@ fn assembly_errors_each_have_an_entry_and_message_line() {
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         type First = MissingFirst;\ntype Second = MissingSecond;\n";
-    let (refusal, value) = outcome(check(text, &BTreeMap::new()));
+    let (refusal, value) = outcome(check(
+        text,
+        &fsl_semantics::model::intake::PackageInput::new(),
+    ));
     let CompileRefusal::Assembly {
         refusal: assembly, ..
     } = &*refusal
