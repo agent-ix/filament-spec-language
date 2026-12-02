@@ -1063,17 +1063,27 @@ where
                                         .map(|key: &fsl_eval::simulation::StateKey| {
                                             key.as_bytes().len().saturating_add(bytes.len())
                                         })
-                                        .sum::<usize>(),
+                                        .sum::<usize>()
+                                        .saturating_mul(2)
+                                        .saturating_add(examples.len()),
                                 )
                                 .unwrap_or(u64::MAX),
                             )?;
+                            self.reserve(
+                                bytes.len().saturating_add(2 * std::mem::size_of::<usize>()),
+                            )?;
+                            self.work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
                             let key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
                             if examples.contains(&key) {
                                 // This diagnostic owner carries model-state examples.
                                 // Clock-only ambiguity needs its original timed-key receipt.
                                 return Err(Error::Kernel(crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage));
                             }
-                            examples.push(key);
+                            let at = examples
+                                .iter()
+                                .position(|known| known > &key)
+                                .unwrap_or(examples.len());
+                            examples.insert(at, key);
                         }
                         examples.truncate(2);
                         return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(

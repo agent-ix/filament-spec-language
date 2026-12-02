@@ -533,7 +533,7 @@ pub(in crate::probability_certificate) mod tests {
         );
         graph.nodes.get_mut(&fire_key).unwrap().actions[0] = original;
     }
-    #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-13")]
     #[test]
     fn general_workload_replay_classifies_original_free_point_and_open_window_choices() {
         for open in [false, true] {

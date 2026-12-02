@@ -14,7 +14,7 @@ where
     /// Compare exact physical post functions over the whole actual source cell.
     /// Distinct unsaturated ages have the region's strict order; saturated
     /// sources do not establish equality and retain an unavailable premise.
-    #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+    #[implements("FR-187-AC-3", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     pub(super) fn workload_same_post(
         &mut self,
         geometry: &Geometry,
@@ -356,7 +356,7 @@ mod tests {
         check_original_shares(world, false, true, [sixth.clone(), sixth]);
     }
 
-    #[trace("FR-204-AC-11", "FR-204-AC-20", "FR-921-AC-33")]
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-13")]
     #[test]
     fn native_workload_point_proposals_and_open_free_choices_have_distinct_objectives() {
         let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();

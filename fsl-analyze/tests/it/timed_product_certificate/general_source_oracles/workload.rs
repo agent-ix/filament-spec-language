@@ -38,7 +38,7 @@ fn general_each_workload_uses_original_chain_numerator_and_activation_probabilit
     }
 }
 
-#[trace("FR-204-AC-11", "FR-204-AC-20", "FR-921-AC-33")]
+#[trace("FR-921-AC-33", "FSpec-FR-725-AC-13")]
 #[test]
 fn general_workload_point_and_open_free_proposals_retain_their_objectives() {
     let point =
@@ -167,7 +167,7 @@ fn filtered_post_world(unique: bool, every: bool) -> World {
 
 /// Four bare data posts become one or two actual clock-qualified posts.
 /// Markov admission uses these actual posts, preserving the original evidence.
-#[trace("FR-187-AC-3", "FR-204-AC-20", "FR-921-AC-33")]
+#[trace("FR-187-AC-3", "FR-921-AC-33")]
 #[test]
 fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
     for unique in [true, false] {
