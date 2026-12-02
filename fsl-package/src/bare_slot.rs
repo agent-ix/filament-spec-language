@@ -738,6 +738,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// The value type of one admitted protocol binder node (FR-531).
+    #[implements("FR-940-AC-6")]
     pub fn protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
