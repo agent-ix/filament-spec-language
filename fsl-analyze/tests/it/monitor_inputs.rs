@@ -1229,10 +1229,13 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     // `dependency_selections` is empty, so `Closure` has no input here.
     let missing = fsl_semantics::model::intake::PackageInput::default();
     let mut truncated = world.documents.packages.clone();
-    truncated
-        .get_mut(&identity)
+    let mut truncated_document = truncated
+        .get(&identity)
         .expect("the package is supplied")
-        .truncate(1);
+        .as_ref()
+        .clone();
+    truncated_document.truncate(1);
+    truncated.insert(identity.clone(), truncated_document.into());
     let mut another = world.documents.packages.clone();
     another.insert(identity, document(true).into());
     for (name, packages) in [
