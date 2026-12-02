@@ -80,6 +80,7 @@ mod script_search;
 mod size_route_matrix;
 mod smt_setting_operation;
 mod source_diagnostic_outcome;
+mod stack_safe_smt_proof;
 mod stage_limit_named_root_only;
 mod static_subject;
 mod terminal_record_facade;

@@ -711,7 +711,7 @@ impl SettlementBasis {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum IncompleteCause {
     /// A family-specific semantic cause reported an incomplete result.
-    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -3451,12 +3451,12 @@ mod tests {
             TerminalRecord::incomplete(
                 RequestIndex::new(0),
                 BackendId::new("kani-backend-1"),
-                IncompleteCause::FamilySemanticIncomplete(SemanticIncomplete {
+                IncompleteCause::FamilySemanticIncomplete(Box::new(SemanticIncomplete {
                     code: "semantic_incomplete".to_owned(),
                     cause: "missing-value".to_owned(),
                     fields,
                     occurrence_index: Some(2),
-                }),
+                })),
             )
         };
         let bare = source(vec![terminal(None)]);

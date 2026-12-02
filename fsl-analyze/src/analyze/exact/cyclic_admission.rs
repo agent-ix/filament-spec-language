@@ -105,6 +105,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     let question = Question {
         target: Some(predicate),
         binding: reference,
+        additional_bindings: &[],
         workload,
         stop_at_target: true,
         visit_after_target: true,
@@ -116,7 +117,6 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     };
     let mut reading = FullKeys {
         system,
-        binding: reference,
         limits,
         identity,
         cancel,
@@ -178,7 +178,6 @@ pub(super) fn scalar(value: &Rational, bits: u64) -> Result<(), ProbabilityDocum
 #[cfg(feature = "test-support")]
 struct FullKeys<'a, 'm> {
     system: &'a ModelSystem<'m>,
-    binding: Option<&'a ObjectReference>,
     limits: ProbabilityDocumentLimits,
     identity: IdentityLimits,
     cancel: &'a Cancel,
@@ -190,6 +189,7 @@ impl Reading for FullKeys<'_, '_> {
         &mut self,
         scope: &mut Scope<'_>,
         state: &ModelSimState,
+        binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
         let mut admission = ProbabilityKeyAdmission::new(
@@ -206,7 +206,7 @@ impl Reading for FullKeys<'_, '_> {
                 self.cancel,
             )?;
             super::keys::model_state_key_with_budget(
-                self.binding,
+                binding,
                 &raw,
                 self.identity,
                 &mut admission,
@@ -231,6 +231,7 @@ impl Reading for FullKeys<'_, '_> {
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,
+        _: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError> {
         tick(self.cancel, scope.meter)
     }

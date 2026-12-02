@@ -825,7 +825,7 @@ impl<'a> Run<'_, 'a> {
                 limit: None,
             },
             ProductHalt::ConstraintFamilyIncomplete(cause) => Halt {
-                cause: IncompleteCause::FamilySemanticIncomplete(cause),
+                cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 limit: None,
             },
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
@@ -1659,7 +1659,7 @@ fn decide_closed(
                     }
                     ClosedVerdict::FamilyIncomplete(cause) => {
                         stopped = Some(RunEnd::Stopped {
-                            cause: IncompleteCause::FamilySemanticIncomplete(cause),
+                            cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                             limit: None,
                         });
                         break 'initials;

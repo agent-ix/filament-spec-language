@@ -556,7 +556,8 @@ mod tests {
     fn the_analyzer_digital_encoder_matches_the_checker_encoder_over_a_grid() {
         let deadline = |limit, elapsed| Some(fsl_replay::DigitalDeadlineKey { limit, elapsed });
         let monitor = || Some(MonitorMember::new(json!(["window", ["pending", "1", "0"]])));
-        let cases: Vec<(&str, Box<dyn Fn() -> DigitalProductKeyInput>)> = vec![
+        type Case<'a> = (&'a str, Box<dyn Fn() -> DigitalProductKeyInput>);
+        let cases: Vec<Case<'_>> = vec![
             ("plain", Box::new(digital_input)),
             (
                 "deadline",

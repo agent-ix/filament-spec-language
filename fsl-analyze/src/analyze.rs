@@ -4072,7 +4072,7 @@ fn claim_terminal(
         Ok(Outcome::FamilyIncomplete(cause)) => TerminalRecord::incomplete(
             index,
             backend,
-            IncompleteCause::FamilySemanticIncomplete(cause.clone()),
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
         ),
         Err(refusal) => TerminalRecord::declined_with(
             index,

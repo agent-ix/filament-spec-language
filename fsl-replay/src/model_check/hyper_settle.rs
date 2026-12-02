@@ -371,7 +371,7 @@ fn settle_hyper_check_with(
                     }
                     crate::ProductClosureCheck::FamilyIncomplete(cause) => {
                         stopped = Some(Row::stopped_run(
-                            IncompleteCause::FamilySemanticIncomplete(cause),
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                             None,
                         ));
                         break;
@@ -429,9 +429,10 @@ fn settle_hyper_check_with(
             Ok(ModelTraceSettlement::Inconclusive(cause)) => {
                 Row::inconclusive(InconclusiveCause::ReplayParity(cause))
             }
-            Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => {
-                Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None)
-            }
+            Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => Row::stopped_run(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(ModelTraceSettlement::Stopped {
                 reached,
                 count: held,
@@ -592,9 +593,10 @@ pub fn settle_hyper_smt(
                         Ok(ModelTraceSettlement::Inconclusive(cause)) => {
                             Row::inconclusive(InconclusiveCause::ReplayParity(cause))
                         }
-                        Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => {
-                            Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None)
-                        }
+                        Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => Row::stopped_run(
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            None,
+                        ),
                         Ok(ModelTraceSettlement::Stopped { reached, count }) => {
                             replay_count = count;
                             Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))

@@ -167,10 +167,9 @@ pub(super) fn run(
         Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
         None => return broken(),
     };
-    let Some((_, _, initial)) = product.initial.first() else {
-        return broken();
+    let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
+        return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     };
-    let initial = *initial;
     if matches!(claim.form, ProbForm::Quantile { .. })
         && !product.states.iter().any(|state| {
             matches!(

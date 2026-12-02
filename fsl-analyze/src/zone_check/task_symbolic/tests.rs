@@ -435,6 +435,20 @@ fn the_region_walk_matches_the_recursive_walk() {
     assert!(regions > 1000, "the generator finds regions: {regions}");
 }
 
+// Public route (QSL-4039, FR-356-AC-9): `explore_task_symbolic` reaches
+// `RegionWalk::regions` with one level per declared diagonal, and an EDF task
+// set declares two diagonals for each pair of tasks' deadline clocks (8 tasks:
+// 224 diagonals; 9: 288). No public input reaches a depth that overflows the
+// recursive body, so this route has no public-entry deep test:
+//   * the recursive oracle `regions_recursive` overflows 512 KiB at between
+//     250 diagonals (passes) and 300 (overflows) in the debug profile, about
+//     1.9 KiB a frame, so a source needs 9 tasks or more;
+//   * the refinement is exponential in the diagonals that cut a zone: with
+//     EDF sets of 3, 4, 5 and 6 tasks (24 to 120 diagonals, periods 1,000 ms
+//     and up, 1 ms of work each) `explore_task_symbolic` did not finish in
+//     120 s each, so a 9-task set is out of reach by orders of magnitude.
+// The in-module test below drives the walk at the depth the public inputs
+// cannot reach.
 /// 100,000 declared diagonals refine a zone on a 512 KiB stack: one heap
 /// level per diagonal, and the regions equal those of the one diagonal they
 /// all repeat.

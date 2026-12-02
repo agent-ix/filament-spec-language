@@ -174,7 +174,7 @@ fn settled_record(record: &AnalyzeRecord, context: &str) -> (String, Option<Rati
     }
     let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
         Some(evidence.value.clone())
-    } else if let Some(value) = subsystem_value(&record) {
+    } else if let Some(value) = subsystem_value(record) {
         Some(value)
     } else {
         record

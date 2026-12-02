@@ -1285,7 +1285,28 @@ impl ModelSystem<'_> {
         if let Some(cancel) = cancel {
             self.cancel_plan_with(cancel);
         }
-        walk::visit_plan_candidates(self, state, operations, cancel, visitor)
+        walk::visit_plan_candidates(self, state, operations, None, cancel, visitor)
+    }
+
+    /// Visit native plan candidates while deferring the timed model's guard
+    /// preconditions to its timed relation. Timed guards combine data and
+    /// clock predicates, so evaluating them in the discrete relation would
+    /// reject valid candidates before an elapsed delay is selected.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn visit_timed_plan_candidates(
+        &self,
+        state: &ModelSimState,
+        operations: &[(EffectiveId, String)],
+        timed_guards: &[(EffectiveId, String, String)],
+        cancel: Option<&filament_exact::Cancel>,
+        visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
+    ) -> Result<NativeCandidateVisit, ExpansionStop> {
+        self.shared_accounting
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(cancel) = cancel {
+            self.cancel_plan_with(cancel);
+        }
+        walk::visit_plan_candidates(self, state, operations, Some(timed_guards), cancel, visitor)
     }
 
     /// Start the source adapter's single request evaluation session.
