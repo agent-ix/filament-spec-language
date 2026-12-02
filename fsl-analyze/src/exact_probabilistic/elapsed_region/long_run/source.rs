@@ -936,7 +936,8 @@ where
                             transition: action.identity.clone(),
                             drawn_transition: draw.transition.clone(),
                             random: draw.random.clone(),
-                            post_states: draw.successors.len(),
+                            post_states: u64::try_from(draw.successors.len())
+                                .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
                             post_state_examples: Vec::new(),
                         },
                     ))));
