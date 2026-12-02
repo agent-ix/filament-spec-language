@@ -7,6 +7,7 @@
 //! they no longer derive identities from canonical preimages or digests.
 
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use ix_trace_rs::implements;
 use fsl_foundation::walk::{drop_owned, fold, Entered, Fold, Kids};
 use quire_canonical::FixedShape;
 use serde::Serialize;
@@ -1293,6 +1294,7 @@ impl<'a, M: FnMut(&NodeRef) -> NodeRef> Fold for Rebuild<'_, 'a, M> {
     }
 }
 
+#[implements("FR-356-AC-8")]
 impl Drop for AggregateTerm {
     fn drop(&mut self) {
         // `MemberTerm::Binding` -> `BindingValue::Aggregate` is the one cycle

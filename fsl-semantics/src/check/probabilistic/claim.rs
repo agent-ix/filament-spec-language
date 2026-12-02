@@ -206,6 +206,7 @@ impl ClaimClockPart {
     }
 }
 
+#[implements("FR-356-AC-8")]
 impl Drop for CheckedPredicate {
     fn drop(&mut self) {
         // A clock part's data predicate is itself a predicate with clock

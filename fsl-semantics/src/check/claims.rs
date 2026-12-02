@@ -224,6 +224,7 @@ impl<T: std::fmt::Debug> std::fmt::Debug for PathNode<T> {
     }
 }
 
+#[implements("FR-356-AC-8")]
 impl<T> Drop for PathNode<T> {
     fn drop(&mut self) {
         let mut parent = self.parent.take();

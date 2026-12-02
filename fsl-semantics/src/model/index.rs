@@ -48,6 +48,7 @@
 )]
 
 use std::collections::{BTreeMap, HashMap};
+use ix_trace_rs::implements;
 use std::sync::{Arc, OnceLock};
 
 use crate::model::domain_package::{
@@ -147,6 +148,7 @@ pub struct ModelIndex {
     source_spellings: Arc<super::spelling::SourceSpellings>,
 }
 
+#[implements("FR-356-AC-8")]
 impl Drop for ModelIndex {
     fn drop(&mut self) {
         // Selected models nest as deep as the packages do: release them from
