@@ -106,6 +106,11 @@ impl Fixture {
              finish Done as (zz: Boolean) {{ true }};\n}}\n",
             members(delivery)
         );
+        Self::from_source(&text, values)
+    }
+
+    /// Compile an authored protocol against the shared model and snapshots.
+    pub(crate) fn from_source(text: &str, values: &[i64]) -> Self {
         let mut documents = Documents::new();
         let initial = values
             .iter()
@@ -113,8 +118,8 @@ impl Fixture {
             .map(|(at, value)| documents.start(&format!("s{at}"), &[("c", *value)]))
             .collect();
         Self {
-            checked: package(&text),
-            admitted: admitted_source(&text),
+            checked: package(text),
+            admitted: admitted_source(text),
             documents,
             initial,
         }
@@ -153,7 +158,7 @@ impl Fixture {
         }
     }
 
-    fn request(&self, max_depth: u64) -> RealizabilityRequest<'_> {
+    pub(crate) fn request(&self, max_depth: u64) -> RealizabilityRequest<'_> {
         RealizabilityRequest {
             protocol: clause(&self.admitted),
             subject: self.subject(),
