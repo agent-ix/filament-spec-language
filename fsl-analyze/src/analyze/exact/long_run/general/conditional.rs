@@ -350,6 +350,7 @@ fn reset(
     "FR-921-AC-33",
     "FSpec-FR-725-AC-15"
 )]
+#[implements("FSpec-FR-421-AC-19")]
 fn prepare(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -401,7 +402,7 @@ fn prepare(
     for (instance, reference) in bindings {
         for activation in &activations {
             tick(candidate)?;
-            let source = kernel::every_free_native(
+            let mut source = kernel::every_free_native(
                 kernel::SourceSubject {
                     timed,
                     claim,
@@ -414,6 +415,50 @@ fn prepare(
                 cancel,
                 candidate.admission(),
             )?;
+            source.mark_ready_persistent_locks(timed, &mut candidate.admission())?;
+            if matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+                candidate.reserve(source.product.states.len())?;
+                let active = source
+                    .product
+                    .ids()
+                    .map(|state| source.active(state))
+                    .collect();
+                let can_activate = kernel::support_predecessors(
+                    &source.product,
+                    active,
+                    |_| true,
+                    &mut candidate.admission(),
+                )?;
+                for state in source.product.ids() {
+                    tick(candidate)?;
+                    if !can_activate[state.index()]
+                        || !source.waiting_end_position(state, &mut candidate.admission())?
+                    {
+                        continue;
+                    }
+                    if source.waiting_physical_end(state, &mut candidate.admission())? {
+                        source.residual_choice = true;
+                    } else if source.product.decided.iter().any(|(old, _)| *old == state) {
+                        let cancel = candidate.admission().cancel();
+                        let mut admission = candidate.admission();
+                        let model = source
+                            .model_at(state)
+                            .ok_or(ProbabilityDocumentError::Malformed)?;
+                        let quiescent = timed
+                            .is_quiescent_with_budget(
+                                model,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &mut admission,
+                                cancel,
+                            )
+                            .map_err(|error| admission.refusal(error))?
+                            .map_err(kernel::SourceError::Timed)?;
+                        if !quiescent {
+                            return Err(Failure::Unavailable);
+                        }
+                    }
+                }
+            }
             if source.product.initial.is_empty() {
                 return Err(Failure::Unavailable);
             }
@@ -514,7 +559,7 @@ fn prepare(
                 targets[state.index()] = true;
             }
         }
-        if matches!(claim.scheduler, ProbScheduler::Every) {
+        {
             for state in source.product.ids() {
                 tick(candidate)?;
                 if source.waiting_physical_end(state, &mut candidate.admission())? {

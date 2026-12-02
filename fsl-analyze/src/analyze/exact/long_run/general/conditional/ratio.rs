@@ -125,6 +125,7 @@ fn denominator(
     reason = "Borrow existing original source and numerical owners without a second budget."
 )]
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
+#[implements("FSpec-FR-421-AC-19")]
 pub(super) fn prepare(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
@@ -170,12 +171,7 @@ pub(super) fn prepare(
             .map(|state| source.active(state))
             .collect::<Vec<_>>();
         let can_activate = predecessors(&source.product, active, candidate)?;
-        if source
-            .product
-            .decided
-            .iter()
-            .any(|(state, _)| !source.active(*state) && can_activate[state.index()])
-        {
+        if source.residual_choice {
             return Err(Failure::Unavailable);
         }
         let all = vec![true; source.product.states.len()];

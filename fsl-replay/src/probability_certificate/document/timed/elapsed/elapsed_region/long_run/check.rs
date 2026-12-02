@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::check::Bound;
 
 #[path = "conditional.rs"]
-mod conditional;
+pub(super) mod conditional;
 
 /// A decoded document remains untrusted until every reconstructed premise and
 /// numerical row has passed. This helper also serves strict refutation replay.

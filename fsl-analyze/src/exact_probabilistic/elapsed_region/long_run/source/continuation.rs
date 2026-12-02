@@ -60,11 +60,7 @@ impl Source {
                 && self.positions[at].tail == DigitalTail::Running
                 && self.positions[at].selected.is_none()
                 && self.positions[at].pending.is_none()
-                && !self
-                    .product
-                    .decided
-                    .iter()
-                    .any(|(state, _)| state.index() == at)
+                && !self.physical_locks.iter().any(|state| state.index() == at)
         };
         if !(0..self.positions.len()).any(ready) {
             return Ok(false);
@@ -119,11 +115,7 @@ impl Source {
                 || position.tail != DigitalTail::Running
                 || position.selected.is_some()
                 || position.pending.is_some()
-                || self
-                    .product
-                    .decided
-                    .iter()
-                    .any(|(state, _)| state.index() == at)
+                || self.physical_locks.iter().any(|state| state.index() == at)
             {
                 continue;
             }
@@ -142,15 +134,26 @@ impl Source {
                 continue;
             }
             admission
-                .reserve(std::mem::size_of::<(
-                    ProbStateId,
-                    fsl_eval::probabilistic::MonitorVerdict,
-                )>())
+                .reserve(std::mem::size_of::<ProbStateId>())
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            self.product.decided.push((
-                ProbStateId(at),
-                fsl_eval::probabilistic::MonitorVerdict::Reject,
-            ));
+            self.physical_locks.push(ProbStateId(at));
+            if !self
+                .product
+                .decided
+                .iter()
+                .any(|(old, _)| old.index() == at)
+            {
+                admission
+                    .reserve(std::mem::size_of::<(
+                        ProbStateId,
+                        fsl_eval::probabilistic::MonitorVerdict,
+                    )>())
+                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                self.product.decided.push((
+                    ProbStateId(at),
+                    fsl_eval::probabilistic::MonitorVerdict::Reject,
+                ));
+            }
             changed = true;
         }
         if changed {

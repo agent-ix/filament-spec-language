@@ -23,7 +23,6 @@ pub(super) fn derive(
             || node.tail != DigitalTail::Running
             || node.pending.is_some()
             || node.frame.commit.is_some()
-            || graph.zero_time_locks.contains(key)
             || (!node.actions.is_empty()
                 && continuation.can_reach_divergent_observations.contains(key))
         {
@@ -95,9 +94,10 @@ pub(super) fn derive(
             }
         }
     }
-    if locks.is_empty() {
-        return super::persistent_source::derive(graph, timed, budget);
-    }
+    // Physical suffix facts are also needed at numerical-zero positions;
+    // their payoff alone never establishes the optional-end premise.
+    let persistent = super::persistent_source::derive(graph, timed, budget)?;
+    locks.extend(persistent);
     Ok(locks)
 }
 

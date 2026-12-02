@@ -319,3 +319,121 @@ fn general_workload_mixed_race_chooses_each_free_proposal_after_the_given_draw()
         );
     }
 }
+
+#[trace("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-421-AC-19")]
+#[test]
+fn general_workload_waiting_physical_end_preserves_both_conditional_extrema() {
+    let world = timed_world::general_workload_waiting_lock_world(
+        0,
+        true,
+        ">= rational(3,4)",
+        "<= rational(3,4)",
+    );
+    assert_eq!(
+        TimedSystem::new(&world.system(), "M")
+            .unwrap()
+            .initial()
+            .len(),
+        1
+    );
+    for (name, expected, objective) in [
+        ("Lower", ratio(1, 2), "workload-minimum"),
+        ("Upper", ratio(1, 1), "workload-maximum"),
+    ] {
+        let (proof, root) = general_refutation_with_initial_key(&world, name);
+        assert_eq!(proof["objective"]["optimization"], objective);
+        assert_eq!(proof["conditional"]["mode"], "optimum");
+        let root = json!(URL_SAFE_NO_PAD.encode(root.as_bytes()));
+        let value = proof["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["state"] == root)
+            .unwrap();
+        assert_eq!(
+            value["value"],
+            json!({"numerator":expected.numerator().to_string(),"denominator":expected.denominator().to_string()})
+        );
+        if name == "Upper" {
+            assert!(proof["conditional"]["reset"]["policy"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["choice"]["type"] == "reset"));
+        }
+        let mut chain = proof.clone();
+        chain["objective"]["optimization"] = json!("workload");
+        assert!(
+            !numerically_checked(&world, name, &chain),
+            "the stopping decision has no workload probability"
+        );
+        let mut vacuous = proof;
+        vacuous["conditional"] = json!({"mode":"vacuous"});
+        vacuous["values"] = json!([]);
+        assert!(
+            !numerically_checked(&world, name, &vacuous),
+            "finite original activation remains reachable"
+        );
+    }
+}
+
+#[trace("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-421-AC-19")]
+#[test]
+fn general_workload_physical_end_observes_initial_activation_before_discard() {
+    for (phase, mode) in [(2, "optimum"), (3, "ratio")] {
+        let world = timed_world::general_workload_waiting_lock_world(
+            phase,
+            true,
+            ">= rational(1,4)",
+            "<= rational(3,4)",
+        );
+        let proof = general_refutation(&world, "Lower");
+        assert_eq!(proof["conditional"]["mode"], mode);
+        assert_eq!(
+            proof["values"][0]["value"],
+            json!({"numerator":"0","denominator":"1"})
+        );
+        let upper = general_proof(&world, "Upper", &ratio(0, 1));
+        assert_eq!(upper["conditional"]["mode"], mode);
+        assert_ne!(upper["conditional"]["mode"], "vacuous");
+    }
+}
+
+#[trace("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-421-AC-19")]
+#[test]
+fn general_workload_without_a_waiting_physical_lock_keeps_the_original_chain() {
+    let world = timed_world::general_workload_waiting_lock_world(
+        0,
+        false,
+        ">= rational(1,4)",
+        "<= rational(3,4)",
+    );
+    for name in ["Lower", "Upper"] {
+        let proof = general_proof(&world, name, &ratio(1, 2));
+        assert_eq!(proof["objective"]["optimization"], "workload");
+        assert_eq!(proof["conditional"]["mode"], "ratio");
+        let root = proof["values"][0]["state"].clone();
+        for (part, expected) in [("numerator", ratio(1, 2)), ("denominator", ratio(1, 1))] {
+            let value = proof["conditional"][part]["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["state"] == root)
+                .unwrap();
+            assert_eq!(
+                value["value"],
+                json!({"numerator":expected.numerator().to_string(),"denominator":expected.denominator().to_string()})
+            );
+        }
+        let mut optimized = proof;
+        optimized["objective"]["optimization"] = json!(if name == "Lower" {
+            "workload-minimum"
+        } else {
+            "workload-maximum"
+        });
+        assert!(
+            !numerically_checked(&world, name, &optimized),
+            "a Given-forced zero suffix does not prove a physical end"
+        );
+    }
+}

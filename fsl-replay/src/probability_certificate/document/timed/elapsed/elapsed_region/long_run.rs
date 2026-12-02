@@ -1480,6 +1480,7 @@ fn enumerate_every_free(
     "FSpec-FR-725-AC-16",
     "FSpec-FR-725-AC-18"
 )]
+#[implements("FSpec-FR-421-AC-19")]
 fn enumerate_every(
     timed_system: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -1491,6 +1492,9 @@ fn enumerate_every(
     free::qualify(&mut graph, timed_system, scale, budget)?;
     graph.zero_time_locks = zero_source::derive(&graph, timed_system, scale, budget)?;
     graph.source_locks = source_locks::derive(&graph, timed_system, claim, scale, caps, budget)?;
+    let competing_end =
+        check::conditional::has_competing_waiting_end(&graph, timed_system, claim, scale, budget)?;
+    graph.residual_choice |= competing_end;
     Ok(graph)
 }
 

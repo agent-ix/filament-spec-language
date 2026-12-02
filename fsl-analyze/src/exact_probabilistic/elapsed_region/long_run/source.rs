@@ -144,6 +144,8 @@ pub(crate) struct Source {
     pub(crate) dead: Vec<ProbStateId>,
     /// Original scheduler freedom, independent of abstract corner choices.
     pub(crate) residual_choice: bool,
+    /// Independently proved physical source locks, distinct from numeric zero suffixes.
+    physical_locks: Vec<ProbStateId>,
     /// The separately reconstructed model-only continuation, built on demand.
     continuation: Option<super::super::SourceGraph>,
 }
@@ -160,7 +162,24 @@ impl Source {
     /// actual observed position. Virtual stages and a pending argument draw
     /// never supply another opportunity to discard the run.
     #[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-44", "FSpec-FR-725-AC-15")]
+    #[implements("FSpec-FR-421-AC-19")]
     pub(crate) fn waiting_physical_end(
+        &self,
+        state: ProbStateId,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<bool, Error> {
+        admission
+            .work(
+                u64::try_from(self.physical_locks.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1),
+            )
+            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+        Ok(self.physical_locks.contains(&state) && self.waiting_end_position(state, admission)?)
+    }
+
+    #[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-44", "FSpec-FR-725-AC-15")]
+    pub(crate) fn waiting_end_position(
         &self,
         state: ProbStateId,
         admission: &mut ProbabilityKeyAdmission<'_>,
@@ -184,17 +203,6 @@ impl Source {
                 GeneralLongRunControl::Ready { .. } | GeneralLongRunControl::Tied { .. }
             )
         {
-            return Ok(false);
-        }
-        let mut locked = false;
-        for (original, verdict) in &self.product.decided {
-            visit()?;
-            if *original == state && *verdict == fsl_eval::probabilistic::MonitorVerdict::Reject {
-                locked = true;
-                break;
-            }
-        }
-        if !locked {
             return Ok(false);
         }
         for (_, _, root) in &self.product.initial {
@@ -1774,6 +1782,7 @@ where
         observations: BTreeSet::new(),
         dead: Vec::new(),
         residual_choice: matches!(claim.scheduler, ProbScheduler::Every),
+        physical_locks: Vec::new(),
         continuation: None,
     };
     let mut builder = Builder {

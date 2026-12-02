@@ -6,10 +6,12 @@ use filament_checked::model::task::ClockOp;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 
-/// Inspect the complete original source, including inactive and P-false frames.
-/// A live clock bounded in every frame and preserved by every guarded post
-/// increases by exactly elapsed time. Finitely many original frames supply a
-/// uniform finite upper bound, so no physical continuation can diverge in time.
+/// Inspect every original frame/post, including inactive and P-false frames.
+/// For each clock, original predecessors of a failed bound/preservation premise
+/// cannot use that clock as a witness. At any remaining source position that
+/// clock stays live, bounded and preserved throughout the reachable suffix,
+/// increasing by exactly elapsed time. Finitely many source frames supply a
+/// uniform finite bound; unrelated idle branches do not invalidate the suffix.
 /// Guards are deliberately overapproximated: an infeasible reset may prevent
 /// this sufficient proof, but cannot manufacture a lock. No numerical policy,
 /// fairness condition, rounded corner or absence of observations is a premise.
@@ -28,24 +30,15 @@ pub(super) fn derive(
         return Ok(BTreeSet::new());
     }
     let count = timed.places().len();
-    budget.work(count.saturating_add(1))?;
-    budget.retain(count.saturating_mul(std::mem::size_of::<bool>()))?;
-    let mut candidates = vec![true; count];
-    for node in graph.nodes.values() {
-        budget.work(count.saturating_add(1))?;
-        // These are the original timed invariant/liveness owners. Their
-        // observation leaf admission is a separate provider obligation; this
-        // proof does not replace that owner with a local predicate evaluator.
-        let bounds = budget.invariants(timed, &node.frame.state)?;
-        for (slot, candidate) in candidates.iter_mut().enumerate() {
-            budget.work(
-                node.frame
-                    .live_slots
-                    .len()
-                    .saturating_add(bounds.len())
-                    .saturating_add(1),
-            )?;
-            *candidate &= node.frame.live_slots.contains(&slot)
+    budget.retain(graph.nodes.len())?;
+    let mut proved = vec![0u8; graph.nodes.len()];
+    for slot in 0..count {
+        let mut bad = BTreeSet::new();
+        for (key, node) in &graph.nodes {
+            budget.work(node.frame.live_slots.len().saturating_add(1))?;
+            let bounds = budget.invariants(timed, &node.frame.state)?;
+            budget.work(bounds.len())?;
+            let mut eligible = node.frame.live_slots.contains(&slot)
                 && budget.live(timed, &timed.places()[slot], &node.frame.state)?
                 && bounds.iter().any(|bound| {
                     bound.place() == slot
@@ -54,63 +47,71 @@ pub(super) fn derive(
                             ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
                         )
                 });
-        }
-        budget.work(count.saturating_add(1))?;
-        if !candidates.iter().any(|candidate| *candidate) {
-            return Ok(BTreeSet::new());
-        }
-        let expansion = {
-            let mut admission = ProbabilityKeyAdmission::new(
-                budget.meter,
-                budget.storage,
-                budget.limits.storage_bytes,
-                budget.cancel,
-            );
-            timed
-                .guarded_expansion_with_budget(
-                    &node.frame.state,
-                    IdentityLimits::default(),
-                    &mut admission,
-                    budget.cancel,
-                )
-                .map_err(|error| admission.refusal(error))?
-                .map_err(reset_long_run::timed_stop)?
-        };
-        if let Some(finding) = expansion.undefined {
-            return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
-        }
-        if let Some(finding) = expansion.refused {
-            return Err(reset_long_run::refused_finding(&finding, budget.cancel));
-        }
-        for step in &expansion.steps {
-            for (slot, candidate) in candidates.iter_mut().enumerate() {
-                budget.work(
-                    step.resets()
-                        .len()
-                        .saturating_add(step.carries().len())
-                        .saturating_add(1),
-                )?;
-                *candidate &= step.task_releases().is_empty()
-                    && budget.live(timed, &timed.places()[slot], step.post())?
-                    && !step.resets().iter().any(|(target, _)| *target == slot)
-                    && !step
-                        .carries()
-                        .iter()
-                        .any(|(target, source)| *target == slot && target != source);
+            if eligible {
+                let expansion = {
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        budget.meter,
+                        budget.storage,
+                        budget.limits.storage_bytes,
+                        budget.cancel,
+                    );
+                    timed
+                        .guarded_expansion_with_budget(
+                            &node.frame.state,
+                            IdentityLimits::default(),
+                            &mut admission,
+                            budget.cancel,
+                        )
+                        .map_err(|error| admission.refusal(error))?
+                        .map_err(reset_long_run::timed_stop)?
+                };
+                if let Some(finding) = expansion.undefined {
+                    return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
+                }
+                if let Some(finding) = expansion.refused {
+                    return Err(reset_long_run::refused_finding(&finding, budget.cancel));
+                }
+                for step in &expansion.steps {
+                    budget.work(
+                        step.resets()
+                            .len()
+                            .saturating_add(step.carries().len())
+                            .saturating_add(1),
+                    )?;
+                    if !step.task_releases().is_empty()
+                        || !budget.live(timed, &timed.places()[slot], step.post())?
+                        || step.resets().iter().any(|(target, _)| *target == slot)
+                        || step
+                            .carries()
+                            .iter()
+                            .any(|(target, source)| *target == slot && target != source)
+                    {
+                        eligible = false;
+                        break;
+                    }
+                }
+            }
+            if !eligible {
+                budget.retain(128)?;
+                bad.insert(key);
             }
         }
-    }
-    budget.work(count.saturating_add(1))?;
-    if !candidates.iter().any(|candidate| *candidate) {
-        return Ok(BTreeSet::new());
+        let bad = continuation::predecessors_borrowed_where(graph, bad, |_, _| true, budget)?;
+        for (at, key) in graph.nodes.keys().enumerate() {
+            budget.work(1)?;
+            proved[at] |= u8::from(!bad.contains(key));
+        }
     }
     let mut facts = BTreeSet::new();
-    for (key, node) in &graph.nodes {
+    for (at, (key, node)) in graph.nodes.iter().enumerate() {
         budget.work(1)?;
-        if matches!(node.control, GeneralLongRunControl::Ready { .. })
+        if proved[at] != 0
+            && matches!(
+                node.control,
+                GeneralLongRunControl::Ready { .. } | GeneralLongRunControl::Tied { .. }
+            )
             && node.tail == DigitalTail::Running
             && node.pending.is_none()
-            && node.frame.commit.is_none()
         {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             facts.insert(key.clone());
