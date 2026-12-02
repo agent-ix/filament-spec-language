@@ -2489,6 +2489,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         limits,
         max_depth: None,
         seed: 0,
+        state_constraint: false,
     };
     let held = settle_existential(&request, &run.instances[0], &method, &Cancel::new())
         .expect("replay binds the key the engine listed");
