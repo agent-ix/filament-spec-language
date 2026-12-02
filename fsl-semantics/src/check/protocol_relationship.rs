@@ -16,6 +16,7 @@
 //! `ambiguous-name` at each declaration; relationships and channels have
 //! separate namespaces.
 
+use crate::check::Edge;
 use std::collections::BTreeMap;
 
 use filament_exact::ValueType;
@@ -65,7 +66,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads the cause's own
         // span.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

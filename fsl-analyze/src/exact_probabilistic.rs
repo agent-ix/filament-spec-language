@@ -21,9 +21,9 @@
 //! path that reaches it ([`ProbBuild::Undefined`], ADR-028 XV-8).
 //!
 //! This is the untimed product. A timed subject's digital product (FR-204)
-//! and the canonical byte encoding of a state key (FR-196 "Canonical
-//! probability product key") belong to the checker's side and are not built
-//! here.
+//! and its independent timed ProductKey encoding (FR-196 "Canonical
+//! probability product key") are built here. The checker re-derives keys
+//! independently from the checked claim.
 
 mod build;
 mod digital;
@@ -40,6 +40,7 @@ mod fair_interval;
 mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
+mod product_key;
 mod region;
 pub(crate) mod reset_long_run;
 mod residual;
@@ -52,7 +53,19 @@ mod unbounded;
 mod window;
 mod witness;
 
+pub(crate) use product_key::digital_clock_valuation;
+
 use ix_trace_rs::implements;
+
+/// Activation roots already discovered by the exact on-each adapter: the timed
+/// states to start from and the instance binding of the inner window.
+pub(crate) struct TimedRoots {
+    pub(crate) states: Vec<fsl_eval::simulation::model::TimedState>,
+    pub(crate) binding: (
+        fsl_eval::model_subject::ModelInstance,
+        filament_exact::ObjectReference,
+    ),
+}
 
 /// Build a digital timed product from activation roots already discovered by
 /// the exact on-each adapter. This deliberately takes the admitted system and
@@ -65,11 +78,7 @@ pub(crate) fn build_digital_from_timed_roots(
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     decided: Option<bool>,
-    starts: Vec<fsl_eval::simulation::model::TimedState>,
-    binding: (
-        fsl_eval::model_subject::ModelInstance,
-        filament_exact::ObjectReference,
-    ),
+    roots: TimedRoots,
 ) -> Result<ProbBuild, ProductRefusal> {
     digital::build_with_starts(
         system,
@@ -78,9 +87,11 @@ pub(crate) fn build_digital_from_timed_roots(
         limits,
         cancel,
         decided,
-        Some(starts),
-        Some(binding),
-        false,
+        digital::StartSeed {
+            states: Some(roots.states),
+            binding: Some(roots.binding),
+            activation_frontier: false,
+        },
     )
 }
 
@@ -102,9 +113,11 @@ pub(crate) fn build_activation_frontier(
         limits,
         cancel,
         Some(false),
-        Some(starts),
-        Some(binding),
-        true,
+        digital::StartSeed {
+            states: Some(starts),
+            binding: Some(binding),
+            activation_frontier: true,
+        },
     )
 }
 
@@ -222,6 +235,7 @@ pub use fair::{
 pub(crate) use fair::{decide_fair_long_run_mdp_with_meter, decide_fair_reachability_with_meter};
 pub use fair_interval::decide_fair_reachability_threshold;
 pub(crate) use finite_horizon::round as round_probability;
+pub use finite_horizon::ResetProcess;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
@@ -235,7 +249,7 @@ pub(crate) use finite_horizon::{
 pub fn build_reset_process_for_test(
     prefix: &ProbProduct,
     active: &[(ProbStateId, Rational)],
-) -> Result<Option<(ProbProduct, Vec<Option<Rational>>)>, FhError> {
+) -> Result<Option<ResetProcess>, FhError> {
     build_reset_process(prefix, active)
 }
 
@@ -252,7 +266,9 @@ pub fn decide_reset_process_for_test(
 }
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{every_delay_free, every_delay_given, region_product, timed_route, TimedRoute};
+pub(crate) use route::{
+    every_delay_free, every_delay_given, region_product, timed_route, TimedRoute,
+};
 pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]

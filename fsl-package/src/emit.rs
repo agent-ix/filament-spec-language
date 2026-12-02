@@ -5666,12 +5666,7 @@ fn checked_dispatch_tables(
     clippy::too_many_arguments,
     reason = "one internal combinator of the independently retained producer decision families"
 )]
-#[implements(
-    "FR-383-AC-38",
-    "FR-531-AC-65",
-    "FR-531-AC-68",
-    "FR-940-AC-29"
-)]
+#[implements("FR-383-AC-38", "FR-531-AC-65", "FR-531-AC-68", "FR-940-AC-29")]
 fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -5735,7 +5730,10 @@ fn checked_term_data(
         || !term_data.dispatch_tables.is_empty()
         || !term_data.probabilistic_claims.is_empty()
         || !term_data.body_locations.is_empty()
-        || term_data.use_locations.as_ref().is_some_and(|rows| !rows.is_empty()))
+        || term_data
+            .use_locations
+            .as_ref()
+            .is_some_and(|rows| !rows.is_empty()))
     .then_some(term_data))
 }
 
@@ -9193,11 +9191,12 @@ fn emit_package_nodes(
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
     let clock_union_reset_projection =
-        project_clock_union_resets(graph, &mut nodes, &mut source_map, &order, &mut use_budget)?;
+        project_clock_union_resets(graph, &mut nodes, &source_map, &order, &mut use_budget)?;
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
     let mut emitted_refinements = Vec::new();
+    let mut emitted_refinement_ids = HashMap::new();
     let mut step_rows = Vec::new();
     let mut timed_substitutions = Vec::new();
     for refinement in graph.refinements() {
@@ -9209,6 +9208,15 @@ fn emit_package_nodes(
             .filter(|region| region.start() < region.end())
             .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
         let (mut node, entries, rows) = refinement_node(ids, graph, refinement, &region)?;
+        let occurrence = refinement
+            .requirement_occurrence()
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        if emitted_refinement_ids
+            .insert(occurrence.clone(), node.node_id.clone())
+            .is_some()
+        {
+            return Err(EmitRefusal::SourceMapInvariant);
+        }
         write_external_keys(ids, package, limits, &mut node.body)?;
         step_rows.extend(rows);
         let insertion = nodes.partition_point(|existing| existing.node_id < node.node_id);
@@ -9882,7 +9890,8 @@ fn emit_package_nodes(
         source_object_rows(graph, &emitted_node_ids)?;
     let selected_source_operation_rows = source_operation_rows(graph, &emitted_node_ids)?;
     let selected_source_tuple_rows = source_tuple_rows(graph, &emitted_node_ids)?;
-    let relation_rows = model_relation_requirements::rows(graph, &emitted_node_ids)?;
+    let relation_rows =
+        model_relation_requirements::rows(graph, &emitted_node_ids, &emitted_refinement_ids)?;
     let requirement_rows = value_validity_requirements::rows(
         ids,
         graph,
@@ -12984,17 +12993,29 @@ fn component_operand_requirements(
     Ok(operands)
 }
 
+#[implements("FR-099-AC-7")]
 fn find_in_dependency_closure<'g>(
     package: &'g CheckedPackage,
     key: &NodeKey,
 ) -> Option<(&'g CheckedGraph, &'g SemanticNode)> {
-    for dependency in package.dependencies().values() {
+    // Depth-first pre-order over an explicit stack of the dependency
+    // iterators: each dependency's own graph is tried before its closure and
+    // before the next sibling, so the first match is the one the recursive
+    // walk returned. A package already searched without a match has no match
+    // on a second visit, so a revisit is skipped.
+    let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
+    let mut stack = vec![package.dependencies().values()];
+    while let Some(dependencies) = stack.last_mut() {
+        let Some(dependency) = dependencies.next() else {
+            stack.pop();
+            continue;
+        };
         let graph = dependency.graph();
         if let Some(node) = graph.semantic_graph().node(key.clone()) {
             return Some((graph, node));
         }
-        if let Some(found) = find_in_dependency_closure(dependency, key) {
-            return Some(found);
+        if seen.insert(std::ptr::from_ref(&**dependency)) {
+            stack.push(dependency.dependencies().values());
         }
     }
     None
@@ -13146,27 +13167,36 @@ fn interned_component_operands<'g>(
         .collect()
 }
 
+#[implements("FR-099-AC-7")]
 fn collect_dependency_model_selections<'g>(
     package: &'g CheckedPackage,
     selected: &mut BTreeSet<&'g str>,
     dimensions: &mut BTreeSet<&'g str>,
     external: &mut HashSet<NodeKey>,
 ) {
-    let graph = package.graph();
-    external.extend(graph.model_roots().map(|(_, key)| key));
-    selected.extend(
-        graph
-            .model_roots()
-            .map(|(selection, _)| selection.identity.as_str()),
-    );
-    dimensions.extend(
-        graph
-            .model_selections()
-            .iter()
-            .map(|selection| selection.identity.as_str()),
-    );
-    for dependency in package.dependencies().values() {
-        collect_dependency_model_selections(dependency, selected, dimensions, external);
+    // An explicit stack, so a dependency chain of any length is walked on a
+    // constant native stack (FR-099-AC-7). The collected sets are
+    // idempotent, so a package reached twice is walked once.
+    let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
+    let mut pending = vec![package];
+    while let Some(package) = pending.pop() {
+        if !seen.insert(std::ptr::from_ref(package)) {
+            continue;
+        }
+        let graph = package.graph();
+        external.extend(graph.model_roots().map(|(_, key)| key));
+        selected.extend(
+            graph
+                .model_roots()
+                .map(|(selection, _)| selection.identity.as_str()),
+        );
+        dimensions.extend(
+            graph
+                .model_selections()
+                .iter()
+                .map(|selection| selection.identity.as_str()),
+        );
+        pending.extend(package.dependencies().values().map(|dep| &**dep));
     }
 }
 
@@ -13259,6 +13289,18 @@ fn write_index_segments(
     } = input;
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_operand = |segment: &Segment| matches!(segment, Segment::Node(_));
+    // `write_external_keys` has already converted foreign dependency
+    // operands to document indices. StructuralKeys only decodes source
+    // identities, so leave those complete foreign wire IDs in place; any
+    // remaining `Node` segment still follows the structural rewrite below.
+    let is_preindexed_foreign = |id: &CheckedNodeId, holder: &CheckedNodeId| {
+        id.package != holder.package
+            && id
+                .path
+                .iter()
+                .any(|segment| matches!(segment, Segment::Index(_)))
+            && !id.path.iter().any(is_operand)
+    };
     // Retain the encoder's original operand keys. Rebuilding an independent
     // key table makes every later source-key equality walk its full depth.
     let mut keys = ids.key_reader();
@@ -13334,6 +13376,9 @@ fn write_index_segments(
                     diagnostics.linear_work_units = diagnostics
                         .linear_work_units
                         .saturating_add(1 + id.path.len());
+                    if is_preindexed_foreign(id, &holder) {
+                        continue;
+                    }
                     let id_key = keys.key(id).map_err(invariant)?;
                     if holds_segment(id, is_operand) || interned_aliases.contains_key(&id_key) {
                         for operand in id.path.iter().filter_map(|segment| match segment {
@@ -13395,6 +13440,9 @@ fn write_index_segments(
                     diagnostics.linear_work_units = diagnostics
                         .linear_work_units
                         .saturating_add(1 + id.path.len());
+                }
+                if is_preindexed_foreign(id, &holder) {
+                    return None;
                 }
                 let id_key = match keys.key(id) {
                     Ok(key) => key,

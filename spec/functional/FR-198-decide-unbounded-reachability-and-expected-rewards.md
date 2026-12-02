@@ -108,15 +108,22 @@ checked on the original subject continuation, not an absorbed goal sink.
   when an exact fair value exceeds it, EN-5 SHALL round the exact values
   outward to dyadic bounds at `max_precision_bits`, and the rule that a
   solve past the budget keeps none of its values does not apply
-  ([FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md)). When
-  those bounds at the initial state lie on the claim's side of the
-  threshold, an end point equal to it included, it SHALL settle
-  `ValueBounds` with a `Lower` and an `Upper` certificate (a rejected
-  document and a partial product's `lower` proof settle as
+  ([FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md)). The
+  exact fair values decide the verdict. When they meet the bound and those
+  bounds at the initial state lie on the claim's side of the threshold, an
+  end point equal to it included, it SHALL settle `ValueBounds` with a
+  `Lower` and an `Upper` certificate (a rejected document and a partial
+  product's `lower` proof settle as
   [FR-1042](FR-1042-certify-value-bounds-with-lower-and-upper-certificates.md)
-  states); otherwise, a failing bound or an interval that contains the
-  threshold, it SHALL settle `Incomplete(LimitReached{max_rational_bits})`
-  with no certificate.
+  states). When they meet the bound but those bounds do not lie on the
+  claim's side, it SHALL settle `Incomplete(PrecisionBudget{lower, upper})`
+  with those bounds and no certificate; `max_precision_bits` is already
+  their precision. A bound they fail SHALL settle `refuted` with FR-202's
+  fair witness, which replays under the request's limits; a witness or
+  document whose rationals exceed those limits SHALL settle
+  `Incomplete(LimitReached{…})`. On a partial product the solved values are
+  a lower completion, not the fair value: they settle only FR-1042's partial
+  `lower` proof and otherwise stop at the exploration limit.
 - `holds(A) until holds(B)` SHALL fix 0 at states where neither holds and
   read `B` states as targets; `always holds(P)` SHALL be decided as
   `1 − Pr(eventually holds(not P))` with minimum and maximum exchanged.

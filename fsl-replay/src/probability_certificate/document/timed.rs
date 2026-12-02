@@ -78,6 +78,7 @@ pub(super) fn check(
         false,
         Some(&mut fairness_records),
         &mut storage,
+        None,
     )?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -430,6 +431,7 @@ pub(super) fn check_window_from_activation(
         false,
         Some(&mut fairness_records),
         &mut storage,
+        None,
     )?;
     if &document.identity != item || !fairness_records.is_empty() {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -444,7 +446,7 @@ pub(super) fn check_window_from_activation(
         .timed
         .as_ref()
         .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
-    let scale = window_digital_scale(system, &timed, &claim, limits, cancel)?;
+    let scale = window_digital_scale(system, &timed, claim, limits, cancel)?;
     if objective.form != TimedProbabilityForm::TimeWindowMeasure
         || objective.route != TimedProbabilityRoute::Digital
         || objective.unit != timed.source().unit_node
@@ -455,7 +457,7 @@ pub(super) fn check_window_from_activation(
     let neutral_bound = Bound::AtLeast(zero());
     let (mut checked, initial) = window::check_with_starts_and_initial(
         system,
-        &claim,
+        claim,
         document,
         &timed,
         TimedProbabilityRoute::Digital,
@@ -568,7 +570,7 @@ pub(super) fn check_measure(
     }
     if document.payoff != MeasurePayoffKind::Satisfied
         || document.objective != numerator_plan.objective
-        || document.values.len() != 0
+        || !document.values.is_empty()
         || !document.ranking.is_empty()
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -600,7 +602,7 @@ pub(super) fn check_measure(
                 {
                     return Err(ProbabilityDocumentError::MalformedMember("mode"));
                 }
-                return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+                Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                     ProbabilityValueFreeAcceptance {
                         document: bytes.to_vec().into_boxed_slice(),
                         side: if numerator_plan.strict {
@@ -609,7 +611,7 @@ pub(super) fn check_measure(
                             ProbabilityBoundSide::AtLeast
                         },
                     },
-                ));
+                ))
             }
             Conditional::Ratio(numerator, denominator) => {
                 if numerator.identity != document.identity
@@ -733,8 +735,16 @@ pub(super) fn check_chain_refutation(
     }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
-    let document =
-        read_document_profile(bytes, limits, cancel, &mut meter, false, None, &mut storage)?;
+    let document = read_document_profile(
+        bytes,
+        limits,
+        cancel,
+        &mut meter,
+        false,
+        None,
+        &mut storage,
+        None,
+    )?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
@@ -2029,6 +2039,7 @@ fn enumerate_region_mean_time(
     }
     Ok(MeanTimeGraph {
         graph: CheckerGraph {
+            initial_states: vec![first_key.clone()],
             initial: first_key,
             states,
             scheduler_actions,
@@ -4441,6 +4452,7 @@ fn enumerate_digital_deadline(
         )?;
     }
     Ok(CheckerGraph {
+        initial_states: vec![first_key.clone()],
         initial: first_key,
         states,
         scheduler_actions,
@@ -5475,6 +5487,7 @@ fn enumerate_region_deadline(
         )?;
     }
     Ok(CheckerGraph {
+        initial_states: vec![first_key.clone()],
         initial: first_key,
         states,
         scheduler_actions: Default::default(),
@@ -9525,17 +9538,30 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
         })
 }
 
-/// The discrete model state a digital timed product key carries, whether the
-/// key is the checker-facing digital state key or the finite-measure
-/// producer's wrapped form: the one decoder (ADR-038 RL-5) the producer's
-/// successor comparison and the checker's graph both read.
+/// Whether `key` has the shape of a digital timed product key: its state
+/// member is `["digital", ...]`. A shape test only; it never decodes the
+/// state, so a digital key the decoder rejects is still told from an untimed
+/// key.
 #[ix_trace_rs::string_edge]
-#[implements("FR-204-AC-56")]
+#[implements("FR-204-AC-56", "FR-920-AC-13")]
+pub fn is_digital_timed_key(key: &ProbabilityProductKey) -> bool {
+    serde_json::from_slice::<JsonValue>(key.as_bytes()).is_ok_and(|root| {
+        root.get(4)
+            .and_then(|state| state.get(1))
+            .and_then(|payload| payload.get(0))
+            .and_then(JsonValue::as_str)
+            == Some("digital")
+    })
+}
+
+/// The discrete model state a digital timed product key carries, read
+/// through the one digital key type (ADR-038 RL-5) that the producer's
+/// successor comparison and the checker's graph both use; `None` for any
+/// other key.
+#[ix_trace_rs::string_edge]
+#[implements("FR-204-AC-56", "FR-920-AC-13")]
 pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<JsonValue> {
-    let flat = window::checker_measure_key(key).ok()?;
-    let root: JsonValue = serde_json::from_slice(flat.as_bytes()).ok()?;
-    let digital = root.get(4)?.get(1)?.as_array()?;
-    (digital.first()?.as_str()? == "digital").then(|| digital.get(1).cloned())?
+    crate::DigitalProductKeyInput::read(key).map(|input| input.discrete)
 }
 
 /// The clock valuation a digital timed product key names, in
@@ -9620,6 +9646,7 @@ mod witness_pricing_tests {
 
     fn graph(states: Vec<GraphState<'_>>) -> CheckerGraph {
         CheckerGraph {
+            initial_states: vec![key("I")],
             initial: key("I"),
             actions_by_state: None,
             states: states
@@ -9851,6 +9878,7 @@ mod quiescent_infinity_tests {
             Vec::new()
         };
         CheckerGraph {
+            initial_states: vec![key("I")],
             initial: key("I"),
             actions_by_state: None,
             states: [
@@ -9962,6 +9990,7 @@ mod deep_chain_tests {
             })
             .collect();
         CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             states,
             scheduler_actions: BTreeMap::new(),

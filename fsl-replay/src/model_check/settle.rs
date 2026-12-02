@@ -805,6 +805,13 @@ fn settle<T: SubjectTransition>(
                 ..
             }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
             Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::FamilyIncomplete(cause),
+                ..
+            }) => Row::stopped_run(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
+            Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
             }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
@@ -990,6 +997,7 @@ impl Row {
     /// an `Incomplete` row naming the limit when a limit or cancellation
     /// stops it; a refused check settles `NoInstance` or `NoInitialState`,
     /// and `failed` otherwise.
+    #[implements("FR-090-AC-27")]
     pub(super) fn of_check(
         check: Result<TemporalCertificateCheck, ClosureRefusal>,
         accepted: impl FnOnce() -> Self,
@@ -1012,9 +1020,14 @@ impl Row {
                     | IncompleteCause::RouteUnavailableRegionMdp
                     | IncompleteCause::PrecisionBudget { .. }
                     | IncompleteCause::IdleTailUndecided(_) => None,
+                    IncompleteCause::FamilySemanticIncomplete(_) => None,
                 };
                 Self::incomplete(cause, limit_reached)
             }
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => Self::incomplete(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
                 Self::inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
             }
@@ -1113,4 +1126,37 @@ pub fn checked_subject<'a>(
         limits: subject_run_limits(simulation),
         proof_bounds,
     })
+}
+
+#[cfg(test)]
+mod family_incomplete_settlement_tests {
+    use super::Row;
+    use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
+    use crate::TemporalCertificateCheck;
+    use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn temporal_settlement_preserves_family_cause_without_a_meter_limit() {
+        let cause = SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            occurrence_index: Some(2),
+        };
+        let row = Row::of_check(
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
+            || panic!("an incomplete certificate is not accepted"),
+        );
+
+        assert_eq!(row.basis, SettlementBasis::Unavailable);
+        assert_eq!(row.limit_reached, None);
+        assert!(matches!(
+            row.value,
+            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
+                if actual.as_ref() == &cause
+        ));
+    }
 }

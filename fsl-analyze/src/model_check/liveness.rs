@@ -1441,6 +1441,8 @@ enum Finding<T> {
 enum Halt {
     /// A model expansion stopped.
     Expansion(ExpansionStop),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// An atom's evaluation exhausted the meter.
     Meter(filament_exact::LimitKind),
     /// The caller cancelled the run.
@@ -2475,6 +2477,9 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                         findings: vec![Finding::ConstraintUndefined(cause)],
                     });
                 }
+                Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                    return Err(self.record(Halt::FamilyIncomplete(cause)));
+                }
                 Err(stop) => return Err(self.record(Halt::Expansion(stop))),
             }
         }
@@ -3498,6 +3503,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 fsl_replay::meter_bound(&self.request.meter, counter),
             ),
             Halt::Cancelled(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None),
+            Halt::FamilyIncomplete(cause) => Ending::Stopped(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Halt::Automaton(limit) => reached(ModelCheckLimit::MaxAutomatonStates, limit),
             Halt::RetainedBytes(bound) => reached(ModelCheckLimit::AnalysisRetainedBytes, bound),
             Halt::InitialStates => reached(
@@ -3773,6 +3782,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     }
                     Ok(ConstraintValue::Undefined { cause, .. }) => {
                         constraint_undefined = Some((name, cause));
+                    }
+                    Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                        run.product.record(Halt::FamilyIncomplete(cause));
+                        stop(&mut phase)?;
+                        return Ok(phase);
                     }
                     Err(halt) => {
                         run.product.record(Halt::Expansion(halt));

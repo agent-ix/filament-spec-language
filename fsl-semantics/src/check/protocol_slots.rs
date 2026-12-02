@@ -33,6 +33,7 @@
 //! exhaustive and exclusive over its visible entries, and every other
 //! Boolean subterm of a guard, as independent Booleans.
 
+use crate::check::Edge;
 use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -350,7 +351,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads the cause's own
         // span.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

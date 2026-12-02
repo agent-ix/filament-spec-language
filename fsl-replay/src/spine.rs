@@ -3722,6 +3722,7 @@ mod tests {
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
     use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity, Span};
+    use fsl_semantics::check::Edge;
     use fsl_semantics::check::{
         CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal,
         RefusedProtocolDependency, RowClass, SemanticCheckRefusal,
@@ -3735,7 +3736,7 @@ mod tests {
     fn refinement_missing_row_messages_name_the_missing_subject() {
         let refusal = |cause| SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                 refinement: "ClientChargesOnce".to_owned(),
                 span: Span { start: 0, end: 1 },
                 cause,
@@ -3805,21 +3806,21 @@ mod tests {
                 let span = Span { start: 2, end: 5 };
                 let wrapped = [
                     cause.clone(),
-                    CheckCause::StateModel(Box::new(StateModelRefusal {
+                    CheckCause::StateModel(Edge::new(StateModelRefusal {
                         cause: cause.clone(),
                         absent_dereferenced_model_field: false,
                         receiver: None,
                     })),
-                    CheckCause::StateGraph(Box::new(StateGraphCause::Predicate {
+                    CheckCause::StateGraph(Edge::new(StateGraphCause::Predicate {
                         role: PredicateRole::Target,
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::Temporal(Box::new(TemporalCause::TimedPredicate {
+                    CheckCause::Temporal(Edge::new(TemporalCause::TimedPredicate {
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::Temporal(Box::new(TemporalCause::Multiple {
+                    CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
                         causes: vec![
                             TemporalCause::TimedPredicate {
                                 span,
@@ -3833,12 +3834,12 @@ mod tests {
                             },
                         ],
                     })),
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::KeyClause {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::KeyClause {
                         channel: "channel".to_owned(),
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::SlotClause {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::SlotClause {
                         node: "slot".to_owned(),
                         slot: SlotKind::Condition,
                         span,
@@ -3881,7 +3882,7 @@ mod tests {
         use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
         use fsl_semantics::check::TemporalCause;
         let span = Span { start: 1, end: 4 };
-        let cause = CheckCause::Temporal(Box::new(TemporalCause::Multiple {
+        let cause = CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
             causes: vec![
                 TemporalCause::TimedPredicate {
                     span,
@@ -4115,7 +4116,7 @@ mod tests {
         for (cause, expected) in cases {
             let refusal = SemanticCheckRefusal {
                 location: Location::root(Origin::Expression),
-                cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+                cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
             };
             let message = check_message(&[refusal]);
             assert!(message.ends_with(expected), "{message}");
@@ -4129,7 +4130,7 @@ mod tests {
     fn channel_delivery_range_message_names_the_channel_and_both_counts() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::ChannelDeliveryRange {
                     channel: "Pay".to_owned(),
                     lower: 4,
@@ -4154,7 +4155,7 @@ mod tests {
     fn fifo_key_instability_message_names_the_type_and_channel() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::KeyEquality {
                     channel: "Q".to_owned(),
                     operator: "=".to_owned(),
@@ -4177,7 +4178,7 @@ mod tests {
     fn refused_protocol_dependency_message_includes_typed_target_cause() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::RefusedDependency {
                     function: "Retired".to_owned(),
                     refused_dependency: Box::new(RefusedProtocolDependency {

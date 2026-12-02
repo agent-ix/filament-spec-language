@@ -380,6 +380,7 @@ fn size_of(operand: Value) -> Result<Integer, Halt> {
         | Value::Timestamp(_)
         | Value::Enum(_)
         | Value::Population(_)
+        | Value::UnavailableSequenceOccurrence
         | Value::Option(_)
         | Value::Composite(_)
         | Value::Union(_)
@@ -3149,6 +3150,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 return Ok(());
             }
+            NodeKind::Map { .. } => return Err(unsupported_construct("map construction")),
             NodeKind::Query { source, .. } => {
                 self.tasks.push(Task::Apply(node));
                 self.tasks.push(Task::Eval(node.at(*source)));
@@ -3237,6 +3239,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Let { .. }
             | NodeKind::If { .. }
             | NodeKind::Connective(..)
+            | NodeKind::Map { .. }
             | NodeKind::Pre(_) => return Err(invariant("evaluation-apply-node-invalid")),
             // FR-322: `eval` queues a `case` through `Task::Select`, never
             // `Task::Apply`.
@@ -3740,6 +3743,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Timestamp(_)
                     | Value::Enum(_)
                     | Value::Population(_)
+                    | Value::UnavailableSequenceOccurrence
                     | Value::Option(_)
                     | Value::Composite(_)
                     | Value::Union(_)
@@ -3835,7 +3839,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     self.meter,
                 )
                 .map_err(|_| invariant("collection-removal-rejected"))?;
-                let value = outcome_into_stop(outcome)?;
+                let value = match outcome {
+                    filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
+                        outcome_into_stop(outcome)?
+                    }
+                    filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
+                        return Err(Halt::Family(FamilyResult::Incomplete(Box::new(cause))));
+                    }
+                };
                 self.note_built(node, &value);
                 value
             }
@@ -4489,6 +4500,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Timestamp(_)
                     | Value::Enum(_)
                     | Value::Population(_)
+                    | Value::UnavailableSequenceOccurrence
                     | Value::Option(_)
                     | Value::Composite(_)
                     | Value::ClockReference(_)

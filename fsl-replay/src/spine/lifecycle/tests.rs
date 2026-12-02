@@ -4,6 +4,7 @@
 //! emitted package.
 
 use fsl_package::EmitLimits;
+use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -858,7 +859,13 @@ fn spine_refuses_every_invisible_guard_atom_even_in_a_skipped_operand() {
 /// naming the first, and a guard that reads a name bound only in another
 /// protocol refuses `missing_declaration`/`missing-name` at the read. When a
 /// `true or` skips that read, it stays `ill_typed` (FSpec FR-006-AC-5).
-#[trace("FR-048-AC-4", "FR-513-AC-12", "FR-013-AC-3", "FSpec-FR-006-AC-5", "TC-1308")]
+#[trace(
+    "FR-048-AC-4",
+    "FR-513-AC-12",
+    "FR-013-AC-3",
+    "FSpec-FR-006-AC-5",
+    "TC-1308"
+)]
 #[test]
 fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
     use filament_exact::IllTypedCause;
@@ -4776,7 +4783,7 @@ fn type_invariant_check_refusal(cause: fsl_semantics::check::CheckCause) -> Comp
             location: filament_semantic_value::location::ExpressionLocation::root(
                 filament_semantic_value::location::ExpressionOwner::Expression,
             ),
-            cause: Box::new(CheckCause::TypeInvariant(Box::new(TypeInvariantRefusal {
+            cause: Box::new(CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
                 clause: filament_checked::key::DeclarationKey {
                     package: "acme/orders".to_owned(),
                     node: "ix://acme/orders/Widget/Stable".to_owned(),

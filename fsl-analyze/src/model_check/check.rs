@@ -284,6 +284,10 @@ pub enum ModelCheckRefusal {
     /// authored population bound exceeded (FR-380).
     #[error("a `holds` evaluation was refused: {0:?}")]
     AtomRefused(ClauseOutcome),
+    /// A `holds` evaluation had a shared semantic incomplete cause; retain it
+    /// as an incomplete terminal cause rather than converting it to refusal.
+    #[error("a `holds` evaluation has a family semantic incomplete cause")]
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A state the check reached cannot be observed, so its `holds` atoms
     /// have no reading (QSL-1039).
     #[error("a state cannot be observed: {0:?}")]
@@ -651,6 +655,9 @@ impl From<ProtocolFairnessError> for ModelCheckRefusal {
 pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomplete> {
     match stop {
         AtomStop::Incomplete(incomplete) => Err(incomplete),
+        AtomStop::FamilyIncomplete(cause) => {
+            Ok(ModelCheckRefusal::FamilyIncomplete(Box::new(cause)))
+        }
         AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
         AtomStop::Fault(fault) => Ok(ModelCheckRefusal::Fault(fault)),
@@ -3513,7 +3520,7 @@ where
                         return Err(fault("loop-proof-failure-names-requested-repeat").into());
                     }
                     use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
-                    let failure = match violation.failure {
+                    let failure = match &violation.failure {
                         Failure::InvariantFalse => fsl_replay::LoopProofFailure::InvariantFalse,
                         Failure::Undefined => fsl_replay::LoopProofFailure::Undefined,
                         Failure::VariantDidNotDecrease => {
@@ -3526,6 +3533,13 @@ where
                             return Err(
                                 Finish::Undecided(UndecidedCause::UndecidedSuccessor).into()
                             );
+                        }
+                        Failure::FamilyIncomplete(cause) => {
+                            return Err(Finish::Stopped(
+                                IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+                                None,
+                            )
+                            .into());
                         }
                         Failure::EvaluationRefused => {
                             return Err(fault("a-checked-loop-proof-body-does-not-refuse").into());
@@ -4118,6 +4132,13 @@ where
                             0,
                         ));
                     }
+                    Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                        return Err(Finish::Stopped(
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            None,
+                        )
+                        .into());
+                    }
                     Err(stop) => return Err(self.expansion_stop(stop)),
                 }
             }
@@ -4594,6 +4615,13 @@ where
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     0,
                 ))
+            }
+            Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                return Err(Finish::Stopped(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    None,
+                )
+                .into());
             }
             Err(stop) => return Err(self.expansion_stop(stop)),
         };

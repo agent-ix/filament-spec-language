@@ -489,7 +489,7 @@ fn a_qualified_edge_retains_member_ambiguity() {
         let CheckCause::StateModel(model) = *refusal.cause else {
             panic!("a state model refusal");
         };
-        let CheckCause::AmbiguousMember(ambiguous) = model.cause else {
+        let CheckCause::AmbiguousMember(ambiguous) = model.into_inner().cause else {
             panic!("an ambiguous member refusal");
         };
         assert_eq!(ambiguous.name, edge);

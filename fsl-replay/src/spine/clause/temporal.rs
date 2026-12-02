@@ -1637,6 +1637,9 @@ pub fn run_package_valuation(
                     slot: Some(slot),
                 }
             }
+            fsl_eval::temporal::ValuationStop::Letter(
+                fsl_eval::temporal::LetterStop::FamilyIncomplete(cause),
+            ) => ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(cause)),
             fsl_eval::temporal::ValuationStop::Letter(_)
             | fsl_eval::temporal::ValuationStop::Refused(_) => ClauseDisposition::EvaluateFault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -2644,6 +2647,11 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                     slot: Some(slot),
                 })
             }
+            Err(fsl_eval::temporal::ValuationStop::Letter(
+                fsl_eval::temporal::LetterStop::FamilyIncomplete(cause),
+            )) => late(ClauseDisposition::Temporal(
+                TemporalVerdict::FamilyIncomplete(cause),
+            )),
             Err(
                 fsl_eval::temporal::ValuationStop::Letter(_)
                 | fsl_eval::temporal::ValuationStop::Refused(_),
@@ -3532,6 +3540,7 @@ fn progressed_search(observed: fsl_eval::temporal::ObservedRun) -> DecisiveSearc
     }
     Err(match observed.result {
         Ok(TemporalOutcome::Incomplete(incomplete)) => DecisiveStop::Incomplete(incomplete),
+        Ok(TemporalOutcome::FamilyIncomplete(cause)) => DecisiveStop::FamilyIncomplete(cause),
         Err(TemporalRefusal::Fault(fault)) => DecisiveStop::Fault(fault),
         _ => DecisiveStop::Fault(filament_semantic_value::catalog::InternalFault::new(
             "temporal-progress",
@@ -3610,6 +3619,11 @@ pub(crate) fn with_decisive_by<C>(
             return stopped(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(
                 incomplete,
             )));
+        }
+        Some(Err(DecisiveStop::FamilyIncomplete(cause))) => {
+            return stopped(ClauseDisposition::Temporal(
+                TemporalVerdict::FamilyIncomplete(cause),
+            ));
         }
         Some(Err(DecisiveStop::Fault(fault))) => {
             return stopped(ClauseDisposition::EvaluateFault(fault));
@@ -4249,6 +4263,7 @@ fn window_verdict<E>(
         }
         WindowVerdict::Undefined(undefined) => verdict_of_undefined(undefined),
         WindowVerdict::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
+        WindowVerdict::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
         WindowVerdict::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
@@ -4402,6 +4417,7 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
+        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
         TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,

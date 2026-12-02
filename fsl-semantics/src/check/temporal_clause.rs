@@ -48,6 +48,7 @@
 //! package's signatures are known, and the clause is emitted as FR-337's
 //! v2 temporal clause node.
 
+use crate::check::Edge;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1348,7 +1349,7 @@ fn refusal(cause: TemporalCause) -> SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads a `Temporal`
         // cause's own span directly, so this `Location` is never resolved.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+        cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
     }
 }
 

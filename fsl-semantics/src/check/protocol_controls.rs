@@ -19,6 +19,7 @@
 //! whose parameters match the distinct branch labels and records its checked
 //! function identity.
 
+use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::ValueType;
@@ -95,7 +96,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads a
         // `ProtocolAnchor` cause's own span directly instead.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

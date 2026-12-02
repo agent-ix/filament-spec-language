@@ -269,6 +269,7 @@ pub(super) fn certificate_graph(
         states.insert(key, state);
     }
     let mut graph = CheckerGraph {
+        initial_states: vec![initial.clone()],
         initial,
         states,
         scheduler_actions: Default::default(),

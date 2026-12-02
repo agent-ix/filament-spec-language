@@ -273,6 +273,7 @@ enum CertificateInputs<'a, 'p> {
     Relation(&'a crate::ModelRelationClosureRequest<'p>),
 }
 
+#[implements("FR-090-AC-27")]
 fn settle_hyper_check_with(
     outcome: &HyperOutcome,
     limits: &ModelCheckLimits,
@@ -368,6 +369,13 @@ fn settle_hyper_check_with(
                         stopped = Some(Row::stopped_run(cause, reached));
                         break;
                     }
+                    crate::ProductClosureCheck::FamilyIncomplete(cause) => {
+                        stopped = Some(Row::stopped_run(
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            None,
+                        ));
+                        break;
+                    }
                 }
             }
             stopped.unwrap_or_else(|| {
@@ -421,6 +429,10 @@ fn settle_hyper_check_with(
             Ok(ModelTraceSettlement::Inconclusive(cause)) => {
                 Row::inconclusive(InconclusiveCause::ReplayParity(cause))
             }
+            Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => Row::stopped_run(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(ModelTraceSettlement::Stopped {
                 reached,
                 count: held,
@@ -581,6 +593,10 @@ pub fn settle_hyper_smt(
                         Ok(ModelTraceSettlement::Inconclusive(cause)) => {
                             Row::inconclusive(InconclusiveCause::ReplayParity(cause))
                         }
+                        Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => Row::stopped_run(
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            None,
+                        ),
                         Ok(ModelTraceSettlement::Stopped { reached, count }) => {
                             replay_count = count;
                             Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))

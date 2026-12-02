@@ -315,7 +315,6 @@ pub(super) fn key(bytes: &[u8]) -> ProbabilityProductKey {
 /// is kept where `capture` is set.
 pub(super) struct Keys<'a, 'm> {
     pub(super) system: &'a ModelSystem<'m>,
-    pub(super) binding: Option<&'a ObjectReference>,
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) identity: IdentityLimits,
     pub(super) cancel: &'a Cancel,
@@ -328,6 +327,7 @@ impl Reading for Keys<'_, '_> {
         &mut self,
         scope: &mut Scope<'_>,
         state: &ModelSimState,
+        binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
         let mut admission = ProbabilityKeyAdmission::new(
@@ -347,7 +347,7 @@ impl Reading for Keys<'_, '_> {
                 return Ok(raw);
             }
             super::keys::model_state_key_with_budget(
-                self.binding,
+                binding,
                 &raw,
                 self.identity,
                 &mut admission,
@@ -372,6 +372,7 @@ impl Reading for Keys<'_, '_> {
         key: &[u8],
         state: &ModelSimState,
         _: Option<bool>,
+        _: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError> {
         if let Some(capture) = self.capture.as_mut() {
             charge(
@@ -392,6 +393,7 @@ impl Reading for Keys<'_, '_> {
 pub(super) struct Ask<'a> {
     pub(super) target: Option<&'a CheckedPredicate>,
     pub(super) binding: Option<&'a ObjectReference>,
+    pub(super) additional_bindings: &'a [ObjectReference],
     pub(super) workload: Option<&'a Workload>,
     pub(super) stop_at_target: bool,
     pub(super) full: bool,
@@ -409,6 +411,7 @@ pub(super) fn graph(
     let question = Question {
         target: ask.target,
         binding: ask.binding,
+        additional_bindings: ask.additional_bindings,
         workload: ask.workload,
         stop_at_target: ask.stop_at_target,
         visit_after_target: false,
@@ -420,7 +423,6 @@ pub(super) fn graph(
     };
     let mut reading = Keys {
         system,
-        binding: ask.binding,
         limits,
         identity: cx.identity,
         cancel: cx.cancel,
@@ -742,8 +744,13 @@ pub(super) fn subject(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let binding = super::claim_subject::claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|bound| &bound.reference);
+    let bindings = super::claim_subject::claim_bindings(system, claim)?;
+    let references = bindings
+        .iter()
+        .map(|binding| binding.reference.clone())
+        .collect::<Vec<_>>();
+    let reference = references.first();
+    let additional_bindings = references.get(1..).unwrap_or_default();
     let workload = super::claim_subject::claim_workload(system, claim)?;
     let bound = match &claim.form {
         ProbForm::Reach { bound, .. } | ProbForm::ExpectedReward { bound, .. } => bound,
@@ -791,7 +798,15 @@ pub(super) fn subject(
             ..
         } => {
             if chain {
-                let found = state_classes(system, claim, reference, workload, false, cx)?;
+                let found = state_classes(
+                    system,
+                    claim,
+                    reference,
+                    additional_bindings,
+                    workload,
+                    false,
+                    cx,
+                )?;
                 Ok(Subject {
                     optimization: found.optimization,
                     event: state_event(claim),
@@ -801,8 +816,14 @@ pub(super) fn subject(
                 if !infinite_trace(claim) {
                     return Err(ProbabilityDocumentError::Unsupported);
                 }
-                let (graph, failures) =
-                    acyclic_state_events(system, target, reference, workload, cx)?;
+                let (graph, failures) = acyclic_state_events(
+                    system,
+                    target,
+                    reference,
+                    additional_bindings,
+                    workload,
+                    cx,
+                )?;
                 Ok(Subject {
                     event: state_event(claim),
                     failures,
@@ -814,8 +835,15 @@ pub(super) fn subject(
             target: ReachTarget::Eventually(predicate),
             ..
         } if chain => {
-            let (graph, ranks) =
-                chain_eventual(system, predicate, reference, workload, expand, cx)?;
+            let (graph, ranks) = chain_eventual(
+                system,
+                predicate,
+                reference,
+                additional_bindings,
+                workload,
+                expand,
+                cx,
+            )?;
             Ok(plain(graph, Some(ranks)))
         }
         ProbForm::Reach {
@@ -827,6 +855,7 @@ pub(super) fn subject(
                 Ask {
                     target: Some(predicate),
                     binding: reference,
+                    additional_bindings,
                     workload,
                     stop_at_target: true,
                     full: true,
@@ -850,6 +879,7 @@ fn chain_eventual(
     system: &ModelSystem<'_>,
     predicate: &CheckedPredicate,
     binding: Option<&ObjectReference>,
+    additional_bindings: &[ObjectReference],
     workload: Option<&Workload>,
     expand: Option<&BTreeSet<Vec<u8>>>,
     cx: &mut Cx<'_>,
@@ -859,6 +889,7 @@ fn chain_eventual(
         Ask {
             target: Some(predicate),
             binding,
+            additional_bindings,
             workload,
             stop_at_target: false,
             full: true,
@@ -887,8 +918,8 @@ pub(super) fn stop_at_targets(
     graph: &mut Graph,
     cx: &mut Cx<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut pending = VecDeque::from([graph.initial.clone()]);
-    let mut seen = BTreeSet::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initials.clone());
+    let mut seen = graph.initials.iter().cloned().collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(label) = pending.pop_front() {
         cx.tick()?;
@@ -968,6 +999,7 @@ fn acyclic_state_events(
     system: &ModelSystem<'_>,
     target: &ReachTarget,
     binding: Option<&ObjectReference>,
+    additional_bindings: &[ObjectReference],
     workload: Option<&Workload>,
     cx: &mut Cx<'_>,
 ) -> Result<(Graph, Vec<Vec<u8>>), ProbabilityDocumentError> {
@@ -976,6 +1008,7 @@ fn acyclic_state_events(
         Ask {
             target: None,
             binding,
+            additional_bindings,
             workload,
             stop_at_target: false,
             full: true,
@@ -1009,7 +1042,7 @@ fn classify<M>(
     mut failures: Option<&mut Vec<Vec<u8>>>,
     cx: &mut Cx<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut pending = VecDeque::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initials.clone());
     let mut classified = BTreeMap::new();
     while let Some(label) = pending.pop_front() {
         cx.tick()?;
@@ -1063,6 +1096,7 @@ pub(super) fn state_classes(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
+    additional_bindings: &[ObjectReference],
     workload: Option<&Workload>,
     mdp: bool,
     cx: &mut Cx<'_>,
@@ -1090,6 +1124,7 @@ pub(super) fn state_classes(
         Ask {
             target: None,
             binding,
+            additional_bindings,
             workload,
             stop_at_target: false,
             full: true,
@@ -1185,7 +1220,7 @@ fn certificate_walk(
     union: &BTreeSet<Vec<u8>>,
     cx: &mut Cx<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut pending = VecDeque::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initials.clone());
     let mut states = BTreeMap::new();
     while let Some(label) = pending.pop_front() {
         cx.tick()?;

@@ -252,6 +252,14 @@ fn predicate(
             },
             value.limit,
         ),
+        ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
+            value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(
+                cause.clone(),
+            ))),
+            diagnostic: None,
+            region: None,
+            backend_transition: None,
+        },
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => failed(BROKEN),

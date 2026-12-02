@@ -18,6 +18,7 @@
 //! [`StateClauseForm`]: fsl_forms::StateClauseForm
 //! [`PackageDeclarations::check`]: super::PackageDeclarations::check
 
+use crate::check::Edge;
 use filament_checked::node::{AuthoredBound, NodeKind};
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
@@ -824,7 +825,7 @@ fn walked_bound(
 fn state_model_refusal(refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: refusal.location,
-        cause: Box::new(CheckCause::StateModel(Box::new(
+        cause: Box::new(CheckCause::StateModel(Edge::new(
             super::state_model::StateModelRefusal {
                 cause: *refusal.cause,
                 absent_dereferenced_model_field: false,

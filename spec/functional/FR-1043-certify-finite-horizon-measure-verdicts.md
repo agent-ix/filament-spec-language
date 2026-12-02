@@ -100,6 +100,11 @@ Mean refutation evidence SHALL follow the distinct role below.
   then certified through the `shifted` payoff, which under a workload that
   leaves no choice equals `Pr(act) · (ratio − q)` and so has the ratio's
   sign.
+- A quantile of a time-window measure over a timed subject (FR-204
+  "Time-window measures") is certified by this profile's documents over
+  FR-204's digital window product, each key being FR-920's
+  time-window-measure key of the state with nothing written around it
+  (FR-920-AC-13).
 
 ### Objective
 

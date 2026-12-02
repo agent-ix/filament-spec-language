@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#![cfg_attr(
-    verus_keep_ghost,
-    feature(proc_macro_hygiene)
-)]
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 //! Shared arrangements implementation with Verus-only loop invariants.
 
 #[cfg(not(verus_keep_ghost))]

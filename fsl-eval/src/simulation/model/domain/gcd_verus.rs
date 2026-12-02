@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Mathematical Euclid-step preservation lemma for the real GCD helper.
 
-use vstd::prelude::*;
-use vstd::calc;
 use vstd::arithmetic::div_mod::{
     lemma_fundamental_div_mod, lemma_mod_multiples_basic, lemma_mod_pos_bound,
 };
@@ -10,6 +8,8 @@ use vstd::arithmetic::mul::{
     lemma_mul_is_associative, lemma_mul_is_commutative, lemma_mul_is_distributive_add,
     lemma_mul_is_distributive_sub, lemma_mul_is_distributive_sub_other_way,
 };
+use vstd::calc;
+use vstd::prelude::*;
 
 verus! {
 

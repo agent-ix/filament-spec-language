@@ -100,6 +100,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::semantic_incomplete::SemanticIncomplete;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
@@ -214,8 +215,8 @@ impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
 pub(crate) use application::{FirstApplication, Observed, ObservedIdentities, OperationRef};
 pub use cells::Cell;
 pub use contract::{
-    BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal, OperationCases,
-    OperationStep, PreconditionCase, UndecidedContract,
+    BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
+    OperationCases, OperationStep, PreconditionCase, UndecidedContract,
 };
 pub(crate) use contracts::{verdict, Verdict};
 use encode::declaration_text;
@@ -523,6 +524,9 @@ pub enum ClauseOutcome {
     FamilyUndefined(filament_semantic_value::catalog::UndefinedReason),
     /// The family's evaluation-time result was a refusal with this code.
     FamilyRefused(CatalogCode),
+    /// The family reported a semantic incomplete cause, distinct from a
+    /// kernel meter denial.
+    FamilyIncomplete(SemanticIncomplete),
     /// A charge was unavailable.
     Incomplete(Incomplete),
     /// The clause completed a value that is no Boolean.
@@ -557,6 +561,7 @@ impl ClauseOutcome {
             )),
             Self::KernelRefused(_)
             | Self::FamilyRefused(_)
+            | Self::FamilyIncomplete(_)
             | Self::Incomplete(_)
             | Self::NotBoolean
             | Self::Stopped(_) => None,
@@ -1280,7 +1285,28 @@ impl ModelSystem<'_> {
         if let Some(cancel) = cancel {
             self.cancel_plan_with(cancel);
         }
-        walk::visit_plan_candidates(self, state, operations, cancel, visitor)
+        walk::visit_plan_candidates(self, state, operations, None, cancel, visitor)
+    }
+
+    /// Visit native plan candidates while deferring the timed model's guard
+    /// preconditions to its timed relation. Timed guards combine data and
+    /// clock predicates, so evaluating them in the discrete relation would
+    /// reject valid candidates before an elapsed delay is selected.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn visit_timed_plan_candidates(
+        &self,
+        state: &ModelSimState,
+        operations: &[(EffectiveId, String)],
+        timed_guards: &[(EffectiveId, String, String)],
+        cancel: Option<&filament_exact::Cancel>,
+        visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
+    ) -> Result<NativeCandidateVisit, ExpansionStop> {
+        self.shared_accounting
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(cancel) = cancel {
+            self.cancel_plan_with(cancel);
+        }
+        walk::visit_plan_candidates(self, state, operations, Some(timed_guards), cancel, visitor)
     }
 
     /// Start the source adapter's single request evaluation session.

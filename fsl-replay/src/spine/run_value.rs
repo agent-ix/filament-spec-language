@@ -1427,7 +1427,10 @@ impl<'a> Forms<'a> {
             | Value::Collection(_)
             | Value::Map(_)
             | Value::Composite(_)
-            | Value::Union(_) => return Err(WriteStop::Fault("leaf-holds-no-value")),
+            | Value::Union(_)
+            | Value::UnavailableSequenceOccurrence => {
+                return Err(WriteStop::Fault("leaf-holds-no-value"))
+            }
         })
     }
 }

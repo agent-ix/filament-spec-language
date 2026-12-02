@@ -154,6 +154,9 @@ pub enum PackageReadRefusal {
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// A replayed state constraint produced a semantic family incomplete cause.
+    #[error("semantic family evaluation incomplete: {0:?}")]
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// Exact consuming-use projection failed; preserve the native replay result
     /// or original refusal without publishing it as a completed verdict.
     #[error("consuming-use source projection refused: {failure}")]
@@ -708,6 +711,9 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn code(&self) -> Code {
         match self {
+            Self::FamilyIncomplete(cause) => {
+                Code::from_code(&cause.code).unwrap_or(Code::RuntimeInvariant)
+            }
             Self::ConsumingUse { failure, .. } => {
                 Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
             }
@@ -817,6 +823,7 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::FamilyIncomplete(cause) => Some(&cause.cause),
             Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
             Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. } => {

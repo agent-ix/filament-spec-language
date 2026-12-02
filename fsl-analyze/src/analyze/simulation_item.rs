@@ -615,6 +615,13 @@ fn clause_cause(outcome: &ClauseOutcome) -> Value {
             json!({"code": code.code(), "kind": code.cause()})
         }
         ClauseOutcome::Incomplete(incomplete) => meter_cause(incomplete),
+        ClauseOutcome::FamilyIncomplete(cause) => json!({
+            "kind": "family-semantic-incomplete",
+            "code": cause.code,
+            "cause": cause.cause,
+            "fields": cause.fields,
+            "occurrence_index": cause.occurrence_index,
+        }),
         ClauseOutcome::NotBoolean => json!({"kind": "not-boolean"}),
     }
 }

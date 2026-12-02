@@ -11,7 +11,7 @@
 //! typed refusal: the exhausted ceiling, the key owner's refusal, the
 //! expansion stop or the cancellation cause.
 
-use filament_exact::{Cancel, Rational};
+use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, ModelSystem};
 use fsl_replay::{
@@ -49,6 +49,7 @@ pub fn acyclic_model_graph_with_identity(
     let question = Question {
         target: None,
         binding: None,
+        additional_bindings: &[],
         workload: None,
         stop_at_target: false,
         visit_after_target: false,
@@ -156,6 +157,7 @@ impl Reading for RawKeys<'_, '_> {
         &mut self,
         scope: &mut Scope<'_>,
         state: &ModelSimState,
+        _: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let mut admission = ProbabilityKeyAdmission::new(
             scope.meter,
@@ -189,6 +191,7 @@ impl Reading for RawKeys<'_, '_> {
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,
+        _: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError> {
         tick(self.cancel, scope.meter)
     }

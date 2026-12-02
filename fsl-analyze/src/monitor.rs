@@ -137,6 +137,8 @@ pub enum MonitorVerdict {
     MissingFairnessPremise,
     /// The accounting budget ran out.
     Incomplete,
+    /// A semantic family reported an incomplete result independently of the meter.
+    FamilyIncomplete,
     /// A window aggregate outgrew `max_window_values`.
     WindowLimitReached,
     /// A `holds` condition was refused.
@@ -994,6 +996,7 @@ pub(crate) fn verdict_of(
             | V::ActivationIncomplete { .. }
             | V::ProgressLimitReached(_)
             | V::ExpansionLimitReached(_) => MonitorVerdict::Incomplete,
+            V::FamilyIncomplete(_) => MonitorVerdict::FamilyIncomplete,
             V::WindowLimitReached { .. } => MonitorVerdict::WindowLimitReached,
         },
         D::TemporalRefusal(_) | D::TraceRefused(_) => MonitorVerdict::TraceRefused,

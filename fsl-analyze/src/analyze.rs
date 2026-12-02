@@ -4026,6 +4026,11 @@ fn claim_terminal(
                 required: None,
             },
         ),
+        Ok(Outcome::FamilyIncomplete(cause)) => TerminalRecord::incomplete(
+            index,
+            backend,
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+        ),
         Err(refusal) => TerminalRecord::declined_with(
             index,
             backend,

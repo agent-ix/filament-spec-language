@@ -24,6 +24,7 @@ use ix_trace_rs::implements;
     "FR-203-AC-32"
 )]
 #[implements("FR-940-AC-39")]
+#[implements("FR-920-AC-13")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -166,10 +167,9 @@ pub(super) fn run(
         Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
         None => return broken(),
     };
-    let Some((_, _, initial)) = product.initial.first() else {
-        return broken();
+    let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
+        return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     };
-    let initial = *initial;
     if matches!(claim.form, ProbForm::Quantile { .. })
         && !product.states.iter().any(|state| {
             matches!(
@@ -345,6 +345,11 @@ pub(super) fn run(
         let Some(sums) = state.accumulator.as_ref() else {
             return broken();
         };
+        // A timed product's state already carries its FR-920 key, written by
+        // the one digital key type; no untimed measure key is written around it.
+        if state.certificate_state.is_some() {
+            continue;
+        }
         let pending = state
             .pending
             .as_ref()

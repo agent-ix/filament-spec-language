@@ -67,8 +67,24 @@ pub fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
+    let mut bindings = claim_bindings(system, claim)?;
+    match bindings.len() {
+        0 => Ok(None),
+        1 => Ok(bindings.pop()),
+        _ => Err(ExactProbabilityGraphError::UnsupportedBinding),
+    }
+}
+
+/// Every admitted instance for unconditional exact product graph routes.
+/// Conditional quantile routes keep using [`claim_binding`] and its
+/// single-binding contract.
+#[implements("FR-196-AC-10", "FR-196-AC-15", "FR-203-AC-23", "FR-203-AC-27")]
+pub(super) fn claim_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
     let Some(over) = &claim.over else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
@@ -89,16 +105,19 @@ pub fn claim_binding(
             NoClaimInstances::NoInitialState => ExactProbabilityGraphError::NoInitialState,
             NoClaimInstances::NoInstance => ExactProbabilityGraphError::NoInstance,
         })?;
-    let [instance] = listed.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedBinding);
-    };
-    let reference = system
-        .written_reference(object.clone(), instance)
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    Ok(Some(ClaimBinding {
-        instance: instance.clone(),
-        reference,
-    }))
+    listed
+        .as_slice()
+        .iter()
+        .map(|instance| {
+            let reference = system
+                .written_reference(object.clone(), instance)
+                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            Ok(ClaimBinding {
+                instance: instance.clone(),
+                reference,
+            })
+        })
+        .collect()
 }
 
 /// The workload a claim's scheduler names in `system`, or `None` for every

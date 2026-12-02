@@ -745,7 +745,7 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
     let error =
         command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
             .err()
-        .expect("the 999-record model bound refuses the next declaration record");
+            .expect("the 999-record model bound refuses the next declaration record");
     assert_eq!(
         error.category(),
         filament_semantic_value::catalog::Category::Incomplete

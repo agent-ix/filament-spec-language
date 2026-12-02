@@ -14,13 +14,16 @@
 //! or `infeasible`.
 
 pub mod certificate;
+mod distribution;
 pub mod replay;
 
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause, LimitKind, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{
+    Action, Draw, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity,
+};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use ix_trace_rs::implements;
 
@@ -224,7 +227,28 @@ pub enum MonitorStep {
 pub struct PlanStep {
     invocation: ModelTransition,
     outcome_ordinal: Option<u64>,
+    delay: Rational,
+    objective_bound: Option<(Rational, bool)>,
     native: Option<std::sync::Arc<NativeInvocation>>,
+    scheduled: Option<std::sync::Arc<ScheduledIdentity>>,
+}
+
+/// One model state and its exact weight in a probabilistic plan prefix.
+#[derive(Clone, Debug)]
+pub struct PlanOutcome {
+    /// The model state reached on this outcome.
+    pub state: ModelSimState,
+    /// The exact probability of reaching `state`.
+    pub probability: Rational,
+    /// Policy monitor state on this outcome.
+    pub monitors: Vec<Vec<u8>>,
+}
+
+/// One adversarial choice of the model's stochastic transition relation.
+#[derive(Clone, Debug)]
+pub struct PlanScenario {
+    /// The exact weighted support in this adversarial scenario.
+    pub outcomes: Vec<PlanOutcome>,
 }
 
 #[derive(Debug)]
@@ -234,8 +258,12 @@ struct NativeInvocation {
 }
 
 impl PartialEq for PlanStep {
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn eq(&self, other: &Self) -> bool {
-        self.invocation == other.invocation && self.outcome_ordinal == other.outcome_ordinal
+        self.invocation == other.invocation
+            && self.outcome_ordinal == other.outcome_ordinal
+            && self.delay == other.delay
+            && self.objective_bound == other.objective_bound
     }
 }
 impl Eq for PlanStep {}
@@ -245,8 +273,20 @@ impl PartialOrd for PlanStep {
     }
 }
 impl Ord for PlanStep {
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (&self.invocation, self.outcome_ordinal).cmp(&(&other.invocation, other.outcome_ordinal))
+        (
+            &self.invocation,
+            self.outcome_ordinal,
+            &self.delay,
+            &self.objective_bound,
+        )
+            .cmp(&(
+                &other.invocation,
+                other.outcome_ordinal,
+                &other.delay,
+                &other.objective_bound,
+            ))
     }
 }
 impl PlanStep {
@@ -255,8 +295,45 @@ impl PlanStep {
         Self {
             invocation,
             outcome_ordinal,
+            delay: zero(),
+            objective_bound: None,
             native: None,
+            scheduled: None,
         }
+    }
+
+    /// Attach the exact nonnegative timed delay before this invocation.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn with_delay(mut self, delay: Rational) -> Self {
+        self.delay = delay;
+        self
+    }
+
+    /// Attach a timed delay and its exact elapsed infimum contribution.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn with_timed_objective(
+        mut self,
+        delay: Rational,
+        infimum: Rational,
+        attained: bool,
+    ) -> Self {
+        self.delay = delay;
+        self.objective_bound = Some((infimum, attained));
+        self
+    }
+
+    /// The exact delay before this invocation, zero for untimed plans.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn delay(&self) -> &Rational {
+        &self.delay
+    }
+
+    /// The exact elapsed infimum contribution and whether this step attains it.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn objective_bound(&self) -> Option<(&Rational, bool)> {
+        self.objective_bound
+            .as_ref()
+            .map(|(value, attained)| (value, *attained))
     }
 
     /// Retain the values supplied by the native runtime's Completed event.
@@ -289,11 +366,60 @@ impl PlanStep {
         Ok(Self {
             invocation,
             outcome_ordinal,
+            delay: zero(),
+            objective_bound: None,
             native: Some(std::sync::Arc::new(NativeInvocation {
                 receiver: receiver.clone(),
                 arguments: arguments.to_vec(),
             })),
+            scheduled: None,
         })
+    }
+
+    /// Retain one representative draw for an action while keeping the
+    /// scheduled identity, and hence plan arguments, free of random values.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    pub(crate) fn from_action(
+        action: &Action,
+        draw: &Draw,
+        system: &ModelSystem<'_>,
+    ) -> Result<Self, RuleStop> {
+        let positions = system
+            .random_parameter_positions(&action.identity.operation)
+            .collect::<Vec<_>>();
+        let mut random = positions.iter().copied().zip(draw.random.iter());
+        let mut arguments = Vec::with_capacity(draw.transition.arguments().len());
+        let mut scheduled = action.identity.arguments.iter();
+        for position in 0..draw.transition.arguments().len() {
+            if positions.binary_search(&position).is_ok() {
+                let Some((_, value)) = random.next() else {
+                    return Err(RuleStop::Cancelled(CancelCause::Requested));
+                };
+                arguments.push(value.clone());
+            } else {
+                let Some(value) = scheduled.next() else {
+                    return Err(RuleStop::Cancelled(CancelCause::Requested));
+                };
+                arguments.push(value.clone());
+            }
+        }
+        if scheduled.next().is_some() || random.next().is_some() {
+            return Err(RuleStop::Cancelled(CancelCause::Requested));
+        }
+        let mut step = Self::from_native(
+            draw.transition.clone(),
+            None,
+            &action.identity.receiver,
+            &arguments,
+            system,
+        )?;
+        step.scheduled = Some(std::sync::Arc::new(action.identity.clone()));
+        Ok(step)
+    }
+
+    /// The scheduled identity, when random draws are grouped into an action.
+    pub fn scheduled_identity(&self) -> Option<&ScheduledIdentity> {
+        self.scheduled.as_deref()
     }
 
     /// The native receiver and argument values that produced this invocation.
@@ -334,6 +460,11 @@ pub struct PlanView<'p> {
     pub states: &'p [ModelSimState],
     /// The steps, in plan order.
     pub steps: &'p [PlanStep],
+    /// The adversarial scenarios and their exact weighted supports, or empty
+    /// for the ordinary single-state plan route.
+    pub scenarios: &'p [PlanScenario],
+    /// The exact probability that the plan's goal holds on its outcomes.
+    pub probability: Option<&'p Rational>,
 }
 
 impl PlanView<'_> {
@@ -360,6 +491,8 @@ pub enum RuleStop {
     },
     /// The run was cancelled.
     Cancelled(CancelCause),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// A running exact objective value, including its family's admitted payload.
@@ -416,10 +549,44 @@ pub trait PlanRules {
     /// validated under the request's evaluation meter.
     fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop>;
 
+    /// Attach plan-specific transition data, such as a timed delay, after the
+    /// source model has produced the discrete invocation and post-state.
+    ///
+    /// # Errors
+    /// [`RuleStop`] if the rule cannot derive or meter the transition data.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn prepare_step(
+        &mut self,
+        _prefix: &PlanView<'_>,
+        step: &PlanStep,
+        _post: &ModelSimState,
+    ) -> Result<Option<PlanStep>, RuleStop> {
+        Ok(Some(step.clone()))
+    }
+
+    /// A lower bound on the completed plan's objective, and whether a plan
+    /// attains it. Timed elapsed sources provide FR-808's exact infimum.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn objective_bound(&self, _plan: &PlanView<'_>) -> Option<(Rational, bool)> {
+        None
+    }
+
     /// The admitted native operation order when this rule uses the gated
     /// source cursor. Other model integrations retain their native interface.
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
         None
+    }
+
+    /// The timed guards deferred to the timed transition relation.
+    fn native_timed_guards(
+        &self,
+    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>> {
+        None
+    }
+
+    /// Whether actions with random arguments are drawn from the model.
+    fn probabilistic(&self) -> bool {
+        false
     }
 
     /// The number of policy clauses, in the request's `policy` order.
@@ -718,6 +885,8 @@ pub enum PlanStopCause {
         /// The canonical key of the first such state.
         state: Vec<u8>,
     },
+    /// A family-specific semantic result stopped an evaluation.
+    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// The search and objective-exclusion counts (FSpec FR-801, FR-802).
@@ -738,6 +907,8 @@ pub struct PlanExplored {
 pub struct ReportedPlan {
     /// The initial state followed by every post-state.
     pub states: Vec<ModelSimState>,
+    /// The exact support and weights at the end of each adversarial scenario.
+    pub scenarios: Vec<PlanScenario>,
     /// The steps, in plan order.
     pub steps: Vec<PlanStep>,
 }
@@ -748,6 +919,8 @@ impl ReportedPlan {
         PlanView {
             states: &self.states,
             steps: &self.steps,
+            scenarios: &self.scenarios,
+            probability: None,
         }
     }
 }
@@ -762,6 +935,8 @@ pub struct PlanResult {
     pub plan: Option<ReportedPlan>,
     /// The reported plan's exact objective value.
     pub objective: Option<Rational>,
+    /// An exact infimum for an unattained timed elapsed minimum.
+    pub bound: Option<PlanBound>,
     /// The certificate the search wrote and the core checked, when one was.
     pub certificate: Option<CertificateReport>,
     /// Whether the core accepted the result's certificate (`certified`).
@@ -774,6 +949,15 @@ pub struct PlanResult {
     /// The index of the first negative step cost, which reclassified a
     /// per-step sum as general for this run (FSpec FR-802).
     pub negative_step: Option<usize>,
+}
+
+/// An exact lower bound whose minimum is not attained by the reported plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanBound {
+    /// The exact infimum in the objective's numeric projection.
+    pub value: Rational,
+    /// Whether a plan reaches this bound.
+    pub attained: bool,
 }
 
 /// The certificate summary an outcome document carries (FSpec FR-805).
@@ -887,6 +1071,7 @@ impl NodeKey {
 pub(crate) struct Node<K> {
     pub(crate) key: NodeKey,
     pub(crate) state: ModelSimState,
+    pub(crate) scenarios: Vec<PlanScenario>,
     pub(crate) depth: u64,
     /// The representative prefix's accumulated per-step cost.
     pub(crate) accumulated: StepTotal,
@@ -1003,6 +1188,7 @@ pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
                 .to_owned(),
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
+        RuleStop::FamilyIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
     }
 }
 
@@ -1034,6 +1220,7 @@ pub fn search<R: PlanRules>(
                 status: PlanStatus::Inconclusive,
                 plan: None,
                 objective: None,
+                bound: None,
                 certificate: None,
                 certified: false,
                 explored: PlanExplored::default(),
@@ -1049,6 +1236,7 @@ pub fn search<R: PlanRules>(
                 status: PlanStatus::Incomplete,
                 plan: None,
                 objective: None,
+                bound: None,
                 certificate: None,
                 certified: false,
                 explored: PlanExplored::default(),
@@ -1131,6 +1319,34 @@ impl<R: PlanRules> Search<'_, '_, R> {
         Ok(key)
     }
 
+    /// Canonical key for exact state support, weights and per-outcome
+    /// monitors. Scenario and support order do not affect node identity.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    fn distribution_key(&self, scenarios: &[PlanScenario]) -> Result<Vec<u8>, Stop> {
+        let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
+        distribution::key(self.system, scenarios, bound).map_err(|error| match error {
+            distribution::DistributionKeyError::State => Stop::Error(PlanSearchError::StateKey),
+            distribution::DistributionKeyError::Limit => {
+                Stop::Cause(limit_reached(PlanLimit::MaxStateKeyBytes, bound))
+            }
+        })
+    }
+
+    /// Keep the established single-state identity for ordinary plans; only
+    /// probabilistic nodes include support weights and outcome monitors.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    fn node_state_key(
+        &self,
+        state: &ModelSimState,
+        scenarios: &[PlanScenario],
+    ) -> Result<Vec<u8>, Stop> {
+        if self.rules.probabilistic() {
+            self.distribution_key(scenarios)
+        } else {
+            self.state_key(state)
+        }
+    }
+
     #[implements("FR-1011-AC-2", "FR-1012-AC-10")]
     fn explore(&mut self) -> Result<(), Stop> {
         let Some(start) = self.system.initial().into_iter().next() else {
@@ -1154,8 +1370,16 @@ impl<R: PlanRules> Search<'_, '_, R> {
                 MonitorStep::Reject => return Ok(()),
             }
         }
+        let outcome_monitors = monitors.clone();
+        let initial_scenario = PlanScenario {
+            outcomes: vec![PlanOutcome {
+                state: start.clone(),
+                probability: Rational::from_integer(filament_exact::Integer::one()),
+                monitors: outcome_monitors,
+            }],
+        };
         let key = NodeKey {
-            state: self.state_key(&start)?,
+            state: self.node_state_key(&start, std::slice::from_ref(&initial_scenario))?,
             monitors,
             depth: 0,
             accumulated: (!self.dominance && self.kind == ObjectiveKind::StepSum).then(zero),
@@ -1165,7 +1389,8 @@ impl<R: PlanRules> Search<'_, '_, R> {
             .push_policy_index(self.index.entry(key.model_key()).or_default(), 0)?;
         self.nodes.push(Node {
             key,
-            state: start,
+            state: start.clone(),
+            scenarios: vec![initial_scenario],
             depth: 0,
             accumulated: StepTotal::from_rational(zero()),
             parent: None,
@@ -1297,7 +1522,11 @@ impl<R: PlanRules> Search<'_, '_, R> {
         Ok(candidates)
     }
 
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn expand(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
+        if self.rules.probabilistic() {
+            return self.expand_probabilistic(parent, next);
+        }
         if let Some(operations) = self.rules.native_operations() {
             use fsl_eval::simulation::model::{
                 NativeCandidateControl as Control, NativeCandidateEvent as Event,
@@ -1305,6 +1534,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
             let system = self.system;
             let state = self.nodes[parent].state.clone();
             let cancel = self.request.cancel;
+            let timed_guards = self.rules.native_timed_guards();
             let mut stopped = None;
             let mut visitor = |event: Event<'_>| {
                 let result = match event {
@@ -1324,6 +1554,21 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     )
                     .map_err(Stop::from)
                     .and_then(|step| {
+                        let (states, steps) = self.prefix_of(parent);
+                        let prefix = PlanView {
+                            states: &states,
+                            steps: &steps,
+                            scenarios: &[],
+                            probability: None,
+                        };
+                        self.rules
+                            .prepare_step(&prefix, &step, state)
+                            .map_err(Stop::from)
+                    })
+                    .and_then(|step| {
+                        let Some(step) = step else {
+                            return Ok(());
+                        };
                         self.rules
                             .step_key(&step)
                             .map_err(Stop::from)
@@ -1360,6 +1605,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
+                        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => Err(
+                            Stop::Cause(PlanStopCause::FamilySemanticIncomplete(cause.clone())),
+                        ),
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::NotBoolean
@@ -1378,12 +1626,22 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     }
                 }
             };
-            system
-                .visit_plan_candidates(&state, &operations, Some(cancel), &mut visitor)
-                .map_err(|stop| match cancel.cause() {
-                    Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
-                    None => expansion_stop(stop, system),
-                })?;
+            let visited = match timed_guards {
+                Some(timed_guards) => system.visit_timed_plan_candidates(
+                    &state,
+                    &operations,
+                    &timed_guards,
+                    Some(cancel),
+                    &mut visitor,
+                ),
+                None => {
+                    system.visit_plan_candidates(&state, &operations, Some(cancel), &mut visitor)
+                }
+            };
+            visited.map_err(|stop| match cancel.cause() {
+                Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
+                None => expansion_stop(stop, system),
+            })?;
             if let Some(stop) = stopped {
                 return Err(stop);
             }
@@ -1400,6 +1658,264 @@ impl<R: PlanRules> Search<'_, '_, R> {
         Ok(())
     }
 
+    /// Expand one open-loop action across the complete support of every
+    /// adversarial scenario at this node.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    fn expand_probabilistic(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
+        let parent_scenarios = self.nodes[parent].scenarios.clone();
+        let Some(first_outcome) = parent_scenarios
+            .first()
+            .and_then(|scenario| scenario.outcomes.first())
+        else {
+            return Ok(());
+        };
+        let first_actions = self.actions_at(&first_outcome.state)?;
+        let Some(first_actions) = first_actions else {
+            return Ok(());
+        };
+        let mut action_sets = vec![first_actions];
+        let mut skip_first = true;
+        for scenario in &parent_scenarios {
+            for outcome in &scenario.outcomes {
+                if skip_first {
+                    skip_first = false;
+                    continue;
+                }
+                let Some(actions) = self.actions_at(&outcome.state)? else {
+                    return Ok(());
+                };
+                action_sets.push(actions);
+            }
+        }
+        let mut action_candidates = Vec::new();
+        for action in action_sets[0].iter() {
+            if action_sets.iter().all(|actions| {
+                actions
+                    .iter()
+                    .any(|candidate| candidate.identity == action.identity)
+            }) {
+                action_candidates.push(action.clone());
+            }
+        }
+
+        self.nodes[parent].expanded = true;
+        for action in action_candidates {
+            let mut scenarios = Vec::new();
+            let mut enabled = true;
+            for parent_scenario in &parent_scenarios {
+                let Some(mut variants) =
+                    self.scenario_variants(parent_scenario, &action.identity)?
+                else {
+                    enabled = false;
+                    break;
+                };
+                scenarios.append(&mut variants);
+            }
+            if !enabled || scenarios.is_empty() {
+                continue;
+            }
+            let Some(draw) = action.draws.first() else {
+                continue;
+            };
+            let step = PlanStep::from_action(&action, draw, self.system).map_err(Stop::from)?;
+            let (states, steps) = self.prefix_of(parent);
+            let prefix = PlanView {
+                states: &states,
+                steps: &steps,
+                scenarios: &parent_scenarios,
+                probability: None,
+            };
+            let representative = scenarios
+                .first()
+                .and_then(|scenario| scenario.outcomes.first())
+                .map(|outcome| &outcome.state)
+                .ok_or_else(|| Stop::Error(PlanSearchError::StateKey))?;
+            let Some(step) = self
+                .rules
+                .prepare_step(&prefix, &step, representative)
+                .map_err(Stop::from)?
+            else {
+                continue;
+            };
+            let key = self.rules.step_key(&step).map_err(Stop::from)?;
+            self.admit_scenarios(parent, next, (key, None), step, scenarios)?;
+        }
+        Ok(())
+    }
+
+    fn actions_at(&mut self, state: &ModelSimState) -> Result<Option<Vec<Action>>, Stop> {
+        use fsl_eval::simulation::model::{
+            ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
+        };
+        let Some(operations) = self.rules.native_operations() else {
+            return Err(Stop::Error(PlanSearchError::ReplayRejected(
+                "probabilistic search requires native operation identities",
+            )));
+        };
+        let system = self.system;
+        let cancel = self.request.cancel;
+        let mut actions: Vec<Action> = Vec::new();
+        let mut stopped = None;
+        let visited =
+            system.visit_plan_candidates(state, &operations, Some(cancel), &mut |event| {
+                let result = match event {
+                    Event::Begin(_) => self.charge(PlanLimit::MaxWork),
+                    Event::Completed {
+                        transition,
+                        receiver,
+                        arguments,
+                        state,
+                        ..
+                    } => match distribution::derive_action(
+                        system, transition, receiver, arguments, state,
+                    ) {
+                        Ok(action) => {
+                            distribution::group_action(&mut actions, action);
+                            Ok(())
+                        }
+                        Err(distribution::ActionDerivationError) => {
+                            Err(Stop::Error(PlanSearchError::ReplayRejected(
+                                "a native random value is absent from its checked support",
+                            )))
+                        }
+                    },
+                    Event::Disabled(_) => Ok(()),
+                    Event::Undetermined {
+                        outcome, clause, ..
+                    } => match outcome {
+                        ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
+                            if self.undefined.is_none() {
+                                self.state_key(state).map(|key| {
+                                    self.undefined = Some((key, clause.to_owned()));
+                                })
+                            } else {
+                                Ok(())
+                            }
+                        }
+                        ClauseOutcome::Incomplete(incomplete) => {
+                            Err(Stop::Cause(PlanStopCause::LimitReached {
+                                limit: incomplete.limit_kind.as_str(),
+                                value: incomplete.limit,
+                                setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
+                            }))
+                        }
+                        ClauseOutcome::FamilyIncomplete(cause) => Err(Stop::Cause(
+                            PlanStopCause::FamilySemanticIncomplete(cause.clone()),
+                        )),
+                        ClauseOutcome::KernelRefused(_)
+                        | ClauseOutcome::FamilyRefused(_)
+                        | ClauseOutcome::NotBoolean
+                        | ClauseOutcome::Stopped(_) => {
+                            Err(Stop::Error(PlanSearchError::ReplayRejected(
+                                "a native operation did not produce a defined runtime outcome",
+                            )))
+                        }
+                    },
+                };
+                match result {
+                    Ok(()) => Control::Continue,
+                    Err(stop) => {
+                        stopped = Some(stop);
+                        Control::Stop
+                    }
+                }
+            });
+        visited.map_err(|stop| match cancel.cause() {
+            Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
+            None => expansion_stop(stop, system),
+        })?;
+        if let Some(stop) = stopped {
+            return Err(stop);
+        }
+        Ok(Some(actions))
+    }
+
+    /// Apply an action to one prior scenario. A draw's probability is shared
+    /// by each of its adversarial successors; those alternatives become
+    /// separate scenarios instead of splitting or summing their mass.
+    fn scenario_variants(
+        &mut self,
+        scenario: &PlanScenario,
+        identity: &ScheduledIdentity,
+    ) -> Result<Option<Vec<PlanScenario>>, Stop> {
+        let mut partials = vec![PlanScenario {
+            outcomes: Vec::new(),
+        }];
+        for prior in &scenario.outcomes {
+            let Some(actions) = self.actions_at(&prior.state)? else {
+                return Ok(None);
+            };
+            let Some(action) = actions
+                .into_iter()
+                .find(|action| action.identity == *identity)
+            else {
+                return Ok(None);
+            };
+            let mut per_prior = vec![PlanScenario {
+                outcomes: Vec::new(),
+            }];
+            for draw in action.draws {
+                if draw.successors.is_empty() {
+                    return Ok(None);
+                }
+                let weight = prior.probability.mul(&draw.probability);
+                let mut extended = Vec::new();
+                for partial in &per_prior {
+                    for (_, successor) in &draw.successors {
+                        self.charge(PlanLimit::MaxWork)?;
+                        let mut support = partial.clone();
+                        support.outcomes.push(PlanOutcome {
+                            state: successor.clone(),
+                            probability: weight.clone(),
+                            monitors: prior.monitors.clone(),
+                        });
+                        extended.push(support);
+                    }
+                }
+                per_prior = extended;
+            }
+            let mut combined = Vec::new();
+            for partial in &partials {
+                for support in &per_prior {
+                    self.charge(PlanLimit::MaxWork)?;
+                    let mut scenario = partial.clone();
+                    scenario.outcomes.extend(support.outcomes.iter().cloned());
+                    combined.push(scenario);
+                }
+            }
+            partials = combined;
+        }
+        for scenario in &mut partials {
+            self.canonicalize_scenario(scenario)?;
+        }
+        Ok(Some(partials))
+    }
+
+    fn canonicalize_scenario(&self, scenario: &mut PlanScenario) -> Result<(), Stop> {
+        let mut keyed = scenario
+            .outcomes
+            .drain(..)
+            .map(|outcome| Ok((self.state_key(&outcome.state)?, outcome)))
+            .collect::<Result<Vec<_>, Stop>>()?;
+        keyed.sort_by(|(left_key, left), (right_key, right)| {
+            left_key
+                .cmp(right_key)
+                .then_with(|| left.monitors.cmp(&right.monitors))
+        });
+        for (state_key, outcome) in keyed {
+            if let Some(previous) = scenario.outcomes.last_mut() {
+                if self.state_key(&previous.state)? == state_key
+                    && previous.monitors == outcome.monitors
+                {
+                    previous.probability = previous.probability.add(&outcome.probability);
+                    continue;
+                }
+            }
+            scenario.outcomes.push(outcome);
+        }
+        Ok(())
+    }
+
     /// Process a native outcome under its invocation's already granted apply.
     #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
     fn admit_candidate(
@@ -1410,29 +1926,79 @@ impl<R: PlanRules> Search<'_, '_, R> {
         step: PlanStep,
         post: Option<ModelSimState>,
     ) -> Result<(), Stop> {
-        let depth = self.nodes[parent].depth + 1;
         let Some(state) = post else {
             return Ok(());
         };
-        if !self.admissible(&state)? {
+        self.admit_scenarios(
+            parent,
+            next,
+            step_key,
+            step,
+            vec![PlanScenario {
+                outcomes: vec![PlanOutcome {
+                    state,
+                    probability: Rational::from_integer(filament_exact::Integer::one()),
+                    monitors: self.nodes[parent].key.monitors.clone(),
+                }],
+            }],
+        )
+    }
+
+    /// Admit a fixed action sequence's complete probabilistic support.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    fn admit_scenarios(
+        &mut self,
+        parent: usize,
+        next: &mut Vec<usize>,
+        step_key: (R::StepKey, Option<u64>),
+        step: PlanStep,
+        mut scenarios: Vec<PlanScenario>,
+    ) -> Result<(), Stop> {
+        let depth = self.nodes[parent].depth + 1;
+        let Some(state) = scenarios
+            .first()
+            .and_then(|scenario| scenario.outcomes.first())
+            .map(|outcome| outcome.state.clone())
+        else {
             return Ok(());
-        }
-        let mut monitors = self.rules.policy_states()?;
-        let mut rejected = false;
-        for policy in 0..self.rules.policy_count() {
-            self.charge(PlanLimit::MaxWork)?;
-            let previous = &self.nodes[parent].key.monitors[policy];
-            match self.rules.policy_advance(policy, previous, &state)? {
-                MonitorStep::Continue(monitor) => monitors.push(monitor),
-                MonitorStep::Reject => {
-                    rejected = true;
-                    break;
+        };
+        for scenario in &mut scenarios {
+            for outcome in &mut scenario.outcomes {
+                if !self.admissible(&outcome.state)? {
+                    return Ok(());
+                }
+                for policy in 0..self.rules.policy_count() {
+                    self.charge(PlanLimit::MaxWork)?;
+                    let previous = outcome
+                        .monitors
+                        .get(policy)
+                        .or_else(|| self.nodes[parent].key.monitors.get(policy))
+                        .ok_or_else(|| {
+                            Stop::Error(PlanSearchError::ReplayRejected(
+                                "a policy outcome has no parent monitor",
+                            ))
+                        })?;
+                    match self
+                        .rules
+                        .policy_advance(policy, previous, &outcome.state)?
+                    {
+                        MonitorStep::Continue(monitor) => {
+                            if outcome.monitors.len() <= policy {
+                                outcome.monitors.push(monitor);
+                            } else {
+                                outcome.monitors[policy] = monitor;
+                            }
+                        }
+                        MonitorStep::Reject => return Ok(()),
+                    }
                 }
             }
         }
-        if rejected {
-            return Ok(());
-        }
+        let monitors = scenarios
+            .first()
+            .and_then(|scenario| scenario.outcomes.first())
+            .map(|outcome| outcome.monitors.clone())
+            .unwrap_or_default();
         let mut prefix = self.nodes[parent].prefix.clone();
         prefix.push(step_key);
         let (accumulated, cost) = if self.kind == ObjectiveKind::StepSum {
@@ -1440,6 +2006,8 @@ impl<R: PlanRules> Search<'_, '_, R> {
             let view = PlanView {
                 states: &states,
                 steps: &steps,
+                scenarios: &scenarios,
+                probability: None,
             };
             let Some(cost) = self.rules.step_cost_typed(&view, steps.len() - 1)? else {
                 self.explored.undefined_objectives += 1;
@@ -1460,7 +2028,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
             (StepTotal::from_rational(zero()), zero())
         };
         let key = NodeKey {
-            state: self.state_key(&state)?,
+            state: self.node_state_key(&state, &scenarios)?,
             monitors,
             depth,
             accumulated: (!self.dominance && self.kind == ObjectiveKind::StepSum)
@@ -1510,7 +2078,8 @@ impl<R: PlanRules> Search<'_, '_, R> {
             .push_policy_index(self.index.entry(model_key).or_default(), index)?;
         self.nodes.push(Node {
             key,
-            state,
+            state: state.clone(),
+            scenarios,
             depth,
             accumulated,
             parent: Some((parent, step.clone())),
@@ -1569,17 +2138,24 @@ impl<R: PlanRules> Search<'_, '_, R> {
     #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
     fn goal_holds(&mut self, index: usize) -> Result<bool, Stop> {
         let (states, steps) = self.prefix_of(index);
+        let scenarios = self.nodes[index].scenarios.clone();
         let view = PlanView {
             states: &states,
             steps: &steps,
+            scenarios: &scenarios,
+            probability: None,
         };
         if !self.rules.goal(&view)? {
             return Ok(false);
         }
-        let node = &self.nodes[index];
-        for (policy, monitor) in node.key.monitors.iter().enumerate() {
-            if !self.rules.policy_accepts(policy, monitor, &node.state)? {
-                return Ok(false);
+        let scenarios = self.nodes[index].scenarios.clone();
+        for scenario in &scenarios {
+            for outcome in &scenario.outcomes {
+                for (policy, monitor) in outcome.monitors.iter().enumerate() {
+                    if !self.rules.policy_accepts(policy, monitor, &outcome.state)? {
+                        return Ok(false);
+                    }
+                }
             }
         }
         Ok(true)
@@ -1589,19 +2165,25 @@ impl<R: PlanRules> Search<'_, '_, R> {
         let value = match self.kind {
             ObjectiveKind::StepSum => {
                 let (states, steps) = self.prefix_of(index);
+                let scenarios = self.nodes[index].scenarios.clone();
                 self.rules.step_sum_objective(
                     &PlanView {
                         states: &states,
                         steps: &steps,
+                        scenarios: &scenarios,
+                        probability: None,
                     },
                     &self.nodes[index].accumulated.value,
                 )?
             }
             ObjectiveKind::General => {
                 let (states, steps) = self.prefix_of(index);
+                let scenarios = self.nodes[index].scenarios.clone();
                 self.rules.objective(&PlanView {
                     states: &states,
                     steps: &steps,
+                    scenarios: &scenarios,
+                    probability: None,
                 })?
             }
         };
@@ -1652,6 +2234,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
             status: PlanStatus::Incomplete,
             plan,
             objective,
+            bound: None,
             certificate: None,
             certified: false,
             explored: self.explored,
@@ -1678,7 +2261,11 @@ impl<R: PlanRules> Search<'_, '_, R> {
             )?,
             _ => {
                 let (states, steps) = self.prefix_of(index);
-                let plan = ReportedPlan { states, steps };
+                let plan = ReportedPlan {
+                    states,
+                    scenarios: self.nodes[index].scenarios.clone(),
+                    steps,
+                };
                 let value =
                     replay::replay(self.system, &mut *self.rules, &plan, lengths, self.kind)?;
                 (plan, value)
@@ -1693,6 +2280,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
     }
 
     /// Build the result of a complete exploration.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn settle(mut self) -> Result<PlanResult, PlanSearchError> {
         if let Some((state, clause)) = self.undefined.take() {
             // A contract conjunction has no value at a reachable state, so
@@ -1766,6 +2354,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     status: PlanStatus::Infeasible,
                     plan: None,
                     objective: None,
+                    bound: None,
                     certificate: Some(report),
                     certified: true,
                     explored: self.explored,
@@ -1780,6 +2369,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                 status: PlanStatus::Incomplete,
                 plan: None,
                 objective: None,
+                bound: None,
                 certificate: Some(report),
                 certified: false,
                 explored: self.explored,
@@ -1795,6 +2385,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     status: PlanStatus::Incomplete,
                     plan: None,
                     objective: None,
+                    bound: None,
                     certificate: Some(report),
                     certified: false,
                     explored: self.explored,
@@ -1811,16 +2402,29 @@ impl<R: PlanRules> Search<'_, '_, R> {
             Err(error) => return Err(error),
         };
         let objective = Some(value);
+        let plan_bound = self.rules.objective_bound(&plan.view());
+        let unattained = plan_bound.as_ref().is_some_and(|(bound, attained)| {
+            self.rules.direction() == Direction::Minimize
+                && !attained
+                && objective.as_ref().is_some_and(|value| bound < value)
+        });
+        let bound = unattained.then(|| {
+            let (value, attained) = plan_bound.expect("unattained plan has a bound");
+            PlanBound { value, attained }
+        });
         Ok(PlanResult {
-            status: if accepted {
+            status: if unattained {
+                PlanStatus::Feasible
+            } else if accepted {
                 PlanStatus::Optimal
             } else {
                 PlanStatus::Feasible
             },
             plan: Some(plan),
             objective,
-            certificate: Some(report),
-            certified: accepted,
+            bound,
+            certificate: (!unattained).then_some(report),
+            certified: accepted && !unattained,
             explored: self.explored,
             cause: None,
             negative_step: self.negative_step,
