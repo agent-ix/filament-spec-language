@@ -11,7 +11,9 @@ use fsl_eval::execution::PreparedEntries;
 use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType};
 use ix_trace_rs::trace;
 
-use crate::common::{int, jitted_call, package_of, prepare, unsupported_names};
+use crate::common::{
+    int, interpreted, jitted, jitted_call, package_of, prepare, unsupported_names,
+};
 
 #[trace("TC-1380", "FR-560-AC-1")]
 #[test]
@@ -383,6 +385,50 @@ fn jit_executes_map_filter_count_sum_and_fold() {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(3_i64)
     ));
+}
+
+/// Fold absorption reads a bounded integer step from its native register.
+#[trace("FR-560-AC-2")]
+#[test]
+fn bounded_fold_step_uses_register_operand() {
+    let package = package_of(
+        "type BoundedTotal = Int[0, 6];\n\
+         function folded using v(s: Sequence<Int[0, 3]>[1, 2]): BoundedTotal pure { fold<BoundedTotal>(acc, x in s: acc + 0, identity: 0) }\n",
+    );
+    let prepared = prepare(&package, &["folded"]);
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+    let sequence_type = filament_exact::CollectionType::new(
+        filament_exact::CollectionKind::Sequence,
+        ValueType::Int(
+            filament_exact::IntegerInterval::new(0_i64.into(), 3_i64.into())
+                .expect("the interval is non-empty"),
+        ),
+        Some(
+            filament_exact::CardinalityBound::new(1, 2)
+                .expect("the cardinality bound is non-empty"),
+        ),
+    );
+    let input = filament_exact::form(
+        &sequence_type,
+        [1_i64, 2]
+            .map(|value| Value::Integer(Integer::from(value)))
+            .to_vec(),
+        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
+    );
+    let Outcome::Completed(input @ Value::Collection(_)) = input else {
+        panic!("the input sequence is admitted");
+    };
+    let arguments = [input];
+
+    let reference = interpreted(&package, "folded", &arguments, crate::common::UNLIMITED);
+    let actual = jitted(&prepared, "folded", &arguments, crate::common::UNLIMITED);
+
+    assert_eq!(actual.result, reference.result);
+    assert_eq!(actual.charges, reference.charges);
 }
 
 const SOURCE: &str = "\
