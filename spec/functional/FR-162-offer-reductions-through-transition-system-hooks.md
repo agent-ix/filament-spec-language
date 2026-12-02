@@ -21,6 +21,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-158
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-160
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-216
+    type: depends_on
 ---
 # FR-162: Offer reductions through TransitionSystem hooks and expand the reduced product
 
@@ -74,7 +78,24 @@ pub struct RetainedEdge {
   in a run, the engine SHALL settle an internal fault,
   `TerminalValue::Failed`. `ModelSystem` SHALL offer all three and return `Some` from each, through FR-152, FR-155
   and FR-158. `ProtocolSystem` (FR-215) SHALL offer `holds_constraint` and
-  return `Some` from it, through FR-158.
+  return `Some` from it, through FR-158. It SHALL offer `partial_order` and
+  return `Some` from `footprint` for every protocol transition identity,
+  through FR-216. The source-checker route SHALL construct this
+  `ProtocolSystem` from the admitted source protocol, and the package-checker
+  route SHALL construct it from the admitted checked package. When either
+  route admits a protocol, that route SHALL use its `ProtocolSystem` in the
+  protocol model-check pre-check and expansion path. When a protocol is
+  admitted on either route, that route SHALL report
+  `partial_order` as offered for the `ProtocolSystem`. When a protocol
+  model-check request selects
+  partial-order reduction, both routes SHALL apply the ample set computed
+  from those footprints (FR-156), including enabled and disabled identities,
+  and retain the edges needed by FR-160 settlement and counterexample
+  concretisation. `ProtocolSystem` does not offer `symmetry`; selecting
+  symmetry on either route SHALL settle V-8
+  `unsupported-requested-capability`, naming `symmetry`, before expansion
+  (FR-159). Offering partial-order reduction does not imply offering
+  symmetry.
 - **State-free footprint hook.** The `footprint` hook takes a transition
   identity and no state, and SHALL return `Some` for every transition
   identity of the system, enabled or disabled and whether or not the objects
@@ -121,6 +142,12 @@ pub struct RetainedEdge {
 | FR-162-AC-3 | Combination: ADR-021 §7.2's subject with `counters` annotated `symmetric`, `[[a, b, c]]` and partial-order reduction, instance `x = a` (group `{id, (b c)}`): the run stores 7 model states, `(0,0,0)`, `(0,0,1)`, `(0,1,1)`, `(0,1,2)`, `(0,2,2)`, `(1,2,2)` and `(2,2,2)`, and returns `Holds`, settling `Proved{Reduced{[Symmetry{…}, PartialOrder{BreadthFirstRevisit}]}, Uncertified}`. | Test (TC-587) |
 | FR-162-AC-4 | `max_states` 5 over ADR-021 §7.3's constrained run stops `Stopped(ResourceExhausted, MaxStates)` with boundary states counted toward the 5. Two runs of AC-3 retain equal edge lists. | Test (TC-587) |
 | FR-162-AC-5 | `ModelSystem`'s `footprint` hook is called with no state: for `bump(d)` of FR-155-AC-7, whose `d` no state holds, and for `bump(a)`, whose precondition is false at some state, it returns `Some` with the footprints FR-155 derives; the product system's `footprint` for the same transitions equals the model's. | Test (TC-1075) |
+| FR-162-AC-6 | On the source-checker route, the independent-attempt fixture of TC-3303 with partial-order reduction stores fewer states than its unreduced run and settles `Proved{Reduced{[PartialOrder{BreadthFirstRevisit}]}, Uncertified}` (`Holds`). The hand-derived verdict is `Holds`: each branch increments a different cell once, so neither cell exceeds 1. | Test (TC-3303) |
+| FR-162-AC-7 | On the package-checker route, the checked package for the same independent-attempt fixture of TC-3303 stores fewer states under partial-order reduction than unreduced and settles the same hand-derived `Holds` result and proof basis as the source-checker route. | Test (TC-3303) |
+| FR-162-AC-8 | For the disabled-step fixture of TC-3303, at the initial state enabled `attempt(A)` writes exactly `{(a, v)}`, enabled `attempt(B)` writes exactly `{(b, v)}`, and disabled `attempt(C)` has enabling footprint exactly `{(a, v), ctl(C)}`; `attempt(A)` affects that enabling footprint and `attempt(B)` does not. The candidate seeded by `attempt(B)` therefore contains enabled identities `{attempt(A), attempt(B)}` and its enabled part is all of `E(s)`, so no proper ample subset is selected at that state. | Test (TC-3303) |
+| FR-162-AC-9 | On both source and package routes, the violating fixture of TC-3303 with partial-order reduction settles `refuted`, `decisive-counterexample`, for the hand-derived false claim `always holds(a.v = 0)`; its concrete prefix is exactly `[attempt(A)]`, reaches `a.v = 1`, and replays successfully from the initial state. | Test (TC-3303) |
+| FR-162-AC-10 | On both source and package routes, selecting symmetry for the protocol fixture of TC-3303 settles V-8 `unsupported-requested-capability`, naming `symmetry`, with zero product states expanded. | Test (TC-3303) |
+| FR-162-AC-11 | On both routes, selecting partial-order reduction for the fixture of TC-3303 whose PT-2 preservation row is false settles `ReductionNotPreserving` before any product state is expanded. | Test (TC-3303) |
 
 ## Dependencies
 
@@ -131,7 +158,14 @@ pub struct RetainedEdge {
   (the product and its phases), [FR-152](FR-152-canonicalise-a-model-state-by-sorting-its-symmetry-classes.md),
   [FR-155](FR-155-derive-and-enforce-read-and-write-footprints.md),
   [FR-156](FR-156-expand-ample-sets-with-the-breadth-first-proviso.md),
-  [FR-158](FR-158-cut-the-search-with-a-state-constraint.md).
+  [FR-158](FR-158-cut-the-search-with-a-state-constraint.md),
+  [FR-160](FR-160-settle-reduced-verdicts-and-reduction-causes.md)
+  (settlement and replay), and
+  [FR-216](FR-216-give-every-protocol-step-a-static-footprint.md)
+  (protocol footprints and independence).
+- [FR-160](FR-160-settle-reduced-verdicts-and-reduction-causes.md) requires
+  reduced verdict settlement and replay; [FR-216](FR-216-give-every-protocol-step-a-static-footprint.md)
+  defines the checked protocol footprints consumed by FR-156.
 - FSpec owns reduced exhaustive exploration as normative semantics (ADR-021
   QS-2).
 
