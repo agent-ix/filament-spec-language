@@ -8972,7 +8972,7 @@ impl PackageDeclarations {
                                     .iter()
                                     .any(|name| name == &step.domain.name)
                                     .then(|| filament_checked::key::DeclarationKey {
-                                        package: self.package_name.clone(),
+                                        package: package_name.clone(),
                                         node: step.domain.name.clone(),
                                     })
                             })
