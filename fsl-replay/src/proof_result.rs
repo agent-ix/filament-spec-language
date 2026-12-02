@@ -711,7 +711,7 @@ impl SettlementBasis {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum IncompleteCause {
     /// A family-specific semantic cause reported an incomplete result.
-    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -1195,6 +1195,16 @@ pub enum InconclusiveCause {
     UndecidedSuccessor,
     /// The subject supplies no initial state.
     NoInitialState,
+    /// FR-126-AC-33: inexact fingerprint exploration completed without a
+    /// candidate, so this collision-risk bound cannot establish a proof.
+    FingerprintCollisionBound {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact run seed used by HMAC-SHA-256.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+    },
     /// A liveness lasso exists only after memory-origin fairness constraints
     /// are omitted. It is diagnostic evidence, never a refutation or proof.
     RefutedIgnoringConstraints,
@@ -1572,6 +1582,7 @@ impl InconclusiveCause {
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
             Self::UndecidedSuccessor => "undecided-successor",
             Self::NoInitialState => "no-initial-state",
+            Self::FingerprintCollisionBound { .. } => "fingerprint-collision-bound",
             Self::RefutedIgnoringConstraints => "refuted-ignoring-constraints",
             Self::NoInstance => "no-instance",
             Self::TemporalPending => "pending",
@@ -1622,6 +1633,7 @@ impl InconclusiveCause {
             | Self::HypothesesNotEstablished { .. }
             | Self::UndecidedSuccessor
             | Self::NoInitialState
+            | Self::FingerprintCollisionBound { .. }
             | Self::RefutedIgnoringConstraints
             | Self::NoInstance
             | Self::TemporalPending
@@ -1745,12 +1757,28 @@ pub enum TerminalValue {
     Inconclusive(InconclusiveCause),
     /// A backend result of `failed`: the tool itself failed.
     Failed,
+    /// FR-331's provider-defined failure while reading or writing model-check
+    /// spill storage.
+    SpillStorageFailed(SpillStorageFailure),
     /// FR-291: a `failed` result whose cause is a plugin-run failure.
     ToolFailed(ToolFailure),
     /// FR-192: a completed statistical run's `measured` result, on its own
     /// axis with no truth and no basis; never proof evidence (ADR-024
     /// SV-1, SV-10).
     Measured(Box<StatisticalVerdict>),
+}
+
+/// FR-331's stable cause for a model-check scratch-store failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpillStorageFailure {
+    /// The affected frontier or seen set.
+    pub store: &'static str,
+    /// The failed create/read/write/flush/verify/close/remove operation.
+    pub operation: &'static str,
+    /// Stable platform-neutral storage error category.
+    pub category: &'static str,
+    /// The affected segment, if the operation names one.
+    pub segment: Option<u64>,
 }
 
 impl ReportedInconclusiveCause {
@@ -1809,7 +1837,9 @@ impl TerminalValue {
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
             Self::Incomplete(_) => Category::Incomplete,
-            Self::Failed | Self::ToolFailed(_) => Category::InternalFailure,
+            Self::Failed | Self::SpillStorageFailed(_) | Self::ToolFailed(_) => {
+                Category::InternalFailure
+            }
             // FR-192 (ADR-024 RU-2): a rejected measurement fails the
             // pipeline as a violation does.
             Self::Measured(verdict) => match verdict.decision {
@@ -1847,6 +1877,7 @@ impl TerminalValue {
             | Self::Unsupported(_)
             | Self::Incomplete(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
             | Self::Measured(_) => None,
         }
@@ -1907,6 +1938,7 @@ impl TerminalValue {
             | Self::Declined { .. }
             | Self::Unsupported(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_) => 0,
             Self::Incomplete(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
@@ -2689,6 +2721,19 @@ impl TerminalRecord {
         Self::failed(request_index, backend).with_diagnostic(Some(diagnostic))
     }
 
+    /// Build a failed record with FR-331's typed spill-storage cause.
+    pub fn spill_storage_failed(
+        request_index: RequestIndex,
+        backend: BackendId,
+        cause: SpillStorageFailure,
+    ) -> Self {
+        Self::with_backend(
+            request_index,
+            backend,
+            TerminalValue::SpillStorageFailed(cause),
+        )
+    }
+
     /// The record of a settled state-graph instance (FR-169) produced by
     /// `backend`.
     pub fn of_state_graph(
@@ -3451,12 +3496,12 @@ mod tests {
             TerminalRecord::incomplete(
                 RequestIndex::new(0),
                 BackendId::new("kani-backend-1"),
-                IncompleteCause::FamilySemanticIncomplete(SemanticIncomplete {
+                IncompleteCause::FamilySemanticIncomplete(Box::new(SemanticIncomplete {
                     code: "semantic_incomplete".to_owned(),
                     cause: "missing-value".to_owned(),
                     fields,
                     occurrence_index: Some(2),
-                }),
+                })),
             )
         };
         let bare = source(vec![terminal(None)]);

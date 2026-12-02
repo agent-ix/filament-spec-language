@@ -159,10 +159,12 @@ dependencies = [
  "ix-trace-rs 0.1.2",
  "proc-macro2",
  "quote",
+ "serde",
  "serde_json",
  "syn 2.0.119",
  "tempfile",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -979,7 +981,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=06a55b3582f45869d6acab9f0a84aa2388aaa031#06a55b3582f45869d6acab9f0a84aa2388aaa031"
+source = "git+https://github.com/agent-ix/filament-specification?rev=da16dc63370ba70e780c63665c30bd0dc77a8928#da16dc63370ba70e780c63665c30bd0dc77a8928"
 
 [[package]]
 name = "filament-verification-contracts"
@@ -1099,6 +1101,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "smallvec",
  "thiserror",
  "toml",
 ]

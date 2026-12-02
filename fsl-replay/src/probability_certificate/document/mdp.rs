@@ -12,12 +12,31 @@ pub struct ProbabilityProofDocument {
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: Vec<super::fairness::Record>,
+    positive_infinity_values: Vec<ProbabilityProductKey>,
 }
 
 impl ProbabilityProofDocument {
     /// Borrow the untrusted identity, values, ranks and objective data.
     pub fn document(&self) -> &ProbabilityCertificateDocument {
         &self.document
+    }
+
+    /// Product keys whose exact expected-reward values are positive infinity.
+    pub fn positive_infinity_values(&self) -> &[ProbabilityProductKey] {
+        &self.positive_infinity_values
+    }
+
+    /// Retain explicitly derived positive-infinity rows in an exact
+    /// expected-reward proof document.
+    pub fn with_positive_infinity_values(mut self, values: Vec<ProbabilityProductKey>) -> Self {
+        let infinite = values
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        self.document
+            .values
+            .retain(|row| !infinite.contains(&row.state));
+        self.positive_infinity_values = infinite.into_iter().collect();
+        self
     }
 
     /// Mutate unchecked identity, values, ranks and objective data for tests.
@@ -75,6 +94,7 @@ pub fn assemble_probability_proof_document(
         cyclic_mdp: profile == ProofProfile::CyclicMdp,
         fair_mdp: profile == ProofProfile::FairMdp,
         fairness,
+        positive_infinity_values: Vec::new(),
     }
 }
 
@@ -104,6 +124,7 @@ fn read_probability_proof_document_in_scope(
     );
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut fairness = Vec::new();
+    let mut positive_infinity_values = Vec::new();
     let document = read_document_profile(
         bytes,
         limits,
@@ -112,12 +133,14 @@ fn read_probability_proof_document_in_scope(
         cyclic_mdp,
         Some(&mut fairness),
         &mut 0,
+        Some(&mut positive_infinity_values),
     )?;
     Ok(ProbabilityProofDocument {
         document,
         cyclic_mdp,
         fair_mdp,
         fairness,
+        positive_infinity_values,
     })
 }
 
@@ -159,6 +182,7 @@ fn write_probability_proof_document_in_scope(
         document.cyclic_mdp,
         document.fair_mdp,
         &document.fairness,
+        &document.positive_infinity_values,
     )?;
     read_probability_proof_document_in_scope(&bytes, limits, cancel, work)?;
     Ok(bytes)
@@ -355,12 +379,24 @@ impl<'a, 'control> Context<'a, 'control> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 pub(super) fn member_shapes(
     document: &quire_canonical::Document,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<(), ProbabilityDocumentError> {
     let root = document.root();
+    let exact_kind = matches!(
+        root.get("kind").map(|node| node.node()),
+        Some(quire_canonical::Node::String("exact"))
+    );
+    let allows_positive_infinity = exact_kind
+        && matches!(
+            root.get("objective")
+                .and_then(|objective| objective.get("profile"))
+                .map(|node| node.node()),
+            Some(quire_canonical::Node::String(CYCLIC_MDP_REWARD_PROFILE))
+        );
     for member in ["values", "ranking"] {
         let Some(quire_canonical::Node::Array(rows)) = root.get(member).map(|node| node.node())
         else {
@@ -372,8 +408,16 @@ pub(super) fn member_shapes(
                 && row.get("state").is_some();
             let payload = if member == "values" {
                 row.get("value").is_some_and(|value| {
-                    matches!(value.node(), quire_canonical::Node::Object(fields) if fields.clone().count() == 2)
-                        && value.get("numerator").is_some() && value.get("denominator").is_some()
+                    let rational = matches!(value.node(), quire_canonical::Node::Object(fields) if fields.clone().count() == 2)
+                        && value.get("numerator").is_some()
+                        && value.get("denominator").is_some();
+                    let positive_infinity = allows_positive_infinity
+                        && matches!(value.node(), quire_canonical::Node::Object(fields) if fields.clone().count() == 1)
+                        && matches!(
+                            value.get("positive_infinity").map(|node| node.node()),
+                            Some(quire_canonical::Node::Bool(true))
+                        );
+                    rational || positive_infinity
                 })
             } else {
                 row.get("rank").is_some()
@@ -432,14 +476,17 @@ fn reward_subject(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let binding = claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|bound| &bound.reference);
-    let (graph, _, reward) = super::super::reward::enumerate(
+    let bindings = claim_bindings(system, claim)?;
+    let references = bindings
+        .iter()
+        .map(|binding| binding.reference.clone())
+        .collect::<Vec<_>>();
+    let (graph, _, reward) = super::super::reward::enumerate_bindings(
         system,
         claim,
         reward,
         until,
-        reference,
+        &references,
         None,
         limits,
         cancel,
@@ -686,6 +733,462 @@ fn rows(
         cx.cancel,
         allow_partial,
     )?)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum ExtendedRewardValue {
+    Finite(Rational),
+    PositiveInfinity,
+}
+
+fn extended_reward_cmp(
+    left: &ExtendedRewardValue,
+    right: &ExtendedRewardValue,
+) -> std::cmp::Ordering {
+    match (left, right) {
+        (ExtendedRewardValue::Finite(left), ExtendedRewardValue::Finite(right)) => left.cmp(right),
+        (ExtendedRewardValue::Finite(_), ExtendedRewardValue::PositiveInfinity) => {
+            std::cmp::Ordering::Less
+        }
+        (ExtendedRewardValue::PositiveInfinity, ExtendedRewardValue::Finite(_)) => {
+            std::cmp::Ordering::Greater
+        }
+        (ExtendedRewardValue::PositiveInfinity, ExtendedRewardValue::PositiveInfinity) => {
+            std::cmp::Ordering::Equal
+        }
+    }
+}
+
+/// Recompute the states whose expected total reward is infinite, using only
+/// the independently enumerated product graph and the checked objective.
+#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+fn expected_reward_infinite_states(
+    graph: &CheckerGraph,
+    objective: ProbabilityObjective,
+    reward: &super::super::reward::RewardGraph,
+    cx: &mut Context<'_, '_>,
+) -> Result<BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
+    let targets = graph
+        .states
+        .iter()
+        .filter_map(|(key, state)| (state.terminal == Some(true)).then_some(key.clone()))
+        .collect::<BTreeSet<_>>();
+    match objective {
+        ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
+            // A minimum can stay forever at no cost, or reach a target with
+            // probability one. First find the greatest set in which each
+            // state has a closed zero-cost action; this includes zero-cost
+            // end components and dead ends. Then compute the almost-sure
+            // attractor of targets and those safe recurrent states.
+            let zero = rational(0);
+            let mut zero_cost_closed = graph
+                .states
+                .keys()
+                .filter(|key| !targets.contains(*key))
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            loop {
+                let mut changed = false;
+                for (key, state) in &graph.states {
+                    cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+                    if targets.contains(key) || !zero_cost_closed.contains(key) {
+                        continue;
+                    }
+                    let has_closed_zero_cost_choice = if state.choices.is_empty() {
+                        true
+                    } else {
+                        state
+                            .choices
+                            .iter()
+                            .enumerate()
+                            .any(|(choice_index, choice)| {
+                                let Some(costs) = reward
+                                    .costs
+                                    .get(key)
+                                    .and_then(|choices| choices.get(choice_index))
+                                else {
+                                    return false;
+                                };
+                                costs.len() == choice.len()
+                                    && choice.iter().enumerate().all(|(edge_index, edge)| {
+                                        edge.probability == zero
+                                            || costs[edge_index] == zero
+                                                && zero_cost_closed.contains(&edge.target)
+                                    })
+                            })
+                    };
+                    if !has_closed_zero_cost_choice {
+                        zero_cost_closed.remove(key);
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            let mut region = graph.states.keys().cloned().collect::<BTreeSet<_>>();
+            loop {
+                let mut attractor = targets
+                    .union(&zero_cost_closed)
+                    .filter(|key| region.contains(*key))
+                    .cloned()
+                    .collect::<BTreeSet<_>>();
+                loop {
+                    let mut changed = false;
+                    for (key, state) in &graph.states {
+                        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+                        if !region.contains(key) || attractor.contains(key) {
+                            continue;
+                        }
+                        if state.choices.iter().any(|choice| {
+                            !choice.is_empty()
+                                && choice.iter().all(|edge| region.contains(&edge.target))
+                                && choice.iter().any(|edge| attractor.contains(&edge.target))
+                        }) {
+                            attractor.insert(key.clone());
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                }
+                if attractor == region {
+                    break;
+                }
+                region = attractor;
+            }
+            Ok(graph
+                .states
+                .keys()
+                .filter(|key| !region.contains(*key))
+                .cloned()
+                .collect())
+        }
+        ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
+            // A maximum is infinite only if it can reach a selectable end
+            // component that earns positive reward recurrently. Closed
+            // zero-reward loops alone have finite total reward.
+            let non_targets = graph
+                .states
+                .keys()
+                .filter(|key| !targets.contains(*key))
+                .cloned()
+                .collect::<Vec<_>>();
+            let indices = non_targets
+                .iter()
+                .enumerate()
+                .map(|(index, key)| (key.clone(), index))
+                .collect::<BTreeMap<_, _>>();
+            let mut actions = Vec::with_capacity(non_targets.len());
+            for key in &non_targets {
+                let state = &graph.states[key];
+                let mut state_actions = Vec::with_capacity(state.choices.len());
+                for choice in &state.choices {
+                    cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+                    let positive_edges = choice
+                        .iter()
+                        .filter(|edge| edge.probability > rational(0))
+                        .collect::<Vec<_>>();
+                    let successors = positive_edges
+                        .iter()
+                        .filter_map(|edge| indices.get(&edge.target).copied())
+                        .collect::<Vec<_>>();
+                    if !positive_edges.is_empty() && successors.len() == positive_edges.len() {
+                        state_actions.push(successors);
+                    }
+                }
+                actions.push(state_actions);
+            }
+            let components = super::long_run::reconstructed_end_components(&actions, &mut || {
+                cx.tick(CyclicMdpProbabilityPhase::Rows)
+            })?;
+            let mut infinite = BTreeSet::new();
+            for component in components {
+                let members = component
+                    .iter()
+                    .filter_map(|index| non_targets.get(*index))
+                    .cloned()
+                    .collect::<BTreeSet<_>>();
+                let earns_positive_reward = members.iter().any(|key| {
+                    let state = &graph.states[key];
+                    state
+                        .choices
+                        .iter()
+                        .enumerate()
+                        .any(|(choice_index, choice)| {
+                            let Some(costs) = reward
+                                .costs
+                                .get(key)
+                                .and_then(|choices| choices.get(choice_index))
+                            else {
+                                return false;
+                            };
+                            costs.len() == choice.len()
+                                && choice.iter().enumerate().any(|(edge_index, edge)| {
+                                    edge.probability > rational(0)
+                                        && costs[edge_index] > rational(0)
+                                        && members.contains(&edge.target)
+                                })
+                                && choice.iter().all(|edge| {
+                                    edge.probability == rational(0)
+                                        || members.contains(&edge.target)
+                                })
+                        })
+                });
+                if earns_positive_reward {
+                    infinite.extend(members);
+                }
+            }
+            loop {
+                let mut changed = false;
+                for (key, state) in &graph.states {
+                    cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+                    if infinite.contains(key) || targets.contains(key) {
+                        continue;
+                    }
+                    if state.choices.iter().any(|choice| {
+                        choice.iter().any(|edge| {
+                            edge.probability > rational(0) && infinite.contains(&edge.target)
+                        })
+                    }) {
+                        infinite.insert(key.clone());
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            Ok(infinite)
+        }
+        ProbabilityObjective::Workload => {
+            let mut finite = targets;
+            loop {
+                let mut changed = false;
+                for (key, state) in &graph.states {
+                    cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+                    if finite.contains(key) {
+                        continue;
+                    }
+                    if state.choices.len() == 1
+                        && state.choices[0].iter().all(|edge| {
+                            edge.probability == rational(0) || finite.contains(&edge.target)
+                        })
+                    {
+                        finite.insert(key.clone());
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            Ok(graph
+                .states
+                .keys()
+                .filter(|key| !finite.contains(*key))
+                .cloned()
+                .collect())
+        }
+    }
+}
+
+#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+fn check_expected_reward_exact(
+    graph: &CheckerGraph,
+    objective: ProbabilityObjective,
+    bound: &Bound,
+    reward: &super::super::reward::RewardGraph,
+    finite_rows: &[ExactProbabilityValue],
+    infinity_rows: &[ProbabilityProductKey],
+    bytes: &[u8],
+    cx: &mut Context<'_, '_>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let infinite = expected_reward_infinite_states(graph, objective, reward, cx)?;
+    let markers = infinity_rows.iter().cloned().collect::<BTreeSet<_>>();
+    let mut values = BTreeMap::new();
+    for row in finite_rows {
+        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+        let graph_contains = graph.states.contains_key(&row.state);
+        let negative = row.value < rational(0);
+        let duplicate = values.contains_key(&row.state);
+        if !graph_contains || negative || duplicate {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+        values.insert(row.state.clone(), row.value.clone());
+        check_scalar(&row.value, cx.limits)?;
+    }
+    for key in graph.states.keys() {
+        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+        let derived_infinite = infinite.contains(key);
+        if derived_infinite != markers.contains(key) {
+            return Ok(rejected(
+                ProbabilityCertificateRule::InequalityFails,
+                key.clone(),
+            ));
+        }
+        if !derived_infinite && !values.contains_key(key) {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+    }
+    if markers.iter().any(|key| !graph.states.contains_key(key))
+        || values.len().saturating_add(markers.len()) != graph.states.len()
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+
+    for (key, state) in &graph.states {
+        cx.tick(CyclicMdpProbabilityPhase::ActionSums)?;
+        if infinite.contains(key) {
+            continue;
+        }
+        let offered = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        let expected = if state.terminal == Some(true) {
+            rational(0)
+        } else {
+            let mut selected: Option<ExtendedRewardValue> = None;
+            for (choice_index, choice) in state.choices.iter().enumerate() {
+                let mut sum = rational(0);
+                let mut infinite_sum = false;
+                for (edge_index, edge) in choice.iter().enumerate() {
+                    if edge.probability == rational(0) {
+                        continue;
+                    }
+                    if infinite.contains(&edge.target) {
+                        infinite_sum = true;
+                        break;
+                    }
+                    let continuation = values
+                        .get(&edge.target)
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
+                    let cost = reward
+                        .costs
+                        .get(key)
+                        .and_then(|choices| choices.get(choice_index))
+                        .and_then(|costs| costs.get(edge_index))
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
+                    sum = arithmetic(
+                        filament_exact::RationalArithmetic::Add(
+                            &sum,
+                            &edge.probability.mul(&cost.add(continuation)),
+                        ),
+                        &mut cx.meter,
+                        cx.cancel,
+                    )?;
+                }
+                let value = if infinite_sum {
+                    ExtendedRewardValue::PositiveInfinity
+                } else {
+                    ExtendedRewardValue::Finite(sum)
+                };
+                selected = Some(match selected {
+                    None => value,
+                    Some(previous) => match objective {
+                        ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
+                            if extended_reward_cmp(&value, &previous).is_lt() {
+                                value
+                            } else {
+                                previous
+                            }
+                        }
+                        ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
+                            if extended_reward_cmp(&value, &previous).is_gt() {
+                                value
+                            } else {
+                                previous
+                            }
+                        }
+                        ProbabilityObjective::Workload if state.choices.len() == 1 => value,
+                        ProbabilityObjective::Workload => {
+                            return Err(ProbabilityDocumentError::Unsupported)
+                        }
+                    },
+                });
+            }
+            match selected.ok_or(ProbabilityDocumentError::Malformed)? {
+                ExtendedRewardValue::Finite(value) => value,
+                ExtendedRewardValue::PositiveInfinity => {
+                    return Ok(rejected(
+                        ProbabilityCertificateRule::InequalityFails,
+                        key.clone(),
+                    ));
+                }
+            }
+        };
+        if offered != &expected {
+            return Ok(rejected(
+                ProbabilityCertificateRule::InequalityFails,
+                key.clone(),
+            ));
+        }
+    }
+
+    let mut selected_root: Option<(ProbabilityProductKey, ExtendedRewardValue)> = None;
+    for root in &graph.initial_states {
+        let value = if infinite.contains(root) {
+            ExtendedRewardValue::PositiveInfinity
+        } else {
+            ExtendedRewardValue::Finite(
+                values
+                    .get(root)
+                    .cloned()
+                    .ok_or(ProbabilityDocumentError::Malformed)?,
+            )
+        };
+        selected_root = Some(match selected_root {
+            None => (root.clone(), value),
+            Some((previous_root, previous)) => {
+                let ordering = extended_reward_cmp(&value, &previous);
+                let take = match objective {
+                    ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
+                        ordering.is_lt()
+                    }
+                    ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
+                        ordering.is_gt()
+                    }
+                    ProbabilityObjective::Workload => match bound {
+                        Bound::AtLeast(_) => ordering.is_lt(),
+                        Bound::AtMost(_) => ordering.is_gt(),
+                    },
+                };
+                if take {
+                    (root.clone(), value)
+                } else {
+                    (previous_root, previous)
+                }
+            }
+        });
+    }
+    let (root, selected) = selected_root.ok_or(ProbabilityDocumentError::Malformed)?;
+    let meets = match (&selected, bound) {
+        (ExtendedRewardValue::PositiveInfinity, Bound::AtLeast(_)) => true,
+        (ExtendedRewardValue::PositiveInfinity, Bound::AtMost(_)) => false,
+        (ExtendedRewardValue::Finite(value), Bound::AtLeast(threshold)) => value >= threshold,
+        (ExtendedRewardValue::Finite(value), Bound::AtMost(threshold)) => value <= threshold,
+    };
+    if !meets {
+        return Ok(rejected(ProbabilityCertificateRule::ThresholdMissed, root));
+    }
+    if matches!(selected, ExtendedRewardValue::PositiveInfinity) {
+        return Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(
+            ProbabilityValueFreeAcceptance {
+                document: bytes.into(),
+                side: match bound {
+                    Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
+                    Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
+                },
+            },
+        ));
+    }
+    let ExtendedRewardValue::Finite(_) = selected else {
+        unreachable!()
+    };
+    let mut check = super::check_threshold_at(&root, &values, bound, true, cx.limits, cx.cancel)?;
+    if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
+        accepted.document = Some(bytes.into());
+    }
+    Ok(check)
 }
 
 fn sums(
@@ -1167,6 +1670,7 @@ fn check_with_context(
     let fair_lower_bound = fair_mdp && cx.bound_side == Some(SubsystemBoundKind::Lower);
     cx.fair_mdp = fair_mdp;
     let mut fairness_records = Vec::new();
+    let mut positive_infinity_values = Vec::new();
     let document = match read_document_profile(
         bytes,
         limits,
@@ -1175,6 +1679,7 @@ fn check_with_context(
         !fair_mdp,
         Some(&mut fairness_records),
         &mut cx.storage,
+        Some(&mut positive_infinity_values),
     ) {
         Ok(document) => document,
         Err(error) => return document_admission_error(error),
@@ -1270,6 +1775,21 @@ fn check_with_context(
         || document.reward.as_ref() != reward.as_ref().map(|reward| &reward.objective)
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    if cx.reward && offer.side.is_none() {
+        let Some(reward) = reward.as_ref() else {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        };
+        return check_expected_reward_exact(
+            &graph,
+            objective,
+            &bound,
+            reward,
+            &document.values,
+            &positive_infinity_values,
+            bytes,
+            &mut cx,
+        );
     }
     if let (Some(side), Some(captured)) = (offer.side, captured) {
         // FR-1042 value bounds currently cover cyclic reward only on a
@@ -1990,6 +2510,7 @@ mod tests {
             cyclic_mdp: true,
             fair_mdp: false,
             fairness: Vec::new(),
+            positive_infinity_values: Vec::new(),
         };
         let cancel = Cancel::new();
         let bytes = write_probability_proof_document(&proof, limits, &cancel).unwrap();
@@ -2028,6 +2549,7 @@ mod tests {
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: Vec::new(),
+            positive_infinity_values: Vec::new(),
         };
         let mut expected = proof.clone();
         expected.document.ranking.clear();
@@ -2073,6 +2595,7 @@ mod tests {
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: Vec::new(),
+            positive_infinity_values: Vec::new(),
         };
         let bytes = write_value_bounds_proof_document(
             &proof,
@@ -2115,6 +2638,57 @@ mod tests {
         ProbabilityProductKey(vec![n])
     }
 
+    /// FR-203-AC-24: replay accepts a finite maximum expected-reward proof
+    /// when the only closed selectable component earns zero reward.
+    #[trace("FR-203-AC-24", "FSpec-FR-412-AC-45")]
+    #[test]
+    fn maximum_expected_reward_zero_reward_self_loop_is_finite() {
+        let key = key(0);
+        let graph = CheckerGraph {
+            initial: key.clone(),
+            initial_states: vec![key.clone()],
+            states: BTreeMap::from([(
+                key.clone(),
+                CheckerState {
+                    terminal: None,
+                    choices: vec![vec![ProbabilityEdge {
+                        target: key.clone(),
+                        probability: rational(1),
+                    }]],
+                },
+            )]),
+            scheduler_actions: BTreeMap::new(),
+            actions_by_state: None,
+        };
+        let reward = super::super::super::reward::RewardGraph {
+            objective: ProbabilityRewardObjective {
+                model: crate::fixture_node(1),
+                name: filament_exact::Identifier::new("cost").unwrap(),
+                unit: None,
+            },
+            costs: BTreeMap::from([(key.clone(), vec![vec![rational(0)]])]),
+        };
+        let finite_rows = [ExactProbabilityValue {
+            state: key,
+            value: rational(0),
+        }];
+        let cancel = Cancel::new();
+        let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
+        assert!(matches!(
+            check_expected_reward_exact(
+                &graph,
+                ProbabilityObjective::Maximum,
+                &Bound::AtMost(rational(0)),
+                &reward,
+                &finite_rows,
+                &[],
+                b"finite-zero-reward-proof",
+                &mut cx,
+            ),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ));
+    }
+
     /// Rank completion accounts for the unnamed frontier independently of
     /// admission of the named rows, and stops before retaining another key.
     #[trace("TC-3151", "FR-1042-AC-8", "FSpec-FR-412-AC-5")]
@@ -2123,6 +2697,7 @@ mod tests {
         use filament_exact::{CancelCause, LimitKind};
 
         let named = CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             states: BTreeMap::from([
                 (
@@ -2283,6 +2858,7 @@ mod tests {
         };
         (
             CheckerGraph {
+                initial_states: vec![key(0)],
                 initial: key(0),
                 states,
                 scheduler_actions: Default::default(),
@@ -2332,6 +2908,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
         let graph = CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             actions_by_state: None,
             states: BTreeMap::from([

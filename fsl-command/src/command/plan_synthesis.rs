@@ -15,7 +15,8 @@ use std::time::Duration;
 use filament_exact::{Cancel, Integer, ValueType};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::plan_search::{
-    search, Direction, PlanLengths, PlanResult, PlanSearchError, PlanSearchRequest,
+    search, Direction, PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanSearchRequest,
+    PlanStatus, ReportedPlan,
 };
 use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
@@ -46,6 +47,14 @@ pub(super) struct PlanRun<'r, 'i> {
     pub package: &'r CheckedPackage,
     /// The selected declaration.
     pub checked: &'r CheckedSynthesis,
+    /// The engine set selected by this native run.
+    pub engines: &'r fsl_analyze::analyze::Engines,
+    /// The caller's cancellation token for this native run.
+    pub cancel: &'r Cancel,
+    /// The checked package's emitted node identities.
+    pub wire: &'r fsl_semantics::check::wire_id::WireGraph,
+    /// The synthesis request node used as the generated plan goal.
+    pub synthesis_node: &'r filament_exact::NodeKey,
     /// The `synthesis` member as the caller sent it.
     pub member: &'r Json,
     /// The domain packages of the request's models, by identity.
@@ -171,14 +180,32 @@ pub(super) fn run(
         declaration,
         package,
         checked,
+        engines,
+        cancel,
+        wire,
+        synthesis_node,
         member,
         packages,
         intake,
     } = plan;
     let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)?;
     request
-        .check_grammar(false, NATIVE_RUN_POINTER)
+        .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
         .map_err(request_refusal)?;
+    if checked.is_hybrid_plan() {
+        return run_hybrid_plan(
+            package_name,
+            declaration,
+            package,
+            checked,
+            engines,
+            cancel,
+            wire,
+            synthesis_node,
+            &request,
+            started,
+        );
+    }
     let lengths = lengths(checked)?;
     let Some(initial) = request.initial.as_deref() else {
         return Err(refusal(
@@ -433,6 +460,352 @@ pub(super) fn run(
     };
     let document = plan_request::plan_outcome(header, &result, rendered.as_ref());
     Ok((plan_request::exit_code(result.status), document))
+}
+
+#[implements("FR-1021-AC-3")]
+fn run_hybrid_plan(
+    package_name: &str,
+    declaration: &str,
+    package: &CheckedPackage,
+    checked: &CheckedSynthesis,
+    engines: &fsl_analyze::analyze::Engines,
+    cancel: &Cancel,
+    wire: &fsl_semantics::check::wire_id::WireGraph,
+    synthesis_node: &filament_exact::NodeKey,
+    request: &PlanRequest,
+    started: std::time::Instant,
+) -> super::Result<(u8, Json)> {
+    let objective = objective(checked);
+    let header = OutcomeHeader {
+        package: package_name,
+        declaration,
+        objective: &objective,
+        limits: &request.limits,
+    };
+    let model_name = checked
+        .grammar_name()
+        .rsplit("::")
+        .next()
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| method_failure("the checked hybrid grammar has no model name"))?;
+    let Some(model) = package
+        .graph()
+        .hybrid_models()
+        .iter()
+        .find(|model| model.name.as_str() == model_name)
+    else {
+        return Err(method_failure("the checked hybrid plan model is missing"));
+    };
+    let Some(goal_name) = checked.hybrid_goal_mode() else {
+        let outcome = plan_request::unsupported_outcome(
+            header,
+            json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
+        );
+        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
+    };
+    let Some(goal_mode) = model
+        .modes
+        .iter()
+        .position(|mode| mode.name.as_str() == goal_name)
+        .map(fsl_semantics::check::ModeIndex::new)
+    else {
+        let outcome = plan_request::unsupported_outcome(
+            header,
+            json!({"type": "unsupported_construct", "construct": "hybrid-plan-goal"}),
+        );
+        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
+    };
+    let Some(grid) = request.dwell_grid.as_ref() else {
+        return Err(request_refusal(PlanRequestRefusal {
+            pointer: format!("{NATIVE_RUN_POINTER}/dwell_grid"),
+            cause: super::plan_request::PlanRequestCause::MissingMember,
+        }));
+    };
+    let schedule = match one_step_schedule(package.graph(), model, goal_mode, grid) {
+        Ok(schedule) => schedule,
+        Err(ScheduleFailure::GridExhausted) => {
+            let result = PlanResult {
+                status: PlanStatus::Incomplete,
+                plan: None,
+                objective: None,
+                bound: None,
+                certificate: None,
+                certified: false,
+                explored: PlanExplored::default(),
+                cause: Some(fsl_analyze::plan_search::PlanStopCause::GridExhausted {
+                    dwell_grid: grid.clone(),
+                }),
+                negative_step: None,
+            };
+            let outcome = plan_request::plan_outcome(header, &result, None);
+            return Ok((plan_request::exit_code(result.status), outcome));
+        }
+        Err(ScheduleFailure::Unsupported) => {
+            let outcome = plan_request::plan_outcome(
+                header,
+                &PlanResult {
+                    status: PlanStatus::Inconclusive,
+                    plan: None,
+                    objective: None,
+                    bound: None,
+                    certificate: None,
+                    certified: false,
+                    explored: PlanExplored::default(),
+                    cause: None,
+                    negative_step: None,
+                },
+                None,
+            );
+            return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
+        }
+    };
+    let deadline_ms = request
+        .deadline_ms
+        .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()))
+        .map(|remaining| u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
+    let provider_request = fsl_replay::HybridPlanSolveRequest {
+        graph: package.graph(),
+        wire,
+        model,
+        synthesis: synthesis_node,
+        schedule: &schedule,
+        goal_mode,
+        budget: fsl_replay::SolverBudget::default(),
+        options: std::collections::BTreeMap::new(),
+        deadline_ms,
+    };
+    let Some(answer) = engines.solve_hybrid_plan(&provider_request, cancel) else {
+        let outcome = plan_request::unsupported_outcome(
+            header,
+            json!({"type": "unavailable-capability", "capability": "hybrid-plan-validation"}),
+        );
+        return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
+    };
+    if let Err(trace_error) = answer.check_trace_bounds() {
+        return Err(refusal(
+            &trace_error.pointer,
+            "invalid-result",
+            format!("{}: {}", trace_error.code.as_str(), trace_error.pointer),
+        ));
+    }
+    if let Some(cause) = cancel.cause() {
+        let result = PlanResult {
+            status: PlanStatus::Incomplete,
+            plan: None,
+            objective: None,
+            bound: None,
+            certificate: None,
+            certified: false,
+            explored: PlanExplored::default(),
+            cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
+            negative_step: None,
+        };
+        let outcome = plan_request::plan_outcome(header, &result, None);
+        return Ok((plan_request::exit_code(result.status), outcome));
+    }
+    let elapsed = schedule
+        .elapsed()
+        .ok_or_else(|| method_failure("the hybrid schedule is malformed"))?;
+    let validated = match answer.verdict {
+        fsl_replay::HybridPlanVerdict::Validated => {
+            answer.check_exact_certificate(&provider_request).is_ok()
+        }
+        fsl_replay::HybridPlanVerdict::Infeasible
+        | fsl_replay::HybridPlanVerdict::Inconclusive
+        | fsl_replay::HybridPlanVerdict::Unsupported(_) => false,
+    };
+    if !validated {
+        let outcome = plan_request::plan_outcome(
+            header,
+            &PlanResult {
+                status: PlanStatus::Inconclusive,
+                plan: None,
+                objective: None,
+                bound: None,
+                certificate: None,
+                certified: false,
+                explored: PlanExplored::default(),
+                cause: None,
+                negative_step: None,
+            },
+            None,
+        );
+        return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
+    }
+    let initial_mode = model.initial[0].mode;
+    let target_mode = &model.modes[goal_mode.get()].name;
+    let rendered = RenderedPlan {
+        steps: schedule
+            .dwells
+            .iter()
+            .zip(&schedule.target_modes)
+            .map(|(dwell, target)| RenderedStep {
+                operation: model.modes[target.get()].name.as_str().to_owned(),
+                arguments: Vec::new(),
+                receiver: None,
+                outcome_ordinal: None,
+                delay: Some(json!({
+                    "type": "rational",
+                    "numerator": dwell.numerator().as_big().to_string(),
+                    "denominator": dwell.denominator().as_big().to_string(),
+                })),
+            })
+            .collect(),
+        states: vec![
+            json!({"mode": model.modes[initial_mode.get()].name.as_str()}),
+            json!({"mode": target_mode.as_str()}),
+        ],
+    };
+    let length = u64::try_from(schedule.dwells.len()).unwrap_or(u64::MAX);
+    let result = PlanResult {
+        status: PlanStatus::Feasible,
+        plan: Some(ReportedPlan {
+            states: Vec::new(),
+            scenarios: Vec::new(),
+            steps: Vec::new(),
+        }),
+        objective: Some(filament_exact::Rational::from_integer(Integer::from(
+            length,
+        ))),
+        bound: None,
+        certificate: None,
+        certified: true,
+        explored: PlanExplored {
+            states: 1,
+            work: 1,
+            nan_objectives: 0,
+            undefined_objectives: 0,
+        },
+        cause: None,
+        negative_step: None,
+    };
+    let _ = elapsed;
+    let outcome = plan_request::plan_outcome(header, &result, Some(&rendered));
+    Ok((plan_request::exit_code(result.status), outcome))
+}
+
+enum ScheduleFailure {
+    GridExhausted,
+    Unsupported,
+}
+
+#[implements("FR-1021-AC-3")]
+fn one_step_schedule(
+    graph: &fsl_semantics::CheckedGraph,
+    model: &fsl_semantics::check::CheckedHybridModel,
+    goal: fsl_semantics::check::ModeIndex,
+    grid: &filament_exact::Rational,
+) -> Result<fsl_replay::HybridPlanSchedule, ScheduleFailure> {
+    use fsl_semantics::check::{CompareOp, HybridTerm};
+
+    let mut meter = fsl_replay::HybridReplayMeter::new(100_000);
+    let mut reader = fsl_replay::HybridModelReader::new(graph, model, &mut meter)
+        .map_err(|_| ScheduleFailure::Unsupported)?;
+    if reader.initial_entries() != 1 {
+        return Err(ScheduleFailure::Unsupported);
+    }
+    let initial_mode = reader.initial_mode(0);
+    let state = fsl_replay::exact_hybrid_plan_initial_state(graph, model, 0)
+        .ok_or(ScheduleFailure::Unsupported)?;
+    let box_state = state
+        .iter()
+        .cloned()
+        .map(fsl_replay::HybridInterval::point)
+        .collect::<Vec<_>>();
+    let rates = reader
+        .rates(initial_mode, &box_state)
+        .map_err(|_| ScheduleFailure::Unsupported)?;
+    let rates = rates
+        .iter()
+        .map(|rate| match (&rate.lower, &rate.upper) {
+            (Some(lower), Some(upper)) if lower == upper => Some(lower.clone()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(ScheduleFailure::Unsupported)?;
+    let mode = model
+        .modes
+        .get(initial_mode)
+        .ok_or(ScheduleFailure::Unsupported)?;
+    let mut candidates = Vec::new();
+    let mut exhausted_grid = false;
+    let mut unsupported = false;
+    for (index, transition) in mode
+        .transitions
+        .iter()
+        .enumerate()
+        .filter(|(_, transition)| transition.target == goal)
+    {
+        let HybridTerm::Compare(operator, left, right) = &transition.guard else {
+            unsupported = true;
+            continue;
+        };
+        let (variable, threshold, operator) = match (left.as_ref(), right.as_ref()) {
+            (HybridTerm::Variable(variable), HybridTerm::Constant(value)) => {
+                (*variable, value, *operator)
+            }
+            (HybridTerm::Constant(value), HybridTerm::Variable(variable)) => {
+                let operator = match operator {
+                    CompareOp::Eq => CompareOp::Eq,
+                    CompareOp::Ne => CompareOp::Ne,
+                    CompareOp::Lt => CompareOp::Gt,
+                    CompareOp::Le => CompareOp::Ge,
+                    CompareOp::Ge => CompareOp::Le,
+                    CompareOp::Gt => CompareOp::Lt,
+                };
+                (*variable, value, operator)
+            }
+            _ => {
+                unsupported = true;
+                continue;
+            }
+        };
+        let slot = variable.get();
+        let (Some(start), Some(rate)) = (state.get(slot), rates.get(slot)) else {
+            unsupported = true;
+            continue;
+        };
+        let Some(dwell) = threshold.sub(start).div(rate) else {
+            unsupported = true;
+            continue;
+        };
+        if dwell.numerator().is_negative() {
+            unsupported = true;
+            continue;
+        }
+        let crosses = match operator {
+            CompareOp::Ge => {
+                !rate.numerator().is_negative() && !rate.numerator().is_zero() && start < threshold
+            }
+            CompareOp::Le => rate.numerator().is_negative() && start > threshold,
+            CompareOp::Eq => !rate.numerator().is_zero() && start != threshold,
+            CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
+        };
+        if !crosses {
+            unsupported = true;
+            continue;
+        }
+        let Some(grid_count) = dwell.div(grid) else {
+            unsupported = true;
+            continue;
+        };
+        if grid_count.denominator() != &Integer::from(1_i64) {
+            exhausted_grid = true;
+            continue;
+        }
+        candidates.push((index, dwell));
+    }
+    let [(_transition, dwell)] = candidates.as_slice() else {
+        return if candidates.is_empty() && exhausted_grid && !unsupported {
+            Err(ScheduleFailure::GridExhausted)
+        } else {
+            Err(ScheduleFailure::Unsupported)
+        };
+    };
+    Ok(fsl_replay::HybridPlanSchedule {
+        dwells: vec![dwell.clone()],
+        target_modes: vec![goal],
+    })
 }
 
 /// The evaluation meter's limits: the plan request's `accounting` over the

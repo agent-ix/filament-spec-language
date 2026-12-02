@@ -72,6 +72,7 @@ mod guarantee;
 mod hybrid;
 mod hyper_clause;
 mod identity_budget;
+mod index_identity;
 mod inventory_ceilings;
 mod large_cycle;
 mod let_binder;
@@ -3719,7 +3720,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
 
     let missing = fsl_semantics::model::intake::admit_unit(
         &unit_selections(&fixture),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect_err("no domain package is supplied");
@@ -3877,7 +3878,7 @@ fn read_linked(package: &CheckedPackage) {
     let mut evidence = read_evidence(&emission);
     crate::checked_v2::supply_closure(
         package,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,
@@ -5179,8 +5180,10 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
     assert_eq!(flow_ms["scale"], "1/1000");
     models.insert(
         "acme/flow".to_owned(),
-        quire_canonical::to_vec(&flow, ceiling().canonical())
-            .expect("the flow model with a derived unit remains canonical"),
+        std::sync::Arc::new(
+            quire_canonical::to_vec(&flow, ceiling().canonical())
+                .expect("the flow model with a derived unit remains canonical"),
+        ),
     );
     let read_equivalence = |declaration: &str| {
         let source_time = if declaration.contains("~ Time by") {

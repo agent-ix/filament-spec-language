@@ -37,7 +37,7 @@ fn compile(unit: &str, limits: SpineLimits) -> Result<ComposedUnit, Box<CompileR
         source(),
         "refinement.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -133,7 +133,7 @@ fn a_broken_setup_is_a_tool_failure() {
         source(),
         "clause-run-config-version.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     );
@@ -156,7 +156,7 @@ fn a_broken_setup_is_a_tool_failure() {
         source(),
         "refinement.native",
         format!("{HEADER}function f using v(): Boolean pure {{ true }}\n").as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &dependencies,
         SpineLimits::default(),
     );
@@ -639,7 +639,7 @@ fn a_compile_refusal_classifies_as_fr_341_does() {
         snapshot: config_version_document_ref("snap"),
         snapshot_path: None,
     });
-    request.packages = BTreeMap::new();
+    request.packages = fsl_semantics::model::intake::PackageInput::new();
     let report = run_clause(request).unwrap();
     let classified = assert_run(
         &report,

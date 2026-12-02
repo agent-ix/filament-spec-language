@@ -565,17 +565,42 @@ mod package_admission_test_api {
     use std::sync::Arc;
 
     use filament_contract_model::NativeJoinBudget;
+    use fsl_semantics::model::intake::PackageInput;
 
     use crate::{CheckedPackageV2, PackageAdmissionRefusal, V2ReadLimits};
     use filament_contract_model::CheckedPackageEvidence;
 
+    /// A test fixture's package documents, either before or after intake.
+    pub trait PackageDocumentSource {
+        /// Materializes the documents in the admission reader's owned form.
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>>;
+    }
+
+    impl PackageDocumentSource for BTreeMap<String, Vec<u8>> {
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+            self.clone()
+        }
+    }
+
+    impl PackageDocumentSource for PackageInput {
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+            self.iter()
+                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .collect()
+        }
+    }
+
     /// Admit a fixture package without an extension catalog. Test-only.
-    pub fn admit_checked_package(
+    pub fn admit_checked_package<D: PackageDocumentSource + ?Sized>(
         bytes: &[u8],
-        documents: &BTreeMap<String, Vec<u8>>,
+        documents: &D,
         limits: V2ReadLimits,
     ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-        crate::package_admission::admit_checked_package(bytes, documents, limits)
+        crate::package_admission::admit_checked_package(
+            bytes,
+            &documents.package_documents(),
+            limits,
+        )
     }
 
     /// Admit a fixture package with dependency evidence. Test-only.
@@ -626,6 +651,7 @@ mod package_admission_test_api {
 pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,
     admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
+    PackageDocumentSource,
 };
 #[cfg(feature = "std")]
 mod native_join_failure;

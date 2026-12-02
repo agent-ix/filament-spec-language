@@ -33,6 +33,14 @@ impl<'a> Run<'_, 'a> {
             totals,
             |instance, totals| self.projected_instance(instance, totals),
             |explored, totals| {
+                if let Some(options) = self.request.fingerprint {
+                    return Ok(HyperOutcome::FingerprintComplete {
+                        fingerprint_bits: options.bits.get(),
+                        fingerprint_seed: options.seed.bytes(),
+                        fingerprint_key_inputs: totals.fingerprint_key_inputs,
+                        stats: totals.stats(),
+                    });
+                }
                 Ok(HyperOutcome::Holds {
                     certificates: self.certificates(explored)?,
                     stats: totals.stats(),

@@ -12,10 +12,13 @@
 //! cover the terminal record each outcome settles to (FR-169).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 use filament_exact::{Cancel, CancelCause, ObjectReference};
 use fsl_analyze::model_check::{
-    check_and_settle_state_graph, check_state_graph, GraphEdge, ModelCheckRefusal, NodeIndex,
+    check_and_settle_state_graph, check_state_graph, inject_spill_failure_once, FingerprintBits,
+    FingerprintOptions, FingerprintSeed, GraphEdge, ModelCheckRefusal, NodeIndex,
     SettledStateGraphRun, StateGraphItem, StateGraphRequest, StateGraphRun,
 };
 use fsl_eval::model_subject::ModelInstance;
@@ -31,6 +34,8 @@ use fsl_replay::{
     TerminalValue, WitnessSource, DEFAULT_MAX_WALK_STEPS, DEFAULT_WITNESS_SAMPLES,
     DEFAULT_WITNESS_SEED,
 };
+
+static SPILL_TEST_LOCK: Mutex<()> = Mutex::new(());
 use fsl_semantics::check::{PredicateRole, StateGraphForm};
 use ix_trace_rs::trace;
 
@@ -865,7 +870,10 @@ fn edge_names(run: &StateGraphRun, node: NodeIndex) -> Vec<String> {
                     .transition(edge)
                     .expect("retained edge has an interned transition")
                     .clone(),
-                post_state: run.graph.nodes[edge.target.index()].key.clone(),
+                post_state: run.graph.nodes[edge.target.index()]
+                    .key
+                    .clone()
+                    .expect("exact graph retains canonical keys"),
                 delay: None,
             })
         })
@@ -914,7 +922,7 @@ fn node_of(run: &StateGraphRun, state_key: StateKey) -> NodeIndex {
         .graph
         .nodes
         .iter()
-        .position(|node| node.key == state_key)
+        .position(|node| node.key.as_ref() == Some(&state_key))
         .expect("the state was explored");
     nodes(run)
         .into_iter()
@@ -1050,7 +1058,7 @@ fn each_worked_example_explores_once_to_its_graph() {
         .graph
         .nodes
         .iter()
-        .map(|node| node.key.clone())
+        .map(|node| node.key.clone().expect("exact graph retains keys"))
         .collect();
     assert_eq!(keys, states.keys().cloned().collect());
 
@@ -1062,7 +1070,13 @@ fn each_worked_example_explores_once_to_its_graph() {
         .graph
         .nodes
         .iter()
-        .map(|node| game.value(&states[&node.key], "g", "phase"))
+        .map(|node| {
+            game.value(
+                &states[node.key.as_ref().expect("exact graph retains keys")],
+                "g",
+                "phase",
+            )
+        })
         .collect();
     // Start 0, Mid 1, Lost 2, Won 3.
     assert_eq!(phases, vec![0, 1, 2, 3]);
@@ -1096,7 +1110,15 @@ fn a_horizon_and_a_state_limit_leave_their_nodes_open() {
         .graph
         .open
         .iter()
-        .map(|(node, cause)| (result.graph.nodes[node.index()].key.clone(), *cause))
+        .map(|(node, cause)| {
+            (
+                result.graph.nodes[node.index()]
+                    .key
+                    .clone()
+                    .expect("exact graph retains keys"),
+                *cause,
+            )
+        })
         .collect();
     assert_eq!(
         open,
@@ -1145,7 +1167,13 @@ fn an_undecided_contract_conjunction_leaves_only_its_node_open() {
         .graph
         .nodes
         .iter()
-        .map(|node| world.value(&states[&node.key], "a", "versionNumber"))
+        .map(|node| {
+            world.value(
+                &states[node.key.as_ref().expect("exact graph retains keys")],
+                "a",
+                "versionNumber",
+            )
+        })
         .collect();
     assert_eq!(versions, vec![0, 1]);
     assert_eq!(
@@ -1264,6 +1292,153 @@ fn the_explored_graph_is_a_function_of_the_request() {
     let (first, second) = (once(), once());
     assert_eq!(first.graph, second.graph);
     assert!(first.graph.nodes.iter().all(|node| !node.labels.is_empty()));
+}
+
+/// FR-126-AC-34 (TC-3245): spilling frontier and seen identities preserves
+/// discovery order, graph outcomes and certificates in exact and fingerprint
+/// modes.
+#[trace("TC-3245", "FR-126-AC-34")]
+#[test]
+fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
+    let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
+    let counter = counter_kernel_world("", "");
+    let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid seed");
+    let run = |spill_memory_ceiling_bytes, fingerprint| {
+        let mut request = counter.request(&["c"], Vec::new(), no_samples());
+        request.deadlock_freedom = true;
+        request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
+        request.fingerprint = fingerprint;
+        check_state_graph(request, &Cancel::new()).expect("the state graph is explored")
+    };
+    let exact_memory = run(None, None);
+    let exact_spill = run(Some(1024), None);
+    assert_eq!(exact_spill.graph, exact_memory.graph);
+    assert_eq!(exact_spill.items, exact_memory.items);
+    assert_eq!(exact_spill.deadlock, exact_memory.deadlock);
+
+    let fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed,
+    });
+    let fingerprint_memory = run(None, fingerprint);
+    let fingerprint_spill = run(Some(1024), fingerprint);
+    assert!(
+        fingerprint_memory
+            .graph
+            .nodes
+            .iter()
+            .all(|node| node.key.is_none()
+                && node.identity.as_ref().is_some_and(|key| key.len() == 8))
+    );
+    assert!(
+        fingerprint_spill
+            .graph
+            .nodes
+            .iter()
+            .all(|node| node.key.is_none()
+                && node.identity.as_ref().is_some_and(|key| key.len() == 8))
+    );
+    assert_eq!(fingerprint_spill.graph, fingerprint_memory.graph);
+    assert_eq!(fingerprint_spill.items, fingerprint_memory.items);
+    assert_eq!(fingerprint_spill.deadlock, fingerprint_memory.deadlock);
+
+    let too_small = run(Some(1), None);
+    assert_eq!(
+        too_small.graph.end,
+        stopped_at(ModelCheckLimit::SpillMemoryBytes, 1)
+    );
+    assert!(matches!(
+        too_small.deadlock,
+        Some(ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::SpillMemoryBytes,
+                value: 1,
+            }),
+            ..
+        })
+    ));
+}
+
+/// FR-126-AC-34 (TC-3245): a run without a spill ceiling creates no scratch;
+/// a spilling run removes its private scratch before returning.
+#[trace("TC-3245", "FR-126-AC-34")]
+#[test]
+fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
+    let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
+    let scratch_paths = || -> BTreeSet<PathBuf> {
+        let prefix = format!("fsl-model-check-{}-", std::process::id());
+        std::fs::read_dir(std::env::temp_dir())
+            .expect("read temp directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(&prefix))
+            })
+            .collect()
+    };
+    let counter = counter_kernel_world("", "");
+    let run = |spill_memory_ceiling_bytes| {
+        let mut request = counter.request(&["c"], Vec::new(), no_samples());
+        request.deadlock_freedom = true;
+        request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
+        check_state_graph(request, &Cancel::new()).expect("the state graph is explored")
+    };
+
+    let before = scratch_paths();
+    let _ = run(None);
+    assert_eq!(
+        scratch_paths(),
+        before,
+        "an unbounded run creates no scratch"
+    );
+
+    let before_spill = scratch_paths();
+    let _ = run(Some(1024));
+    assert_eq!(
+        scratch_paths(),
+        before_spill,
+        "spilled segments are removed before the result returns"
+    );
+}
+
+/// FR-126-AC-35 (TC-3245): each supported storage operation failure refuses
+/// the run with its store, operation and stable error category.
+#[trace("TC-3245", "FR-126-AC-35")]
+#[test]
+fn spill_storage_operation_failures_are_typed_refusals() {
+    let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
+    let counter = counter_kernel_world("", "");
+    for (store, operation) in [
+        ("frontier", "create"),
+        ("seen-set", "create"),
+        ("frontier", "read"),
+        ("seen-set", "read"),
+        ("frontier", "write"),
+        ("seen-set", "write"),
+        ("frontier", "flush"),
+        ("seen-set", "flush"),
+        ("frontier", "verify"),
+        ("seen-set", "verify"),
+        ("frontier", "close"),
+        ("seen-set", "close"),
+        ("frontier", "remove"),
+    ] {
+        inject_spill_failure_once(store, operation);
+        let mut request = counter.request(&["c"], Vec::new(), no_samples());
+        request.deadlock_freedom = true;
+        request.spill_memory_ceiling_bytes = Some(1024);
+        let refusal = check_state_graph(request, &Cancel::new())
+            .expect_err("an injected scratch failure refuses the check");
+        let ModelCheckRefusal::SpillStorage(error) = refusal else {
+            panic!("typed spill storage refusal: {refusal:?}");
+        };
+        assert_eq!(error.store, store, "{operation}");
+        assert_eq!(error.operation, operation, "{store}");
+        assert_eq!(error.category, "other", "{store} {operation}");
+    }
 }
 
 // ---------------------------------------------------------------- FR-166
@@ -1959,6 +2134,40 @@ fn always_possible_traps_and_holds() {
         decide(true, CAN_STILL_WIN, "CanStillWin").1,
         StateGraphOutcome::Holds { .. }
     ));
+}
+
+/// FR-126-AC-32/33 (TC-3244): fingerprint state-graph nodes retain only the
+/// fixed-width identity, while a found trap reconstructs the exact canonical
+/// path and returns the same outcome as exact mode.
+#[trace("TC-3244", "FR-126-AC-32", "FR-126-AC-33")]
+#[test]
+fn fingerprint_state_graph_replays_found_trap_with_exact_path() {
+    let world = game_world(false, false, CAN_STILL_WIN);
+    let exact = run(world.request(&["g"], vec![world.item("CanStillWin")], no_samples()));
+    let mut request = world.request(&["g"], vec![world.item("CanStillWin")], no_samples());
+    request.fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed: FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid seed"),
+    });
+    let fingerprint = run(request);
+
+    assert!(matches!(
+        exact.items[0][0].outcome,
+        StateGraphOutcome::Trapped { .. }
+    ));
+    assert_eq!(fingerprint.items[0][0].outcome, exact.items[0][0].outcome);
+    let StateGraphOutcome::Trapped { stem } = &fingerprint.items[0][0].outcome else {
+        panic!("fingerprint mode reconstructs the trap path");
+    };
+    assert_eq!(names(&stem.steps), ["play", "lose"]);
+    assert!(
+        fingerprint
+            .graph
+            .nodes
+            .iter()
+            .all(|node| node.key.is_none()
+                && node.identity.as_ref().is_some_and(|key| key.len() == 8))
+    );
 }
 
 /// FR-168-AC-3: §7.3's `InOneWay` returns `PathPair` with an empty stem,

@@ -79,7 +79,9 @@ use super::fair_summary::{
     CandidateEnables, CandidateRelation, FairLabel, FairMark, FairScope, WalkSummary,
 };
 use super::fair_walk::{fairness_constraints, FairModel};
+use super::fingerprint::fingerprint;
 use super::initial::{admit_initial, Refused};
+use super::FingerprintOptions;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
 
@@ -104,6 +106,10 @@ pub struct RefinementCheckRequest<'a> {
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for concrete/product searches (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
     /// bytes"); `None` runs on the published default.
     pub retained: Option<&'a Budget>,
@@ -117,10 +123,6 @@ pub struct AbstractProtocolBinding {
     /// The binding of the clause's symbolic capacities (FSpec FR-785).
     pub capacities: Vec<CapacityBinding>,
 }
-
-/// A product state's key: the concrete state's key bytes, its history
-/// values' key and its candidates' sorted state keys.
-type ProductKey = (Vec<u8>, Vec<u8>, Vec<Vec<u8>>);
 
 /// The protocol operation whose checked contract could not be evaluated,
 /// and the contract clause that was undefined.
@@ -136,8 +138,6 @@ struct UndeterminedContract<'a> {
 struct Node {
     state: ModelSimState,
     position: RefinementPosition,
-    /// Model candidate keys in the position's canonical candidate order.
-    abstract_keys: Vec<Vec<u8>>,
     depth: usize,
     parent: Option<(usize, ModelStep)>,
     initial_index: usize,
@@ -241,10 +241,12 @@ impl From<ModelCheckRefusal> for End {
 /// an internal fault. A fault of the liveness half is a refusal, not a
 /// `Fault` outcome, as FR-126's liveness phase returns it; the safety half
 /// and its certificate are discarded with it.
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_refinement(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     check_with(request, cancel, abstract_classes)
 }
 
@@ -373,6 +375,8 @@ fn check_with(
         abstract_protocol: protocol_system,
         limits: request.limits,
         max_depth: request.max_depth,
+        fingerprint: request.fingerprint,
+        fingerprint_key_inputs: 0,
         meter: simulation.meter,
         max_candidates: simulation.expansion.max_candidates,
         cancel,
@@ -409,6 +413,7 @@ fn check_with(
                     stats: run.stats(),
                 },
                 Ok(None) => match run.protocol_assumption_strengthening() {
+                    Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
                     Ok(()) => SafetyOutcome::HoldsUncertified { stats: run.stats() },
                     Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
                         cause,
@@ -448,6 +453,7 @@ fn check_with(
                     stats: run.stats(),
                 },
             },
+            Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
             Ok(()) => match run.certificate() {
                 Ok(certificate) => SafetyOutcome::Holds {
                     certificate: Box::new(certificate),
@@ -563,7 +569,9 @@ struct Run<'r, 'a> {
     /// Each product state's index by its key: the concrete state's key
     /// bytes, its history values' key and its candidates' sorted state
     /// keys.
-    known: BTreeMap<ProductKey, usize>,
+    known: BTreeMap<Vec<u8>, usize>,
+    fingerprint: Option<FingerprintOptions>,
+    fingerprint_key_inputs: u64,
     queue: VecDeque<usize>,
     /// The position of each concrete initial state, in the subject's order.
     initial_positions: Vec<usize>,
@@ -2109,6 +2117,19 @@ impl Run<'_, '_> {
         }
     }
 
+    #[implements("FR-126-AC-33")]
+    fn fingerprint_complete(&self) -> SafetyOutcome {
+        let options = self
+            .fingerprint
+            .expect("fingerprint completion has selected options");
+        SafetyOutcome::FingerprintComplete {
+            fingerprint_bits: options.bits.get(),
+            fingerprint_seed: options.seed.bytes(),
+            fingerprint_key_inputs: self.fingerprint_key_inputs,
+            stats: self.stats(),
+        }
+    }
+
     fn poll(&self) -> Result<(), End> {
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
@@ -2212,7 +2233,6 @@ impl Run<'_, '_> {
                 Node {
                     state: state.clone(),
                     position,
-                    abstract_keys: Vec::new(),
                     depth: 0,
                     parent: None,
                     initial_index: index,
@@ -2509,37 +2529,11 @@ impl Run<'_, '_> {
             });
             let initial_index = self.nodes[at].initial_index;
             let (position, taken) = self.judge(verdict, Some(at), step.clone(), initial_index)?;
-            let abstract_keys = if self.abstract_protocol.is_none() {
-                match &taken {
-                    Taken::CandidateSteps(steps) => {
-                        let mut keys = vec![Vec::new(); position.abstract_states.len()];
-                        for step in steps {
-                            if let Some(key) = keys.get_mut(step.post_candidate) {
-                                *key = step.post_state.clone();
-                            }
-                        }
-                        if keys.iter().all(|key| !key.is_empty()) {
-                            keys
-                        } else {
-                            Vec::new()
-                        }
-                    }
-                    Taken::Stutter
-                        if position.abstract_states.len() == self.nodes[at].abstract_keys.len() =>
-                    {
-                        self.nodes[at].abstract_keys.clone()
-                    }
-                    _ => Vec::new(),
-                }
-            } else {
-                Vec::new()
-            };
             let post = self.create(
                 key,
                 Node {
                     state,
                     position,
-                    abstract_keys,
                     depth: depth.saturating_add(1),
                     parent: step.map(|step| (at, step)),
                     initial_index,
@@ -2672,8 +2666,8 @@ impl Run<'_, '_> {
 
     /// The index of the product state of `node`: the one with its key if it
     /// exists, else the new one.
-    #[implements("FR-101-AC-2")]
-    fn create(&mut self, key: Vec<u8>, mut node: Node) -> Result<usize, End> {
+    #[implements("FR-101-AC-2", "FR-126-AC-33")]
+    fn create(&mut self, key: Vec<u8>, node: Node) -> Result<usize, End> {
         let history = Self::encoding(node.position.history.key(self.concrete))?;
         let mut candidates = if let Some(protocol) = self.abstract_protocol {
             let mut candidates = Vec::with_capacity(node.position.abstract_protocol_states.len());
@@ -2682,17 +2676,35 @@ impl Run<'_, '_> {
             }
             candidates
         } else {
-            if node.abstract_keys.is_empty() {
-                for candidate in &node.position.abstract_states {
-                    node.abstract_keys
-                        .push(Self::encoding(self.abstract_system.state_key_of(candidate))?.0);
-                }
-            }
-            node.abstract_keys.clone()
+            node.position
+                .abstract_states
+                .iter()
+                .map(|candidate| {
+                    Self::encoding(self.abstract_system.state_key_of(candidate)).map(|key| key.0)
+                })
+                .collect::<Result<Vec<_>, _>>()?
         };
         candidates.sort();
         let product = (key, history, candidates);
-        if let Some(&existing) = self.known.get(&product) {
+        let encoded = quire_canonical::to_vec(
+            &product,
+            quire_canonical::Limits::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+            ),
+        )
+        .map_err(|_| {
+            End::Fault(InternalFault::new(
+                "refinement-check",
+                "product-key-encodes",
+            ))
+        })?;
+        let identity = if let Some(options) = self.fingerprint {
+            self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
+            fingerprint(options, &encoded)
+        } else {
+            encoded
+        };
+        if let Some(&existing) = self.known.get(&identity) {
             return Ok(existing);
         }
         if self.nodes.len() >= self.limits.limits.max_states {
@@ -2704,7 +2716,7 @@ impl Run<'_, '_> {
         let at = self.nodes.len();
         self.nodes.push(node);
         self.queue.push_back(at);
-        self.known.insert(product, at);
+        self.known.insert(identity, at);
         Ok(at)
     }
 
@@ -2722,24 +2734,17 @@ impl Run<'_, '_> {
                 .map_err(encodes)?
                 .0;
             let concrete = fsl_eval::simulation::StateKey::from_canonical_bytes(concrete_bytes);
-            let abstract_states = if self.abstract_protocol.is_some() {
-                node.position
-                    .abstract_states
-                    .iter()
-                    .map(|state| {
-                        self.abstract_system
-                            .state_key_of(state)
-                            .map(|(_, key)| key)
-                            .map_err(encodes)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                node.abstract_keys
-                    .iter()
-                    .cloned()
-                    .map(fsl_eval::simulation::StateKey::from_canonical_bytes)
-                    .collect()
-            };
+            let abstract_states = node
+                .position
+                .abstract_states
+                .iter()
+                .map(|state| {
+                    self.abstract_system
+                        .state_key_of(state)
+                        .map(|(_, key)| key)
+                        .map_err(encodes)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             let history = node.position.history.key(self.concrete).map_err(encodes)?;
             positions.push(CertifiedPosition {
                 concrete,
@@ -2879,8 +2884,11 @@ impl Run<'_, '_> {
                 node.position
                     .abstract_states
                     .iter()
-                    .zip(&node.abstract_keys)
-                    .map(|(candidate, key)| Ok((key.clone(), candidate.clone(), None)))
+                    .map(|candidate| {
+                        let (key, _) =
+                            Self::encoding(self.abstract_system.state_key_of(candidate))?;
+                        Ok((key, candidate.clone(), None))
+                    })
                     .collect::<Result<Vec<_>, End>>()?
             };
             for (ordinal, (key, candidate, protocol_candidate)) in
@@ -3923,6 +3931,8 @@ mod tests {
 
     fn request(world: &World) -> RefinementCheckRequest<'_> {
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -4083,6 +4093,8 @@ mod tests {
             retained: EngineBounds::default().item_budget(UNLIMITED, &cancel),
             nodes: Vec::new(),
             known: BTreeMap::new(),
+            fingerprint: None,
+            fingerprint_key_inputs: 0,
             queue: VecDeque::new(),
             initial_positions: Vec::new(),
             transitions: 0,

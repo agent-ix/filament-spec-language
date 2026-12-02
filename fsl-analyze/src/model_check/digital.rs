@@ -211,6 +211,7 @@ pub fn check_digital<L: ModelLetters>(
             ..
         } => Some(NonZeno::Refuted),
         ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::FingerprintComplete { .. }
         | ModelCheckOutcome::Violated { .. }
         | ModelCheckOutcome::Holds { .. }
         | ModelCheckOutcome::Reduction { .. }

@@ -11,6 +11,7 @@
 //! recompilation and no package recomputation -- that is #243's E9.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_exact::ScalarLimits;
 
@@ -318,7 +319,7 @@ impl FromIterator<(Setting, u64)> for StageLimits {
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct ByteProvision {
     bytes: BTreeMap<(String, String), Vec<u8>>,
-    documents: Vec<Vec<u8>>,
+    documents: Vec<Arc<Vec<u8>>>,
 }
 
 /// FR-073-AC-2: never the entries' raw bytes -- only each entry's source and
@@ -347,7 +348,10 @@ impl ByteProvision {
         for (authority, identity, content) in entries {
             bytes.insert((authority, identity), content);
         }
-        let provision = Self { bytes, documents };
+        let provision = Self {
+            bytes,
+            documents: documents.into_iter().map(Arc::new).collect(),
+        };
         for (named_by, source) in named {
             if provision.get(source).is_none() {
                 return Err(ReplayRequestRefusal::IncompleteByteProvision {
@@ -371,7 +375,7 @@ impl ByteProvision {
     /// The domain package and state documents the provision carries, each
     /// identified by what it declares (QC-1).
     pub(crate) fn documents(&self) -> impl Iterator<Item = &[u8]> {
-        self.documents.iter().map(Vec::as_slice)
+        self.documents.iter().map(|bytes| bytes.as_slice())
     }
 
     /// The state documents among them, keyed by the reference each declares.
@@ -386,9 +390,13 @@ impl ByteProvision {
 
     /// The domain package documents among them: every document that is no
     /// state document.
-    pub(crate) fn package_documents(&self) -> impl Iterator<Item = &[u8]> {
+    pub(crate) fn package_documents(&self) -> impl Iterator<Item = Arc<Vec<u8>>> + '_ {
         self.documents()
-            .filter(|bytes| fsl_semantics::model::observation::document_reference(bytes).is_none())
+            .zip(&self.documents)
+            .filter(|(bytes, _)| {
+                fsl_semantics::model::observation::document_reference(bytes).is_none()
+            })
+            .map(|(_, bytes)| Arc::clone(bytes))
     }
 }
 
@@ -1252,7 +1260,12 @@ impl ReplayRequest {
             supplied_limits: Some(self.supplied_limits),
             object_environment: self.object_environment.clone(),
             declared_domains: self.declared_domains.clone(),
-            documents: self.byte_provision.documents.clone(),
+            documents: self
+                .byte_provision
+                .documents
+                .iter()
+                .map(|bytes| bytes.as_ref().clone())
+                .collect(),
             byte_provision: self
                 .byte_provision
                 .bytes
@@ -1324,6 +1337,23 @@ mod tests {
 
     fn source_bytes(fill: u8, len: usize) -> Vec<u8> {
         vec![fill; len]
+    }
+
+    #[trace("NFR-141-AC-5")]
+    #[test]
+    fn package_documents_share_byte_provision_storage() {
+        let provision = ByteProvision::admit(
+            Vec::new(),
+            vec![b"{}".to_vec()],
+            std::iter::empty::<(String, &DefinitionSourceRef)>(),
+        )
+        .expect("a provision with no required source entries admits");
+
+        let package = provision
+            .package_documents()
+            .next()
+            .expect("a non-state document is a package document");
+        assert!(Arc::ptr_eq(&package, &provision.documents[0]));
     }
 
     fn wire(stage_seed: u64) -> ReplayRequestWire {

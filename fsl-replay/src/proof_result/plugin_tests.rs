@@ -785,7 +785,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    fixture_of(SOURCE, &BTreeMap::new(), &DependencyInput::default(), None)
+    fixture_of(SOURCE, &fsl_semantics::model::intake::PackageInput::new(), &DependencyInput::default(), None)
 }
 
 fn fixture_of(
@@ -1073,7 +1073,7 @@ fn tc_774_an_undefined_application_item_is_refuted() {
     let source = format!("{SOURCE}function m using v(x: Int[0, 9]): Integer pure {{ 10 mod x }}\n");
     let fixture = fixture_of(
         &source,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         Some(filament_semantic_value::checking::CheckMode::Kernel),
     );
@@ -1293,7 +1293,7 @@ fn tc_774_a_transitive_dependency_replays() {
     };
     let supplied =
         DependencyInput::new(vec![library("b", &b), library("c", &c)]).expect("supplied");
-    let fixture = fixture_of(&a, &BTreeMap::new(), &supplied, None);
+    let fixture = fixture_of(&a, &fsl_semantics::model::intake::PackageInput::new(), &supplied, None);
     let context = context(&fixture, CallerLimits::default());
     let (q, q_x) = declaration(&fixture, "q");
     let wire = context
@@ -1355,7 +1355,7 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
         .unwrap()
         .with_library_units("test/b", vec![second.clone(), first.clone()])
         .unwrap();
-    let fixture = fixture_of(&root, &BTreeMap::new(), &dependencies, None);
+    let fixture = fixture_of(&root, &fsl_semantics::model::intake::PackageInput::new(), &dependencies, None);
     let context = context(&fixture, CallerLimits::default());
     let (q, parameter) = declaration(&fixture, "q");
     let wire = context

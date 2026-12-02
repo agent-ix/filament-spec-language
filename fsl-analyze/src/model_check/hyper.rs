@@ -155,8 +155,8 @@ use super::check::{
 };
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
-    retain, retain_reduced_admitting, GraphExploration, ProductStateId, RetainConfig, RetainedEdge,
-    RetainedGraph, RetainedTransitionSystem, StateRebuildError,
+    retain_reduced_admitting, retain_with_fingerprint, GraphExploration, ProductStateId,
+    RetainConfig, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
 };
 use super::reduce;
 use crate::analyze::EngineBounds;
@@ -250,6 +250,10 @@ pub struct HyperCheckRequest<'a> {
     pub matcher: &'a dyn StepMatch,
     /// The run's caller-raisable budgets (FR-184).
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for product and witness searches (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The search horizon: no counterexample longer than this is looked for
     /// (ADR-023 HV-3): a lasso of more joint steps for an HP-2 or HP-3 item,
     /// more moves for an HP-6 item.
@@ -325,10 +329,12 @@ pub enum HyperRefusal {
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it
 /// for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause this engine does not decide.
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(
         clause.form(),
@@ -583,6 +589,7 @@ struct Totals {
     edges: u64,
     automaton_states: u64,
     depth: u64,
+    fingerprint_key_inputs: u64,
     /// The product states the state constraint cut a successor at.
     boundary: u64,
 }
@@ -622,9 +629,18 @@ impl Totals {
         }
     }
 
-    fn add(&mut self, graph: &HyperGraph, edges: usize, automaton: u64) {
+    fn add(
+        &mut self,
+        graph: &HyperGraph,
+        edges: usize,
+        automaton: u64,
+        fingerprint_key_inputs: u64,
+    ) {
         self.states = self.states.saturating_add(widen(graph.states().len()));
         self.edges = self.edges.saturating_add(widen(edges));
+        self.fingerprint_key_inputs = self
+            .fingerprint_key_inputs
+            .saturating_add(fingerprint_key_inputs);
         // Every instance translates the same body into the same automaton.
         self.automaton_states = self.automaton_states.max(automaton);
         let depth = graph.states().iter().map(|s| s.depth).max().unwrap_or(0);
@@ -1153,7 +1169,7 @@ impl<'a> Run<'_, 'a> {
         &self,
         instances: &[Vec<ParameterBinding>],
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        let totals = Totals::default();
+        let mut totals = Totals::default();
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
                 return Ok(stopped(
@@ -1179,7 +1195,7 @@ impl<'a> Run<'_, 'a> {
         if uses_closed_executions(self.request.clause) {
             return self.decide_closed(instances, totals);
         }
-        if let Some(outcome) = self.precheck(&totals)? {
+        if let Some(outcome) = self.precheck(&mut totals)? {
             return Ok(outcome);
         }
         if self.witness {
@@ -1605,6 +1621,14 @@ impl<'a> Run<'_, 'a> {
                 classes: self.copy.classes().to_vec(),
             });
         }
+        if let Some(options) = self.request.fingerprint {
+            return Ok(HyperOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs: totals.fingerprint_key_inputs,
+                stats: totals.stats(),
+            });
+        }
         Ok(
             if reductions.is_empty() && self.request.reductions.constraint.is_none() {
                 HyperOutcome::Holds {
@@ -1637,7 +1661,7 @@ impl<'a> Run<'_, 'a> {
     /// HC-8: explore each distinct subject's reachable graph once under the
     /// request's limits. A subject that alone reaches a limit stops the item
     /// before any product is built.
-    fn precheck(&self, totals: &Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
+    fn precheck(&self, totals: &mut Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
         let limits = self.request.limits.limits;
         for system in &self.systems {
             let watched = Watched {
@@ -1654,11 +1678,15 @@ impl<'a> Run<'_, 'a> {
                     limits,
                     identity: IdentityLimits::default(),
                     max_depth: None,
+                    fingerprint: self.request.fingerprint,
                 },
                 || self.cancel.poll() && self.cancel.cause().is_some(),
                 |_: &_, key_len: usize| self.admit(key_len),
             )
             .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
+            totals.fingerprint_key_inputs = totals
+                .fingerprint_key_inputs
+                .saturating_add(exploration.fingerprint_key_inputs);
             match exploration.outcome {
                 Outcome::Exhaustive(_) => {}
                 Outcome::Bounded { limit, .. } => {
@@ -1752,9 +1780,11 @@ impl<'a> Run<'_, 'a> {
             Halt::Cancelled(source) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
-            Halt::ConstraintFamilyIncomplete(cause) => {
-                Ending::Stopped(IncompleteCause::FamilySemanticIncomplete(cause), None, None)
-            }
+            Halt::ConstraintFamilyIncomplete(cause) => Ending::Stopped(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+                None,
+            ),
             Halt::Automaton(limit) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
@@ -1895,6 +1925,7 @@ impl<'a> Run<'_, 'a> {
                 limits: totals.remaining(self.request.limits.limits),
                 identity,
                 max_depth: cap,
+                fingerprint: self.request.fingerprint,
             },
             || self.cancel.poll() && self.cancel.cause().is_some(),
             |_: &HyperState, key_len: usize| self.admit(key_len),
@@ -2026,6 +2057,7 @@ impl<'a> Run<'_, 'a> {
             &exploration.graph,
             transitions,
             widen(product.automaton().reached_states()),
+            exploration.fingerprint_key_inputs,
         );
         totals.boundary = totals.boundary.saturating_add(product.boundary_states());
         let ending = match &exploration.outcome {

@@ -1174,6 +1174,8 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     ) -> Result<String, String> {
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: fsl_eval::model_subject::ModelSubject {
@@ -1256,6 +1258,8 @@ fn the_model_checker_decides_deadlock_freedom_over_the_package_route_as_over_sou
         let run = |simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>| {
             check_model(
                 ModelCheckRequest {
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject: fsl_eval::model_subject::ModelSubject {

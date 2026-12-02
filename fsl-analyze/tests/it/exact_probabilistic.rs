@@ -18,6 +18,7 @@ use fsl_analyze::exact_probabilistic::{
     UndefinedRead,
 };
 use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ScheduledIdentity;
 use fsl_eval::simulation::Limits;
 use fsl_eval::simulation::TransitionSystem;
@@ -4434,9 +4435,9 @@ fn each_over_binding_has_its_own_initial_for_every_subject_initial() {
     let model = prob_world::process(BINDINGS);
     let world = World::with_object_initials(
         &model,
-        &["p", "q"],
+        &["p"],
         &[
-            serde_json::json!({"done": {"boolean": false}}),
+            serde_json::json!({"done": {"boolean": true}}),
             serde_json::json!({"done": {"boolean": true}}),
         ],
     );
@@ -4471,6 +4472,422 @@ fn each_over_binding_has_its_own_initial_for_every_subject_initial() {
         assert_eq!(left_key.binding.as_ref(), Some(left_binding));
         assert_eq!(right_key.binding.as_ref(), Some(right_binding));
         assert_ne!(left_key, right_key, "binding changes the product key");
+    }
+}
+
+/// FR-203-AC-23: exact reachability checks every admitted product root in both
+/// claim directions, including distinct monitor states for the same binding.
+#[trace("FR-203-AC-23")]
+#[trace("FR-203-AC-26")]
+#[test]
+fn exact_reachability_accepts_all_product_initial_roots() {
+    let claims = format!(
+        "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin {{ probability >= 0.9 [ eventually holds(true) ] }}\n\
+         probabilistic Upper using inf on M over (p: M::Proc) under every scheduler on origin {{ probability <= 0.1 [ eventually holds(false) ] }}\n\
+         probabilistic Failing using inf on M over (p: M::Proc) under every scheduler on origin {{ probability >= 0.9 [ eventually holds(false) ] }}"
+    );
+    let model = prob_world::process_coin2(&claims);
+    let world = World::with_object_initials(
+        &model,
+        &["p", "q"],
+        &[
+            serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": false}}),
+            serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": true}}),
+        ],
+    );
+    let records = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        ["Lower", "Upper", "Failing"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                fsl_analyze::analyze::exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(index),
+                    world.request(name, ModelCheckLimits::default()),
+                )
+            })
+            .collect(),
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    assert!(matches!(
+        records[0]
+            .terminal()
+            .unwrap_or_else(|| panic!("exact item did not settle: {:?}", records[0].settlement))
+            .value(),
+        fsl_replay::TerminalValue::Proved { .. }
+    ));
+    assert!(matches!(
+        records[1]
+            .terminal()
+            .unwrap_or_else(|| panic!("exact item did not settle: {:?}", records[1].settlement))
+            .value(),
+        fsl_replay::TerminalValue::Proved { .. }
+    ));
+    assert!(
+        matches!(
+            records[2]
+                .terminal()
+                .unwrap_or_else(|| panic!("exact item did not settle: {:?}", records[2].settlement))
+                .value(),
+            fsl_replay::TerminalValue::Refuted
+        ),
+        "unexpected subsystem result: {:?}",
+        records[2].settlement
+    );
+    let bytes = records[1]
+        .terminal()
+        .expect("the upper claim settles")
+        .exact_certificate_document()
+        .expect("accepted claim retains its independently checked document");
+    let document = fsl_replay::read_probability_proof_document(
+        bytes,
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &ExactProbLimits::default(),
+            fsl_replay::AccountingLimits::default().0,
+        ),
+        &Cancel::new(),
+    )
+    .expect("the exact document remains independently readable");
+    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let claim = world.claim("Upper");
+    let over = claim
+        .over
+        .as_ref()
+        .expect("the upper claim binds over objects");
+    let instances = system
+        .claim_instances(&over.value_type)
+        .expect("both bindings are admitted");
+    assert_eq!(instances.as_slice().len(), 2);
+    let mut expected = Vec::new();
+    for initial in system.initial() {
+        let model_key = system
+            .state_key(&initial, Default::default())
+            .expect("the initial state has a canonical key")
+            .0;
+        for instance in instances.as_slice() {
+            let reference = system
+                .written_reference(
+                    match &over.value_type {
+                        filament_exact::ValueType::Reference(object) => object.clone(),
+                        _ => panic!("object reference binding"),
+                    },
+                    instance,
+                )
+                .expect("each admitted instance has a reference");
+            expected.push(
+                fsl_replay::ProbabilityProductKey::for_model_state(Some(&reference), &model_key)
+                    .expect("the checker root key admits"),
+            );
+        }
+    }
+    assert_eq!(expected.len(), 4, "two bindings per subject initial");
+    for root in expected {
+        assert!(document
+            .document()
+            .values
+            .iter()
+            .any(|row| row.state == root));
+    }
+}
+
+/// FR-203-AC-24: expected-reward values are retained under every admitted
+/// binding and every distinct product initial state, then accepted by replay.
+#[trace("FR-203-AC-24")]
+#[test]
+fn exact_expected_reward_checks_every_product_initial_root() {
+    let claims = "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin { expected accumulate cost until holds(p.done) >= rational(0, 1) }\n\
+                  probabilistic Upper using inf on M over (p: M::Proc) under every scheduler on origin { expected accumulate cost until holds(p.done) <= rational(1, 1) }";
+    let model = prob_world::process_coin2(claims);
+    let world = World::with_object_initials(
+        &model,
+        &["p", "q"],
+        &[
+            serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": false}}),
+            serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": true}}),
+        ],
+    );
+    let records = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        ["Lower", "Upper"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                fsl_analyze::analyze::exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(index),
+                    world.request(name, ModelCheckLimits::default()),
+                )
+            })
+            .collect(),
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    for record in &records {
+        let terminal = record.terminal();
+        assert!(
+            matches!(
+                terminal.map(|terminal| terminal.value()),
+                Some(fsl_replay::TerminalValue::Proved { .. })
+            ),
+            "unexpected result: {:?}; settlement: {:?}",
+            terminal.map(|terminal| terminal.value()),
+            record.settlement
+        );
+    }
+    let bytes = records[1]
+        .terminal()
+        .expect("the upper claim settles")
+        .exact_certificate_document()
+        .expect("accepted claim retains its independently checked document");
+    let document = fsl_replay::read_probability_proof_document(
+        bytes,
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &ExactProbLimits::default(),
+            fsl_replay::AccountingLimits::default().0,
+        ),
+        &Cancel::new(),
+    )
+    .expect("the exact expected-reward document remains independently readable");
+    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let claim = world.claim("Upper");
+    let over = claim.over.as_ref().expect("the claim binds over objects");
+    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+        panic!("the binding names an object type");
+    };
+    let instances = system
+        .claim_instances(&over.value_type)
+        .expect("both bindings admit");
+    assert_eq!(instances.as_slice().len(), 2);
+    let mut expected = Vec::new();
+    for initial in system.initial() {
+        let model_key = system
+            .state_key(&initial, Default::default())
+            .expect("initial key")
+            .0;
+        for instance in instances.as_slice() {
+            let reference = system
+                .written_reference(object.clone(), instance)
+                .expect("binding reference");
+            expected.push(
+                fsl_replay::ProbabilityProductKey::for_model_state(Some(&reference), &model_key)
+                    .expect("root key admits"),
+            );
+        }
+    }
+    assert_eq!(expected.len(), 4);
+    for root in expected {
+        assert!(document
+            .document()
+            .values
+            .iter()
+            .any(|row| row.state == root));
+    }
+}
+
+/// FR-203-AC-24: a finite minimum root can prove a lower expected-reward
+/// bound even when another admitted root has positive-infinite expectation.
+#[trace("FR-203-AC-24")]
+#[test]
+fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
+    let claim = "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin { expected accumulate cost until holds(p.done) >= rational(0, 1) }";
+    let model = prob_world::process_coin2(claim);
+    let world = World::with_object_initials(
+        &model,
+        &["p"],
+        &[
+            serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": false}}),
+            serde_json::json!({"done": {"boolean": false}, "stuck": {"boolean": true}}),
+        ],
+    );
+    let record = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        vec![fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            world.request("Lower", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record.terminal().unwrap_or_else(|| {
+        panic!(
+            "the mixed-root claim did not settle: {:?}",
+            record.settlement
+        )
+    });
+    assert!(
+        matches!(terminal.value(), fsl_replay::TerminalValue::Proved { .. }),
+        "unexpected result: {:?}; settlement: {:?}",
+        terminal.value(),
+        record.settlement
+    );
+    let bytes = terminal
+        .exact_certificate_document()
+        .expect("the mixed-root proof retains its independently checked document");
+    let document = fsl_replay::read_probability_proof_document(
+        bytes,
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &ExactProbLimits::default(),
+            fsl_replay::AccountingLimits::default().0,
+        ),
+        &Cancel::new(),
+    )
+    .expect("the mixed-root document remains independently readable");
+    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let claim = world.claim("Lower");
+    let over = claim.over.as_ref().expect("the claim binds over an object");
+    let instance = system
+        .claim_instances(&over.value_type)
+        .expect("the binding is admitted");
+    let reference = system
+        .written_reference(
+            match &over.value_type {
+                filament_exact::ValueType::Reference(object) => object.clone(),
+                _ => panic!("the binding names an object type"),
+            },
+            &instance.as_slice()[0],
+        )
+        .expect("the admitted instance has a reference");
+    let mut roots = Vec::new();
+    for initial in system.initial() {
+        let model_key = system
+            .state_key(&initial, Default::default())
+            .expect("the initial state has a canonical key")
+            .0;
+        let root = fsl_replay::ProbabilityProductKey::for_model_state(Some(&reference), &model_key)
+            .expect("the checker root key admits");
+        roots.push(root);
+    }
+    assert_eq!(roots.len(), 2);
+    let finite_roots = roots
+        .iter()
+        .filter(|root| {
+            document
+                .document()
+                .values
+                .iter()
+                .any(|row| &row.state == *root)
+        })
+        .collect::<Vec<_>>();
+    let infinite_roots = roots
+        .iter()
+        .filter(|root| document.positive_infinity_values().contains(*root))
+        .collect::<Vec<_>>();
+    assert_eq!(finite_roots.len(), 1);
+    assert_eq!(infinite_roots.len(), 1);
+
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("Lower")).expect("claim identity");
+    let claim_rows = world.package.graph().probabilistic_model().claims();
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let mut omitted = document.clone();
+    omitted = omitted.with_positive_infinity_values(Vec::new());
+    let omitted = fsl_replay::write_probability_proof_document(&omitted, limits, &Cancel::new())
+        .expect("the omitted-marker document has a valid wire shape");
+    assert!(matches!(
+        subject.check_document_as(
+            claim_rows,
+            &identity,
+            &omitted,
+            fsl_replay::CertificateRole::Claim,
+            limits,
+            &Cancel::new(),
+        ),
+        Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(_))
+    ));
+
+    let injected = document.with_positive_infinity_values(vec![(*finite_roots[0]).clone()]);
+    let injected = fsl_replay::write_probability_proof_document(&injected, limits, &Cancel::new())
+        .expect("the injected-marker document has a valid wire shape");
+    assert!(matches!(
+        subject.check_document_as(
+            claim_rows,
+            &identity,
+            &injected,
+            fsl_replay::CertificateRole::Claim,
+            limits,
+            &Cancel::new(),
+        ),
+        Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(_))
+    ));
+}
+
+/// FR-203-AC-25: each admitted product root receives its exact long-run value,
+/// and the checker settles lower and upper directions across both roots.
+#[trace("FR-203-AC-25")]
+#[test]
+fn exact_long_run_fraction_checks_every_product_initial_root() {
+    let claims = "probabilistic Lower using ev on M over (s: M::Server) under Steady on origin { long_run_fraction holds(s.phase = 0) >= rational(1, 100) }\n\
+                  probabilistic Upper using ev on M over (s: M::Server) under Steady on origin { long_run_fraction holds(s.phase = 0) <= rational(99, 100) }";
+    let model = prob_world::service(claims);
+    let world = World::with_object_initials(
+        &model,
+        &["s"],
+        &[
+            serde_json::json!({"phase": {"integer": "0"}, "attempts": {"integer": "0"}}),
+            serde_json::json!({"phase": {"integer": "1"}, "attempts": {"integer": "0"}}),
+        ],
+    );
+    let records = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        ["Lower", "Upper"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                fsl_analyze::analyze::exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(index),
+                    world.request(name, ModelCheckLimits::default()),
+                )
+            })
+            .collect(),
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    for record in &records {
+        assert!(
+            matches!(
+                record.terminal().expect("the exact item settles").value(),
+                fsl_replay::TerminalValue::Proved { .. }
+            ),
+            "unexpected result: {:?}; settlement: {:?}",
+            record.terminal().map(|t| t.value()),
+            record.settlement
+        );
+    }
+    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let binding = claim_binding(&system, world.claim("Upper")).expect("the binding admits");
+    let reference = binding.as_ref().map(|binding| &binding.reference);
+    let mut roots = Vec::new();
+    for initial in system.initial() {
+        let model_key = system
+            .state_key(&initial, Default::default())
+            .expect("the initial state has a canonical key")
+            .0;
+        let root = fsl_replay::ProbabilityProductKey::for_model_state(reference, &model_key)
+            .expect("the checker root key admits");
+        roots.push(root);
+    }
+    for record in &records {
+        let bytes = record
+            .terminal()
+            .expect("the exact long-run claim settles")
+            .exact_certificate_document()
+            .expect("the accepted claim retains its independently checked document");
+        let document = fsl_replay::read_long_run_probability_certificate(
+            bytes,
+            fsl_replay::ProbabilityDocumentLimits::for_exact(
+                &ExactProbLimits::default(),
+                fsl_replay::AccountingLimits::default().0,
+            ),
+            &Cancel::new(),
+        )
+        .expect("the exact long-run document remains independently readable");
+        for root in &roots {
+            assert!(document.values.iter().any(|row| row.state == *root));
+        }
     }
 }
 

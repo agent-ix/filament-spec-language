@@ -437,6 +437,8 @@ fn check_universal_atoms_and_certificate<'a>(
     let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subjects: subjects

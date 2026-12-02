@@ -559,7 +559,7 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
     )
 }
 
-#[implements("FR-1010-AC-4")]
+#[implements("FR-1010-AC-4", "FR-1021-AC-3")]
 fn cause_member(cause: &PlanStopCause) -> Value {
     match cause {
         PlanStopCause::LimitReached {
@@ -571,6 +571,9 @@ fn cause_member(cause: &PlanStopCause) -> Value {
             CancelCause::Requested => "requested",
             CancelCause::Deadline => "deadline",
         }}),
+        PlanStopCause::GridExhausted { dwell_grid } => {
+            json!({"type": "grid-exhausted", "dwell_grid": rational(dwell_grid)})
+        }
         PlanStopCause::CertificateRejected { rule, entry } => {
             json!({"type": "certificate-rejected", "rule": rule.name(), "entry": entry})
         }

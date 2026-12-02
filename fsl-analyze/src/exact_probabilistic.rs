@@ -284,6 +284,7 @@ pub(crate) use unbounded::{
     charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
     decide_long_run_mdp_with_meter, Graph,
 };
+pub(crate) use witness::produce_partial_rejecting_witness;
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
