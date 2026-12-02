@@ -171,6 +171,7 @@ type SpelledScheduler = Vec<(
 )>;
 
 #[implements("FR-203-AC-33")]
+#[implements("FR-196-AC-12")]
 fn materialize(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -184,7 +185,7 @@ fn materialize(
         .map_err(ProducerFailure::from)
 }
 
-#[implements("FR-203-AC-33")]
+#[implements("FR-203-AC-33", "FR-196-AC-12")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -553,6 +554,7 @@ fn materialize_inner(
             timed_state = Some(reached.ok_or(ProbabilityWitnessError::Refused)?);
         }
         let post_key = key(&step.target)?;
+        let resolved = step.resolved.as_deref().map(key).transpose()?;
         if measured
             && timed_system.is_none()
             && step.resolved.is_some()
@@ -623,6 +625,7 @@ fn materialize_inner(
             draw: Some(draw),
             post: post.clone(),
             post_key: post_key.clone(),
+            resolved,
             elapsed: step.elapsed.clone(),
         });
         source_key = post_key;

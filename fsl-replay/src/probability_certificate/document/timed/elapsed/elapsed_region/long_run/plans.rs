@@ -23,10 +23,10 @@ fn windows(
     racer: usize,
     template: &PhysicalChoice,
     ready: &Frame,
-    timed: &TimedSystem<'_, '_>,
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
+    let super::SourceContext { timed, scale, .. } = *source;
     let invariants = timed
         .invariants(&ready.state)
         .map_err(super::reset_long_run::timed_stop)?;
@@ -163,7 +163,18 @@ pub(super) fn enumerate(
             budget,
         )?;
         let mut legal = false;
-        for candidate in windows(&test, &ages, 0, &template, ready, timed, scale, budget)? {
+        if let Some(candidate) = windows(
+            &test,
+            &ages,
+            0,
+            &template,
+            ready,
+            &super::SourceContext { timed, caps, scale },
+            budget,
+        )?
+        .into_iter()
+        .next()
+        {
             if candidate.covers_ready(
                 &ready.region,
                 &ready.live_slots,
@@ -172,11 +183,11 @@ pub(super) fn enumerate(
                 budget,
             )? {
                 legal = true;
-                break;
+            } else {
+                // Nonempty availability that cuts the original ordinary source
+                // region requires further exact source refinement, never omission.
+                return Err(unavailable());
             }
-            // Nonempty availability that cuts the original ordinary source
-            // region requires further exact source refinement, never omission.
-            return Err(unavailable());
         }
         if legal {
             eligible.push(template);
@@ -211,7 +222,13 @@ pub(super) fn enumerate(
                 cell.given(index, *ticks, budget)?;
             }
             next.extend(windows(
-                &cell, &ages, index, racer, ready, timed, scale, budget,
+                &cell,
+                &ages,
+                index,
+                racer,
+                ready,
+                &super::SourceContext { timed, caps, scale },
+                budget,
             )?);
         }
         cells = next;
@@ -273,9 +290,7 @@ pub(super) fn enumerate(
                     &target,
                     &ages,
                     &tie,
-                    timed,
-                    caps,
-                    scale,
+                    &super::SourceContext { timed, caps, scale },
                     budget,
                 )? {
                     continue;
@@ -289,15 +304,7 @@ pub(super) fn enumerate(
                 )? {
                     continue;
                 }
-                if !branch.operation_corners(
-                    &ages,
-                    &ready.live_slots,
-                    &ready.corner,
-                    &target.corner,
-                    &target.region.places(),
-                    deadline,
-                    budget,
-                )? {
+                if !branch.operation_corners(&ages, ready, &target, deadline, budget)? {
                     continue;
                 }
                 certified = Some(branch);
@@ -340,11 +347,10 @@ pub(super) fn fire_at_current(
     current_key: &crate::ProbabilityProductKey,
     current: &super::SourceNode,
     ready_key: &crate::ProbabilityProductKey,
-    timed: &TimedSystem<'_, '_>,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    let super::SourceContext { timed, caps, scale } = *source;
     let ready = graph.nodes.get(ready_key).ok_or_else(unavailable)?;
     if !matches!(ready.control, super::GeneralLongRunControl::Ready { .. })
         || ready.binding != current.binding
@@ -427,13 +433,15 @@ pub(super) fn fire_at_current(
         }
         budget.retain(fire.as_bytes().len().saturating_mul(2))?;
         let fire = fire.clone();
-        graph.deterministic(
+        graph.action(
             current_key,
-            crate::ProductAction::PostState(fire.clone()),
-            fire,
-            filament_exact::Rational::from_integer(filament_exact::Integer::from(0_u64)),
-            None,
-            false,
+            super::SourceAction::deterministic(
+                crate::ProductAction::PostState(fire.clone()),
+                fire,
+                filament_exact::Rational::from_integer(filament_exact::Integer::from(0_u64)),
+                None,
+                false,
+            ),
             budget,
         )?;
     }

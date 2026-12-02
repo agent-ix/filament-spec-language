@@ -1366,6 +1366,7 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
         &mut [],
         &mut [],
         &mut [],
+        &std::collections::HashMap::new(),
         &ForeignNodes::default(),
         &mut NoopEmitProbe,
     )

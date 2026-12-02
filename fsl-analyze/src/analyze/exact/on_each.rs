@@ -934,6 +934,7 @@ fn path_of(
                 draw: Some(edge.draw.clone()),
                 post: post.clone(),
                 post_key: edge.to.clone(),
+                resolved: None,
                 elapsed: rational(0),
             })
         })

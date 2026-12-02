@@ -1066,6 +1066,7 @@ fn deep_projection(
                 diagnostics: u64::MAX,
                 work: u64::MAX,
                 storage: 1 << 30,
+                read_storage_bytes: u64::MAX,
             };
             let read = crate::read_evaluation_emission(
                 &package,
@@ -1130,6 +1131,7 @@ fn a_slot_expression_4000_deep_projects_on_a_small_stack() {
 #[trace("TC-902", "FR-356-AC-5")]
 #[test]
 fn a_function_body_100000_deep_projects_on_a_small_stack() {
+    let _heavy = crate::heavy_test::heavy_test();
     const TERMS: usize = 100_000;
     let function = format!(
         "function f using v(x: Integer): Integer pure {{ {}x }}\n",

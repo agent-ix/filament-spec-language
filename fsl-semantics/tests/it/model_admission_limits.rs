@@ -95,12 +95,10 @@ fn refused_cause(refusal: &UnitIntakeRefusal) -> &ModelRefusalCause {
     &refused(refusal).cause
 }
 
-/// FR-506-AC-1 (TC-1301 rows 1 to 3): the fixture declares 3 types (the
-/// scalar `VersionNumber`, `ConfigVersion`, the population `config_history`),
-/// 2 fields, 1 operation, 1 parameter, 1 result and 3 frame entries: 11
-/// records. The limit 11 admits, 10 refuses at `model.declaration_records`
-/// and 0 refuses. Before the charge rule counted parameters, results and
-/// frame entries the count was 6, so 10 admitted.
+/// FR-506-AC-1 (TC-1301 rows 1 to 3): the fixture has 3 top-level declaration
+/// records, 2 fields and 1 operation: 6 records. Its parameter, result and
+/// three frame entries are nested in the operation and add no records. The
+/// limit 6 admits, 5 refuses at `model.declaration_records` and 0 refuses.
 #[trace(
     "FR-506-AC-1",
     "FR-506-AC-2",
@@ -114,14 +112,14 @@ fn refused_cause(refusal: &UnitIntakeRefusal) -> &ModelRefusalCause {
     "TC-1301"
 )]
 #[test]
-fn declaration_records_charge_each_type_field_operation_parameter_result_and_frame_entry() {
+fn declaration_records_charge_only_top_level_declaration_records() {
     let document = bytes(&document_of(framed_operation()));
     let limited = |bound: u64| ModelNormalizationLimits {
         declaration_records: bound,
         ..ModelNormalizationLimits::default()
     };
-    run(&document, limited(11)).expect("11 records fit a limit of 11");
-    for bound in [10, 0] {
+    run(&document, limited(6)).expect("6 declaration records fit a limit of 6");
+    for bound in [5, 0] {
         let refusal = run(&document, limited(bound)).expect_err("the records exceed the limit");
         match refusal.cause {
             UnitIntakeCause::Limit(incomplete) => {
@@ -403,8 +401,8 @@ fn nesting_depth_is_no_limit() {
 }
 
 /// QSL-3573: a package of 1,000 declared sequence types on top of the
-/// 11-record fixture admits at the default `model.declaration_records`, and
-/// refuses typed one record short of its 1,011, naming the limit, the bound
+/// 6-record fixture admits at the default `model.declaration_records`, and
+/// refuses typed one record short of its 1,006, naming the limit, the bound
 /// and the count reached, not crashing or running on unbounded.
 #[trace("FR-255-AC-45", "FR-255-AC-46", "FR-506-AC-1")]
 #[test]
@@ -438,22 +436,22 @@ fn a_thousand_declarations_admit_at_the_default_and_refuse_typed_one_short() {
     };
     run(&document, ModelNormalizationLimits::default())
         .unwrap_or_else(|refusal| panic!("1,000 declarations admit at the default: {refusal:?}"));
-    run(&document, limited(1_011)).expect("1,011 records fit a limit of 1,011");
-    let refusal = run(&document, limited(1_010)).expect_err("1,011 records exceed 1,010");
+    run(&document, limited(1_006)).expect("1,006 records fit a limit of 1,006");
+    let refusal = run(&document, limited(1_005)).expect_err("1,006 records exceed 1,005");
     match refusal.cause {
         UnitIntakeCause::Limit(incomplete) => {
             assert_eq!(
                 incomplete.limit_kind,
                 NormalizationLimitKind::DeclarationRecords
             );
-            assert_eq!((incomplete.limit, incomplete.next_charge), (1_010, 1_011));
+            assert_eq!((incomplete.limit, incomplete.next_charge), (1_005, 1_006));
             let denial = incomplete.denial();
             assert_eq!(
                 denial.setting(),
                 fsl_foundation::Setting::ModelDeclarationRecords
             );
             // A size counter reports the size reached, not consumed + size.
-            assert_eq!(denial.actual(), 1_011);
+            assert_eq!(denial.actual(), 1_006);
         }
         other => panic!("expected a denied declaration_records charge, got {other:?}"),
     }

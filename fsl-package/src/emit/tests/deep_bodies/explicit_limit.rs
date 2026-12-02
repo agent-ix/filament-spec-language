@@ -489,6 +489,7 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
 #[trace("TC-738", "FR-264-AC-8")]
 #[test]
 fn two_100000_step_families_measure_complete_wire_and_native_work() {
+    let _heavy = crate::heavy_test::heavy_test();
     on_small_stack(100_000, true);
 }
 

@@ -82,6 +82,7 @@ use std::collections::BTreeSet;
 use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::protocol::ChannelOverflow;
 use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::source::footprint::FootprintRefusal;
@@ -1089,6 +1090,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// instance the step names: `role(r)` in both, and, for a `retire`, the
     /// model locations its `until(p)` predicate reads. Its settling may end
     /// the scope of another role.
+    #[implements("FR-216-AC-6", "FR-940-AC-6")]
     fn role_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -1109,22 +1111,50 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         built.write(location);
         self.scope_writes(&mut built, instance, ordinal)?;
         if let (StepKind::Retire, Some(role)) = (step.kind(), self.program.replicated.get(index)) {
-            if let super::program::Lifetime::Until(predicate) = role.lifetime {
-                let object = self
-                    .program
-                    .replicated
-                    .get(index)
-                    .map(|role| role.object.clone());
-                let mut roots = vec![Some(0), self.program.activation_slot];
-                roots.extend(self.program.capture_slots.iter().copied().map(Some));
-                let mut parameters = self.slot_parameters(&roots)?;
-                parameters.push((
-                    role.name.clone(),
-                    filament_exact::ValueType::Reference(object.ok_or_else(unknown)?),
-                ));
-                for location in self.model.slot_reads(&role.name, &parameters, predicate)? {
-                    built.enabling(location);
+            let reads = match &role.lifetime {
+                super::program::Lifetime::Until(predicate) => {
+                    let object = self
+                        .program
+                        .replicated
+                        .get(index)
+                        .map(|role| role.object.clone());
+                    let mut roots = vec![Some(0), self.program.activation_slot];
+                    roots.extend(self.program.capture_slots.iter().copied().map(Some));
+                    let mut parameters = self.slot_parameters(&roots)?;
+                    parameters.push((
+                        role.name.clone(),
+                        filament_exact::ValueType::Reference(object.ok_or_else(unknown)?),
+                    ));
+                    self.model.slot_reads(&role.name, &parameters, predicate)?
                 }
+                super::program::Lifetime::PackageUntil { predicate, .. } => {
+                    let admitted = self.model.input().admitted_package().ok_or_else(|| {
+                        ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
+                    })?;
+                    self.model
+                        .package_slot_reads(&role.name, predicate)
+                        .map_err(|error| match error {
+                            crate::simulation::model::ProtocolNodeReadError::Selection(failure) => {
+                                ProtocolRefusal::PackageNodeFootprint {
+                                    package: admitted.name().to_owned(),
+                                    node: role.name.clone(),
+                                    failure,
+                                }
+                            }
+                            crate::simulation::model::ProtocolNodeReadError::Footprint(refusal) => {
+                                ProtocolRefusal::NodeFootprint {
+                                    node: role.name.clone(),
+                                    refusal,
+                                }
+                            }
+                        })?
+                }
+                super::program::Lifetime::Workflow | super::program::Lifetime::Scope => {
+                    BTreeSet::new()
+                }
+            };
+            for location in reads {
+                built.enabling(location);
             }
         }
         Ok(built.footprint)

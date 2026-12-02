@@ -35,6 +35,100 @@ use super::{
     ValueInvariantEvaluation,
 };
 
+/// Evaluate one package capture with the model activation's observation and
+/// original native ledger, using the same model-read policy as holds and guards.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-337-AC-11", "FR-531-AC-69")]
+pub(crate) fn evaluate_model_capture(
+    package: &BarePackage<'_>,
+    clause: &NodeKey,
+    index: usize,
+    over: Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    meter: &mut Meter,
+    consuming: Option<(&OccurrenceKey, &mut fsl_package::NativeJoinBudget)>,
+) -> Result<Evaluation, super::TemporalUseFailure> {
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    let term = if let Some((claim, budget)) = consuming {
+        if clause != claim.node() {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
+        }
+        package
+            .project_capture_for_use(claim, index, budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(package, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
+            })?
+    } else {
+        package
+            .project_capture(clause, index)
+            .map_err(|failure| refusal(package, failure))?
+    };
+    evaluate_model_term(
+        &world,
+        &term,
+        &over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+    .map_err(super::TemporalUseFailure::Call)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-337-AC-11", "FR-125-AC-18")]
+fn evaluate_model_term(
+    world: &BareWorld,
+    term: &BareClauseTerm,
+    over: &Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
+    let arguments = clause_arguments(term, over, captures)?;
+    let reads = BTreeMap::new();
+    let mut machine =
+        Machine::with_world(World::Bytes(world), objects, None, Some(&reads), meter, &[])
+            .with_reference_bindings(reference_bindings);
+    if let Some(population) = absent_population {
+        let Value::Reference(key) = over else {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-125",
+                "absent-model-over-is-reference",
+            )));
+        };
+        for (slot, binder) in term.binders() {
+            if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
+                machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
+            }
+        }
+    }
+    machine
+        .run(
+            ReaderNode::root(term.projection()),
+            term.projection().frame_slots(),
+            arguments,
+        )
+        .map_err(CallFailure::Fault)
+}
+
 /// Evaluate a reader projection over the local frame with the shared
 /// bytes-only package machine.
 pub fn evaluate_bare_expression(
@@ -1265,6 +1359,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)] // each value is an explicit evaluation input
+    #[implements("FR-337-AC-11", "FR-125-AC-18")]
     fn evaluate_model_holds(
         &self,
         atom: &super::HoldsAtom,
@@ -1279,37 +1374,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let term = self
             .project_holds(&atom.clause, atom.position)
             .map_err(|failure| refusal(self, failure))?;
-        let arguments = clause_arguments(&term, &over, captures)?;
-        let reads = BTreeMap::new();
-        let mut machine = Machine::with_world(
-            World::Bytes(&world),
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            captures,
             objects,
-            None,
-            Some(&reads),
+            reference_bindings,
             meter,
-            &[],
         )
-        .with_reference_bindings(reference_bindings);
-        if let Some(population) = absent_population {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                )));
-            };
-            for (slot, binder) in term.binders() {
-                if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
-                    machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
-                }
-            }
-        }
-        machine
-            .run(
-                ReaderNode::root(term.projection()),
-                term.projection().frame_slots(),
-                arguments,
-            )
-            .map_err(CallFailure::Fault)
     }
 
     fn evaluate_holds_traced(
@@ -1386,6 +1460,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .map_err(CallFailure::Fault)
     }
 
+    #[implements("FR-337-AC-11", "FR-125-AC-18")]
     fn evaluate_model_guard(
         &self,
         clause: &NodeKey,
@@ -1402,37 +1477,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
-        let arguments = clause_arguments(&term, &over, &[])?;
-        let reads = BTreeMap::new();
-        let mut machine = Machine::with_world(
-            World::Bytes(&world),
-            objects,
-            None,
-            Some(&reads),
-            meter,
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
             &[],
+            objects,
+            reference_bindings,
+            meter,
         )
-        .with_reference_bindings(reference_bindings);
-        if let Some(population) = absent_population {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                )));
-            };
-            for (slot, binder) in term.binders() {
-                if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
-                    machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
-                }
-            }
-        }
-        machine
-            .run(
-                ReaderNode::root(term.projection()),
-                term.projection().frame_slots(),
-                arguments,
-            )
-            .map_err(CallFailure::Fault)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1518,6 +1572,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-337-AC-11", "FR-125-AC-18")]
     fn evaluate_model_holds_for_use(
         &self,
         atom: &super::HoldsAtom,
@@ -1548,38 +1603,17 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     super::TemporalUseFailure::Use(failure)
                 }
             })?;
-        let arguments = clause_arguments(&term, &over, captures)?;
-        let reads = BTreeMap::new();
-        let mut machine = Machine::with_world(
-            World::Bytes(&world),
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            captures,
             objects,
-            None,
-            Some(&reads),
+            reference_bindings,
             meter,
-            &[],
         )
-        .with_reference_bindings(reference_bindings);
-        if let Some(population) = absent_population {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                ))
-                .into());
-            };
-            for (slot, binder) in term.binders() {
-                if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
-                    machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
-                }
-            }
-        }
-        machine
-            .run(
-                ReaderNode::root(term.projection()),
-                term.projection().frame_slots(),
-                arguments,
-            )
-            .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
+        .map_err(super::TemporalUseFailure::Call)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1694,6 +1728,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-337-AC-11", "FR-125-AC-18")]
     fn evaluate_model_guard_for_use(
         &self,
         clause: &NodeKey,
@@ -1726,38 +1761,17 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
-        let arguments = clause_arguments(&term, &over, &[])?;
-        let reads = BTreeMap::new();
-        let mut machine = Machine::with_world(
-            World::Bytes(&world),
-            objects,
-            None,
-            Some(&reads),
-            meter,
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
             &[],
+            objects,
+            reference_bindings,
+            meter,
         )
-        .with_reference_bindings(reference_bindings);
-        if let Some(population) = absent_population {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                ))
-                .into());
-            };
-            for (slot, binder) in term.binders() {
-                if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
-                    machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
-                }
-            }
-        }
-        machine
-            .run(
-                ReaderNode::root(term.projection()),
-                term.projection().frame_slots(),
-                arguments,
-            )
-            .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
+        .map_err(super::TemporalUseFailure::Call)
     }
 
     fn evaluate_hyper_holds(

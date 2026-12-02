@@ -121,6 +121,9 @@ pub(super) struct CompositionFacts {
     assumptions: Vec<Vec<usize>>,
     /// The package of each `components` entry and of each named clause.
     components: ComponentPackages,
+    /// The first interface mismatch the declaration gives, recomputed from
+    /// checked or admitted facts for provider counterexample admission.
+    pub(super) declared_mismatch: Option<fsl_replay::planner::InterfaceMismatch>,
 }
 
 /// One derived slot.
@@ -188,6 +191,7 @@ impl CompositionFacts {
             slots,
             assumptions: composition.item().assumptions,
             components,
+            declared_mismatch: None,
         }
     }
 
@@ -198,12 +202,18 @@ impl CompositionFacts {
     /// # Errors
     ///
     /// The original projection refusal; no missing package fact is replaced.
+    #[implements("FR-1044-AC-14")]
     pub(super) fn of_admitted(
         root: &BarePackage<'_>,
         view: &CompositionView<'_>,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, PackageCompositionRefusal> {
         let projected = PackageComposition::from_view(root, view, budget)?;
+        let declared_mismatch = if projected.cycles().is_empty() {
+            projected.interface_mismatch_with_budget(budget)?
+        } else {
+            None
+        };
         let clause_at = |at: usize| {
             projected
                 .clauses()
@@ -270,6 +280,7 @@ impl CompositionFacts {
             slots,
             assumptions: projected.assumptions().to_vec(),
             components: ComponentPackages::new(by_name, by_clause),
+            declared_mismatch,
         })
     }
 

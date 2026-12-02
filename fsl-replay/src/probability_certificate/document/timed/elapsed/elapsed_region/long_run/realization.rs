@@ -1,17 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite covered controller and its causal summable source perturbations.
 
-use super::{approximation, law_cell, unavailable, AcceptingComponent, Budget, Error, SourceGraph};
+#[cfg(test)]
+use super::law_cell;
+use super::{approximation, unavailable, AcceptingComponent, Budget, Error, SourceGraph};
 use crate::LongRunProbabilityComponent;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
 pub(super) struct GeometricController {
+    #[cfg(test)]
     pub(super) finite: approximation::FiniteApproximation,
     /// Total absolute scaled-timestamp error over the original history.
+    #[cfg(test)]
     error: Rational,
     /// Next summable increment, chosen after finite.rate was established.
+    #[cfg(test)]
     next: Rational,
+}
+
+/// Accuracy of the finite mixture and its physical-time perturbations.
+pub(super) struct Accuracy<'a> {
+    pub(super) delta: &'a Rational,
+    pub(super) epsilon: &'a Rational,
 }
 
 /// Source graph/law/activation completeness and top routing are separate
@@ -23,11 +34,11 @@ pub(super) fn controller(
     component: &AcceptingComponent,
     core: &LongRunProbabilityComponent,
     minimum: bool,
-    delta: &Rational,
-    epsilon: &Rational,
+    accuracy: Accuracy<'_>,
     scale: u64,
     budget: &mut Budget<'_>,
 ) -> Result<Option<GeometricController>, Error> {
+    let Accuracy { delta, epsilon } = accuracy;
     let zero = Rational::from_integer(Integer::from(0_u64));
     let one = Rational::from_integer(Integer::from(1_u64));
     if epsilon <= &zero || epsilon >= &one || scale == 0 {
@@ -62,7 +73,7 @@ pub(super) fn controller(
         ),
         budget,
     )?;
-    let next = arithmetic(
+    let _next_increment = arithmetic(
         filament_exact::RationalArithmetic::Divide(
             &total,
             &Rational::from_integer(Integer::from(2_u64)),
@@ -70,12 +81,16 @@ pub(super) fn controller(
         budget,
     )?;
     Ok(Some(GeometricController {
+        #[cfg(test)]
         finite,
+        #[cfg(test)]
         error: zero,
-        next,
+        #[cfg(test)]
+        next: _next_increment,
     }))
 }
 
+#[cfg(test)]
 impl GeometricController {
     /// Inputs contain ONLY current public Given information and reset origins
     /// from original history. Whole current-draw/post-tree legality is already

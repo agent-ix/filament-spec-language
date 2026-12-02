@@ -16,7 +16,9 @@ mod envelope;
 pub(in crate::probability_certificate) use super::timed::{
     check_general_long_run as check, replay_general_long_run as replay,
 };
-pub(super) use envelope::{identity_with_budget, read_with_budget, read_with_metadata};
+#[cfg(test)]
+use envelope::read_with_budget;
+pub(super) use envelope::{identity_with_budget, read_with_metadata};
 pub use envelope::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
     GeneralLongRunDocument, ProbabilityLimitReading,
@@ -329,6 +331,7 @@ fn bad_control() -> ModelKeyError {
     ModelKeyError::Unsupported("closed General control or complete key")
 }
 
+#[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn with_default_admission<T>(
     limits: ProbabilityDocumentLimits,
     operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
@@ -342,8 +345,9 @@ fn with_default_admission<T>(
         limits.storage_bytes,
         &cancel,
     );
-    let mut identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-    identity.input_bytes = limits.bytes;
+    let identity = filament_semantic_value::identity_limits::IdentityLimits {
+        input_bytes: limits.bytes,
+    };
     let result = operation(&ModelKeyScope::new(identity, &mut admission, &cancel));
     result.map_err(|error| match error {
         ModelKeyError::Unsupported(_) => malformed(),

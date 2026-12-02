@@ -443,13 +443,14 @@ pub fn derive_atom_reads(
 /// # Errors
 ///
 /// As [`derive_atom_reads`].
+#[implements("FR-337-AC-14")]
 pub fn derive_guard_reads(
     graph: &FslCheckedGraph,
     model: &StateModel,
     parameters: &[(String, ValueType)],
     condition: CheckedNode<'_>,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(graph.scope().types(), model)?;
+    let reader = Reader::for_graph(graph, model)?;
     let scope = BodyScope {
         name: "guard",
         receivers: &[0],
@@ -488,6 +489,7 @@ pub fn derive_guard_reads(
 /// # Errors
 ///
 /// As [`derive_atom_reads`].
+#[implements("FR-216-AC-6")]
 pub fn derive_slot_reads(
     graph: &FslCheckedGraph,
     model: &StateModel,
@@ -495,7 +497,7 @@ pub fn derive_slot_reads(
     parameters: &[(String, ValueType)],
     body: CheckedNode<'_>,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(graph.scope().types(), model)?;
+    let reader = Reader::for_graph(graph, model)?;
     let scope = BodyScope {
         name,
         receivers: &[0],
@@ -525,6 +527,7 @@ pub fn derive_slot_reads(
 /// # Errors
 ///
 /// As [`derive_atom_reads`].
+#[implements("FR-216-AC-5")]
 pub fn derive_node_reads(
     graph: &FslCheckedGraph,
     model: &StateModel,
@@ -532,7 +535,7 @@ pub fn derive_node_reads(
     parameters: &[(String, ValueType)],
     body: CheckedNode<'_>,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(graph.scope().types(), model)?;
+    let reader = Reader::for_graph(graph, model)?;
     let scope = BodyScope {
         name,
         receivers: &[0],
@@ -562,12 +565,13 @@ pub fn derive_node_reads(
 /// # Errors
 ///
 /// As [`derive_atom_reads`].
+#[implements("FR-940-AC-6")]
 pub fn derive_constraint_reads(
     graph: &FslCheckedGraph,
     model: &StateModel,
     clause: &CheckedStateClause,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(graph.scope().types(), model)?;
+    let reader = Reader::for_graph(graph, model)?;
     constraint_reads_of(
         &reader,
         &BodyScope::of_clause(clause),

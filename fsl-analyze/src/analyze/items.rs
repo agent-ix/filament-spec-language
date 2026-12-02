@@ -1576,6 +1576,7 @@ mod tests {
 
     fn code(refusal: &Refusal) -> Option<String> {
         match refusal {
+            Refusal::ReferenceOutput(cause) => Some(cause.catalog_code().to_string()),
             Refusal::Declined(_, _, code)
             | Refusal::DeclinedWithDetail(_, _, code, _)
             | Refusal::Unsupported(code)

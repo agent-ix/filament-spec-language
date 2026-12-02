@@ -252,6 +252,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-14 and ST-15: every `spawn` and `retire` step of the protocol
     /// instance `ordinal`. An `until(p)` predicate that evaluates undecided
     /// pushes its finding and enables no `retire`.
+    #[implements("FR-208-AC-1", "FR-208-AC-6", "FR-940-AC-6")]
     pub(super) fn role_steps(
         &self,
         state: &ProtocolState<M>,
@@ -284,9 +285,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     ));
                 }
             }
-            let Lifetime::Until(predicate) = role.lifetime else {
+            if matches!(role.lifetime, Lifetime::Workflow | Lifetime::Scope) {
                 continue;
-            };
+            }
             for (object, status) in known.into_iter().flatten() {
                 if *status != RoleStatus::Live {
                     continue;
@@ -294,8 +295,40 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let mut frame = vec![Some(instance.over.clone())];
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
-                frame.push(Some(Value::Reference(object.clone())));
-                match self.evaluate(predicate, frame, &state.model)? {
+                let verdict = match &role.lifetime {
+                    Lifetime::Until(predicate) => {
+                        frame.push(Some(Value::Reference(object.clone())));
+                        self.evaluate(predicate, frame, &state.model)?
+                    }
+                    Lifetime::PackageUntil { predicate, binder } => {
+                        let package = self.package_program.as_ref().ok_or_else(super::broken)?;
+                        let observation = self.package_observation(&state.model)?;
+                        frame.resize(self.program.slots.len(), None);
+                        let binders = self
+                            .program
+                            .package_binders
+                            .iter()
+                            .zip(frame)
+                            .filter_map(|(binder, value)| {
+                                binder.as_ref().map(|binder| (binder, value))
+                            })
+                            .chain(std::iter::once((
+                                binder,
+                                Some(Value::Reference(object.clone())),
+                            )));
+                        let binders =
+                            self.package_supplied_binders(binders, &observation, predicate)?;
+                        let supply = package
+                            .supply_for_slot(predicate, binders, Some(&observation))
+                            .map_err(|_| super::broken())?;
+                        let evaluated = package
+                            .evaluate_slot(predicate, &supply, &mut self.model.fresh_meter())
+                            .map_err(|_| super::broken())?;
+                        super::package_slot_verdict(Some(evaluated))?
+                    }
+                    Lifetime::Workflow | Lifetime::Scope => continue,
+                };
+                match verdict {
                     Verdict::True => {}
                     Verdict::False => continue,
                     Verdict::Undecided(outcome) => {
