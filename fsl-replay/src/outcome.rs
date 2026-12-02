@@ -4364,7 +4364,9 @@ impl OutcomeDocument {
                     )],
                 )
             }
-            RunRefusal::UnsupportedResult { .. } | RunRefusal::UnsupportedParameter { .. } => {
+            RunRefusal::UnsupportedResult { .. }
+            | RunRefusal::UnsupportedParameter { .. }
+            | RunRefusal::PackageProjection(_) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
                         Some("unsupported-feature"),

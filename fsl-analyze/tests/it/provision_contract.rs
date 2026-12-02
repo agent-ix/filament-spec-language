@@ -120,6 +120,7 @@ fn missing_source_refuses_analyze_and_declines_provider_items_before_any_engine(
         provision: SourceProvision::default(),
         items: vec![temporal(&world)],
         certification: Default::default(),
+        invocation: None,
     };
     let engines = Engines::fsl().expect("the manifests register");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -184,6 +185,7 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
         provision,
         items: vec![temporal(&world)],
         certification: Default::default(),
+        invocation: None,
     };
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let engines = Engines::fsl().expect("the manifests register");
@@ -254,6 +256,7 @@ fn the_unbounded_exact_member_retains_the_checker_owned_certificate() {
         provision: world.provision.clone(),
         items: vec![exact(&world, ExactProbLimits::default())],
         certification: Default::default(),
+        invocation: None,
     };
     let engines = Engines::fsl().expect("the manifests register");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -316,6 +319,7 @@ fn the_one_state_exact_budget_returns_no_counterexample_or_certificate() {
         provision: world.provision.clone(),
         items: vec![exact(&world, exact_limits)],
         certification: Default::default(),
+        invocation: None,
     };
     let outcome = analyze(
         &world.package,
@@ -357,6 +361,7 @@ fn changed_source_bytes_never_promote_an_unreproduced_candidate_to_refuted() {
         provision: SourceProvision::single(world.package.graph().source(), changed.as_bytes()),
         items: vec![temporal(&world)],
         certification: Default::default(),
+        invocation: None,
     };
     let outcome = analyze(
         &world.package,
@@ -386,6 +391,7 @@ fn source_completeness_is_checked_for_a_package_with_a_mixed_workload() {
         provision: SourceProvision::default(),
         items: Vec::new(),
         certification: Default::default(),
+        invocation: None,
     };
     let failure = analyze(
         &world.package,
@@ -510,6 +516,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
             fsl_analyze::value_check::manifest::BACKEND_ID,
         )],
         certification: Default::default(),
+        invocation: None,
     };
     let engines = Engines::fsl().expect("the manifests register");
     let mut limited = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -702,6 +709,7 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
         provision: world.provision.clone(),
         items: vec![exact(&world, ExactProbLimits::default())],
         certification: Default::default(),
+        invocation: None,
     };
     let engines = Engines::fsl().expect("the manifests register");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -875,6 +883,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
+            invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &Cancel::new(),

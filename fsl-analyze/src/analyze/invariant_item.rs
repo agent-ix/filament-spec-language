@@ -110,6 +110,7 @@ pub(super) fn invariant_item<'a>(
                     max_candidates,
                     timed: None,
                     stutter_closure: false,
+                    invocation: None,
                 },
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
@@ -295,6 +296,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 limits: &self.limits,
                 byte_provision: Vec::new(),
                 backend: en1::BACKEND_ID,
+                invocation: None,
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),

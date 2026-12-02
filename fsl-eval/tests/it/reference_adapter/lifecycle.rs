@@ -1185,3 +1185,90 @@ fn an_admitted_root_without_a_call_site_is_a_fault_before_work() {
     assert_eq!(work(&meter), 0);
     assert_eq!(meter.admission_count(), 0);
 }
+
+/// FR-276-AC-6: the `count` function from FR-262-AC-1 is called with `3`
+/// through both lifecycle entry points after the same caller-owned handle is
+/// cancelled. The direct call returns the located `function.call` incomplete
+/// result without admitting a charge; `execute` returns the cancellation and
+/// no value.
+#[trace("TC-757", "FR-276-AC-6")]
+#[test]
+fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge() {
+    let count = FunctionDeclaration::new(
+        "count",
+        vec![("n".to_owned(), form(&range(0, 1_000_000)))],
+        form(&ValueType::Integer),
+        Some(Expression::name("n".to_owned())),
+        Expression::if_then_else(
+            Expression::binary(
+                BinaryOperator::Equal,
+                Expression::name("n".to_owned()),
+                Expression::integer(0_i64),
+            ),
+            Expression::integer(0_i64),
+            Expression::binary(
+                BinaryOperator::Add,
+                Expression::call(
+                    "count".to_owned(),
+                    vec![Expression::binary(
+                        BinaryOperator::Subtract,
+                        Expression::name("n".to_owned()),
+                        Expression::integer(1_i64),
+                    )],
+                ),
+                Expression::integer(1_i64),
+            ),
+        ),
+    );
+    let package = package(vec![count]);
+    let name = QualifiedName::unqualified("count").expect("the function name is valid");
+    let objects = ObjectEnvironment::default();
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+
+    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let called = package
+        .call(&name, vec![int(3)], &objects, &mut meter)
+        .expect("a denied evaluation charge is returned as an incomplete evaluation");
+    let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &called.outcome else {
+        panic!("expected incomplete at function.call, got {called:?}");
+    };
+    assert_eq!(record.charge_point, ChargePoint::FunctionCall);
+    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+    assert_eq!(record.limit, record.consumed);
+    assert_eq!(meter.admission_count(), 0, "no charge was admitted");
+    assert_eq!(work(&meter), 0, "no work was consumed");
+    assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
+
+    let limits = ExecuteLimits {
+        accounting: UNLIMITED,
+        prepare: PrepareLimits::default(),
+        session: SessionLimits::default(),
+    };
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Function {
+            name,
+            arguments: vec![int(3)],
+            environment: objects,
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        cancel.clone(),
+    )
+    .expect("the supplied run initializes");
+    let executed = fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut run,
+        &cancel,
+    );
+    assert_eq!(
+        executed.expect_err("a cancelled execute has no value"),
+        CallFailure::Cancelled(CancelCause::Requested)
+    );
+    assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
+}

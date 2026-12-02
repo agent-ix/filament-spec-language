@@ -13,6 +13,15 @@ use crate::analyze_cli_support::{
 };
 use crate::counter::{unit_text, CONTRACT};
 
+fn function_invocation() -> Value {
+    json!({
+        "authority": "agent-ix",
+        "identity": "ix://test/analyze-invocation",
+        "revision_namespace": "git",
+        "revision": "0123456789abcdef0123456789abcdef01234567"
+    })
+}
+
 /// FR-620-AC-1, AC-2: the admitted item is echoed as its FR-331 request item,
 /// and that echo, written back as a document item, reads to an equal item.
 #[trace("TC-1580", "FR-620-AC-1")]
@@ -103,7 +112,9 @@ fn an_unknown_claim_settles_only_its_item() {
 fn absent_items_analyze_every_claim_then_the_derived_items() {
     let ws = Workspace::new("wire-default-items");
     let body = format!("{}{}", bounded(), below_three());
-    let run = analyze(&counter_request_with(&ws, &body, request_members(None)));
+    let mut request = request_members(None);
+    request["invocation"] = function_invocation();
+    let run = analyze(&counter_request_with(&ws, &body, request));
     let names: Vec<Value> = run.document()["items"]
         .as_array()
         .expect("items")
@@ -123,6 +134,34 @@ fn absent_items_analyze_every_claim_then_the_derived_items() {
         run.item(4)["request"]["temporal"]["item_kind"],
         "deadlock-freedom"
     );
+}
+
+/// FR-620-AC-17: default-derived function replay requires an explicit
+/// invocation before any item runs; the non-function bounded route does not.
+#[trace("TC-1580", "FR-620-AC-17")]
+#[test]
+fn function_target_defaults_require_invocation_but_bounded_does_not() {
+    let body = format!("{}{}", bounded(), below_three());
+
+    let ws = Workspace::new("wire-missing-function-invocation");
+    let missing = analyze(&counter_request_with(&ws, &body, request_members(None)));
+    assert_eq!(missing.exit, 20);
+    let refusal = missing.document();
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(
+        refusal["diagnostics"][0]["code"], "invalid-request",
+        "{refusal}"
+    );
+    assert_eq!(refusal["items"], json!([]), "{refusal}");
+
+    let ws = Workspace::new("wire-bounded-without-invocation");
+    let bounded_only = analyze(&counter_request(
+        &ws,
+        &bounded(),
+        json!([{"claim":"Bounded"}]),
+    ));
+    assert_ne!(bounded_only.exit, 20, "{:#}", bounded_only.document());
+    assert_eq!(bounded_only.item(0)["claim_name"], "Bounded");
 }
 
 /// FR-620-AC-6, AC-7: deadline and per-item limits.
@@ -318,7 +357,9 @@ fn refusal_message(run: &crate::analyze_cli_support::Run) -> String {
 fn analyze_defaults_universes_and_limit_names() {
     let ws = Workspace::new("wire-defaults");
     let body = format!("{}{}", below_three(), bounded());
-    let run = analyze(&counter_request_with(&ws, &body, request_members(None)));
+    let mut request = request_members(None);
+    request["invocation"] = function_invocation();
+    let run = analyze(&counter_request_with(&ws, &body, request));
     let names: Vec<Value> = run.document()["items"]
         .as_array()
         .expect("items")
@@ -683,12 +724,14 @@ fn a_pending_clause_run_reports_its_pending_disposition() {
 #[trace("TC-2410", "FR-850-AC-1")]
 #[test]
 fn a_package_selection_analyzes_as_its_source() {
-    let items = json!([{"claim": "Bounded"}, {"claim": "BelowThree"}]);
     let body = format!("{}{}", bounded(), below_three());
     let ws = Workspace::new("wire-package-selection");
+    let items = json!([{"claim": "Bounded"}, {"claim": "BelowThree"}]);
     let source = analyze(&counter_request(&ws, &body, items.clone()));
-    let request = request_members(Some(items));
+    let mut request = request_members(Some(items));
     let (mut selected, _) = crate::analyze_cli_support::package_selection(&ws, &request);
+    request["invocation"] = function_invocation();
+    selected["invocation"] = function_invocation();
     let document = json!({"format": "native-analyze/1", "request": selected});
     let path = ws.write("analyze-package.json", document.to_string().as_bytes());
     let run = analyze(&path);
@@ -697,7 +740,9 @@ fn a_package_selection_analyzes_as_its_source() {
 
     // The same equality with no `items` member: the default items, in the
     // source map's order.
-    let default_source = analyze(&counter_request_with(&ws, &body, request_members(None)));
+    let mut default_request = request_members(None);
+    default_request["invocation"] = function_invocation();
+    let default_source = analyze(&counter_request_with(&ws, &body, default_request));
     selected
         .as_object_mut()
         .expect("a request object")

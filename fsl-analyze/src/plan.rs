@@ -840,6 +840,7 @@ impl Execution<'_> {
                 diagnostic,
             }],
             certification: inputs.certification,
+            invocation: None,
         };
         let outcome = match analyze(package, &request, engines, limits, cancel) {
             Ok(staged) => staged.into_value(),
@@ -1172,7 +1173,9 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static s
         crate::analyze::AnalyzeRefusal::HostAllocationFailed(_) => "host-allocation-failed",
         crate::analyze::AnalyzeRefusal::Emission(_) => "resource-exhausted",
         crate::analyze::AnalyzeRefusal::EngineConflict { .. }
-        | crate::analyze::AnalyzeRefusal::CallerBound { .. } => "invalid-value",
+        | crate::analyze::AnalyzeRefusal::CallerBound { .. }
+        | crate::analyze::AnalyzeRefusal::InvocationInvalid
+        | crate::analyze::AnalyzeRefusal::InvocationRequired => "invalid-value",
     }
 }
 

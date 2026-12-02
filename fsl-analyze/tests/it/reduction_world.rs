@@ -706,6 +706,18 @@ pub(crate) fn replay_unit_result(
             ),
         ),
         source: witness_source(),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "fsl-en-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),

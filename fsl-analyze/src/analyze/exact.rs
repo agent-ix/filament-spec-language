@@ -2337,6 +2337,35 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
     Some(included)
 }
 
+fn same_mean_time_choice(
+    left: &crate::exact_probabilistic::ProductAction,
+    right: &crate::exact_probabilistic::ProductAction,
+) -> bool {
+    use crate::exact_probabilistic::ProductAction;
+    match (left, right) {
+        (ProductAction::Reset, ProductAction::Reset) => true,
+        (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
+        (ProductAction::PostState(_), ProductAction::PostState(_))
+        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        | (ProductAction::UnitDelay, ProductAction::UnitDelay)
+        | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
+        | (ProductAction::IdleDelay, ProductAction::IdleDelay)
+        | (ProductAction::IdleObserve, ProductAction::IdleObserve) => true,
+        (
+            ProductAction::WorkloadResolve {
+                identity: left_identity,
+                delay: left_delay,
+            },
+            ProductAction::WorkloadResolve {
+                identity: right_identity,
+                delay: right_delay,
+            },
+        ) => left_identity == right_identity && left_delay == right_delay,
+        (ProductAction::FreeDelays(left), ProductAction::FreeDelays(right)) => left == right,
+        _ => false,
+    }
+}
+
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
@@ -4316,6 +4345,9 @@ fn run(
         Vec::new()
     };
     let checked = (|| {
+        if expected_reward && !positive_infinity_values.is_empty() {
+            return Err(ProbabilityDocumentError::MixedInfiniteCoverage);
+        }
         let claims = source_probabilistic.claims();
         let document = match qualified.as_ref() {
             Some(monitor) => proof_document::bounded_proof_document(
@@ -6432,6 +6464,7 @@ fn canonical_action(
     let unscheduled = schedule_failure;
     use crate::exact_probabilistic::ProductAction as AnalyzerAction;
     Ok(match choice {
+        AnalyzerAction::Reset => fsl_replay::ProductAction::Reset,
         AnalyzerAction::Identity(identity) => fsl_replay::ProductAction::Identity(
             fsl_replay::Schedule::of(system, identity).map_err(unscheduled)?,
         ),
@@ -6443,7 +6476,6 @@ fn canonical_action(
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             fsl_replay::ProductAction::PostState(key_of(target)?)
         }
-        AnalyzerAction::Reset => fsl_replay::ProductAction::Reset,
         AnalyzerAction::TerminalStutter => fsl_replay::ProductAction::TerminalStutter,
         AnalyzerAction::UnitDelay => fsl_replay::ProductAction::UnitDelay,
         AnalyzerAction::EnterIdleDelay => fsl_replay::ProductAction::EnterIdleDelay,

@@ -55,6 +55,9 @@ use fsl_semantics::model::population::{
 use fsl_semantics::value::model_query::{evaluate_all_instances, ModelQueryHalt};
 use serde_json::{json, Value};
 
+/// Package sizes in the widening-redefinition benchmark and probe.
+pub const WIDENING_REDEFINITION_TYPES: [usize; 3] = [1_000, 4_000, 16_000];
+
 /// The benchmark domain package's identity.
 pub const PACKAGE: &str = "bench/model";
 
@@ -357,6 +360,18 @@ pub fn intake(offer: &Offer) -> Result<DomainPackage, IntakeFailure> {
 /// valid, acyclic, single-component package.
 pub fn view(domain_package: &Arc<DomainPackage>) -> EffectiveView {
     view_with_limits(domain_package, ModelNormalizationLimits::default())
+}
+
+/// FR-153 normalization for benchmark shapes whose size exceeds the
+/// production work-unit default. Other limits retain their production
+/// values so the timed work still exercises the normal admission path.
+pub fn view_for_large_shape(domain_package: &Arc<DomainPackage>) -> EffectiveView {
+    view_with_limits(
+        domain_package,
+        ModelNormalizationLimits::default()
+            .with_work_units(u64::MAX)
+            .with_ancestor_steps(u64::MAX),
+    )
 }
 
 /// Normalize `domain_package` with limits selected by the benchmark fixture.

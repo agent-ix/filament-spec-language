@@ -76,6 +76,7 @@ fn direct(world: &World, items: Vec<NegotiatedItem>, cancel: &Cancel) -> Analyze
             provision: world.provision.clone(),
             items,
             certification: Default::default(),
+            invocation: None,
         },
         &Engines::fsl().expect("the engines register"),
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),

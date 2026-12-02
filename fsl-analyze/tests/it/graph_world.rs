@@ -571,6 +571,8 @@ impl World {
             dependencies: Vec::new(),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
+            invocation: None,
+            source_invocation: None,
             obligation_identity: obligation,
             backend: "fsl-en-1".to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),

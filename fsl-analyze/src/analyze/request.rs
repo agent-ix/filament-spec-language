@@ -595,8 +595,10 @@ pub fn analyze(
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
+    let mut analysis = super::RunInput::source(package);
+    analysis.invocation = request.invocation.clone();
     analyze_bound(
-        super::RunInput::source(package),
+        analysis,
         &request.binding,
         &request.provision,
         &request.items,
@@ -613,7 +615,7 @@ pub fn analyze(
 /// [`analyze`] over `analysis`, where an item of `components` is analyzed
 /// over its own checked package (FR-1044: a clause of a component of a
 /// composition) instead of the run's.
-#[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31")]
+#[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31", "FR-620-AC-17")]
 pub(crate) fn analyze_bound<'a>(
     mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
@@ -632,6 +634,22 @@ pub(crate) fn analyze_bound<'a>(
         certification,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
+    let needs_invocation = requested
+        .iter()
+        .any(|requested| super::claim_requires_function_invocation(&requested.item));
+    match (needs_invocation, analysis.invocation.as_ref()) {
+        (true, None) => {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::InvocationRequired,
+            ));
+        }
+        (true, Some(reference)) if !reference.is_named() => {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::InvocationInvalid,
+            ));
+        }
+        _ => {}
+    }
     analysis
         .model
         .prepare_normalized_models(binding.packages, limits.normalization)
@@ -764,12 +782,14 @@ pub(crate) fn analyze_bound<'a>(
     // indices; a missing graph of a component does not stop a sibling item.
     // The run's own items borrow that one read for their root lookups
     // (FR-940 "A refused read of the compiled package").
+    let invocation = analysis.invocation.clone();
     let mut own_run: super::RunInput<'_> = analysis;
     own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
         .map(|(index, package)| {
             let mut input = super::RunInput::source(package);
+            input.invocation = invocation.clone();
             input.model = input
                 .model
                 .with_reference_budget(reference_budget.clone(), reference_identity);

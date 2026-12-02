@@ -910,6 +910,7 @@ struct Run<'a, 'b> {
     provision: &'a SourceProvision,
     protocol: &'a CheckedProtocol,
     subject: &'b ReplaySubject<'a, 'b>,
+    invocation: Option<&'b fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl Run<'_, '_> {
@@ -1017,6 +1018,7 @@ impl Run<'_, '_> {
             provision: self.provision,
             subject: trace_subject,
             backend: BACKEND_ID,
+            invocation: self.invocation,
         };
         let outcome = ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample),
@@ -1108,6 +1110,7 @@ pub(crate) fn finite_replay_item<'a>(
     trace: Result<SuppliedTrace, TraceDefect>,
 ) -> AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
+    let invocation = analysis.invocation.clone();
     let input = input.clone();
     AnalyzeItem::new(
         index,
@@ -1140,6 +1143,7 @@ pub(crate) fn finite_replay_item<'a>(
                 provision,
                 protocol,
                 subject: &subject,
+                invocation: invocation.as_ref(),
             };
             match subject.replay(&trace) {
                 Ok(ReplayVerdict::Replayed(steps)) => finite_report(FiniteReplayReport::Replayed(

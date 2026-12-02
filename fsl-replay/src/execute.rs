@@ -37,6 +37,7 @@ use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, T
 use fsl_eval::value::{
     input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
 };
+use fsl_foundation::witness::{InvocationBinding, RuntimeValuePath, ValuePathSubject};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
@@ -1814,7 +1815,8 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         regions,
         consumed(&meter),
         claim_free_plain_call,
-    );
+    )
+    .with_function_parameter_paths(function_parameter_paths(&request, &call.parameter_names));
     Ok(match limit {
         Some(incomplete) => settled.with_limit(incomplete),
         None => settled,
@@ -3167,6 +3169,9 @@ struct Selected {
     /// The function's node.
     identity: NodeKey,
     parameters: Vec<NodeKey>,
+    /// The parameter names corresponding to `parameters`, in declaration
+    /// order, for FR-207 invocation-rooted value paths.
+    parameter_names: Vec<String>,
     types: Vec<ValueType>,
 }
 
@@ -3354,6 +3359,11 @@ fn select(
         .iter()
         .map(|(_, value_type)| value_type.clone())
         .collect();
+    let parameter_names = callable
+        .parameters
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
     let parameters = callable_parameter_keys(package, &callable).map_err(ReplayRefusal::Fault)?;
     let name = fsl_eval::value::QualifiedName::unqualified(segment.as_str()).map_err(|_| {
         ReplayRefusal::UnknownFunction {
@@ -3365,8 +3375,35 @@ fn select(
         name,
         identity: callable.identity,
         parameters,
+        parameter_names,
         types,
     })
+}
+
+/// The parameter roots the executor evaluated, identified only by the exact
+/// product request invocation selected by the caller (FSpec FR-207-AC-13).
+#[implements("FSpec-FR-207-AC-13")]
+fn function_parameter_paths(
+    request: &ReplayRequest,
+    parameter_names: &[String],
+) -> Vec<RuntimeValuePath> {
+    let Some(invocation) = request.invocation() else {
+        return Vec::new();
+    };
+    parameter_names
+        .iter()
+        .map(|parameter| RuntimeValuePath {
+            observation: fsl_eval::value::ObservationIdentity {
+                authority: invocation.authority.clone(),
+                identity: invocation.identity.clone(),
+            },
+            subject: ValuePathSubject::FunctionInvocation {
+                invocation: invocation.clone(),
+                binding: InvocationBinding::Parameter(parameter.clone()),
+            },
+            steps: Vec::new(),
+        })
+        .collect()
 }
 
 /// The call's arguments in declared parameter order (ADR-013 O-25, C-11):

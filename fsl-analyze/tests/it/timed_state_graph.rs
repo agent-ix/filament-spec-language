@@ -1025,6 +1025,7 @@ fn settle_over_base_with(
             engines: &engines,
             limits,
             certification: Default::default(),
+            invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),

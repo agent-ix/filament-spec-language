@@ -214,12 +214,13 @@ pub(super) fn protocol_clause_item<'a>(
     }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
-    let (binding, form, protocol, claim, input) = (
+    let (binding, form, protocol, claim, input, invocation) = (
         binding.clone(),
         form.clone(),
         protocol.clone(),
         claim.clone(),
         input.clone(),
+        analysis.invocation.clone(),
     );
     Some(
         AnalyzeItem::new(
@@ -334,6 +335,7 @@ pub(super) fn protocol_clause_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: None,
                     stutter_closure: false,
+                    invocation: invocation.as_ref(),
                 };
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
                     replay_protocol(&inputs, &trace, node, &claim, payload)

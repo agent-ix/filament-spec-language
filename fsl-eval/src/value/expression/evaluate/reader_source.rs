@@ -110,11 +110,11 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
     }
 }
 
-impl<'arena> fsl_semantics::check::footprint::AtomNode<'arena> for ReaderNode<'arena> {
+impl<'arena> fsl_semantics::source::footprint::AtomNode<'arena> for ReaderNode<'arena> {
     type Children = NodeChildren<'arena, Self>;
 
-    fn form(self) -> fsl_semantics::check::footprint::AtomForm<'arena, Self> {
-        fsl_semantics::check::footprint::atom_form(
+    fn form(self) -> fsl_semantics::source::footprint::AtomForm<'arena, Self> {
+        fsl_semantics::source::footprint::atom_form(
             NodeSource::kind(self),
             NodeSource::value_type(self),
             |child| NodeSource::at(self, child),
@@ -128,7 +128,7 @@ impl<'arena> fsl_semantics::check::footprint::AtomNode<'arena> for ReaderNode<'a
     }
 }
 
-impl<'arena> fsl_semantics::check::footprint::ReadNode<'arena> for ReaderNode<'arena> {
+impl<'arena> fsl_semantics::source::footprint::ReadNode<'arena> for ReaderNode<'arena> {
     type Child = usize;
     type Literal = CheckedLiteral;
     type Children = NodeChildren<'arena, Self>;
