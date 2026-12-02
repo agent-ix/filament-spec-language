@@ -840,6 +840,7 @@ fn a_compiled_handoff_publishes_its_source_provision() {
         items: Vec::new(),
         provision: handoff.sources().clone(),
         certification: Default::default(),
+        invocation: None,
     };
     assert!(
         analyze(handoff.checked(), &complete, &engines, &limits, &cancel).is_ok(),
@@ -858,6 +859,7 @@ fn a_compiled_handoff_publishes_its_source_provision() {
         items: Vec::new(),
         provision: without_unit,
         certification: Default::default(),
+        invocation: None,
     };
     let refusal = analyze(handoff.checked(), &incomplete, &engines, &limits, &cancel)
         .expect_err("analyze refuses a provision without the unit source")

@@ -1506,6 +1506,7 @@ fn settle_value_call(
             limits,
             budget,
             certification,
+            invocation: None,
         },
         function,
         &items,

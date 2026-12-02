@@ -4449,6 +4449,8 @@ pub struct AnalyzeRun<'a> {
     pub limits: AnalyzeLimits,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
+    /// Caller-selected function invocation identity for generated replay.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     /// The items as the caller stated them, in request order: the run
     /// refuses an item that states a limit the caller also set (FR-255
     /// "Caller limits and item limits"). Empty states no item members.
@@ -4661,6 +4663,7 @@ pub fn settle_run(
 /// multiple Z3 runs for one item, names a tool other than `z3`, or the FR-290
 /// table refuses a run.
 #[implements("FR-290-AC-16")]
+#[implements("FR-620-AC-17")]
 pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
@@ -4676,7 +4679,29 @@ pub fn settle_run_with_temporal_smt_outcomes(
         limits,
         certification,
         selections,
+        invocation,
     } = run;
+    let requires_function_invocation = items.iter().any(|item| match item {
+        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
+        ResolvedItem::Simulation(_)
+        | ResolvedItem::Composition(_)
+        | ResolvedItem::Settled { .. } => false,
+    });
+    if requires_function_invocation {
+        match invocation.as_ref() {
+            None => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::InvocationRequired,
+                ));
+            }
+            Some(reference) if !reference.is_named() => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::InvocationInvalid,
+                ));
+            }
+            _ => {}
+        }
+    }
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
@@ -4777,6 +4802,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
     // The engines, later SMT replay and simulations share the original
     // operation's normalization owners and native-join allowance.
     let mut analysis = super::RunInput::source(package);
+    analysis.invocation = invocation.clone();
     analysis
         .model
         .prepare_normalized_models(binding.packages, limits.normalization)

@@ -619,6 +619,19 @@ impl SeparatingWitnessRecord {
                         InvocationBinding::Result | InvocationBinding::Receiver => 1,
                     }
             }
+            ValuePathSubject::FunctionInvocation {
+                invocation,
+                binding,
+            } => {
+                invocation.authority.len()
+                    + invocation.identity.len()
+                    + invocation.revision_namespace.len()
+                    + invocation.revision.len()
+                    + match binding {
+                        InvocationBinding::Parameter(parameter) => 1 + parameter.len(),
+                        InvocationBinding::Result | InvocationBinding::Receiver => 1,
+                    }
+            }
             ValuePathSubject::Built(occurrence) => {
                 32 + occurrence.origin().role().as_str().len() + 8
             }
@@ -734,6 +747,7 @@ pub struct WitnessArmResult {
     charges: ScalarLimits,
     limit: Option<Incomplete>,
     pre_call: Option<Box<SuppliedStop>>,
+    function_parameter_paths: Vec<RuntimeValuePath>,
 }
 
 impl WitnessArmResult {
@@ -773,6 +787,7 @@ impl WitnessArmResult {
             charges,
             limit: None,
             pre_call: None,
+            function_parameter_paths: Vec::new(),
         }
     }
 
@@ -798,6 +813,7 @@ impl WitnessArmResult {
             charges,
             limit: None,
             pre_call: None,
+            function_parameter_paths: Vec::new(),
         }
     }
 
@@ -822,6 +838,19 @@ impl WitnessArmResult {
     /// spend and the denied amount, with no charge point.
     pub fn pre_call_limit(&self) -> Option<&SuppliedStop> {
         self.pre_call.as_deref()
+    }
+
+    /// FSpec FR-207-AC-13 paths rooted at this function replay's actual
+    /// invocation document, in declared parameter order.
+    pub fn function_parameter_paths(&self) -> &[RuntimeValuePath] {
+        &self.function_parameter_paths
+    }
+
+    /// Attach the parameter paths selected by the function replay request.
+    #[must_use]
+    pub(crate) fn with_function_parameter_paths(mut self, paths: Vec<RuntimeValuePath>) -> Self {
+        self.function_parameter_paths = paths;
+        self
     }
 
     /// This result carrying `stop` as the pre-call limit that stopped the
@@ -881,6 +910,7 @@ pub struct InputArmResult {
     charges: ScalarLimits,
     limit: Option<Incomplete>,
     pre_call: Option<Box<SuppliedStop>>,
+    function_parameter_paths: Vec<RuntimeValuePath>,
 }
 
 impl InputArmResult {
@@ -912,6 +942,7 @@ impl InputArmResult {
             charges,
             limit: None,
             pre_call: None,
+            function_parameter_paths: Vec::new(),
         }
     }
 
@@ -932,6 +963,7 @@ impl InputArmResult {
             charges,
             limit: None,
             pre_call: None,
+            function_parameter_paths: Vec::new(),
         }
     }
 
@@ -956,6 +988,19 @@ impl InputArmResult {
     /// spend and the denied amount, with no charge point.
     pub fn pre_call_limit(&self) -> Option<&SuppliedStop> {
         self.pre_call.as_deref()
+    }
+
+    /// FSpec FR-207-AC-13 paths rooted at this function replay's actual
+    /// invocation document, in declared parameter order.
+    pub fn function_parameter_paths(&self) -> &[RuntimeValuePath] {
+        &self.function_parameter_paths
+    }
+
+    /// Attach the parameter paths selected by the function replay request.
+    #[must_use]
+    pub(crate) fn with_function_parameter_paths(mut self, paths: Vec<RuntimeValuePath>) -> Self {
+        self.function_parameter_paths = paths;
+        self
     }
 
     /// This result carrying `stop` as the pre-call limit that stopped the
@@ -1291,6 +1336,29 @@ pub struct HybridReplayRecord {
 }
 
 impl ReplayResult {
+    /// The invocation-rooted parameter paths produced by a function replay,
+    /// or an empty slice for result arms that have no function target.
+    pub fn function_parameter_paths(&self) -> &[RuntimeValuePath] {
+        match self {
+            Self::Witness(result) => result.function_parameter_paths(),
+            Self::Input(result) => result.function_parameter_paths(),
+            Self::ObservedTemporal(_)
+            | Self::ModelGraph(_)
+            | Self::ProtocolAnalysis(_)
+            | Self::Hybrid(_) => &[],
+        }
+    }
+
+    /// Attach the selected function's invocation-rooted parameter paths.
+    #[must_use]
+    pub(crate) fn with_function_parameter_paths(self, paths: Vec<RuntimeValuePath>) -> Self {
+        match self {
+            Self::Witness(result) => Self::Witness(result.with_function_parameter_paths(paths)),
+            Self::Input(result) => Self::Input(result.with_function_parameter_paths(paths)),
+            other => other,
+        }
+    }
+
     /// The accounting limit that stopped the replay, when one did (FR-098).
     pub fn limit(&self) -> Option<&Incomplete> {
         match self {

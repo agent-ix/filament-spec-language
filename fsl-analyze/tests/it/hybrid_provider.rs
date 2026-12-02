@@ -168,6 +168,7 @@ impl World {
                 provision: self.provision.clone(),
                 items: vec![item.clone()],
                 certification: Default::default(),
+                invocation: None,
             },
             engines,
             limits,

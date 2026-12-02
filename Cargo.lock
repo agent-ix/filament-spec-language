@@ -838,7 +838,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=f33987cddbf2a8d419c6bf2c58a15568ef10df79#f33987cddbf2a8d419c6bf2c58a15568ef10df79"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=b9eb35f7cb91ee21fb0cb7cd385f2150bbbca5ea#b9eb35f7cb91ee21fb0cb7cd385f2150bbbca5ea"
 dependencies = [
  "filament-contract-ir",
  "filament-contract-model",
@@ -1019,7 +1019,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=da16dc63370ba70e780c63665c30bd0dc77a8928#da16dc63370ba70e780c63665c30bd0dc77a8928"
+source = "git+https://github.com/agent-ix/filament-specification?rev=ac3901d5a2457fd093b9f2416e4a7d6d545b64e3#ac3901d5a2457fd093b9f2416e4a7d6d545b64e3"
 
 [[package]]
 name = "filament-verification-contracts"

@@ -725,6 +725,9 @@ pub struct RunInput<'a> {
     pub package: &'a fsl_package::CheckedPackage,
     /// The model-check input every item's model system reads.
     pub model: fsl_eval::simulation::model::ModelCheckInput<'a>,
+    /// Caller-selected function invocation identity used by analyzer-generated
+    /// function-target replay requests (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> RunInput<'a> {
@@ -734,7 +737,19 @@ impl<'a> RunInput<'a> {
         Self {
             package,
             model: fsl_eval::simulation::model::ModelCheckInput::source(package),
+            invocation: None,
         }
+    }
+
+    /// Bind the caller-selected invocation identity without deriving it from
+    /// the package, source identity, request id or snapshot.
+    #[must_use]
+    pub fn with_invocation(
+        mut self,
+        invocation: fsl_foundation::witness::InvocationDocumentRef,
+    ) -> Self {
+        self.invocation = Some(invocation);
+        self
     }
 }
 
@@ -1425,6 +1440,9 @@ pub struct AnalyzeRequest<'a> {
     pub provision: SourceProvision,
     /// Which proofs settle `proved`.
     pub certification: CertificationPolicy,
+    /// The caller-selected function invocation identity, when the selected
+    /// items can emit function-target replay (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// The outcome of analyzing a request, preserving the typed result for each
@@ -1731,6 +1749,13 @@ impl ItemDetail {
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The caller-supplied invocation reference has an empty label.
+    #[error("the caller-selected invocation document reference is malformed")]
+    InvocationInvalid,
+    /// A selected item can emit function-target replay but the caller did not
+    /// supply its exact invocation document identity (FSL FR-620).
+    #[error("function-target replay requires the caller-selected invocation document")]
+    InvocationRequired,
     /// FR-1046 canonical receipt admission refused the selected document.
     #[error(transparent)]
     EffectDecision(Box<document::effect_decision::ReceiptRefusal>),
@@ -1784,6 +1809,24 @@ pub enum AnalyzeRefusal {
         /// Why no budget carries it.
         refusal: fsl_replay::BudgetRefusal,
     },
+}
+
+/// Whether an admitted claim form can emit a function-target replay request.
+#[implements("FR-620-AC-17")]
+pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
+    item.kind == Capability::TemporalSatisfaction
+        && matches!(
+            item.form.as_ref(),
+            Some(request::ItemForm::Temporal(form))
+                if matches!(
+                    form.item_kind,
+                    fsl_route::request::ItemKind::DeadlockFreedom
+                        | fsl_route::request::ItemKind::TimeLockFreedom
+                        | fsl_route::request::ItemKind::RaceFreedom
+                        | fsl_route::request::ItemKind::LoopInvariant
+                        | fsl_route::request::ItemKind::LoopTermination
+                )
+        )
 }
 
 /// The deadline stated by the frontend, which owns its timer.
@@ -2001,7 +2044,10 @@ impl AnalyzeRefusal {
                     )],
                 )
             }
-            Self::EngineConflict { .. } | Self::CallerBound { .. } => OutcomeDocument::new(
+            Self::EngineConflict { .. }
+            | Self::CallerBound { .. }
+            | Self::InvocationInvalid
+            | Self::InvocationRequired => OutcomeDocument::new(
                 Operation::Analyze,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),

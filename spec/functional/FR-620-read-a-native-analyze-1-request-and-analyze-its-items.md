@@ -142,6 +142,20 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
   each model subject, in FR-368's position order. An empty `items` array is a
   request with no items, and its outcome is FR-621's empty `analyze`
   document.
+- `invocation`, when present, is the caller-selected four-label FR-012
+  `DocumentRef` for a function-target replay that this request may emit. The
+  reader SHALL preserve it unchanged through the run and use it for both the
+  replay request's product invocation and, for a `Witness` or `Input` source,
+  the source-selected invocation (FSpec FR-323-AC-50, FR-207-AC-13). It SHALL
+  not derive the reference from a package, source, request id, snapshot or
+  transcript. When the selected items, including defaults, can emit a
+  function-target replay, omission of `invocation` SHALL refuse the whole
+  request at `/invocation` before any item runs. A supplied `null`, non-object,
+  missing label, unknown label, or empty label SHALL likewise refuse at
+  `/invocation`.
+  Requests whose selected items cannot emit a function-target replay may
+  omit the member. A valid member on such a request is retained as request
+  input but does not add invocation members to non-function replay requests.
 
 ### Resolving items
 
@@ -247,6 +261,7 @@ and one initialization snapshot `start` holding counter `a` at 0.
 | FR-620-AC-14 | A `native-analyze/1` request carrying TC-3242's 1,000 enum declarations and `Bounded` item is admitted at its exact `request_bytes` length and settles the item `proved`; one extra request byte returns the FR-624-AC-6 document-level `incomplete` outcome. Any engine limit after request admission is item-level `incomplete`/`LimitReached`, not a request refusal. | Test (TC-3242) |
 | FR-620-AC-15 | A `native-analyze/1` request carrying both TC-3242 link fixtures and `Bounded` item is admitted at exact `request_bytes` length; each inheritance and redefinition fixture settles `Bounded` `proved`. One additional request byte returns FR-624-AC-6's document-level `incomplete` outcome; any analysis-engine limit is item-level `incomplete`/`LimitReached`. | Test (TC-3242) |
 | FR-620-AC-16 | A `native-analyze/1` request carrying TC-3242's ordered 100,000-value sequence and `Bounded` item asserting `size(values)=100000` is admitted at its exact `request_bytes` length and settles the item `proved`; one extra request byte returns FR-624-AC-6's `incomplete` document. Every value form of the snapshot counts one against `observation.values` (FR-106-AC-27): the fixture's scalar field (1), its sequence form (1) and its 100,000 elements make 100,002, so it admits at `observation.values=100002`; a bound of 100001 returns the typed `stage_limit_exceeded` result naming `observation.values`, the bound 100001 and the count reached, 100002. | Test (TC-3242) |
+| FR-620-AC-17 | For a Counter request whose default items include a derived function-target replay, a nonempty four-label `invocation` is required and is copied unchanged to both the top-level replay invocation and the `Witness`/`Input` source invocation. Omitting it, supplying `null`, a non-object, a missing label, an unknown label, or an empty label refuses the whole request at `/invocation` before any item runs. A request containing only the non-function `Bounded` item is admitted without `invocation` and its replay contains no invocation member. | Test (TC-1580) |
 
 ## Dependencies
 

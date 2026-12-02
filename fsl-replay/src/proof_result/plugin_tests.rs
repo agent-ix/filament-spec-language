@@ -818,7 +818,23 @@ fn fixture_of(
 }
 
 fn context(fixture: &Fixture, limits: CallerLimits) -> PluginReplayContext {
-    PluginReplayContext::new(&fixture.checked, &fixture.emitted, &fixture.models, limits)
+    PluginReplayContext::new(
+        &fixture.checked,
+        &fixture.emitted,
+        &fixture.models,
+        limits,
+        invocation_ref("selected"),
+        invocation_ref("selected"),
+    )
+}
+
+fn invocation_ref(identity: &str) -> crate::InvocationDocumentRef {
+    crate::InvocationDocumentRef {
+        authority: "fixture".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "commits".to_owned(),
+        revision: "fixture-revision".to_owned(),
+    }
 }
 
 fn declaration(fixture: &Fixture, name: &str) -> (OccurrenceKey, NodeKey) {
@@ -876,6 +892,8 @@ fn tc_774_function_contract_and_application_items_replay() {
     let wire = context
         .request(&p, &bounds, &plugin(), input(p_x.clone(), 0))
         .expect("a function-contract item");
+    assert_eq!(wire.source_invocation, Some(invocation_ref("selected")));
+    assert_eq!(wire.invocation, Some(invocation_ref("selected")));
     assert_eq!(
         wire.replay_target
             .members

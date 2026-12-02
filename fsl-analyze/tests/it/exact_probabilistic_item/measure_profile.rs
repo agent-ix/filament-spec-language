@@ -851,6 +851,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
             engines: &engines,
             limits,
             certification: Default::default(),
+            invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &Cancel::new(),
