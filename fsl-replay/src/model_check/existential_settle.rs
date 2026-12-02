@@ -132,7 +132,7 @@ impl ExistentialRequest<'_> {
     }
 }
 
-#[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17")]
+#[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
 fn settle_existential_from(
     request: ExistentialRequest<'_>,
     instance: &ExistentialInstanceOutcome,
@@ -273,6 +273,10 @@ fn settle_existential_from(
                     })
                 }
                 ProductClosureCheck::Stopped { cause, .. } => Row::stopped_run(cause, None),
+                ProductClosureCheck::FamilyIncomplete(cause) => Row::stopped_run(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    None,
+                ),
             }
         }
         ExistentialOutcome::WitnessedUnchecked {
@@ -303,6 +307,15 @@ fn settle_existential_from(
                 None,
             )
         }
+        ExistentialOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         ExistentialOutcome::ClosedWitnessed { .. } => {
             return Err(ProductClosureRefusal::Input("HP-5-closed-witness"));
         }
@@ -370,6 +383,7 @@ fn settle_existential_from(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             value: row.value,
+            state_constraint: method.state_constraint,
             label: row.label,
             basis: row.basis,
             execution: row.execution,
@@ -554,6 +568,7 @@ fn settle_closed(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             value: row.value,
+            state_constraint: method.state_constraint,
             label: row.label,
             basis: row.basis,
             execution: row.execution,

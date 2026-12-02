@@ -443,6 +443,7 @@ fn apply_argument(
 
 /// Declaration -> receiver -> typed argument order, reusing apply_argument.
 /// The supported scalar domains are indexed lazily rather than collected.
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
 pub(super) fn visit_operation(
     walk: &Walk<'_, '_>,
     declaring: &filament_exact::EffectiveId,
@@ -516,7 +517,12 @@ pub(super) fn visit_operation(
             }
             walk.retained_occurrences
                 .replace(filament_exact::Integer::one());
-            let clauses = walk.model_selected(row, application, |_| true);
+            let clauses = walk.model_selected(row, application, |identity| {
+                !walk
+                    .omitted_preconditions
+                    .as_ref()
+                    .is_some_and(|omitted| omitted.contains(&identity))
+            });
             let mut contract = Vec::new();
             let mut successors = Vec::new();
             apply_argument(
@@ -707,26 +713,140 @@ pub(super) fn precondition_cases(
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
         let args = arguments_of(application, &domains, &digits)?;
-        budget.charge()?;
-        let transition = transition_of(row, application, &args, walk.system.typing())?;
-        let verdict = conjunction(walk, &[clause], |info| {
-            pre_observations(walk, info, row, &args)
-        })?;
-        let (satisfied, undecided) = match verdict {
-            Conjunction::True => (true, None),
-            Conjunction::False(_) => (false, None),
-            Conjunction::Undecided(mut undecided) => {
-                (false, undecided.pop().map(|(_, outcome)| outcome))
-            }
-        };
-        cases.push(PreconditionCase {
-            transition,
-            arguments: args.into_iter().map(|(_, value)| value).collect(),
-            satisfied,
-            undecided,
-        });
+        cases.push(precondition_case(
+            walk,
+            row,
+            application,
+            clause,
+            args,
+            budget,
+        )?);
     }
     Ok(cases)
+}
+
+/// [`precondition_cases`] at the one recorded argument vector `values` alone
+/// (FSpec FR-485 "Replay"): none when `values` is not a vector of the
+/// parameter domains.
+///
+/// # Errors
+///
+/// An [`ExpansionStop`] when an evaluation stops.
+#[implements("FSpec-FR-485-AC-18")]
+pub(super) fn precondition_case_bound(
+    walk: &Walk<'_, '_>,
+    row: &Row,
+    application: &Application,
+    clause: &ClauseInfo,
+    values: &[Value],
+    budget: &mut CandidateCount,
+) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+    let Some(args) = bound_arguments(walk, application, values)? else {
+        return Ok(Vec::new());
+    };
+    Ok(vec![precondition_case(
+        walk,
+        row,
+        application,
+        clause,
+        args,
+        budget,
+    )?])
+}
+
+/// The precondition `clause` of `application` at `row` and the argument
+/// vector `args`, counted against `budget`.
+fn precondition_case(
+    walk: &Walk<'_, '_>,
+    row: &Row,
+    application: &Application,
+    clause: &ClauseInfo,
+    args: Vec<(String, Value)>,
+    budget: &mut CandidateCount,
+) -> Result<PreconditionCase, ExpansionStop> {
+    budget.charge()?;
+    let transition = transition_of(row, application, &args, walk.system.typing())?;
+    let verdict = conjunction(walk, &[clause], |info| {
+        pre_observations(walk, info, row, &args)
+    })?;
+    let (satisfied, undecided) = match verdict {
+        Conjunction::True => (true, None),
+        Conjunction::False(_) => (false, None),
+        Conjunction::Undecided(mut undecided) => {
+            (false, undecided.pop().map(|(_, outcome)| outcome))
+        }
+    };
+    Ok(PreconditionCase {
+        transition,
+        arguments: args.into_iter().map(|(_, value)| value).collect(),
+        satisfied,
+        undecided,
+    })
+}
+
+/// FSpec FR-485 "Replay": the recorded argument vector `values` of
+/// `application`, beside its parameter names, when it has one value per
+/// parameter and each lies in its parameter's domain (premise 2); `None`
+/// otherwise.
+///
+/// # Errors
+///
+/// An [`ExpansionStop`] when a parameter domain cannot be built.
+fn bound_arguments(
+    walk: &Walk<'_, '_>,
+    application: &Application,
+    values: &[Value],
+) -> Result<Option<Vec<(String, Value)>>, ExpansionStop> {
+    let parameters = application.declaration.parameters();
+    if parameters.len() != values.len() {
+        return Ok(None);
+    }
+    let domains = argument_domains(walk, application)?;
+    Ok(parameters
+        .iter()
+        .zip(&domains)
+        .zip(values)
+        .map(|(((name, _), domain), value)| {
+            domain
+                .index_of(value)
+                .map(|_| (name.clone(), value.clone()))
+        })
+        .collect())
+}
+
+/// [`apply`] at the one recorded argument vector `values` alone (FSpec
+/// FR-485 "Replay"): the recorded application, and every outcome of it; no
+/// outcome when `values` is not a vector of the parameter domains.
+///
+/// # Errors
+///
+/// An [`ExpansionStop`] when the candidate bound runs out or an evaluation
+/// stops.
+#[implements("FSpec-FR-485-AC-18")]
+pub(super) fn apply_bound(
+    walk: &Walk<'_, '_>,
+    row: &Row,
+    application: &Application,
+    clauses: &Selected<'_>,
+    values: &[Value],
+    budget: &mut CandidateCount,
+    outputs: Outputs<'_>,
+) -> Result<(), ExpansionStop> {
+    let Some(args) = bound_arguments(walk, application, values)? else {
+        return Ok(());
+    };
+    apply_argument(
+        walk,
+        ApplicationContext {
+            row,
+            application,
+            clauses,
+        },
+        args,
+        &ArgumentFrames::default(),
+        budget,
+        outputs,
+    )
 }
 
 /// Where [`apply`] records what one application found: its contract
@@ -2623,6 +2743,7 @@ pub(super) fn collect_references<'v>(
             | Value::Enum(_)
             | Value::ClockReference(_)
             | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence
             | Value::Composite(_)
             | Value::Union(_) => {}
         }

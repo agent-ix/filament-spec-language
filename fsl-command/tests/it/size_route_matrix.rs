@@ -712,7 +712,7 @@ fn compile_admits_the_ten_thousand_term_expression_at_its_counted_s3_bound() {
     );
 }
 
-/// Model intake of 1,000 real declarations retains its exact counter outcome.
+/// Model intake charges 1,000 enum declarations, not their nested variants.
 #[trace("TC-3242", "FR-869-AC-7")]
 #[test]
 fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
@@ -727,17 +727,17 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
         model M = \"test/qsl-3570\";\n\
         function ready using v(): Boolean pure { true }\n";
     let path = compile_request_with_model(directory.path(), source, &model);
-    let mut limits = std::collections::BTreeMap::from([(Setting::ModelDeclarationRecords, 3_000)]);
+    let mut limits = std::collections::BTreeMap::from([(Setting::ModelDeclarationRecords, 1_000)]);
     let overrides = RequestOverrides {
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
     let outcome =
         command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
-            .expect("the 3,000-record model intake admits all 1,000 enum types and variants");
+            .expect("the 1,000-record model intake admits all 1,000 enum types");
     assert!(!outcome.package_bytes().is_empty());
 
-    limits.insert(Setting::ModelDeclarationRecords, 2_999);
+    limits.insert(Setting::ModelDeclarationRecords, 999);
     let overrides = RequestOverrides {
         limits: Some(&limits),
         ..RequestOverrides::default()
@@ -745,7 +745,7 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
     let error =
         command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
             .err()
-            .expect("the 2,999-record model bound refuses the next record");
+            .expect("the 999-record model bound refuses the next declaration record");
     assert_eq!(
         error.category(),
         filament_semantic_value::catalog::Category::Incomplete
@@ -766,9 +766,9 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
         panic!("expected the normalization limit, got {:?}", refusal.cause);
     };
     assert_eq!(limit.limit_kind.setting(), Setting::ModelDeclarationRecords);
-    assert_eq!(limit.limit, 2_999);
-    assert_eq!(limit.consumed, 2_999);
-    assert_eq!(limit.next_charge, 3_000);
+    assert_eq!(limit.limit, 999);
+    assert_eq!(limit.consumed, 999);
+    assert_eq!(limit.next_charge, 1_000);
     assert_eq!(refusal.cause.cause(), Some("insufficient-next-charge"));
 }
 

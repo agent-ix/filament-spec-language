@@ -3551,6 +3551,30 @@ fn native_join_storage_setting_changes_only_storage() {
     assert_eq!(limits.work, work);
 }
 
+/// FR-255-AC-51: setting strict-read bytes leaves the logical join budget alone.
+#[trace("FR-255-AC-51", "TC-721")]
+#[test]
+fn strict_read_storage_setting_changes_only_read_storage_bytes() {
+    let mut limits = V2ReadLimits::bounded(11);
+    assert_eq!(
+        limits.read_storage_bytes,
+        fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+    );
+    assert!(fsl_foundation::SettingLimits::set_bound(
+        &mut limits,
+        Setting::I2ReadStorageBytes,
+        23
+    ));
+    assert_eq!(limits.storage, 11);
+    assert_eq!(limits.read_storage_bytes, 23);
+    let budget = limits.native_join_budget();
+    assert_eq!(budget.storage_limit(), 11);
+    assert_eq!(budget.read_storage_limit(), 23);
+    let raised = limits.with_read_storage_bytes(0);
+    assert_eq!(raised.storage, 11);
+    assert_eq!(raised.read_storage_bytes, 0);
+}
+
 /// The single `state`/`frame` node of an FSpec `checked-package/v2` fixture.
 /// Asserts there is exactly one, rather than silently taking the first of
 /// several.

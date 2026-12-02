@@ -11,6 +11,14 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
+/// Authenticated claim identity and original timed document metadata.
+pub(super) struct Subject<'a> {
+    pub(super) identity: fsl_package::ObligationIdentity,
+    pub(super) claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    pub(super) unit: filament_exact::NodeKey,
+    pub(super) scale: u64,
+}
+
 fn key(
     product: &ProbProduct,
     state: ProbStateId,
@@ -50,10 +58,7 @@ fn value_row(
 /// original-subject checker must still authenticate every row and recipe.
 #[implements("FR-920-AC-11", "FR-204-AC-45", "FR-924-AC-10")]
 pub(super) fn document(
-    identity: fsl_package::ObligationIdentity,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    unit: filament_exact::NodeKey,
-    scale: u64,
+    subject: Subject<'_>,
     parts: &[(&ProbProduct, &LongRunResult)],
     fairness: Vec<FairnessRecord>,
     candidate: &mut CandidateBudget<'_>,
@@ -64,6 +69,12 @@ pub(super) fn document(
         &mut CandidateBudget<'_>,
     ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError>,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
+    let Subject {
+        identity,
+        claim,
+        unit,
+        scale,
+    } = subject;
     let ProbForm::LongRunFraction { bound, .. } = &claim.form else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };

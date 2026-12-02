@@ -17,7 +17,7 @@ the settings operation refuses a malformed `--limit` operand before any
 stage runs, and that an
 unconfigured limit takes its default.
 
-Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-255-AC-24 and FR-255-AC-25; FR-644-AC-15 to FR-644-AC-19.
+Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-255-AC-24, FR-255-AC-25 and FR-255-AC-51; FR-644-AC-15 to FR-644-AC-19.
 
 ## Test Procedure
 
@@ -34,9 +34,9 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
 4. Read the native identity-join fixture with explicit limits and no outer
    I2 configuration (FR-255-AC-15), then with the outer configuration supplying
    the table defaults.
-5. Set `i2.work_units` and `i2.native_join_storage` independently through the
-   library limits, replay `stage_limits`, the settings operation and the FR-517
-   request's `native_join` (FR-255-AC-16).
+5. Set `i2.work_units`, `i2.native_join_storage` and `i2.read_storage_bytes`
+   independently through the library limits, replay `stage_limits`, the settings operation and the FR-517
+   request's `native_join` where applicable (FR-255-AC-16).
 6. Set each once to `0` and once to `u64::MAX` (FR-255-AC-17).
 7. Measure the fixture's native join charges W (work) and S (storage), then read
    with (W, S), (W - 1, S) and (W, S - 1) (FR-255-AC-18).
@@ -46,10 +46,15 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
    public API probe against it; enumerate its public fields and check whether a
    field named `cause` exists.
 
-10. Set `emit.output_bytes` through the emit limits' builder, a replay
+10. Exercise the strict read in export, synthesis and package-run with a
+    measured read-storage charge, one-byte-short bound and exact bound; verify
+    each rejection names `i2.read_storage_bytes` and that the logical join
+    storage allowance remains unchanged (FR-255-AC-51).
+
+11. Set `emit.output_bytes` through the emit limits' builder, a replay
    request's `stage_limits` and the settings operation; read the outer
    configuration's default; set `0` and `u64::MAX` (FR-255-AC-20).
-11. For each of `analyze`, `monitor` and `replay`, construct the command's
+12. For each of `analyze`, `monitor` and `replay`, construct the command's
     caller-limit object from every exact setting in FR-255's “Lifecycle
     caller-limit coverage”. Verify each accepted name changes only its
     corresponding bound, and a recognized engine setting that the operation
@@ -61,14 +66,14 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     `monitor.max_activations` is operation-unavailable while the preparation
     settings cause no preparation. Verify `replay.input_bytes` reaches the
     replay-reader argument and is not accepted in request `stage_limits`.
-12. For FR-644-AC-16's timed monitor request with a valid target and
+13. For FR-644-AC-16's timed monitor request with a valid target and
     `max_event_rate: null`, measure plan-preparation work W and storage S.
     Run with work W and storage S; then independently run with work W-1 and
     storage S-1. Confirm the refusal fields, setting names, and that no record
     is read on either reached limit. Repeat the request without `target` and
     confirm neither preparation counter is charged (FR-644-AC-15, AC-18,
     AC-19; FR-255-AC-24).
-13. For each setting FR-255-AC-49 names, set it on `analyze`'s caller limits
+14. For each setting FR-255-AC-49 names, set it on `analyze`'s caller limits
     and read the bound each resolved item that reads it carries; run the
     `model_check.max_states` 1 request through `analyze`; and repeat with an
     item that states the same bound, once over an untimed and once over a
@@ -77,7 +82,7 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     replay a conformance counterexample under `model_check.max_live_instances`
     5.
 
-Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 13 is tagged `#[trace("TC-721", "FR-255-AC-49")]`.
+Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`.
 
 ## Expected Results
 
@@ -88,11 +93,12 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   limits equal them.
 - Step 4: with explicit limits the fixture reads under them; with the outer
   configuration the defaults are `i2.work_units=1000000` and
-  `i2.native_join_storage=16777216`; a limits value with no storage value is
-  not constructible.
+  `i2.native_join_storage=16777216` and `i2.read_storage_bytes=16777216`; a
+  limits value with no storage value is not constructible.
 - Step 5: every override changes only its matching field.
-- Step 6: zero and `u64::MAX` are accepted; zero storage refuses the nonempty
-  join.
+- Step 6: zero and `u64::MAX` are accepted for each setting; zero storage
+  refuses the nonempty join, and zero read-storage bytes refuses the nonempty
+  strict read.
 - Step 7: `(W, S)` admits the join; `(W - 1, S)` refuses naming
   `i2.work_units`; `(W, S - 1)` refuses naming `i2.native_join_storage`.
 - Step 8: each refusal is `stage_limit_exceeded`-class with `kind`, `bound`,
@@ -102,21 +108,25 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   amount.
 - Step 9: `ExactTypeProjectionError` exposes `code` and has no public field
   named `cause`.
-- Step 10: each entry point changes only the output-byte bound; the outer
+- Step 10: zero and one byte below each measured strict-read heap request
+  refuse at export, synthesis, and package-run, naming `i2.read_storage_bytes`
+  with the configured bound and attempted count; the exact measured bound
+  admits each strict read, and logical join storage remains unchanged.
+- Step 11: each entry point changes only the output-byte bound; the outer
   configuration's default is 16777216; zero and `u64::MAX` are accepted;
   `EmitLimits` has no `Default`.
-- Step 11: each operation exposes exactly the names listed for it; accepted
+- Step 12: each operation exposes exactly the names listed for it; accepted
   values change their matching bounds, unavailable names refuse before work,
   the monitor preparation bounds remain independent; a monitor target
   requires `monitor.max_activations`, the value reaches only
   `MonitorTarget.max_activations` / `activation_capacity`, and the setting is
   unavailable without a target; `replay.input_bytes` reaches the reader only.
-- Step 12: a targetless monitor charges no preparation work or storage. With a
+- Step 13: a targetless monitor charges no preparation work or storage. With a
   target, the exact measured work and storage bounds admit preparation, each
   one-short bound refuses before reading records with `stage_limit_exceeded`
   and its `kind`, `bound`, `actual` and setting fields, naming the corresponding
   setting as FR-255 Behavior 1 states.
-- Step 13: each item carries the caller's bound, the run stops naming the
+- Step 14: each item carries the caller's bound, the run stops naming the
   limit and setting, the twice-stated bound refuses naming item and setting,
   and the timed item's `max_states` does not conflict with
   `model_check.max_states`.

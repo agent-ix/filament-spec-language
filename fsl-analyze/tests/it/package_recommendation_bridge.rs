@@ -98,25 +98,21 @@ fn a_false_package_recommendation_constraint_disables_the_call() {
     }
 }
 
-/// A readable declaration with an unported control remains an unsupported
-/// item, rather than a request-wide pending declaration family.
+/// A fence before a recommendation preserves the same executable prefix.
 #[test]
-#[trace("FR-940-AC-6")]
-fn an_unported_package_control_names_its_typed_item_refusal() {
-    let ws = Workspace::new("recommendation-bridge-unported");
+#[trace("FR-940-AC-6", "FR-1048-AC-2")]
+fn a_package_fence_preserves_the_following_recommendation_and_replay() {
+    let ws = Workspace::new("recommendation-bridge-fence");
     let source = SOURCE.replace(
         "run sequence Main {",
         "run sequence Main { fence Barrier ordering seq_cst;",
     );
-    let request = request(&ws, &source);
-    let (members, _) = package_selection_named(&ws, &request["request"], "recommendation");
-    let request = json!({"format": "native-analyze/1", "request": members});
-    let result = analyze(&ws.write("package.json", request.to_string().as_bytes()));
-    let item = result.item(0);
-    assert_eq!(item["category"], "unsupported", "{}", result.document());
-    let diagnostic = &item["record"]["diagnostic"];
-    assert_eq!(diagnostic["code"], "unsupported_construct", "{item}");
-    assert_eq!(diagnostic["cause"], "not-yet-implemented", "{item}");
-    assert_eq!(diagnostic["detail"]["fact"], "Fence", "{item}");
-    assert!(item.get("counterexample").is_none(), "{item}");
+    let (source, package) = source_and_package(&ws, &source);
+    assert_eq!(source, package);
+    assert_eq!(package["replay"]["reproduced"], true, "{package}");
+    let prefix = package["counterexample"]["prefix"]
+        .as_array()
+        .expect("prefix");
+    assert_eq!(prefix[0]["transition"]["step"], "fence", "{package}");
+    assert_eq!(prefix[1]["transition"]["step"], "recommend", "{package}");
 }

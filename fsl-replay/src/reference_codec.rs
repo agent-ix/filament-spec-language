@@ -976,28 +976,7 @@ impl Scope<'_, '_> {
         Ok(value.is_null())
     }
 
-    fn declaration_json(
-        &mut self,
-        declaration: &ReferenceDeclaration<'_>,
-    ) -> Result<Value, ReferenceCodecError> {
-        let node = declaration.node();
-        // The authenticated catalog has checked the entire flat object-type
-        // declaration shape; constructing this JSON never unfolds another node.
-        let mut path = self.array(node.path.len())?;
-        for segment in &node.path {
-            let filament_contract_model::CheckedNodePathSegment::Name(name) = segment else {
-                return Err(self.fail(ReferenceFailure::UnknownDeclaration));
-            };
-            path.push(Value::String(self.text(name)?));
-        }
-        let mut out = Map::new();
-        let package = Value::String(self.text(&node.package)?);
-        self.put(&mut out, "package", package)?;
-        self.put(&mut out, "path", Value::Array(path))?;
-        self.put(&mut out, "ordinal", Value::from(node.ordinal))?;
-        Ok(Value::Object(out))
-    }
-
+    #[implements("FSpec-FR-181-AC-21")]
     fn effective_json(&mut self, effective: &EffectiveId) -> Result<Value, ReferenceCodecError> {
         if effective.owner_chain().len() > self.max_depth {
             return Err(self.fail(ReferenceFailure::DepthLimit));
@@ -1410,8 +1389,13 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         })
     }
 
+    /// A model route's restored reference must be held by the consuming
+    /// observation. A direct call's reference is not checked here: the call's
+    /// own admission decides it, in declared parameter order, as
+    /// `DanglingReference { position }` or under the environment's
+    /// unresolved-reference policy.
     #[implements("FR-940-AC-62")]
-
+    #[implements("FR-100-AC-17")]
     fn restored_membership(
         &self,
         object: &str,
@@ -1428,12 +1412,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                     .observation_environment(observation)
                     .ok_or_else(|| scope.fail(ReferenceFailure::ForeignObservation))?
             }
-            ReferenceRuntime::Call(objects) => {
-                if objects.references_are_unresolved() {
-                    return Ok(());
-                }
-                objects
-            }
+            ReferenceRuntime::Call(_) => return Ok(()),
         };
         for (member, _) in objects.objects().iter() {
             scope.work(1)?;
@@ -1480,48 +1459,35 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         result
     }
 
+    #[implements("FSpec-FR-181-AC-21", "FR-741-AC-7", "FR-286-AC-41")]
     fn reference_in(
         &self,
         value: &Value,
         purpose: ReferencePurpose,
         scope: &mut Scope<'_, 'm>,
     ) -> Result<Value, ReferenceCodecError> {
-        let (backend_input, native_output, hex_input, membership) = match purpose {
-            ReferencePurpose::Encode => (false, false, false, false),
-            ReferencePurpose::EncodeWire => (false, false, true, false),
-            ReferencePurpose::Restore => (true, true, true, true),
-            ReferencePurpose::InspectBackend => (true, false, true, false),
+        let (native_output, hex_input, membership) = match purpose {
+            ReferencePurpose::Encode => (false, false, false),
+            ReferencePurpose::EncodeWire => (false, true, false),
+            ReferencePurpose::Restore => (true, true, true),
+            ReferencePurpose::InspectBackend => (false, true, false),
         };
         let map = scope.closed(value, &["type", "universe", "object_type", "identity"])?;
         if map["type"].as_str() != Some("reference") {
             return Err(scope.fail(ReferenceFailure::MalformedWire));
         }
         let declaration = scope.member("object_type", |s| {
-            let wire_node = if backend_input {
-                Some(s.node(&map["object_type"], 0)?)
-            } else {
-                if self.catalog.snapshot_models().is_none() {
-                    s.validate_effective(&map["object_type"])?;
-                }
-                None
-            };
+            if self.catalog.snapshot_models().is_none() {
+                s.validate_effective(&map["object_type"])?;
+            }
             for declaration in self.catalog.declarations() {
                 let previous = s.normalization_owner;
-                if !backend_input {
-                    if let Some(owner) = declaration.normalization_owner() {
-                        s.normalization_owner = Some(owner);
-                        s.validate_effective(&map["object_type"])?;
-                    }
+                if let Some(owner) = declaration.normalization_owner() {
+                    s.normalization_owner = Some(owner);
+                    s.validate_effective(&map["object_type"])?;
                 }
                 s.work(1)?;
-                let matches = if let Some(wire) = &wire_node {
-                    let candidate = s.declaration_json(declaration)?;
-                    // Both shapes were traversed/charged before this complete
-                    // comparison; declaration paths are authenticated and flat.
-                    s.same_json(&candidate, wire)?
-                } else {
-                    s.effective_matches(&map["object_type"], declaration.effective())?
-                };
+                let matches = s.effective_matches(&map["object_type"], declaration.effective())?;
                 if matches {
                     if let Some(owner) = declaration.normalization_owner() {
                         s.normalization_owner = Some(owner);
@@ -1556,11 +1522,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 Err(s.fail(ReferenceFailure::IncompatibleUniverse))
             });
         }
-        let object_type = if native_output {
-            scope.effective_json(declaration.effective())?
-        } else {
-            scope.declaration_json(declaration)?
-        };
+        let object_type = scope.effective_json(declaration.effective())?;
         if membership {
             scope.member("identity", |scope| {
                 self.restored_membership(&object, &object_type, &universe, scope)
@@ -2763,6 +2725,7 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-39")]
     #[test]
     #[trace("FR-940-AC-62")]
+    #[trace("FSpec-FR-181-AC-21")]
     fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         use super::{reference_fixture, ReferenceCodec};
         use filament_checked::key::DeclarationKey;
@@ -3049,18 +3012,12 @@ mod tests {
             }) if pointer == "/identity"
         ));
         assert_eq!(wire["identity"], "e99baaf09f99826162");
-        let actual_node = read
-            .admitted()
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| {
-                node.node_tag.as_ref() == "model" && node.semantic_form.as_ref() == "object_type"
-            })
-            .expect("actual admitted declaration");
         assert_eq!(
             wire["object_type"],
-            serde_json::to_value(&actual_node.node_id).unwrap()
+            json!({"owner_effective_type": null, "original": {
+                "package": reference_fixture::PACKAGE_IDENTITY,
+                "node": "ix://example/config-version/ConfigVersion"
+            }})
         );
         assert_eq!(
             codec
@@ -3570,6 +3527,640 @@ mod tests {
         assert_eq!(limit.configured_bound(), size - 1);
         assert_eq!(limit.actual(), u128::from(size));
         assert_eq!(pointer, "");
+    }
+
+    #[trace("FSpec-FR-181-AC-21", "FR-741-AC-7", "FR-286-AC-41")]
+    #[test]
+    fn every_reference_purpose_preserves_the_effective_declaration_and_exact_identity() {
+        use super::ReferencePurpose;
+        use serde_json::json;
+
+        let provider: serde_json::Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/backend-provider-v1/schema.json")
+                .expect("published backend-provider schema"),
+        )
+        .unwrap();
+        let package: serde_json::Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/checked-package-v2/schema.json")
+                .expect("published checked-package schema"),
+        )
+        .unwrap();
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_document("urn:filament:backend-provider:v1".to_owned(), provider)
+            .with_document("urn:filament:checked-package:v2".to_owned(), package)
+            .compile(&json!({"$ref": "urn:filament:backend-provider:v1#/$defs/TypedValue"}))
+            .unwrap();
+        with_carrier_codec(|codec| {
+            let native = json!({"type": "reference", "identity": "carrier",
+                "universe": {"package": super::reference_fixture::PACKAGE_IDENTITY,
+                    "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
+                    "ordinal": 0},
+                "object_type": {"owner_effective_type": null, "original": {
+                    "package": super::reference_fixture::PACKAGE_IDENTITY,
+                    "node": "ix://example/config-version/ConfigVersion"}}});
+            for (name, purpose, hex_input, native_output) in [
+                ("encode", ReferencePurpose::Encode, false, false),
+                (
+                    "encode native wire",
+                    ReferencePurpose::EncodeWire,
+                    true,
+                    false,
+                ),
+                ("restore", ReferencePurpose::Restore, true, true),
+                (
+                    "inspect backend",
+                    ReferencePurpose::InspectBackend,
+                    true,
+                    false,
+                ),
+            ] {
+                for (text, hex) in [
+                    ("carrier", "63617272696572"),
+                    ("雪🙂ab", "e99baaf09f99826162"),
+                    ("6162", "36313632"),
+                ] {
+                    let mut input = native.clone();
+                    input["identity"] = json!(if hex_input { hex } else { text });
+                    let mut expected = native.clone();
+                    expected["identity"] = json!(if native_output { text } else { hex });
+                    let cancel = Cancel::new();
+                    let mut budget = Budget::new(16_000_000, 16_000_000);
+                    let mut scope = codec.scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    );
+                    let actual = codec
+                        .reference_for(&input, purpose, &mut scope.scope)
+                        .unwrap();
+                    assert_eq!(actual, expected, "{name}: {text}");
+                    if !native_output {
+                        assert!(schema.is_valid(&actual), "{name}: {actual}");
+                    }
+                }
+            }
+            let super::ReferenceRuntime::Call(objects) = &codec.runtime else {
+                panic!("genuine checked-call environment");
+            };
+            let mut wire = native;
+            wire["identity"] = json!("63617272696572");
+            let mut budget = Budget::new(16_000_000, 16_000_000);
+            let restored = codec
+                .restore_reference(&wire, &mut budget, &Cancel::new(), 64)
+                .unwrap();
+            assert_eq!(
+                &restored,
+                &objects.references()[0],
+                "native owner identity is preserved"
+            );
+        });
+    }
+
+    #[trace("FSpec-FR-181-AC-21", "FR-741-AC-7", "FR-286-AC-41")]
+    #[test]
+    fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resources() {
+        use super::ReferencePurpose;
+        use filament_exact::CancelCause;
+        use serde_json::json;
+
+        with_carrier_codec(|codec| {
+            let effective = json!({"owner_effective_type": null, "original": {
+                "package": super::reference_fixture::PACKAGE_IDENTITY,
+                "node": "ix://example/config-version/ConfigVersion"}});
+            let universe = json!({"package": super::reference_fixture::PACKAGE_IDENTITY,
+                "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
+                "ordinal": 0});
+            for (name, purpose, identity) in [
+                ("encode", ReferencePurpose::Encode, "carrier"),
+                (
+                    "encode native wire",
+                    ReferencePurpose::EncodeWire,
+                    "63617272696572",
+                ),
+                ("restore", ReferencePurpose::Restore, "63617272696572"),
+                (
+                    "inspect backend",
+                    ReferencePurpose::InspectBackend,
+                    "63617272696572",
+                ),
+            ] {
+                let valid = json!({"type": "reference", "identity": identity,
+                    "universe": universe, "object_type": effective});
+                let mut unknown = effective.clone();
+                unknown["original"]["node"] = json!("ix://example/config-version/Unknown");
+                let mut foreign_package = effective.clone();
+                foreign_package["original"]["package"] = json!("foreign");
+                let mut foreign_owner = effective.clone();
+                foreign_owner["owner_effective_type"] = effective.clone();
+                for (case, replacement, reason) in [
+                    (
+                        "obsolete node",
+                        universe.clone(),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "missing original",
+                        json!({"owner_effective_type": null}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "unknown member",
+                        json!({"original": effective["original"], "owner_effective_type": null, "extra": null}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "unknown original member",
+                        json!({"original": {"package": "example/config-version", "node": "ix://example/config-version/ConfigVersion", "extra": null}, "owner_effective_type": null}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "empty node",
+                        json!({"original": {"package": "example/config-version", "node": ""}, "owner_effective_type": null}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "malformed owner",
+                        json!({"original": effective["original"], "owner_effective_type": 1}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "unknown declaration",
+                        unknown,
+                        ReferenceFailure::UnknownDeclaration,
+                    ),
+                    (
+                        "foreign package",
+                        foreign_package,
+                        ReferenceFailure::UnknownDeclaration,
+                    ),
+                    (
+                        "foreign effective owner",
+                        foreign_owner,
+                        ReferenceFailure::UnknownDeclaration,
+                    ),
+                ] {
+                    let mut input = valid.clone();
+                    input["object_type"] = replacement;
+                    let cancel = Cancel::new();
+                    let mut budget = Budget::new(16_000_000, 16_000_000);
+                    let mut scope = codec.scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    );
+                    let error = codec
+                        .reference_for(&input, purpose, &mut scope.scope)
+                        .unwrap_err();
+                    assert_eq!(
+                        error,
+                        ReferenceCodecError::Refused {
+                            reason,
+                            pointer: "/object_type".to_owned()
+                        },
+                        "{name}: {case}"
+                    );
+                }
+                for (member, replacement, reason) in [
+                    (
+                        "universe",
+                        json!({"package": "foreign", "path": ["other"], "ordinal": 0}),
+                        ReferenceFailure::IncompatibleUniverse,
+                    ),
+                    (
+                        "universe",
+                        effective.clone(),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    ("identity", json!(""), ReferenceFailure::InvalidIdentity),
+                    ("identity", json!(1), ReferenceFailure::MalformedWire),
+                ] {
+                    let mut input = valid.clone();
+                    input[member] = replacement;
+                    let cancel = Cancel::new();
+                    let mut budget = Budget::new(16_000_000, 16_000_000);
+                    let mut scope = codec.scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    );
+                    assert_eq!(
+                        codec
+                            .reference_for(&input, purpose, &mut scope.scope)
+                            .unwrap_err(),
+                        ReferenceCodecError::Refused {
+                            reason,
+                            pointer: format!("/{member}")
+                        },
+                        "{name}: {member}"
+                    );
+                }
+                for (storage, work) in [(0, 16_000_000), (16_000_000, 0)] {
+                    let cancel = Cancel::new();
+                    let mut budget = Budget::new(storage, work);
+                    let mut scope = codec.scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    );
+                    assert!(
+                        matches!(
+                            codec.reference_for(&valid, purpose, &mut scope.scope),
+                            Err(ReferenceCodecError::Key {
+                                source: ModelKeyError::Denied,
+                                ..
+                            })
+                        ),
+                        "{name}"
+                    );
+                }
+                let cancel = Cancel::new();
+                cancel.cancel(CancelCause::Deadline);
+                let mut budget = Budget::new(16_000_000, 16_000_000);
+                let mut scope = codec.scope(
+                    &mut budget,
+                    &cancel,
+                    64,
+                    quire_canonical::Limits::new(1_000_000),
+                );
+                assert!(
+                    matches!(
+                        codec.reference_for(&valid, purpose, &mut scope.scope),
+                        Err(ReferenceCodecError::Key {
+                            source: ModelKeyError::Cancelled(CancelCause::Deadline),
+                            ..
+                        })
+                    ),
+                    "{name}"
+                );
+            }
+        });
+    }
+
+    #[trace("FR-940-AC-61", "FR-940-AC-62", "FR-628-AC-4", "FSpec-FR-181-AC-21")]
+    #[test]
+    fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
+        use super::ReferenceCodec;
+        use fsl_eval::simulation::model::{
+            ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
+            PackageModelInput, PopulationUniverse,
+        };
+        use fsl_package::{
+            BarePackage, BareSupply, EmitLimits, ReadEqualityRows, ReadIdentityRows,
+            ReferenceCatalog, ReferenceCatalogError, V2ReadLimits,
+        };
+        use fsl_semantics::model::accounting::{
+            ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
+        };
+        use fsl_semantics::model::domain_package::DomainPackageRecord;
+        use fsl_semantics::model::observation::{
+            DocumentProvision, DocumentRef, ObservationLimits,
+        };
+        use serde_json::json;
+
+        let packages =
+            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nobject Base { population bases; }\nobject Derived extends Base {}\nfunction keep using v(x: Derived): Derived pure { x }\n";
+        let compile = |text: &str| {
+            crate::spine::compose_in_mode(
+                fsl_foundation::SourceIdentity::new("test", "source-catalog"),
+                "source.native",
+                text.as_bytes(),
+                &packages,
+                &crate::spine::DependencyInput::default(),
+                crate::spine::SpineLimits::default(),
+                crate::spine::ComposeModes {
+                    check_mode: Some(filament_semantic_value::checking::CheckMode::Linked),
+                    function_modes: &std::collections::BTreeMap::new(),
+                },
+            )
+            .unwrap()
+        };
+        let compiled = compile(text);
+        let checked = &compiled.package;
+        let source = &checked.graph().source_packages()[0];
+        let population = source
+            .records
+            .iter()
+            .find_map(|record| match record {
+                DomainPackageRecord::Population(population) => Some(population.key.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let derived = source
+            .records
+            .iter()
+            .find_map(|record| match record {
+                DomainPackageRecord::ObjectType(object)
+                    if object.key.node.ends_with("/Derived") =>
+                {
+                    Some(object.key.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let selected = DocumentRef {
+            authority: "test".into(),
+            identity: "source-current".into(),
+        };
+        let snapshot = json!({"format": "filament.state.snapshot/v1",
+            "identity": {"authority": selected.authority, "identity": selected.identity},
+            "observation": "current",
+            "anchor": {"kind": "initialization", "name": "start"},
+            "populations": [{"population": "bases", "complete": true,
+                "objects": [{"key": "c", "type": "Derived", "fields": {}}]}]});
+        let provisions = std::collections::BTreeMap::from([(
+            selected.clone(),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )]);
+        fn request<'a>(
+            input: ModelCheckInput<'a>,
+            packages: &'a fsl_semantics::model::intake::PackageInput,
+            snapshots: &'a DocumentProvision,
+            initial: Vec<DocumentRef>,
+            universes: Vec<PopulationUniverse>,
+        ) -> ModelSimulationRequest<'a> {
+            ModelSimulationRequest {
+                input,
+                packages,
+                normalization: ModelNormalizationLimits::default(),
+                snapshots,
+                initial,
+                universes,
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 10000,
+                },
+                meter: crate::spine::default_accounting(1_000_000),
+                emit: EmitLimits::new(16_777_216),
+            }
+        }
+        let system = ModelSystem::new(request(
+            ModelCheckInput::source(checked),
+            &packages,
+            &provisions,
+            vec![selected],
+            vec![PopulationUniverse {
+                population,
+                keys: vec!["c".into()],
+            }],
+        ))
+        .unwrap();
+        let owner = system
+            .reference_normalized_models()
+            .iter()
+            .find(|owner| {
+                owner.view().model_selection().identity == source.model_selection.identity
+            })
+            .unwrap();
+        let before = owner.consumed(NormalizationLimitKind::WorkUnits);
+        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
+        let catalog =
+            ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut joins)
+                .unwrap();
+        assert!(owner.consumed(NormalizationLimitKind::WorkUnits) > before);
+        let declaration = catalog
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.key() == &derived)
+            .unwrap();
+        let original = owner
+            .exact_declaration_rows()
+            .iter()
+            .find(|row| row.original_identity.as_ref() == derived.node)
+            .unwrap();
+        assert!(
+            std::ptr::eq(declaration.node(), &original.structural_node),
+            "borrow the original producer row"
+        );
+        assert!(std::ptr::eq(
+            declaration.normalization_owner().unwrap(),
+            owner
+        ));
+        let native = system.object_reference(&derived, "c").unwrap();
+        let cancel = Cancel::new();
+        let observation = system.observe(system.initial_states()[0].state()).unwrap();
+        let codec = ReferenceCodec::new(&catalog, &system)
+            .unwrap()
+            .with_observation(&observation)
+            .unwrap();
+        let mut budget = Budget::new(16_000_000, 16_000_000);
+        let wire = codec
+            .encode_reference(&native, &mut budget, &cancel, 64)
+            .unwrap();
+        assert_eq!(
+            wire["object_type"],
+            json!({"original": {"package": derived.package, "node": derived.node}, "owner_effective_type": null})
+        );
+        assert_eq!(
+            codec
+                .restore_reference(&wire, &mut budget, &cancel, 64)
+                .unwrap(),
+            native
+        );
+
+        let foreign = compile(&text.replace("Derived", "Other"));
+        let foreign_catalog = ReferenceCatalog::from_checked_model(
+            &foreign.package,
+            system.reference_model(),
+            &mut joins,
+        )
+        .unwrap();
+        assert!(
+            foreign_catalog
+                .declarations()
+                .iter()
+                .all(|declaration| declaration.key() != &derived),
+            "an unrelated checked source grants no Derived declaration"
+        );
+        assert!(matches!(
+            ReferenceCodec::new(&foreign_catalog, &system),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::ForeignCatalog,
+                ..
+            })
+        ));
+        let mut denied = fsl_package::NativeJoinBudget::new(10_000_000, 0);
+        assert!(matches!(
+            ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut denied),
+            Err(ReferenceCatalogError::Denied(_))
+        ));
+
+        let emission = fsl_package::emit_checked(checked, EmitLimits::new(16_777_216)).unwrap();
+        let read = fsl_package::read_evaluation_emission(
+            checked,
+            &emission,
+            fsl_semantics::library::LibraryName::new(checked.graph().package_name().to_owned())
+                .unwrap(),
+            &packages,
+            V2ReadLimits::bounded(16_777_216),
+            EmitLimits::new(16_777_216),
+            fsl_package::SourceWitnessSupplier::new(&emission),
+        )
+        .unwrap();
+        let identities = emission.identity_rows(read.admitted(), &mut joins).unwrap();
+        let equality = emission
+            .equality_witness(read.admitted(), &mut joins)
+            .unwrap();
+        let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
+        let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
+        let identities =
+            ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut joins).unwrap();
+        let equality = ReadEqualityRows::read(&equality_bytes, read.admitted()).unwrap();
+        let bare = BarePackage::new(read.admitted())
+            .with_canonical_bytes(read.canonical_bytes())
+            .with_supply(
+                BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut joins,
+            )
+            .unwrap();
+        let input = PackageModelInput::of_source_objects(
+            &bare,
+            &packages,
+            ModelNormalizationLimits::default(),
+        )
+        .unwrap();
+        // Source identity rows rebuild types, not populations. This genuine
+        // admitted runtime can encode a native declaration reference; it has
+        // no observation granting restoration of an object.
+        let admitted_provisions = DocumentProvision::new();
+        let admitted = ModelSystem::new(request(
+            input.input(),
+            &packages,
+            &admitted_provisions,
+            Vec::new(),
+            Vec::new(),
+        ))
+        .unwrap();
+        let admitted_catalog =
+            ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &mut joins)
+                .unwrap();
+        let admitted_owner = admitted
+            .reference_normalized_models()
+            .iter()
+            .find(|owner| {
+                owner.view().model_selection().identity == source.model_selection.identity
+            })
+            .unwrap();
+        let declaration = admitted_catalog
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.key() == &derived)
+            .unwrap();
+        assert!(std::ptr::eq(
+            declaration.normalization_owner().unwrap(),
+            admitted_owner
+        ));
+        let original = admitted_owner
+            .exact_declaration_rows()
+            .iter()
+            .find(|row| row.original_identity.as_ref() == derived.node)
+            .unwrap();
+        assert!(std::ptr::eq(declaration.node(), &original.structural_node));
+        assert_eq!(admitted.object_reference(&derived, "c").unwrap(), native);
+        let admitted_codec = ReferenceCodec::new(&admitted_catalog, &admitted).unwrap();
+        assert_eq!(
+            admitted_codec
+                .encode_reference(&native, &mut budget, &cancel, 64)
+                .unwrap(),
+            wire
+        );
+        assert!(matches!(
+            admitted_codec.restore_reference(&wire, &mut budget, &cancel, 64),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::MissingObservation,
+                ..
+            })
+        ));
+        let mut denied = fsl_package::NativeJoinBudget::new(10_000_000, 0);
+        assert!(matches!(
+            ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &mut denied),
+            Err(ReferenceCatalogError::Projection(error))
+                if error.code == filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedStorage
+        ));
+        let limit = owner.view().effective_limits().work_units;
+        let remaining = limit - owner.consumed(NormalizationLimitKind::WorkUnits);
+        owner
+            .charge_reference_work(NormalizationChargePoint::ReferenceCatalog, remaining)
+            .unwrap();
+        assert!(matches!(
+            ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut joins),
+            Err(ReferenceCatalogError::Normalization(_))
+        ));
+        assert_eq!(
+            owner.consumed(NormalizationLimitKind::WorkUnits),
+            limit,
+            "denial never resets or replaces the original meter"
+        );
+    }
+
+    /// Every reference form a direct call restores against a complete
+    /// population: a held object and a well-formed identity the population
+    /// does not hold both restore, so the call's own admission refuses the
+    /// latter as `DanglingReference { position }` in declared parameter order;
+    /// a malformed identity is refused by the reader as an invalid runtime
+    /// input naming the identity member.
+    #[trace("FR-100-AC-17")]
+    #[trace("FR-940-AC-62")]
+    #[trace("FSpec-FR-181-AC-21")]
+    #[test]
+    fn call_restoration_leaves_membership_to_call_admission() {
+        use fsl_foundation::diagnostic::Code;
+        use serde_json::json;
+
+        let node = json!({
+            "package": super::reference_fixture::PACKAGE_IDENTITY,
+            "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
+            "ordinal": 0,
+        });
+        let wire = |identity: &str| {
+            json!({"type": "reference", "universe": node,
+                "object_type": {"owner_effective_type": null, "original": {
+                    "package": super::reference_fixture::PACKAGE_IDENTITY,
+                    "node": "ix://example/config-version/ConfigVersion"}},
+                "identity": identity})
+        };
+        with_carrier_codec(|codec| {
+            let cancel = Cancel::new();
+            for (form, identity, expected) in [
+                ("present", "63617272696572", Ok("carrier")),
+                ("well-formed absent", "67686f7374", Ok("ghost")),
+                (
+                    "malformed",
+                    "zz",
+                    Err((Code::InvalidRuntimeInput, "invalid-value")),
+                ),
+            ] {
+                let mut budget = Budget::new(16_000_000, 16_000_000);
+                let restored = codec.restore_reference(&wire(identity), &mut budget, &cancel, 64);
+                match (restored, expected) {
+                    (Ok(reference), Ok(object)) => {
+                        assert_eq!(reference.object().as_str(), object, "{form}");
+                    }
+                    (Err(error), Err((code, cause))) => {
+                        assert_eq!(crate::spine::reference_error_code(&error), code, "{form}");
+                        assert_eq!(
+                            crate::spine::reference_error_cause(&error),
+                            Some(cause),
+                            "{form}"
+                        );
+                        assert_eq!(
+                            crate::spine::reference_error_pointer(&error),
+                            "/identity",
+                            "{form}"
+                        );
+                    }
+                    (actual, _) => panic!("{form}: unexpected restoration {actual:?}"),
+                }
+            }
+        });
     }
 
     #[trace("FR-277-AC-14")]

@@ -66,6 +66,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// captures]` at `model`, and its root thread settled from the start of
     /// `run`, started by `trigger` under `activation on each`.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-1048-AC-5")]
     pub(super) fn start(
         &self,
         ordinal: u64,
@@ -252,7 +253,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-14 and ST-15: every `spawn` and `retire` step of the protocol
     /// instance `ordinal`. An `until(p)` predicate that evaluates undecided
     /// pushes its finding and enables no `retire`.
-    #[implements("FR-208-AC-1", "FR-208-AC-6", "FR-940-AC-6")]
+    #[implements("FR-1048-AC-5", "FR-208-AC-1", "FR-208-AC-6", "FR-940-AC-6")]
     pub(super) fn role_steps(
         &self,
         state: &ProtocolState<M>,
@@ -285,9 +286,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     ));
                 }
             }
-            if matches!(role.lifetime, Lifetime::Workflow | Lifetime::Scope) {
+            let Lifetime::Until(predicate) = &role.lifetime else {
                 continue;
-            }
+            };
             for (object, status) in known.into_iter().flatten() {
                 if *status != RoleStatus::Live {
                     continue;
@@ -295,40 +296,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let mut frame = vec![Some(instance.over.clone())];
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
-                let verdict = match &role.lifetime {
-                    Lifetime::Until(predicate) => {
-                        frame.push(Some(Value::Reference(object.clone())));
-                        self.evaluate(predicate, frame, &state.model)?
-                    }
-                    Lifetime::PackageUntil { predicate, binder } => {
-                        let package = self.package_program.as_ref().ok_or_else(super::broken)?;
-                        let observation = self.package_observation(&state.model)?;
-                        frame.resize(self.program.slots.len(), None);
-                        let binders = self
-                            .program
-                            .package_binders
-                            .iter()
-                            .zip(frame)
-                            .filter_map(|(binder, value)| {
-                                binder.as_ref().map(|binder| (binder, value))
-                            })
-                            .chain(std::iter::once((
-                                binder,
-                                Some(Value::Reference(object.clone())),
-                            )));
-                        let binders =
-                            self.package_supplied_binders(binders, &observation, predicate)?;
-                        let supply = package
-                            .supply_for_slot(predicate, binders, Some(&observation))
-                            .map_err(|_| super::broken())?;
-                        let evaluated = package
-                            .evaluate_slot(predicate, &supply, &mut self.model.fresh_meter())
-                            .map_err(|_| super::broken())?;
-                        super::package_slot_verdict(Some(evaluated))?
-                    }
-                    Lifetime::Workflow | Lifetime::Scope => continue,
-                };
-                match verdict {
+                frame.push(Some(Value::Reference(object.clone())));
+                match crate::simulation::model::verdict(
+                    &self
+                        .evaluate_expression(predicate, frame, &state.model)?
+                        .outcome,
+                ) {
                     Verdict::True => {}
                     Verdict::False => continue,
                     Verdict::Undecided(outcome) => {
@@ -363,6 +336,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// thread that can still reach the template's `effect` can register it,
     /// and a registration that has not closed has a compensation thread,
     /// running or yet to be activated, that reaches the attempt.
+    #[implements("FR-1048-AC-5")]
     pub(super) fn retire_scoped(&self, instance: &mut Instance) {
         for (index, role) in self.program.replicated.iter().enumerate() {
             if !matches!(role.lifetime, Lifetime::Scope) {
@@ -409,6 +383,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// the smallest ordinal no live instance holds (AE-2). At the instance
     /// bound none is expanded (AE-4). Whether the state is instance-limited:
     /// at the bound, with some `activate` enabled.
+    #[implements("FR-1048-AC-5")]
     pub(super) fn activate_steps(
         &self,
         state: &ProtocolState<M>,
@@ -426,9 +401,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .ok_or_else(|| ProtocolRefusal::fault("an-activation-type-is-bounded"))?;
         let mut enabled = false;
         for record in records {
-            if let Some(guard) = activation.guard {
+            if let Some(guard) = &activation.guard {
                 let frame = vec![Some(record.clone()), Some(state.over.clone())];
-                match self.evaluate(guard, frame, &state.model)? {
+                match crate::simulation::model::verdict(
+                    &self
+                        .evaluate_expression(guard, frame, &state.model)?
+                        .outcome,
+                ) {
                     Verdict::True => {}
                     Verdict::False => continue,
                     Verdict::Undecided(outcome) => {

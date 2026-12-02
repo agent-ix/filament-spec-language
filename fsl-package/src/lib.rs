@@ -120,8 +120,6 @@ mod bare_world;
 #[cfg(feature = "std")]
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
 mod checked;
-#[cfg(all(test, feature = "std"))]
-mod heavy_test;
 #[cfg(feature = "std")]
 mod checked_v2;
 #[cfg(feature = "std")]
@@ -133,6 +131,8 @@ mod emit;
 mod equality_file;
 pub mod evaluation_view;
 mod export;
+#[cfg(all(test, feature = "std"))]
+mod heavy_test;
 #[cfg(feature = "std")]
 mod introduced_binders;
 #[cfg(feature = "std")]
@@ -178,7 +178,10 @@ pub use bare::{
     IdentityMember, IdentityWitnessRefusal, ReadIdentityRows, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
-pub use bare_slot::{BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure};
+pub use bare_slot::{
+    BareProtocolProof, BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure,
+    ProtocolProofKind,
+};
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
 pub use bare_state_graph::BareStatePredicate;
@@ -553,7 +556,7 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
-    admit_checked_package_with_catalog, checked_package_evidence,
+    admit_checked_package_with_catalog, checked_package_evidence, incomplete_limit,
     read_checked_package_with_extensions, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
@@ -562,17 +565,42 @@ mod package_admission_test_api {
     use std::sync::Arc;
 
     use filament_contract_model::NativeJoinBudget;
+    use fsl_semantics::model::intake::PackageInput;
 
     use crate::{CheckedPackageV2, PackageAdmissionRefusal, V2ReadLimits};
     use filament_contract_model::CheckedPackageEvidence;
 
+    /// A test fixture's package documents, either before or after intake.
+    pub trait PackageDocumentSource {
+        /// Materializes the documents in the admission reader's owned form.
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>>;
+    }
+
+    impl PackageDocumentSource for BTreeMap<String, Vec<u8>> {
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+            self.clone()
+        }
+    }
+
+    impl PackageDocumentSource for PackageInput {
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+            self.iter()
+                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .collect()
+        }
+    }
+
     /// Admit a fixture package without an extension catalog. Test-only.
-    pub fn admit_checked_package(
+    pub fn admit_checked_package<D: PackageDocumentSource + ?Sized>(
         bytes: &[u8],
-        documents: &BTreeMap<String, Vec<u8>>,
+        documents: &D,
         limits: V2ReadLimits,
     ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-        crate::package_admission::admit_checked_package(bytes, documents, limits)
+        crate::package_admission::admit_checked_package(
+            bytes,
+            &documents.package_documents(),
+            limits,
+        )
     }
 
     /// Admit a fixture package with dependency evidence. Test-only.
@@ -623,6 +651,7 @@ mod package_admission_test_api {
 pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,
     admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
+    PackageDocumentSource,
 };
 #[cfg(feature = "std")]
 mod native_join_failure;

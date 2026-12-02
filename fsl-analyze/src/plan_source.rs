@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::task::ClockOp;
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 use filament_exact::{
     from_admitted, from_admitted_slots, CollectionKind, CollectionType, EnumMember, FieldValue,
@@ -35,6 +36,9 @@ use fsl_semantics::check::{
 use fsl_semantics::model::state::StateObject;
 use fsl_semantics::CheckedBody;
 use ix_trace_rs::implements;
+use num_bigint::BigInt;
+use num_integer::Integer as _;
+use num_traits::One;
 
 use crate::plan_search::{
     Direction, MonitorStep, ObjectiveKind, PlanRules, PlanStep, PlanView, RuleStop, StepTotal,
@@ -134,11 +138,14 @@ pub struct SourcePlan<'a> {
     /// transition carries.
     operations: BTreeMap<String, usize>,
     native_operations: std::sync::Arc<[(filament_exact::EffectiveId, String)]>,
+    native_timed_guards: Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>>,
     direction: Direction,
     kind: ObjectiveKind,
     merges: bool,
     goal_reads_final_attributes: bool,
     objective_reads_final_attributes: bool,
+    objective_reads_elapsed: bool,
+    objective_reads_probability: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
     /// (FSpec FR-803).
     policies: Vec<&'a TemporalClauseNode>,
@@ -147,6 +154,7 @@ pub struct SourcePlan<'a> {
     /// Positive-length source policies refuse until canonical monitors exist.
     traces: Vec<Vec<ModelSimState>>,
     positive_policies: bool,
+    timed: Option<fsl_eval::simulation::model::TimedSystem<'a, 'a>>,
     policy_cache: Vec<StepPolicy>,
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
@@ -170,7 +178,12 @@ impl<'a> SourcePlan<'a> {
     /// [`PlanSourceError`] when the declaration is not a plan synthesis,
     /// the model has an operation its plan value does not list, or a policy's
     /// subject gives one key two types.
-    #[implements("FR-1012-AC-14")]
+    #[implements(
+        "FR-1012-AC-14",
+        "FSpec-FR-808-AC-1",
+        "FSpec-FR-808-AC-2",
+        "FSpec-FR-808-AC-3"
+    )]
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
@@ -184,6 +197,7 @@ impl<'a> SourcePlan<'a> {
         if let Some(body) = synthesis.objective() {
             let family = match body.root().value_type() {
                 ValueType::Float(_) => Some(UnsupportedObjectiveFamily::Float),
+                ValueType::Quantity(_) if plan.shape().time_source.is_some() => None,
                 ValueType::Quantity(_)
                 | ValueType::BoundedQuantity(_)
                 | ValueType::CarriedQuantity(_) => Some(UnsupportedObjectiveFamily::Quantity),
@@ -254,14 +268,20 @@ impl<'a> SourcePlan<'a> {
             _ => Direction::Minimize,
         };
         let plan_key = shape.plan.clone();
+        let objective_reads_elapsed = plan.shape().time_source.is_some()
+            && synthesis
+                .objective()
+                .is_none_or(|body| reads_field(body, &plan_key, "elapsed"));
         let kind = match synthesis.objective() {
+            None if plan.shape().time_source.is_some() => ObjectiveKind::General,
             None => ObjectiveKind::StepSum,
             Some(body) if is_step_sum(body, &plan_key) => ObjectiveKind::StepSum,
             Some(_) => ObjectiveKind::General,
         };
         // FSpec FR-801: prefixes with equal nodes merge unless the goal, or
         // an objective that is no per-step sum, reads `steps`.
-        let merges = !reads_field(synthesis.satisfies(), &plan_key, "steps")
+        let merges = plan.shape().time_source.is_none()
+            && !reads_field(synthesis.satisfies(), &plan_key, "steps")
             && (kind == ObjectiveKind::StepSum
                 || synthesis
                     .objective()
@@ -274,6 +294,9 @@ impl<'a> SourcePlan<'a> {
         };
         let goal_reads_final_attributes = attributes(synthesis.satisfies());
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
+        let objective_reads_probability = synthesis
+            .objective()
+            .is_some_and(|body| reads_field(body, &plan_key, "probability"));
         if goal_reads_final_attributes || objective_reads_final_attributes {
             use fsl_eval::simulation::TransitionSystem;
             let unique = system.initial().iter().all(|state| {
@@ -329,6 +352,35 @@ impl<'a> SourcePlan<'a> {
             }
         }
 
+        let timed = match &plan.shape().time_source {
+            Some(source) => Some(
+                fsl_eval::simulation::model::TimedSystem::new(system, &source.model).map_err(
+                    |_| PlanSourceError::UnsupportedForm {
+                        form: "the admitted timed model has no timed plan subject".to_owned(),
+                        location: synthesis.satisfies().root().location().clone(),
+                    },
+                )?,
+            ),
+            None => None,
+        };
+        let native_timed_guards = timed
+            .as_ref()
+            .and_then(fsl_eval::simulation::model::TimedSystem::timed_model)
+            .map(|model| {
+                model
+                    .guards()
+                    .iter()
+                    .map(|guard| {
+                        (
+                            guard.operation().declaring.clone(),
+                            guard.operation().declaration.name().to_owned(),
+                            guard.clause().to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into()
+            });
+
         Ok(Self {
             package,
             synthesis,
@@ -337,14 +389,18 @@ impl<'a> SourcePlan<'a> {
             limits,
             operations,
             native_operations,
+            native_timed_guards,
             direction,
             kind,
             merges,
             goal_reads_final_attributes,
             objective_reads_final_attributes,
+            objective_reads_elapsed,
+            objective_reads_probability,
             policies,
             traces: Vec::new(),
             positive_policies,
+            timed,
             policy_cache: Vec::new(),
             policy_instances: None,
             trace_ids: BTreeMap::new(),
@@ -371,6 +427,118 @@ impl<'a> SourcePlan<'a> {
             .map(|operation| operation.name.as_str())
     }
 
+    /// The timed value-form delay carried by a plan step, when the grammar is
+    /// timed (FSpec FR-808).
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn timed_delay(&self, step: &PlanStep) -> Option<(Rational, &str)> {
+        let source = self.plan.shape().time_source.as_ref()?;
+        Some((step.delay().clone(), source.unit.as_str()))
+    }
+
+    #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn timed_state_of_prefix(
+        &self,
+        prefix: &PlanView<'_>,
+    ) -> Option<fsl_eval::simulation::model::TimedState> {
+        let timed = self.timed.as_ref()?;
+        let first = prefix.states.first()?;
+        let mut current = timed
+            .initial()
+            .into_iter()
+            .find(|state| self.same_state(state.discrete(), first))?;
+        for (index, step) in prefix.steps.iter().enumerate() {
+            let (receiver, arguments) = step.native_values()?;
+            let delayed = timed.delay(&current, step.delay()).ok()??;
+            current = timed
+                .steps_for_candidate(
+                    &delayed,
+                    step.invocation(),
+                    receiver,
+                    arguments,
+                    &prefix.states[index + 1],
+                )
+                .ok()?
+                .into_iter()
+                .find(|(candidate, reached)| {
+                    self.same_state(candidate.post(), &prefix.states[index + 1])
+                        && self.same_state(reached.discrete(), &prefix.states[index + 1])
+                })?
+                .1;
+        }
+        Some(current)
+    }
+
+    #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn same_state(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
+        self.system
+            .state_key(left, limits)
+            .ok()
+            .zip(self.system.state_key(right, limits).ok())
+            .is_some_and(|((left, _), (right, _))| left == right)
+    }
+
+    #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn dense_delay(
+        &self,
+        current: &fsl_eval::simulation::model::TimedState,
+        step: &PlanStep,
+        post: &ModelSimState,
+    ) -> Option<(Rational, Rational, bool)> {
+        let timed = self.timed.as_ref()?;
+        let (receiver, arguments) = step.native_values()?;
+        let guards = timed
+            .guarded_steps_for_candidate(
+                current.discrete(),
+                step.invocation(),
+                receiver,
+                arguments,
+                post,
+            )
+            .ok()?;
+        let invariants = match timed.invariants(current.discrete()) {
+            Ok(invariants) => invariants,
+            Err(_) => return None,
+        };
+        let urgent = match timed.is_urgent(current.discrete()) {
+            Ok(urgent) => urgent,
+            Err(_) => return None,
+        };
+        let scale = delay_grid_scale(timed.model());
+        let mut selected: Option<(Rational, Rational, bool)> = None;
+        for guarded in guards {
+            if !self.same_state(guarded.post(), post) {
+                continue;
+            }
+            for part in guarded.parts() {
+                let Some((delay, infimum, attained)) =
+                    least_delay(part, &invariants, current.clocks(), &scale)
+                else {
+                    continue;
+                };
+                if urgent && !delay.is_zero() {
+                    continue;
+                }
+                let delayed = timed.delay(current, &delay).ok()?;
+                let Some(delayed) = delayed else {
+                    continue;
+                };
+                let reached = timed
+                    .steps_over_candidates(vec![guarded.clone()], &delayed)
+                    .ok()?
+                    .into_iter()
+                    .any(|(candidate, state)| {
+                        self.same_state(candidate.post(), post)
+                            && self.same_state(state.discrete(), post)
+                    });
+                if reached && selected.as_ref().is_none_or(|(kept, _, _)| delay < *kept) {
+                    selected = Some((delay, infimum, attained));
+                }
+            }
+        }
+        selected
+    }
+
     /// The plan value of `view`, its steps numbered from `first`.
     fn plan_value(&mut self, view: &PlanView<'_>, first: usize) -> Option<Value> {
         let built = self.build_plan(view, first);
@@ -381,6 +549,64 @@ impl<'a> SourcePlan<'a> {
         built
     }
 
+    /// Exact goal probability over a plan prefix's support. Each support
+    /// member evaluates the authored goal against its own terminal state.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    fn goal_probability(&mut self, plan: &PlanView<'_>) -> Result<Rational, RuleStop> {
+        let scenarios = if plan.scenarios.is_empty() {
+            let Some(state) = plan.states.last() else {
+                return Ok(Rational::from_integer(Integer::zero()));
+            };
+            vec![crate::plan_search::PlanScenario {
+                outcomes: vec![crate::plan_search::PlanOutcome {
+                    state: state.clone(),
+                    probability: Rational::from_integer(Integer::one()),
+                    monitors: Vec::new(),
+                }],
+            }]
+        } else {
+            plan.scenarios.to_vec()
+        };
+        let mut worst = None;
+        for scenario in &scenarios {
+            let mut probability = Rational::from_integer(Integer::zero());
+            for outcome in &scenario.outcomes {
+                let mut states = plan.states.to_vec();
+                let Some(last) = states.last_mut() else {
+                    return Ok(probability);
+                };
+                *last = outcome.state.clone();
+                let view = PlanView {
+                    states: &states,
+                    steps: plan.steps,
+                    scenarios: std::slice::from_ref(scenario),
+                    probability: None,
+                };
+                if self.readable(self.goal_reads_final_attributes, &view) {
+                    if let Some(value) = self.plan_value(&view, 0) {
+                        if matches!(
+                            self.evaluate(self.synthesis.satisfies(), value)?,
+                            Evaluated::Value(Value::Boolean(true))
+                        ) {
+                            probability = probability.add(&outcome.probability);
+                        }
+                    }
+                }
+            }
+            worst = Some(worst.map_or(probability.clone(), |kept: Rational| {
+                kept.min(probability.clone())
+            }));
+        }
+        Ok(worst.unwrap_or_else(|| Rational::from_integer(Integer::zero())))
+    }
+
+    #[implements(
+        "FSpec-FR-808-AC-1",
+        "FSpec-FR-808-AC-2",
+        "FSpec-FR-808-AC-3",
+        "FSpec-FR-809-AC-1",
+        "FSpec-FR-809-AC-2"
+    )]
     fn build_plan(&self, view: &PlanView<'_>, first: usize) -> Option<Value> {
         let shape = self.plan.shape();
         let states = view
@@ -406,18 +632,56 @@ impl<'a> SourcePlan<'a> {
             steps,
         );
         let length = Value::Integer(Integer::from(i64::try_from(view.steps.len()).ok()?));
+        let mut fields = vec![
+            FieldValue::Present(length),
+            FieldValue::Present(states.last()?.clone()),
+            FieldValue::Present(states.first()?.clone()),
+            FieldValue::Present(steps),
+        ];
+        if let Some(time_source) = &shape.time_source {
+            let elapsed = self.elapsed(view)?;
+            fields.push(FieldValue::Present(Value::Quantity(
+                filament_exact::Quantity::new(
+                    elapsed,
+                    filament_exact::UnitId::declared(time_source.unit_node.clone()),
+                ),
+            )));
+        }
+        fields.push(FieldValue::Present(Value::Rational(
+            view.probability
+                .cloned()
+                .unwrap_or_else(|| Rational::from_integer(Integer::one())),
+        )));
         Some(from_admitted_slots(
             shape.plan.clone(),
-            vec![
-                FieldValue::Present(length),
-                FieldValue::Present(states.last()?.clone()),
-                FieldValue::Present(states.first()?.clone()),
-                FieldValue::Present(steps),
-            ]
-            .into_boxed_slice(),
+            fields.into_boxed_slice(),
         ))
     }
 
+    /// Exact elapsed time of a timed plan (FSpec FR-808).
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn elapsed(&self, view: &PlanView<'_>) -> Option<Rational> {
+        let time_source = self.plan.shape().time_source.as_ref()?;
+        view.steps
+            .iter()
+            .try_fold(Rational::from_integer(Integer::zero()), |sum, step| {
+                let duration = match &time_source.source {
+                    fsl_semantics::source::TimeSourceKind::Dense => step.delay().clone(),
+                    fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+                        self.timed.as_ref()?.tick_of(step.invocation().operation())
+                    }
+                };
+                Some(sum.add(&duration))
+            })
+    }
+
+    #[implements(
+        "FSpec-FR-808-AC-1",
+        "FSpec-FR-808-AC-2",
+        "FSpec-FR-808-AC-3",
+        "FSpec-FR-809-AC-1",
+        "FSpec-FR-809-AC-2"
+    )]
     fn step_value(
         &self,
         step: &PlanStep,
@@ -443,6 +707,9 @@ impl<'a> SourcePlan<'a> {
                     .iter()
                     .position(|(parameter, _)| parameter == name)
                 {
+                    Some(position) if operation.random_parameters.contains(&position) => {
+                        Some(FieldValue::Absent)
+                    }
                     Some(position) => {
                         Some(FieldValue::Present(native_arguments.get(position)?.clone()))
                     }
@@ -500,6 +767,14 @@ impl<'a> SourcePlan<'a> {
         ];
         if let Some(receiver) = receiver {
             step_slots.insert(2, FieldValue::Present(receiver));
+        }
+        if let Some(time_source) = &shape.time_source {
+            step_slots.push(FieldValue::Present(Value::Quantity(
+                filament_exact::Quantity::new(
+                    step.delay().clone(),
+                    filament_exact::UnitId::declared(time_source.unit_node.clone()),
+                ),
+            )));
         }
         Some(from_admitted_slots(
             shape.step.clone(),
@@ -655,6 +930,11 @@ impl<'a> SourcePlan<'a> {
                     filament_eval::FamilyResult::Undefined(_),
                 ) => Ok(Evaluated::Undefined),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
+                    filament_eval::FamilyResult::Incomplete(cause),
+                ) => Err(RuleStop::FamilyIncomplete(
+                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
+                )),
+                filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Refused(_),
                 ) => {
                     self.fault.get_or_insert_with(|| "a checked plan expression returned a family-owned result unsupported by this adapter".to_owned());
@@ -740,7 +1020,7 @@ impl<'a> SourcePlan<'a> {
         Ok(self.policy_cache[index])
     }
 
-    #[implements("FR-1012-AC-10", "FR-1012-AC-11")]
+    #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11")]
     fn canonical_policy(
         &mut self,
         index: usize,
@@ -760,20 +1040,46 @@ impl<'a> SourcePlan<'a> {
             .cloned()
             .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
         let instances = policy_instances.as_deref().unwrap_or(&[]);
-        let identity = node.identity();
-        let parameter = node.over();
-        let mut contexts = Vec::new();
-        self.policy_capacity(&mut contexts, instances.len())?;
-        contexts.extend(instances.iter().map(|instance| PolicyContext {
-            node: &identity,
-            claim: node.claim(),
-            parameter: &parameter,
-            instance: &instance.key,
-        }));
+        let compact_monitor = policy.uses_compact_source_monitor();
+        let identity = (!compact_monitor).then(|| node.identity());
+        let parameter = (!compact_monitor).then(|| node.over());
+        let contexts = if compact_monitor {
+            None
+        } else {
+            let identity = identity
+                .as_ref()
+                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+            let parameter = parameter
+                .as_ref()
+                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+            let mut contexts = Vec::new();
+            self.policy_capacity(&mut contexts, instances.len())?;
+            contexts.extend(instances.iter().map(|instance| PolicyContext {
+                node: identity,
+                claim: node.claim(),
+                parameter,
+                instance: &instance.key,
+            }));
+            Some(contexts)
+        };
         let before = if let Some(bytes) = previous {
-            policy
-                .admit(&contexts, bytes, &mut self.system.evaluation_meter())
-                .map_err(|error| self.policy_stop(error))?
+            let admitted = if compact_monitor {
+                policy.admit_source_monitor(
+                    instances.len(),
+                    bytes,
+                    &mut self.system.evaluation_meter(),
+                )
+            } else {
+                match contexts.as_deref() {
+                    Some(contexts) => {
+                        policy.admit(contexts, bytes, &mut self.system.evaluation_meter())
+                    }
+                    None => {
+                        return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
+                    }
+                }
+            };
+            admitted.map_err(|error| self.policy_stop(error))?
         } else {
             Vec::new()
         };
@@ -852,9 +1158,21 @@ impl<'a> SourcePlan<'a> {
         if close {
             return Ok(MonitorStep::Continue(Vec::new()));
         }
-        let encoded = policy
-            .encode(&contexts, &after, &mut self.system.evaluation_meter())
-            .map_err(|error| self.policy_stop(error))?;
+        let encoded = if compact_monitor {
+            policy.encode_source_monitor(
+                instances.len(),
+                &after,
+                &mut self.system.evaluation_meter(),
+            )
+        } else {
+            match contexts.as_deref() {
+                Some(contexts) => {
+                    policy.encode(contexts, &after, &mut self.system.evaluation_meter())
+                }
+                None => return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested)),
+            }
+        }
+        .map_err(|error| self.policy_stop(error))?;
         Ok(MonitorStep::Continue(encoded))
     }
 
@@ -945,7 +1263,12 @@ impl<'a> SourcePlan<'a> {
         ) else {
             return Ok(None);
         };
-        let one = PlanView { states, steps };
+        let one = PlanView {
+            states,
+            steps,
+            scenarios: &[],
+            probability: None,
+        };
         if !self.readable(self.objective_reads_final_attributes, &one) {
             return Ok(None);
         }
@@ -966,6 +1289,7 @@ impl<'a> SourcePlan<'a> {
             Value::Integer(value) => Some(Rational::from_integer(value.clone())),
             Value::Rational(value) => Some(value.clone()),
             Value::Decimal(value) => Some(value.representation().to_rational()),
+            Value::Quantity(value) => Some(value.magnitude().clone()),
             _ => None,
         }
     }
@@ -1018,6 +1342,106 @@ impl<'a> SourcePlan<'a> {
             }
             count == 1
         })
+    }
+}
+
+#[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn delay_grid_scale(model: &fsl_semantics::check::TimedModel) -> BigInt {
+    let mut scale = BigInt::one();
+    let mut parts = Vec::new();
+    for guard in model.guards() {
+        parts.extend(guard.parts());
+    }
+    while let Some(part) = parts.pop() {
+        for constraint in part.clocks() {
+            scale = scale.lcm(constraint.bound().denominator().as_big());
+        }
+        for family in part.families() {
+            parts.extend(family.parts());
+        }
+    }
+    for invariant in model.invariants() {
+        for constraint in invariant.bounds() {
+            scale = scale.lcm(constraint.bound().denominator().as_big());
+        }
+    }
+    for resets in model.resets() {
+        for reset in resets.resets() {
+            scale = scale.lcm(reset.value().denominator().as_big());
+        }
+    }
+    scale
+}
+
+#[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn least_delay(
+    guard: &[fsl_eval::simulation::model::PlaceConstraint],
+    invariants: &[fsl_eval::simulation::model::PlaceConstraint],
+    clocks: &fsl_eval::simulation::model::ClockValuation,
+    grid_scale: &BigInt,
+) -> Option<(Rational, Rational, bool)> {
+    let zero = Rational::from_integer(Integer::zero());
+    let mut lower = (zero.clone(), true);
+    let mut upper: Option<(Rational, bool)> = None;
+    let mut equal: Option<Rational> = None;
+    for constraint in guard.iter().chain(invariants) {
+        let clock = clocks.get(constraint.place())?;
+        let delay = constraint.bound().sub(clock);
+        match constraint.op() {
+            ClockOp::Greater => update_lower(&mut lower, delay, false),
+            ClockOp::GreaterOrEqual => update_lower(&mut lower, delay, true),
+            ClockOp::Less => update_upper(&mut upper, delay, false),
+            ClockOp::LessOrEqual => update_upper(&mut upper, delay, true),
+            ClockOp::Equal => match &equal {
+                Some(previous) if previous != &delay => return None,
+                Some(_) => {}
+                None => equal = Some(delay),
+            },
+        }
+    }
+    if lower.0 < zero {
+        lower = (zero.clone(), true);
+    }
+    let (candidate, infimum, attained) = if let Some(equal) = equal {
+        if equal < zero {
+            return None;
+        }
+        (equal.clone(), equal, true)
+    } else if lower.1 {
+        (lower.0.clone(), lower.0.clone(), true)
+    } else {
+        let denominator = grid_scale * 2;
+        let midpoint = Rational::new(Integer::from(1_i64), Integer::from_big(denominator)).ok()?;
+        (lower.0.add(&midpoint), lower.0.clone(), false)
+    };
+    if candidate < lower.0 || (candidate == lower.0 && !lower.1) {
+        return None;
+    }
+    if upper
+        .as_ref()
+        .is_some_and(|(bound, closed)| candidate > *bound || (candidate == *bound && !closed))
+    {
+        return None;
+    }
+    Some((candidate, infimum, attained))
+}
+
+#[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn update_lower(lower: &mut (Rational, bool), value: Rational, closed: bool) {
+    if value > lower.0 {
+        *lower = (value, closed);
+    } else if value == lower.0 {
+        lower.1 &= closed;
+    }
+}
+
+#[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn update_upper(upper: &mut Option<(Rational, bool)>, value: Rational, closed: bool) {
+    match upper {
+        Some((bound, is_closed)) if value < *bound => *upper = Some((value, closed)),
+        Some((bound, is_closed)) if value == *bound => *is_closed &= closed,
+        None => *upper = Some((value, closed)),
+        _ => {}
     }
 }
 
@@ -1156,11 +1580,13 @@ impl PlanRules for SourcePlan<'_> {
     }
 
     fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop> {
-        let key = self
-            .operations
-            .get(step.operation())
-            .copied()
-            .zip(self.invocation_values(step))
+        let operation = self.operations.get(step.operation()).copied();
+        let values = match step.scheduled_identity() {
+            Some(identity) => Some((&identity.receiver, identity.arguments.as_slice())),
+            None => self.invocation_values(step),
+        };
+        let key = operation
+            .zip(values)
             .and_then(|(operation, (receiver, arguments))| {
                 Some((
                     operation,
@@ -1179,8 +1605,80 @@ impl PlanRules for SourcePlan<'_> {
         })
     }
 
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn prepare_step(
+        &mut self,
+        prefix: &PlanView<'_>,
+        step: &PlanStep,
+        post: &ModelSimState,
+    ) -> Result<Option<PlanStep>, RuleStop> {
+        if self.timed.is_none() {
+            return Ok(Some(step.clone()));
+        }
+        let Some(source) = self.plan.shape().time_source.as_ref() else {
+            self.fault
+                .get_or_insert_with(|| "a timed subject has no plan time source".to_owned());
+            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+        };
+        let timed = match &source.source {
+            fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+                let Some(timed) = self.timed.as_ref() else {
+                    self.fault.get_or_insert_with(|| {
+                        "a timed plan has no resolved timed source".to_owned()
+                    });
+                    return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+                };
+                let elapsed = timed.tick_of(step.invocation().operation());
+                Some((Rational::from_integer(Integer::zero()), elapsed, true))
+            }
+            fsl_semantics::source::TimeSourceKind::Dense => {
+                let current = self.timed_state_of_prefix(prefix);
+                let Some(current) = current else {
+                    self.fault
+                        .get_or_insert_with(|| "a timed plan prefix cannot be replayed".to_owned());
+                    return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+                };
+                self.dense_delay(&current, step, post)
+            }
+        };
+        Ok(timed.map(|(delay, infimum, attained)| {
+            step.clone().with_timed_objective(delay, infimum, attained)
+        }))
+    }
+
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn objective_bound(&self, plan: &PlanView<'_>) -> Option<(Rational, bool)> {
+        if !self.objective_reads_elapsed {
+            return None;
+        }
+        let mut sum = Rational::from_integer(Integer::zero());
+        let mut attained = true;
+        for step in plan.steps {
+            let (bound, step_attained) = step.objective_bound()?;
+            sum = sum.add(bound);
+            attained &= step_attained;
+        }
+        Some((sum, attained))
+    }
+
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
         Some(self.native_operations.clone())
+    }
+
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    fn probabilistic(&self) -> bool {
+        self.plan
+            .shape()
+            .operations
+            .iter()
+            .any(|operation| !operation.random_parameters.is_empty())
+    }
+
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    fn native_timed_guards(
+        &self,
+    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>> {
+        self.native_timed_guards.clone()
     }
 
     fn policy_states(&mut self) -> Result<Vec<Vec<u8>>, RuleStop> {
@@ -1321,17 +1819,12 @@ impl PlanRules for SourcePlan<'_> {
     }
 
     fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop> {
-        if !self.readable(self.goal_reads_final_attributes, plan) {
-            return Ok(false);
+        let probability = self.goal_probability(plan)?;
+        if self.objective_reads_probability {
+            Ok(probability > Rational::from_integer(Integer::zero()))
+        } else {
+            Ok(probability == Rational::from_integer(Integer::one()))
         }
-        let Some(value) = self.plan_value(plan, 0) else {
-            return Ok(false);
-        };
-        let body = self.synthesis.satisfies();
-        Ok(matches!(
-            self.evaluate(body, value)?,
-            Evaluated::Value(Value::Boolean(true))
-        ))
     }
 
     fn step_cost(
@@ -1487,17 +1980,23 @@ impl PlanRules for SourcePlan<'_> {
         self.objective(plan)
     }
 
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
         self.poll_cancellation()?;
         let Some(body) = self.synthesis.objective() else {
-            return Ok(Some(Rational::from_integer(Integer::from(
-                i64::try_from(plan.length()).unwrap_or(i64::MAX),
-            ))));
+            return Ok(self.elapsed(plan).or_else(|| {
+                Some(Rational::from_integer(Integer::from(
+                    i64::try_from(plan.length()).unwrap_or(i64::MAX),
+                )))
+            }));
         };
         if !self.readable(self.objective_reads_final_attributes, plan) {
             return Ok(None);
         }
-        let Some(value) = self.plan_value(plan, 0) else {
+        let probability = self.goal_probability(plan)?;
+        let mut plan = *plan;
+        plan.probability = Some(&probability);
+        let Some(value) = self.plan_value(&plan, 0) else {
             return Ok(None);
         };
         Ok(match self.evaluate(body, value)? {

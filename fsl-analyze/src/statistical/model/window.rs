@@ -571,15 +571,24 @@ impl Shared<'_, '_, '_> {
             }
         }
         let sample = match (reading, undefined) {
-            (MeasureReading::Value(value), _) => {
-                judged(judge, Some(MeasureValue::Value(value)), true)
-            }
+            (MeasureReading::Value(value), _) => judged(
+                judge,
+                Some(MeasureValue::Value(value)),
+                true,
+                self.measure_horizon(measure),
+            ),
             (_, Some(evaluation)) => Sample::Undefined(evaluation),
-            (MeasureReading::Censored, None) => judged(judge, None, true),
-            (MeasureReading::NotActivated, None) => judged(judge, None, false),
+            (MeasureReading::Censored, None) => {
+                judged(judge, None, true, self.measure_horizon(measure))
+            }
+            (MeasureReading::NotActivated, None) => {
+                judged(judge, None, false, self.measure_horizon(measure))
+            }
             // A finished run in which `A` never holds starts no `elapsed`
             // clock and gains no further position.
-            (MeasureReading::Pending, None) if !from.contains(&true) => judged(judge, None, false),
+            (MeasureReading::Pending, None) if !from.contains(&true) => {
+                judged(judge, None, false, self.measure_horizon(measure))
+            }
             (
                 MeasureReading::Pending | MeasureReading::NoWeight | MeasureReading::Incomplete(_),
                 None,
@@ -610,6 +619,7 @@ impl Shared<'_, '_, '_> {
     /// every completion is censored as the sampled positions read it; where
     /// it holds after some, the reading is not decided yet (FR-254
     /// "Undecided completions").
+    #[implements("FSpec-FR-410-AC-7")]
     fn clock_tail_measure(
         &self,
         run: &TimedSample,
@@ -626,6 +636,7 @@ impl Shared<'_, '_, '_> {
         let [from, until] = &readings[..] else {
             return Err(broken());
         };
+        let measure_horizon = self.measure_horizon(measure);
         // The delays from the tail's first position the window still holds.
         let window = match (&run.window_end, measure.elapsed) {
             (Some(end), _) => Some(end.sub(last.stamp())),
@@ -656,14 +667,19 @@ impl Shared<'_, '_, '_> {
             .ok_or_else(broken)?
             .up_to(window.as_ref());
         if activates.is_empty() {
-            return Ok(Some(judged(judge, None, false)));
+            return Ok(Some(judged(
+                judge,
+                None,
+                false,
+                self.measure_horizon(measure),
+            )));
         }
         if measure.until.reads_clock() {
             return Err(undecided()?);
         }
         let activated = match until.at(clocks) {
-            PredicateReading::True => activated_reading(judge, true),
-            PredicateReading::False => activated_reading(judge, false),
+            PredicateReading::True => activated_reading(judge, true, measure_horizon.clone()),
+            PredicateReading::False => activated_reading(judge, false, measure_horizon.clone()),
             // An activated completion reads `B` undefined where the empty
             // one reads nothing: the two differ.
             PredicateReading::Undefined { .. } => {
@@ -675,7 +691,7 @@ impl Shared<'_, '_, '_> {
                 return Err(SampleHalt::PredicateRefused(outcome));
             }
         };
-        match settled_over(judge, activated) {
+        match settled_over(judge, activated, measure_horizon) {
             Some(sample) => Ok(Some(sample)),
             None => Err(SampleHalt::NotStochasticIdleTail {
                 state: self.tail_state(run)?,
@@ -1091,6 +1107,9 @@ impl Shared<'_, '_, '_> {
             | TemporalOutcome::MissingFairnessPremise { .. }
             | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => return Err(broken()),
+            TemporalOutcome::FamilyIncomplete(cause) => {
+                return Err(SampleHalt::FamilyIncomplete(cause));
+            }
         })
     }
 }

@@ -354,6 +354,9 @@ pub(super) fn run_model(
             Some(Err(DecisiveStop::Incomplete(incomplete))) => {
                 disposition = ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete));
             }
+            Some(Err(DecisiveStop::FamilyIncomplete(cause))) => {
+                disposition = ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(cause));
+            }
             Some(Err(DecisiveStop::Fault(internal))) => {
                 disposition = ClauseDisposition::EvaluateFault(internal);
             }

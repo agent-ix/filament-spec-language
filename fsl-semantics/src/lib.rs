@@ -116,3 +116,52 @@ pub(crate) mod stack_peak {
         PEAKS.with(|peaks| peaks.borrow_mut().remove(stack).unwrap_or(0))
     }
 }
+
+/// The small stack every `stack_safe_*` test of QSL-3864 runs on (FR-356-AC-9,
+/// FR-356-AC-11, TC-902), in one place so no slice copies it.
+#[cfg(test)]
+pub(crate) mod small_stack {
+    /// The stack of the thread a deep-input test runs on: 512 KiB.
+    pub(crate) const STACK: usize = 512 * 1024;
+
+    /// Run `body` on a thread with a [`STACK`]-byte stack and return its
+    /// result. The body builds its input, runs the walk and drops the input
+    /// on that thread, so a native recursion per level overflows the stack
+    /// rather than the test harness thread. A panic in `body` is re-raised
+    /// here with its own payload.
+    pub(crate) fn on_small_stack<T: Send + 'static>(
+        body: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        let thread = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(body)
+            .expect("the deep-input thread spawns");
+        match thread.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+
+    #[ix_trace_rs::trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_on_small_stack_runs_the_body_on_the_small_stack() {
+        // The helper's own check: the body's result comes back, and a
+        // frame-per-level recursion that fits 512 KiB at a shallow depth
+        // runs on the spawned thread.
+        fn depth(levels: usize) -> usize {
+            if levels == 0 {
+                0
+            } else {
+                1 + depth(levels - 1)
+            }
+        }
+        assert_eq!(on_small_stack(|| depth(100)), 100);
+    }
+
+    #[ix_trace_rs::trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    #[should_panic(expected = "the body panicked")]
+    fn stack_safe_on_small_stack_reraises_a_panic() {
+        on_small_stack(|| -> () { panic!("the body panicked") });
+    }
+}

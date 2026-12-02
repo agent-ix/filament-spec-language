@@ -543,10 +543,11 @@ pub use family::fixtures::{
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
-    EqualityDimensionTermIdentity, EqualityOperandTypeFact, EqualityOperandTypeIdentity,
-    EqualityProducerData, EqualityProducerIdentity, EqualityUnitIdentityFact,
-    EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
+    CheckedBody, CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity,
+    EqualityDimensionIdentity, EqualityDimensionRole, EqualityDimensionTermIdentity,
+    EqualityOperandTypeFact, EqualityOperandTypeIdentity, EqualityProducerData,
+    EqualityProducerIdentity, EqualityUnitIdentityFact, EqualityUnitOperandRole,
+    EqualityUnitTypeFact, Node, NodeChildIds, NodeId, Slot,
 };
 
 pub(crate) use assemble::dense_model_data_environment;
@@ -657,10 +658,10 @@ pub use protocol_slots::{
 pub use refusal::{
     AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd, CheckCause,
     CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole, DispatchLinkCause,
-    DispatchSubtypeFailure, ExcludedClauseForm, ExecutionPointRefusal, IdentityForm, IdentityNode,
-    IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault, MeasureObligation,
-    MemberCandidate, NavigationBound, Obligation, ObservationReason, OperandText,
-    PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
+    DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal, Hollow, IdentityForm,
+    IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault,
+    MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
+    OperandText, PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
     ProtocolConstruct, ProtocolReferenceCause, ProvedInterval, QualifiedCandidate,
     RefusedProtocolDependency, RelatedEnd, ReservedSlotName, SemanticCheckRefusal,
     ShadowedDeclaration, SlotKind, SlotTag, StageLimitCause, StateGraphCause, TaskSetDefect,
@@ -961,6 +962,21 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
         index.entry(at.clone()).or_default().push((key, origin));
     }
     index
+}
+
+/// Retain producer facts at the same canonical sites as their expression
+/// occurrences. Canonical duplicate ends share the first retained fact.
+#[implements("FR-1048-AC-1", "FR-1048-AC-8")]
+fn relocate_application_rows<T>(
+    rows: BTreeMap<(filament_exact::NodeKey, Location), T>,
+    relocate: impl Fn(&Location) -> Option<Location>,
+) -> BTreeMap<(filament_exact::NodeKey, Location), T> {
+    let mut relocated = BTreeMap::new();
+    for ((node, location), fact) in rows {
+        let location = relocate(&location).unwrap_or(location);
+        relocated.entry((node, location)).or_insert(fact);
+    }
+    relocated
 }
 
 /// S3's stage output (ADR-013 T-1): a package whose every function is
@@ -2161,23 +2177,28 @@ fn verification_plan_cycle(
 /// The first S3 refusal in one plan's source order. These checks resolve
 /// references that do not require the completed clause graph; the graph
 /// itself is checked separately before clause assembly (FR-753/FSpec FR-192).
-fn verification_plan_claim_exists(package: &PackageDeclarations, name: &str) -> bool {
-    package
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
+fn verification_plan_claim_exists(
+    package: &PackageDeclarations,
+    step: &fsl_forms::VerificationStepForm,
+) -> bool {
+    let name = step.claim.name.as_str();
+    let local = package
         .state_clauses
         .iter()
-        .any(|clause| clause.name == name)
+        .any(|clause| clause.name.as_str() == name)
         || package
             .temporal_clauses
             .iter()
-            .any(|clause| clause.form.name.name == name)
+            .any(|clause| clause.form.name.name.as_str() == name)
         || package
             .state_graph_claims
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .hybrid_claims
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .hyper_clauses
             .iter()
@@ -2185,17 +2206,46 @@ fn verification_plan_claim_exists(package: &PackageDeclarations, name: &str) -> 
         || package
             .refinements
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .probabilistic
             .iter()
             .any(|declaration| match declaration {
-                ProbabilisticDeclaration::Claim(claim) => claim.name.name == name,
+                ProbabilisticDeclaration::Claim(claim) => claim.name.name.as_str() == name,
                 ProbabilisticDeclaration::Random(_)
                 | ProbabilisticDeclaration::Reward(_)
                 | ProbabilisticDeclaration::Delay(_)
                 | ProbabilisticDeclaration::Workload(_) => false,
             })
+        || package
+            .functions
+            .iter()
+            .any(|function| function.name == name);
+    if local {
+        return true;
+    }
+    match &step.claim.segments[..] {
+        [qualifier, imported_name] => package.imports.get(qualifier).is_some_and(|import| {
+            import.graph.state_clause(imported_name).is_some()
+                || import.graph.callable(imported_name).is_some()
+        }),
+        [model_alias, object_name, operation_name] if step.method.name == "model_based_test" => {
+            let object = fsl_forms::NameForm::new(object_name.clone(), step.claim.span);
+            package.models.iter().any(|model| {
+                model.alias() == Some(model_alias.as_str())
+                    && model.object_type_named(&object).is_some_and(|object| {
+                        model.operation_effect_inputs().any(|(_, operation)| {
+                            model.effective_id(&operation.owner).as_ref() == Some(&object)
+                                && crate::model::intake::member_identity_name(
+                                    &operation.owner.node,
+                                    &operation.key.node,
+                                ) == Some(operation_name.as_str())
+                        })
+                    })
+            })
+        }
+        _ => false,
+    }
 }
 
 #[ix_trace_rs::string_edge]
@@ -2214,7 +2264,7 @@ fn verification_plan_refusal(
         }
     }
     for step in &plan.steps {
-        if !verification_plan_claim_exists(package, &step.claim.name) {
+        if !verification_plan_claim_exists(package, step) {
             return Some(CheckCause::MissingQualifiedName(step.claim.clone()));
         }
         if !matches!(
@@ -2244,6 +2294,10 @@ fn verification_plan_refusal(
             });
         }
         if !package.declared_type_spans.contains_key(&step.domain.name)
+            && !package
+                .unit_alias_names
+                .iter()
+                .any(|name| name == &step.domain.name)
             && !package
                 .models
                 .iter()
@@ -2459,6 +2513,14 @@ fn temporal_declaration_index(origin: &str) -> Option<usize> {
         .ok()
 }
 
+/// The package-wide `s3.nodes` running total the declarations start from: the
+/// units the synthesis claim bodies already used (NFR-011: the bound is per
+/// checked package).
+#[implements("FR-255-AC-54")]
+const fn seed_nodes_used(synthesis_nodes: u64) -> u64 {
+    synthesis_nodes
+}
+
 impl PackageDeclarations {
     #[ix_trace_rs::string_edge]
     fn synthesis_domain_type(&self, name: &str) -> Option<ValueType> {
@@ -2616,7 +2678,13 @@ impl PackageDeclarations {
         clippy::too_many_arguments,
         reason = "one internal pipeline entry whose callers pass the stage flags; a parameter struct is a separate refactor"
     )]
-    #[implements("FR-503-AC-5", "FR-503-AC-6", "FR-531-AC-65")]
+    #[implements(
+        "FR-503-AC-5",
+        "FR-503-AC-6",
+        "FR-531-AC-65",
+        "FR-1048-AC-1",
+        "FR-1048-AC-8"
+    )]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -2723,7 +2791,7 @@ impl PackageDeclarations {
                             if let Some(&first) = seen_time_sources.get(&key) {
                                 return Some(SemanticCheckRefusal {
                                     location: root(Origin::Expression),
-                                    cause: Box::new(CheckCause::Temporal(Box::new(
+                                    cause: Box::new(CheckCause::Temporal(Edge::new(
                                         TemporalCause::DuplicateTimeSource {
                                             model: source.model.name.clone(),
                                             first,
@@ -2752,7 +2820,7 @@ impl PackageDeclarations {
                                     };
                                     return Some(SemanticCheckRefusal {
                                         location: root(Origin::Expression),
-                                        cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+                                        cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
                                     });
                                 };
                                 let target = match units.target(&source.unit.name) {
@@ -2760,7 +2828,7 @@ impl PackageDeclarations {
                                     Ok(None) => {
                                         return Some(SemanticCheckRefusal {
                                             location: root(Origin::Expression),
-                                            cause: Box::new(CheckCause::Temporal(Box::new(
+                                            cause: Box::new(CheckCause::Temporal(Edge::new(
                                                 TemporalCause::MalformedTimeUnit {
                                                     name: source.unit.name.clone(),
                                                     span: source.unit.span,
@@ -2771,7 +2839,7 @@ impl PackageDeclarations {
                                     Err(cause) => {
                                         return Some(SemanticCheckRefusal {
                                             location: root(Origin::Expression),
-                                            cause: Box::new(CheckCause::Temporal(Box::new(
+                                            cause: Box::new(CheckCause::Temporal(Edge::new(
                                                 TemporalCause::TimeQuantity {
                                                     cause: Box::new(cause),
                                                     span: source.unit.span,
@@ -2800,7 +2868,7 @@ impl PackageDeclarations {
                                             };
                                             return Some(SemanticCheckRefusal {
                                                 location: root(Origin::Expression),
-                                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                                     cause,
                                                 ))),
                                             });
@@ -2816,7 +2884,7 @@ impl PackageDeclarations {
                                                 return Some(SemanticCheckRefusal {
                                                     location: root(Origin::Expression),
                                                     cause: Box::new(CheckCause::Temporal(
-                                                        Box::new(TemporalCause::ZeroDenominator {
+                                                        Edge::new(TemporalCause::ZeroDenominator {
                                                             span: period.magnitude.span,
                                                         }),
                                                     )),
@@ -2865,7 +2933,7 @@ impl PackageDeclarations {
                                                 return Some(SemanticCheckRefusal {
                                                     location: root(Origin::Expression),
                                                     cause: Box::new(CheckCause::Temporal(
-                                                        Box::new(TemporalCause::TimeQuantity {
+                                                        Edge::new(TemporalCause::TimeQuantity {
                                                             cause: Box::new(cause),
                                                             span,
                                                         }),
@@ -2878,7 +2946,7 @@ impl PackageDeclarations {
                                         {
                                             return Some(SemanticCheckRefusal {
                                                 location: root(Origin::Expression),
-                                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                                     TemporalCause::InvalidTickPeriod {
                                                         span: period.span,
                                                     },
@@ -2909,7 +2977,7 @@ impl PackageDeclarations {
                             }
                             return Some(SemanticCheckRefusal {
                                 location: root(Origin::Expression),
-                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                     TemporalCause::MissingTimedModel {
                                         name: source.model.name.clone(),
                                         span: source.model.span,
@@ -2930,7 +2998,7 @@ impl PackageDeclarations {
                                 // reset.
                                 ClockSite::Expression(used) => Some(SemanticCheckRefusal {
                                     location: root(Origin::Expression),
-                                    cause: Box::new(CheckCause::Temporal(Box::new(match used {
+                                    cause: Box::new(CheckCause::Temporal(Edge::new(match used {
                                         ClockUse::Literal => TemporalCause::ClockWrite {
                                             span: position.span,
                                         },
@@ -2949,13 +3017,14 @@ impl PackageDeclarations {
                         // checked with the clauses they read (`timed_model`).
                         return None;
                     }
-                    let cause = CheckCause::Temporal(Box::new(TemporalCause::TimedFacetRequired {
-                        construct: form.construct(),
-                        owner: form.owner(timed_model).to_owned(),
-                        selected: selected.clone(),
-                        required,
-                        span: form.span(),
-                    }));
+                    let cause =
+                        CheckCause::Temporal(Edge::new(TemporalCause::TimedFacetRequired {
+                            construct: form.construct(),
+                            owner: form.owner(timed_model).to_owned(),
+                            selected: selected.clone(),
+                            required,
+                            span: form.span(),
+                        }));
                     Some(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(cause),
@@ -3053,7 +3122,7 @@ impl PackageDeclarations {
                         location: root(Origin::Expression),
                         cause: Box::new(match finding {
                             task_set::Finding::Cause(cause) => {
-                                CheckCause::Temporal(Box::new(cause))
+                                CheckCause::Temporal(Edge::new(cause))
                             }
                             task_set::Finding::RationalBits { span, bits } => {
                                 CheckCause::ResourceExhausted(Box::new(StageLimitCause {
@@ -3075,7 +3144,7 @@ impl PackageDeclarations {
             } else {
                 refusals.extend(self.task_set_forms.iter().map(|form| SemanticCheckRefusal {
                     location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::Temporal(Box::new(
+                    cause: Box::new(CheckCause::Temporal(Edge::new(
                         TemporalCause::TimedFacetRequired {
                             construct: form.construct(),
                             owner: form.owner(),
@@ -3464,7 +3533,7 @@ impl PackageDeclarations {
             .select_declared_ieee_profile(&signatures, has_ieee_literal)
             .map_err(|refusal| vec![refusal])?;
         let signatures = Signatures::new(signatures);
-        let checked_syntheses = synthesis::check_forms(
+        let (checked_syntheses, synthesis_nodes) = synthesis::check_forms(
             &self.synthesis_forms,
             synthesis::SynthesisCheckContext {
                 scope: &scope,
@@ -3473,6 +3542,9 @@ impl PackageDeclarations {
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
                 models: &self.models,
+                probabilistic: &self.probabilistic,
+                time_sources: &self.time_sources,
+                hybrids: &self.hybrids,
                 dispatch_tables: &dispatch_tables,
                 sealing_meter: &mut contract_meter,
                 limits,
@@ -3907,7 +3979,9 @@ impl PackageDeclarations {
         // restoring `CheckingLimits::new`'s documented, package-wide `nodes`
         // bound (see `check::family::check_declaration_body`'s own doc for
         // why this, not a `Cell` or a second call, is the mechanism).
-        let mut nodes_used = 0_u64;
+        // The synthesis claim bodies are checked first and count against the
+        // same package-wide bound (FR-255-AC-54).
+        let mut nodes_used = seed_nodes_used(synthesis_nodes);
         // FR-218 "Requirements": each function's name and keyword, which a
         // `requires temporal` name that resolves to it names.
         let function_kinds: Vec<_> = self
@@ -4566,7 +4640,7 @@ impl PackageDeclarations {
         for (owner, defect) in &internal_lists.defects {
             refusals.push(SemanticCheckRefusal {
                 location: Location::root(Origin::Expression),
-                cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+                cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                     refinement: owner.clone().unwrap_or_default(),
                     span: fsl_foundation::Span { start: 0, end: 0 },
                     cause: RefinementCause::InternalList(defect.clone()),
@@ -4903,7 +4977,7 @@ impl PackageDeclarations {
                     if reported_protocol_names.insert((name, span.start, span.end)) {
                         refusals.push(SemanticCheckRefusal {
                             location: root(Origin::Expression),
-                            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+                            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                                 ProtocolAnchorCause::Ambiguous {
                                     name: protocol.name.name.clone(),
                                     loci: loci.clone(),
@@ -5173,7 +5247,7 @@ impl PackageDeclarations {
                     continue;
                 };
                 *refusal.cause =
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::RefusedDependency {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::RefusedDependency {
                         function: function.clone(),
                         refused_dependency: Box::new(RefusedProtocolDependency {
                             declaration: function.clone(),
@@ -5612,7 +5686,7 @@ impl PackageDeclarations {
             ));
             refusals.extend(causes.into_iter().map(|cause| SemanticCheckRefusal {
                 location: root(Origin::Expression),
-                cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+                cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
             }));
         }
         // FR-165: each state-graph claim, checked through the `StateGraph`
@@ -5667,7 +5741,7 @@ impl PackageDeclarations {
             if let Some((_, earlier_span, _)) = earlier {
                 refusals.push(SemanticCheckRefusal {
                     location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::StateGraph(Box::new(
+                    cause: Box::new(CheckCause::StateGraph(Edge::new(
                         StateGraphCause::AmbiguousName {
                             name: (*name).to_owned(),
                             earlier: *earlier_span,
@@ -7584,9 +7658,9 @@ impl PackageDeclarations {
         // conflicting entry refused the lowering above (FR-303).
         let (
             semantic_graph,
-            equality_producer_data,
-            equality_producer_identities,
-            dispatch_producer_decisions,
+            mut equality_producer_data,
+            mut equality_producer_identities,
+            mut dispatch_producer_decisions,
             model_correspondence,
             identities,
             binders,
@@ -7673,6 +7747,14 @@ impl PackageDeclarations {
                 _ => None,
             };
             occurrences.relocate(moved);
+            equality_producer_data = relocate_application_rows(equality_producer_data, moved);
+            for identity in equality_producer_identities.values_mut() {
+                identity.relocate(moved);
+            }
+            equality_producer_identities =
+                relocate_application_rows(equality_producer_identities, moved);
+            dispatch_producer_decisions =
+                relocate_application_rows(dispatch_producer_decisions, moved);
             // Duplicate authored `related by` rows that canonicalize to the
             // same emitted record share one source occurrence, just as the
             // lowering's canonical record array does.
@@ -8925,7 +9007,19 @@ impl PackageDeclarations {
                             .unwrap_or(("", step.domain.name.as_str()));
                         let object = Identifier::new(object.to_owned()).ok()?;
                         let package = scope.model_spellings().package_identity(unit, alias);
-                        model_objects.read(alias, package)?.get(&object).cloned()
+                        model_objects
+                            .read(alias, package)
+                            .and_then(|objects| objects.get(&object))
+                            .cloned()
+                            .or_else(|| {
+                                self.unit_alias_names
+                                    .iter()
+                                    .any(|name| name == &step.domain.name)
+                                    .then(|| filament_checked::key::DeclarationKey {
+                                        package: package_name.clone(),
+                                        node: step.domain.name.clone(),
+                                    })
+                            })
                     })
                     .collect()
             })
@@ -10367,6 +10461,20 @@ impl FslCheckedGraph {
             .map(|import| import.graph.as_ref())
     }
 
+    /// The source unit's checked import selected by its authored qualifier.
+    /// Verification-plan claim resolution uses the qualifier rather than a
+    /// declaration's final name, which may be exported by several libraries.
+    #[implements("FSpec-FR-192-AC-13")]
+    pub fn imported_graph_for_source(
+        &self,
+        source: &fsl_foundation::source::provenance::RawSourceRef,
+        qualifier: &str,
+    ) -> Option<&Self> {
+        self.scope()
+            .imported_for_source(Some(source), qualifier)
+            .map(|import| import.graph.as_ref())
+    }
+
     /// FR-753: the source-ordered verification plans that passed this
     /// package's S3 name, applicability, bound and cycle checks.
     pub fn verification_plans(&self) -> &[fsl_forms::VerificationPlanForm] {
@@ -10455,6 +10563,7 @@ impl FslCheckedGraph {
     }
 
     /// FR-192: the domain key already resolved for a checked plan step.
+    #[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
     pub fn verification_plan_domain_key(
         &self,
         plan_index: usize,
@@ -10591,6 +10700,8 @@ impl FslCheckedGraph {
         target: ClauseExpressionTarget<'_>,
     ) -> Result<CheckedExpression, SemanticCheckRefusal> {
         let location = root(Origin::Expression);
+        // A single-expression entry: one expression per call, so a fresh
+        // counter is the whole bound, not a package total.
         let mut nodes = 0_u64;
         let typer = Typer::new(
             &self.scope,

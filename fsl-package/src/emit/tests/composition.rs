@@ -1302,6 +1302,7 @@ fn dependency_positions_are_deterministic_and_component_context_aware() {
             key.clone(),
             vec![("test/z-owner".into(), 4), ("test/a-owner".into(), 2)],
         )]),
+        ..ForeignNodes::default()
     };
     assert_eq!(
         foreign.position(&key, None),
@@ -1329,6 +1330,25 @@ fn dependency_positions_are_deterministic_and_component_context_aware() {
     );
 }
 
+/// Dependency wire graphs are cached only while their combined source size
+/// stays within the per-emission retention budget.
+#[trace("FSpec-FR-322-AC-137")]
+#[test]
+fn dependency_wire_graph_cache_respects_aggregate_source_byte_budget() {
+    let mut foreign = ForeignNodes {
+        graph_cache_limit: 5,
+        ..ForeignNodes::default()
+    };
+    let first = LibraryName::new("test/first").expect("dependency identity");
+    let second = LibraryName::new("test/second").expect("dependency identity");
+
+    assert!(foreign.retain_graph(first.clone(), WireGraph::default(), 3));
+    assert!(!foreign.retain_graph(second, WireGraph::default(), 3));
+    assert_eq!(foreign.graph_source_bytes, 3);
+    assert_eq!(foreign.graphs.len(), 1);
+    assert!(foreign.graphs.contains_key(&first));
+}
+
 /// A component clause's structural key can contain a type operand reached
 /// through its owner's transitive dependency closure. The composing graph
 /// interns that operand locally while leaving the imported call dependency-
@@ -1347,21 +1367,20 @@ fn a_transitive_component_operand_uses_a_local_index() {
          model M = \"test/orders\";\n\
          temporal Uses using t over (p: M::Producer) clock \"model-steps\" \
          on origin { always holds(B::positive(p.sent_count)) }\n";
-    let middle = dependency_source("test/middle", &middle_source, &[&base]);
+    let middle = dependency_source("test/middle", middle_source, &[&base]);
     let consumer = dependency("test/consumer", CONSUMER);
-    let source = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
+    let source = "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          profile q = \"filament.value.complete/v1\";\n\
          import \"test/middle\" as P;\n\
          import \"test/consumer\" as Q;\n\
-         function marker using q(): Boolean pure {{ true }}\n\
-         compose Sys rule assume-guarantee {{ \
+         function marker using q(): Boolean pure { true }\n\
+         compose Sys rule assume-guarantee { \
            component Producer from P using M; \
            component Consumer from Q using M; \
            guarantee Producer::Uses; guarantee Consumer::Done; \
-         }}\n"
-    );
+         }\n"
+    .to_owned();
     let package = compile_with(&source, &[&middle, &consumer])
         .expect("the composition over the transitive function compiles");
     let emission = emit_checked(&package).expect("the transitive operand is interned");
@@ -1422,7 +1441,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
 
 /// A node's own identity resolves operand slots in its graph and never names
 /// an operand with a dependency position.
-#[trace("FSpec-FR-322-AC-137")]
+#[trace("FSpec-FR-322-AC-278")]
 #[test]
 fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
     use filament_contract_model::CheckedNodePathSegment as Segment;
@@ -1464,15 +1483,18 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
             operand,
             vec![("test/dependency".into(), 0)],
         )]),
+        ..ForeignNodes::default()
     };
     let refusal = write_index_segments(
-        &ids,
-        &mut [node],
-        &mut [],
-        &mut [],
-        &mut [],
-        &std::collections::HashMap::new(),
-        &foreign,
+        IndexSegmentInput {
+            ids: &ids,
+            nodes: &mut [node],
+            source_map: &mut [],
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &foreign,
+        },
         &mut NoopEmitProbe,
     )
     .expect_err("the missing local identity operand must not become foreign");

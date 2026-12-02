@@ -104,7 +104,7 @@ fn add_package_unit_edge(
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -134,7 +134,7 @@ fn add_package_unit_with_offset(
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -155,7 +155,7 @@ fn add_package_root_unit(packages: &mut PackageInput, owner: &str, name: &str, d
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -181,7 +181,7 @@ fn add_derived_dimension(packages: &mut PackageInput, owner: &str, name: &str, b
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -209,7 +209,7 @@ fn add_compound_dimension(
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -229,7 +229,7 @@ fn add_package_base_dimension(packages: &mut PackageInput, owner: &str, name: &s
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -243,7 +243,7 @@ fn duplicate_package_dimension_identity(packages: &mut PackageInput, owner: &str
         .push(first);
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -546,11 +546,10 @@ fn source_quantity_literals_match_u30_and_do_not_charge_unit_edges() {
     );
 }
 
-/// FSpec TC-187 U32 preserves the standard's requested `Quantity<ms>` locus;
-/// the current duplicate-name refusal is tracked by QSL-3834.
+/// FSpec TC-187 U32 refuses duplicate unit names at the `Quantity<ms>` use.
 #[trace("FSpec-FR-142-AC-13", "FSpec-TC-187")]
 #[test]
-fn duplicate_unit_quantity_type_use_records_u32_deviation() {
+fn duplicate_unit_quantity_type_use_reports_u32_ambiguity() {
     vector_contains(
         "U32",
         "ambiguous_declaration`/`ambiguous-name` at `Quantity<ms>",
@@ -559,9 +558,17 @@ fn duplicate_unit_quantity_type_use_records_u32_deviation() {
         unit ms : Time = rational(1, 1);\n\
         unit ms : Time = rational(1, 1);\n\
         function f using v(d: Quantity<ms>): Boolean pure { true }\n";
+    let full_source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         model P = \"acme/p\";\n\
+         model Q = \"acme/q\";\n\
+         model G = \"acme/g\";\n\
+         {source}"
+    );
     let refusal = assembled(package_input_from(&[P_WITHOUT_ROOT]), source)
         .expect_err("two units named ms are refused");
-    assert_eq!(refusal.errors.len(), 2);
+    assert_eq!(refusal.errors.len(), 1, "U32 single ambiguity refusal");
     assert_eq!(
         refusal.errors[0].cause.code().as_str(),
         "ambiguous_declaration",
@@ -572,23 +579,16 @@ fn duplicate_unit_quantity_type_use_records_u32_deviation() {
         "ambiguous-name",
         "U32 cause"
     );
-    assert_eq!(
-        refusal.errors[0].cause.code().as_str(),
-        "ambiguous_declaration",
-        "U32 first declaration refusal code"
-    );
-    assert_eq!(
-        refusal.errors[0].cause.catalog_code().cause(),
-        "ambiguous-name",
-        "U32 first declaration refusal cause"
-    );
     assert!(matches!(
         &refusal.errors[0].cause,
-        AssemblyCause::DuplicateQuantityName { name, spans }
-            if name == "ms" && spans.len() == 2
+        AssemblyCause::AmbiguousTypeName { name, candidates, native }
+            if name == "ms" && candidates.len() == 2 && !native
     ));
-    // Deviation owned by QSL-3834: actual refusal attaches to both unit
-    // declarations, while the literal expected location remains above.
+    assert_eq!(
+        &full_source[refusal.errors[0].span.start..refusal.errors[0].span.end],
+        "ms",
+        "U32 refusal location"
+    );
 }
 
 fn unit_graph_error(

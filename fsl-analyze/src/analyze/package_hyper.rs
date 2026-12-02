@@ -82,7 +82,7 @@ impl<'a> PackageHyperSubject<'a> {
         }
     }
 
-    #[implements("FR-940-AC-17", "FR-173-AC-6")]
+    #[implements("FR-940-AC-17", "FR-173-AC-6", "FR-621-AC-25")]
     fn run(&self, cancel: &Cancel) -> EngineReport {
         let form = &self.form;
         let limits = self.limits;
@@ -185,6 +185,11 @@ impl<'a> PackageHyperSubject<'a> {
         let retained = limits.engines.item_budget(limits.accounting, cancel);
         let outcome = match check_hyper(
             HyperCheckRequest {
+                fingerprint: self.limits.model_check_search.fingerprint,
+                spill_memory_ceiling_bytes: self
+                    .limits
+                    .model_check_search
+                    .spill_memory_ceiling_bytes,
                 clause: source_clause,
                 evaluator_clause: &evaluator_clause,
                 subjects: subjects
@@ -301,6 +306,8 @@ impl<'a> PackageHyperSubject<'a> {
         };
         let run = match crate::model_check::check_single_existential(
             crate::model_check::SingleExistentialRequest {
+                fingerprint: limits.model_check_search.fingerprint,
+                spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
                 clause: source_clause,
                 evaluator_clause,
                 subject,
@@ -327,6 +334,7 @@ impl<'a> PackageHyperSubject<'a> {
             limits: budgets,
             max_depth,
             seed: run.seed,
+            state_constraint: form.reductions.constraint.is_some(),
         };
         let mut reports = Vec::with_capacity(run.instances.len());
         for instance in &run.instances {

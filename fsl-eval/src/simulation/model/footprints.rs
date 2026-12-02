@@ -678,7 +678,7 @@ impl<'a> ModelSystem<'a> {
 
     /// The native predicate counterpart of source slot reads. Selection and
     /// derivation retain their typed package failures and all-universe scope.
-    #[implements("FR-216-AC-6")]
+    #[implements("FR-216-AC-6", "FR-1048-AC-5")]
     pub(crate) fn package_slot_reads(
         &self,
         name: &str,
@@ -756,9 +756,12 @@ impl<'a> ModelSystem<'a> {
         over_key: &NodeKey,
         over: Option<&ObjectReference>,
     ) -> Result<Option<BTreeSet<Location>>, super::ProtocolNodeReadError> {
-        let reads =
-            self.evaluator()
-                .package_protocol_node_reads(&self.model, name, slot, over_key)?;
+        let reads = self.evaluator().package_protocol_node_reads(
+            &self.model,
+            name,
+            slot,
+            Some(over_key),
+        )?;
         Ok(self.node_read_locations(reads, over))
     }
 

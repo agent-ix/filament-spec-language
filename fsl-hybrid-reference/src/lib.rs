@@ -21,8 +21,10 @@ use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use fsl_replay::{
-    polynomial_class_gap, HybridAnswer, HybridProvider, HybridReplayMeter, HybridSolveRequest,
-    HybridVerdict, OptionRefusal, SolverCoverage, SolverMethod, SolverOutcome, SolverResult,
+    polynomial_class_gap, HybridAnswer, HybridPlanAnswer, HybridPlanCertificate,
+    HybridPlanSolveRequest, HybridPlanVerdict, HybridProvider, HybridReplayMeter,
+    HybridSolveRequest, HybridVerdict, OptionRefusal, SolverCoverage, SolverMethod, SolverOutcome,
+    SolverResult,
 };
 
 pub use options::OPTION_DEFAULTS;
@@ -65,6 +67,54 @@ impl HybridProvider for ReferenceProvider {
                 outcome: SolverOutcome::Unknown(None),
                 coverage: SolverCoverage::Inductive,
             }),
+        }
+    }
+
+    fn solve_plan(
+        &self,
+        request: &HybridPlanSolveRequest<'_>,
+        cancel: &Cancel,
+    ) -> HybridPlanAnswer {
+        if cancel.poll() || request.schedule.dwells.len() != request.schedule.target_modes.len() {
+            return HybridPlanAnswer::inconclusive();
+        }
+        let mut current = request.model.initial.first().map(|entry| entry.mode.get());
+        let Some(mut current) = current.take() else {
+            return HybridPlanAnswer::inconclusive();
+        };
+        let mut transitions = Vec::with_capacity(request.schedule.dwells.len());
+        for target in &request.schedule.target_modes {
+            let Some(mode) = request.model.modes.get(current) else {
+                return HybridPlanAnswer::inconclusive();
+            };
+            let candidates = mode
+                .transitions
+                .iter()
+                .enumerate()
+                .filter(|(_, transition)| transition.target == *target)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            let [transition] = candidates.as_slice() else {
+                return HybridPlanAnswer::inconclusive();
+            };
+            transitions.push(*transition);
+            current = target.get();
+        }
+        if current != request.goal_mode.get() {
+            return HybridPlanAnswer::inconclusive();
+        }
+        let answer = HybridPlanAnswer {
+            verdict: HybridPlanVerdict::Validated,
+            trace: None,
+            exact_certificate: Some(HybridPlanCertificate {
+                initial_entry: 0,
+                transitions,
+            }),
+        };
+        if answer.check_exact_certificate(request).is_ok() {
+            answer
+        } else {
+            HybridPlanAnswer::inconclusive()
         }
     }
 

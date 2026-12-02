@@ -4,6 +4,7 @@
 
 use filament_exact::{LimitKind, ScalarLimits};
 use fsl_eval::simulation::Limits;
+use ix_trace_rs::implements;
 
 use crate::statistical::StatisticalLimit;
 
@@ -215,6 +216,7 @@ impl ModelCheckLimits {
 /// member that raises it: a member of [`ModelCheckLimits`], or a run-specific
 /// solver or encoding setting.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[implements("FR-127-AC-19")]
 pub enum ModelCheckLimit {
     /// `ModelCheckLimits::limits.max_states`.
     MaxStates,
@@ -222,6 +224,8 @@ pub enum ModelCheckLimit {
     MaxTransitions,
     /// `ModelCheckLimits::max_automaton_states`.
     MaxAutomatonStates,
+    /// FR-126: resident frontier/seen-set memory ceiling.
+    SpillMemoryBytes,
     /// EN-5's product bound `max_states` (FR-203), read from the exact
     /// run's `ModelCheckLimits::limits.max_states`: limit name `max_states`,
     /// setting `exact_prob.max_states`.
@@ -364,6 +368,7 @@ impl ModelCheckLimit {
             Self::MaxTransitions => "max_transitions",
             Self::ExactProbMaxTransitions => "max_transitions",
             Self::MaxAutomatonStates => "max_automaton_states",
+            Self::SpillMemoryBytes => "spill_memory_bytes",
             Self::ExactProbMaxAutomatonStates => "max_automaton_states",
             Self::ExactProbMaxIterations => "max_iterations",
             Self::ExactProbMaxPrecisionBits => "max_precision_bits",
@@ -457,6 +462,7 @@ impl ModelCheckLimit {
             Self::MaxStates => "model_check.max_states",
             Self::MaxTransitions => "model_check.max_transitions",
             Self::MaxAutomatonStates => "model_check.max_automaton_states",
+            Self::SpillMemoryBytes => "model_check.spill_memory_ceiling_bytes",
             Self::ExactProbMaxStates => "exact_prob.max_states",
             Self::ExactProbMaxTransitions => "exact_prob.max_transitions",
             Self::ExactProbMaxAutomatonStates => "exact_prob.max_automaton_states",
@@ -658,6 +664,10 @@ mod tests {
             ModelCheckLimit::MaxAutomatonStates => {
                 ("max_automaton_states", "model_check.max_automaton_states")
             }
+            ModelCheckLimit::SpillMemoryBytes => (
+                "spill_memory_bytes",
+                "model_check.spill_memory_ceiling_bytes",
+            ),
             ModelCheckLimit::ExactProbMaxStates => ("max_states", "exact_prob.max_states"),
             ModelCheckLimit::ExactProbMaxTransitions => {
                 ("max_transitions", "exact_prob.max_transitions")

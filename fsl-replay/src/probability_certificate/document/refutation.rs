@@ -269,6 +269,7 @@ fn subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
+    witness_binding: Option<&ObjectReference>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
@@ -289,8 +290,18 @@ fn subject(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let binding = claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|bound| &bound.reference);
+    let bindings = claim_bindings(system, claim)?;
+    let reference = match witness_binding {
+        Some(reference)
+            if bindings
+                .iter()
+                .any(|binding| &binding.reference == reference) =>
+        {
+            Some(reference)
+        }
+        None if bindings.is_empty() => None,
+        _ => return Err(ProbabilityDocumentError::IdentityMismatch),
+    };
     let workload = claim_workload(system, claim)?;
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let control = super::super::reward::RewardControl::new(cancel);
@@ -308,7 +319,7 @@ fn subject(
                 claim,
                 name,
                 until,
-                reference,
+                &[reference],
                 workload,
                 limits,
                 cancel,
@@ -425,6 +436,7 @@ fn subject(
         workload.is_none() && !state_profile,
         false,
         &[],
+        &[],
     )?;
     let mut written: Value =
         serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
@@ -471,7 +483,8 @@ pub(in crate::probability_certificate) fn write(
     // The every-scheduler spelling is the one a base with neither the chain
     // flag nor a state event takes.
     let cyclic_mdp = !base.cyclic_dtmc && base.event.is_none() && base.timed.is_none();
-    let written = writer::encode_fair_profile(&members, limits, cancel, cyclic_mdp, false, &[])?;
+    let written =
+        writer::encode_fair_profile(&members, limits, cancel, cyclic_mdp, false, &[], &[])?;
     let mut written: Value =
         serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
     let identity = written
@@ -538,6 +551,7 @@ pub(in crate::probability_certificate) fn check(
     item: &ObligationIdentity,
     bytes: &[u8],
     scheduler: &[(ProbabilityProductKey, crate::ProductAction)],
+    witness_binding: Option<&ObjectReference>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
@@ -552,6 +566,7 @@ pub(in crate::probability_certificate) fn check(
         system,
         claims,
         item,
+        witness_binding,
         limits,
         cancel,
         &mut meter,
@@ -929,6 +944,9 @@ pub(in crate::probability_certificate) fn admit_subsystem(
                 .map_or(bytes, |wrapped| wrapped.exact.as_slice());
             return super::read_probability_certificate(exact, limits, cancel).map(|_| ());
         }
+        ProfileDispatch::OnEachWindow => {
+            return super::instances::admit_on_each_window_subsystem(bytes, limits, cancel);
+        }
         _ => {}
     }
     if super::measure::bounds::is_bound(bytes)? && owns(bytes)? {
@@ -988,13 +1006,18 @@ pub(super) fn scheduled_choices(
         encoded.map_err(|error| admission.refusal(error))
     };
     let initials = system.initial();
-    let [initial] = initials.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
-    };
-    let root = key_of(initial, meter, storage)?;
+    if initials.is_empty() {
+        return Err(ExactProbabilityGraphError::NoInitialState.into());
+    }
     let mut chosen = BTreeMap::new();
-    let mut seen = BTreeSet::from([root.clone()]);
-    let mut pending = VecDeque::from([(root, initial.clone())]);
+    let mut seen = BTreeSet::new();
+    let mut pending = VecDeque::new();
+    for initial in initials {
+        let root = key_of(&initial, meter, storage)?;
+        if seen.insert(root.clone()) {
+            pending.push_back((root, initial));
+        }
+    }
     while let Some((key, state)) = pending.pop_front() {
         super::super::reward::visit(cancel, meter)?;
         let checked = graph
@@ -1132,13 +1155,18 @@ pub(super) fn randomized_scheduled_choices(
         encoded.map_err(|error| admission.refusal(error))
     };
     let initials = system.initial();
-    let [initial] = initials.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
-    };
-    let root = key_of(initial, meter, storage)?;
+    if initials.is_empty() {
+        return Err(ExactProbabilityGraphError::NoInitialState.into());
+    }
     let mut chosen = BTreeMap::new();
-    let mut seen = BTreeSet::from([root.clone()]);
-    let mut pending = VecDeque::from([(root, initial.clone())]);
+    let mut seen = BTreeSet::new();
+    let mut pending = VecDeque::new();
+    for initial in initials {
+        let root = key_of(&initial, meter, storage)?;
+        if seen.insert(root.clone()) {
+            pending.push_back((root, initial));
+        }
+    }
     while let Some((key, state)) = pending.pop_front() {
         super::super::reward::visit(cancel, meter)?;
         let checked = graph
@@ -1239,13 +1267,18 @@ pub(super) fn enabled_schedules(
         encoded.map_err(|error| admission.refusal(error))
     };
     let initials = system.initial();
-    let [initial] = initials.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
-    };
-    let root = key_of(initial, meter, storage)?;
+    if initials.is_empty() {
+        return Err(ExactProbabilityGraphError::NoInitialState.into());
+    }
     let mut schedules = BTreeMap::new();
-    let mut seen = BTreeSet::from([root.clone()]);
-    let mut pending = VecDeque::from([(root, initial.clone())]);
+    let mut seen = BTreeSet::new();
+    let mut pending = VecDeque::new();
+    for initial in initials {
+        let root = key_of(&initial, meter, storage)?;
+        if seen.insert(root.clone()) {
+            pending.push_back((root, initial));
+        }
+    }
     while let Some((key, state)) = pending.pop_front() {
         super::super::reward::visit(cancel, meter)?;
         let checked = graph
@@ -1308,11 +1341,14 @@ pub(super) fn replay_exact_initial_value<'a>(
     >,
     values: &[ExactProbabilityValue],
     bound: &Bound,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    cx: &mut super::reset_long_run::ScaleAdmission<'_>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
+    let super::reset_long_run::ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    } = cx;
     let mut actual = false;
     for (key, binding, initial) in roots {
         super::timed::charge_work(meter, cancel, 1)?;

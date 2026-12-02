@@ -3,18 +3,19 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodePathSegment, CheckedPackageV2, ExactTypeProjectionError,
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource, SelectedExactDeclarationForm, SelectedExactDeclarationRow,
-    SelectedExactIdentities, SelectedExactIdentity,
+    CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedPackageV2,
+    ExactTypeProjectionError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge,
+    NativeJoinLocus, NativeJoinLocusSource, SelectedExactDeclarationForm,
+    SelectedExactDeclarationRow, SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::EffectiveId;
+use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::normalize::ObjectUniverse;
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 
-use crate::{AdmittedPackageRead, CheckedPackage};
+use crate::{AdmittedPackageRead, BarePackage, CheckedPackage};
 
 /// A catalog could not establish a complete authoritative reference mapping.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -58,7 +59,8 @@ impl<'a> ReferenceDeclaration<'a> {
     pub fn normalization_owner(&self) -> Option<&'a fsl_semantics::model::intake::NormalizedModel> {
         self.normalization_owner
     }
-    /// The actual structural declaration node admitted by the package.
+    /// The original normalization producer's structural model declaration.
+    /// Source objects have separate checked or admitted source-object authority.
     pub fn node(&self) -> &CheckedNodeId {
         &self.row.structural_node
     }
@@ -220,15 +222,16 @@ fn text_equal(
     Ok(left == right)
 }
 
+#[implements("FR-940-AC-61")]
 fn object_node_equal(
     left: &CheckedNodeId,
     right: &CheckedNodeId,
     budget: &mut dyn CatalogBudget,
 ) -> Result<bool, ReferenceCatalogError> {
     work(budget, 1)?;
-    // Genuine selected object declarations have three named path segments.
-    // Refuse a different form without walking arbitrary operand subgraphs.
-    if left.ordinal != right.ordinal || left.path.len() != 3 || right.path.len() != 3 {
+    // Both imported declarations and source declarations have flat named
+    // paths. Never unfold operand subgraphs while comparing their authority.
+    if left.ordinal != right.ordinal || left.path.len() != right.path.len() {
         return Ok(false);
     }
     if !text_equal(&left.package, &right.package, budget)? {
@@ -246,6 +249,133 @@ fn object_node_equal(
         }
     }
     Ok(true)
+}
+
+#[implements("FR-940-AC-61", "FR-628-AC-4")]
+fn source_owner<'p>(
+    package: &'p CheckedPackageV2,
+    key: &CheckedNodeId,
+    budget: &mut dyn CatalogBudget,
+) -> Result<Option<(&'p str, &'p str)>, ReferenceCatalogError> {
+    for node in &package.resolved_graph().nodes {
+        work(budget, 1)?;
+        if !text_equal(&node.node_tag, "model", budget)?
+            || !text_equal(&node.semantic_form, "object_type", budget)?
+            || !object_node_equal(key, &node.node_id, budget)?
+        {
+            continue;
+        }
+        if let Some(CheckedNodeOwner::Source {
+            authority,
+            identity,
+        }) = &node.owner
+        {
+            return Ok(Some((authority, identity)));
+        }
+    }
+    Ok(None)
+}
+
+#[implements("FR-940-AC-61", "FR-628-AC-4")]
+fn admitted_source_row(
+    bare: &BarePackage<'_>,
+    row: &SelectedExactDeclarationRow,
+    owner: &mut dyn CatalogBudget,
+    core: &mut NativeJoinBudget,
+) -> Result<bool, ReferenceCatalogError> {
+    let Ok((supply, _)) = bare.witness() else {
+        return Ok(false);
+    };
+    let package = bare.package();
+    // Read the normalized source package prefix without allocating or
+    // splitting the complete authored declaration name.
+    charge(
+        owner,
+        NativeJoinChargeKind::Work,
+        row.original_identity.len(),
+    )?;
+    charge(
+        owner,
+        NativeJoinChargeKind::Work,
+        row.selected_document.len(),
+    )?;
+    let Some(name) = row
+        .original_identity
+        .strip_prefix("ix://")
+        .and_then(|identity| identity.strip_prefix(row.selected_document.as_ref()))
+        .and_then(|identity| identity.strip_prefix('/'))
+        .filter(|name| !name.is_empty())
+    else {
+        return Ok(false);
+    };
+    for source in supply.identities.source_objects() {
+        work(owner, 1)?;
+        if !text_equal(name, &source.source_identity, owner)? {
+            continue;
+        }
+        let Some((authority, identity)) = source_owner(package, &source.structural_node, owner)?
+        else {
+            continue;
+        };
+        if !text_equal(authority, &source.source_authority, owner)? {
+            return Err(ReferenceCatalogError::ForeignModel);
+        }
+        let mut position = 0_usize;
+        for locked in &package.lock().sources {
+            work(owner, 1)?;
+            let mut declares_objects = false;
+            for node in &package.resolved_graph().nodes {
+                work(owner, 1)?;
+                if !text_equal(&node.node_tag, "model", owner)?
+                    || !text_equal(&node.semantic_form, "object_type", owner)?
+                {
+                    continue;
+                }
+                if let Some(CheckedNodeOwner::Source {
+                    authority,
+                    identity,
+                }) = &node.owner
+                {
+                    if text_equal(authority, &locked.authority, owner)?
+                        && text_equal(identity, &locked.identity, owner)?
+                    {
+                        declares_objects = true;
+                        break;
+                    }
+                }
+            }
+            if !declares_objects {
+                continue;
+            }
+            if text_equal(authority, &locked.authority, owner)?
+                && text_equal(identity, &locked.identity, owner)?
+            {
+                // FR-569's existing source-unit identity owner remains the
+                // one formatter; this join selects its admitted unit rank.
+                let suffix = if position == 0 {
+                    0
+                } else {
+                    usize::try_from(position.ilog10())
+                        .map_err(|_| ReferenceCatalogError::Allocation)?
+                        + 2
+                };
+                let bytes = package
+                    .name()
+                    .len()
+                    .checked_add(7)
+                    .and_then(|bytes| bytes.checked_add(suffix))
+                    .ok_or(ReferenceCatalogError::Allocation)?;
+                charge(core, NativeJoinChargeKind::Storage, bytes)?;
+                charge(owner, NativeJoinChargeKind::Work, bytes)?;
+                let selected = fsl_semantics::check::source_identity(package.name(), position);
+                return text_equal(&selected, &row.selected_document, owner);
+            }
+            position = position
+                .checked_add(1)
+                .ok_or(ReferenceCatalogError::Allocation)?;
+        }
+    }
+    Ok(false)
 }
 
 fn insert_declaration<'a>(
@@ -352,7 +482,7 @@ impl<'a> ReferenceCatalog<'a> {
     /// # Errors
     /// Refuses foreign runtime payloads, conflicting mappings and the original
     /// normalization or caller-native allowance denial.
-    #[implements("FR-940-AC-61", "FR-621-AC-31")]
+    #[implements("FR-940-AC-61", "FR-621-AC-31", "FR-628-AC-4")]
     pub fn from_checked_model(
         source: &'a CheckedPackage,
         model: &'a StateModel,
@@ -400,6 +530,32 @@ impl<'a> ReferenceCatalog<'a> {
                 return Err(ReferenceCatalogError::ForeignModel);
             }
         }
+        if !source.graph().source_packages().is_empty() {
+            Self::join_source_rows(owners, &mut declarations, budget, |row, owner, _| {
+                for package in source.graph().source_packages() {
+                    work(owner, 1)?;
+                    if !text_equal(
+                        &package.model_selection.identity,
+                        &row.selected_document,
+                        owner,
+                    )? {
+                        continue;
+                    }
+                    for record in &package.records {
+                        work(owner, 1)?;
+                        let DomainPackageRecord::ObjectType(object) = record else {
+                            continue;
+                        };
+                        if text_equal(&object.key.package, &row.selected_document, owner)?
+                            && text_equal(&object.key.node, &row.original_identity, owner)?
+                        {
+                            return Ok(true);
+                        }
+                    }
+                }
+                Ok(false)
+            })?;
+        }
         Self {
             package: None,
             source: Some(source),
@@ -426,6 +582,82 @@ impl<'a> ReferenceCatalog<'a> {
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
         Self::from_admitted_call(package, owners, budget)?.bind_runtime(model, budget)
+    }
+
+    /// Join model references including the source objects authenticated by
+    /// this bare package's original identity supply. Normalized rows and
+    /// their cumulative meters are borrowed from the consuming runtime.
+    ///
+    /// # Errors
+    /// Preserves identity admission, original normalization and caller denials.
+    #[implements("FR-940-AC-61", "FR-628-AC-4")]
+    pub fn from_bare_model(
+        package: &BarePackage<'a>,
+        model: &'a StateModel,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Self, ReferenceCatalogError> {
+        let owners = model
+            .normalized_models()
+            .ok_or(ReferenceCatalogError::ForeignModel)?;
+        let mut catalog = Self::from_admitted_call(package.package(), owners, budget)?;
+        if package
+            .witness()
+            .is_ok_and(|(supply, _)| !supply.identities.source_objects().is_empty())
+        {
+            Self::join_source_rows(
+                owners,
+                &mut catalog.declarations,
+                budget,
+                |row, owner, core| admitted_source_row(package, row, owner, core),
+            )?;
+        }
+        catalog.bind_runtime(model, budget)
+    }
+
+    #[implements("FR-940-AC-61", "FR-628-AC-4")]
+    fn join_source_rows(
+        owners: &'a [fsl_semantics::model::intake::NormalizedModel],
+        declarations: &mut Vec<ReferenceDeclaration<'a>>,
+        core: &mut NativeJoinBudget,
+        mut admitted: impl FnMut(
+            &SelectedExactDeclarationRow,
+            &mut dyn CatalogBudget,
+            &mut NativeJoinBudget,
+        ) -> Result<bool, ReferenceCatalogError>,
+    ) -> Result<(), ReferenceCatalogError> {
+        for owner in owners {
+            let mut budget = SnapshotCatalogBudget(owner);
+            for row in owner.exact_declaration_rows() {
+                work(&mut budget, 1)?;
+                if row.form != SelectedExactDeclarationForm::ObjectType
+                    || !admitted(row, &mut budget, core)?
+                {
+                    continue;
+                }
+                let mut present = false;
+                for declaration in declarations.iter() {
+                    work(&mut budget, 1)?;
+                    if std::ptr::eq(declaration.row, row) {
+                        present = true;
+                        break;
+                    }
+                }
+                if !present {
+                    charge(
+                        core,
+                        NativeJoinChargeKind::Storage,
+                        size_of::<ReferenceDeclaration<'a>>(),
+                    )?;
+                    Self::join_call_rows(
+                        std::slice::from_ref(row),
+                        CallModels::Snapshot(owner),
+                        declarations,
+                        &mut budget,
+                    )?;
+                }
+            }
+        }
+        Ok(())
     }
 
     #[implements("FR-940-AC-61")]

@@ -253,6 +253,11 @@ impl<'a> ClauseSubject<'a> {
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
+                            fingerprint: subject.limits.model_check_search.fingerprint,
+                            spill_memory_ceiling_bytes: subject
+                                .limits
+                                .model_check_search
+                                .spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &subject.selections,
                             subject: subject.model_subject(),
@@ -687,7 +692,7 @@ pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
         accounting_limits: limits.accounting,
-        stage_limits: std::collections::BTreeMap::new(),
+        stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
@@ -810,7 +815,7 @@ pub(crate) fn replay_protocol_over(
         backend: inputs.backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
         accounting_limits: inputs.limits.accounting,
-        stage_limits: std::collections::BTreeMap::new(),
+        stage_limits: inputs.limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
@@ -1001,6 +1006,11 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
+                            fingerprint: subject.limits.model_check_search.fingerprint,
+                            spill_memory_ceiling_bytes: subject
+                                .limits
+                                .model_check_search
+                                .spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: subject.model_subject(),
@@ -1236,12 +1246,14 @@ pub(super) fn package_protocol_freedom_item<'a>(
 impl<'a> PackageProtocolWork<'a> {
     #[ix_trace_rs::string_edge]
     #[implements("FR-159-AC-2", "FR-159-AC-3")]
+    #[implements("FR-1048-AC-4")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let family = match self.form.item_kind {
             fsl_route::request::ItemKind::Formula => CLAUSE_FAMILY,
             fsl_route::request::ItemKind::DeadlockFreedom
             | fsl_route::request::ItemKind::LoopInvariant
+            | fsl_route::request::ItemKind::LoopTermination
             | fsl_route::request::ItemKind::RaceFreedom => {
                 Some(fsl_semantics::check::DeclarationFamily::Protocol)
             }
@@ -1267,6 +1279,7 @@ impl<'a> PackageProtocolWork<'a> {
                     fsl_route::request::ItemKind::Formula
                         | fsl_route::request::ItemKind::DeadlockFreedom
                         | fsl_route::request::ItemKind::LoopInvariant
+                        | fsl_route::request::ItemKind::LoopTermination
                         | fsl_route::request::ItemKind::RaceFreedom
                 ) {
                     return unsupported();
@@ -1389,7 +1402,7 @@ impl<'a> PackageProtocolWork<'a> {
                     }
                 };
                 let resolved_memory = program.memory.clone();
-                let loop_repeat = if self.form.item_kind == fsl_route::request::ItemKind::LoopInvariant {
+                let loop_repeat = if matches!(self.form.item_kind, fsl_route::request::ItemKind::LoopInvariant | fsl_route::request::ItemKind::LoopTermination) {
                     let repeat = usize::try_from(self.occurrence.origin().ordinal()).ok()
                         .map(fsl_semantics::check::ProtocolNodeId);
                     match repeat.filter(|repeat| self.occurrence.origin().role().as_str() == "repeat"
@@ -1418,6 +1431,9 @@ impl<'a> PackageProtocolWork<'a> {
                 };
                 let make_item = || match self.clause.as_ref() {
                     Some(clause) => ModelCheckItem::Clause { clause, letters },
+                    None if loop_repeat.is_some() && self.form.item_kind == fsl_route::request::ItemKind::LoopTermination => ModelCheckItem::LoopTermination {
+                        repeat: loop_repeat.expect("the admitted repeat was validated"),
+                    },
                     None if loop_repeat.is_some() => ModelCheckItem::LoopInvariant {
                         repeat: loop_repeat.expect("the admitted repeat was validated"),
                     },
@@ -1445,6 +1461,11 @@ impl<'a> PackageProtocolWork<'a> {
                 let run_subject = make_subject();
                 let certificate_subject = make_subject();
                 let request = ProtocolCheckRequest {
+                    fingerprint: self.limits.model_check_search.fingerprint,
+                    spill_memory_ceiling_bytes: self
+                        .limits
+                        .model_check_search
+                        .spill_memory_ceiling_bytes,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject: run_subject,

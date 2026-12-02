@@ -291,13 +291,13 @@ impl<'a> ReferenceModel<'a> {
     /// A call that selects no model: no reference type can be declared.
     #[cfg(test)]
     pub(super) fn unselected() -> Self {
-        const NONE: &fsl_semantics::model::intake::PackageInput =
-            &std::collections::BTreeMap::new();
+        static NONE: std::sync::OnceLock<fsl_semantics::model::intake::PackageInput> =
+            std::sync::OnceLock::new();
         Self {
             selections: fsl_semantics::model::observation::ModelSelections::from(
                 &[] as &[filament_checked::model::domain_package::DomainPackageRef]
             ),
-            packages: NONE,
+            packages: NONE.get_or_init(fsl_semantics::model::intake::PackageInput::new),
             limits: crate::spine::SpineLimits::default().model,
         }
     }

@@ -419,13 +419,15 @@ fn emit_monitor_plan(
         });
     }
     write_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut [],
-        &mut [],
-        &std::collections::HashMap::new(),
-        &ForeignNodes::default(),
+        super::IndexSegmentInput {
+            ids,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
         &mut probe,
     )?;
     // The generated nodes belong to the package being compiled, which the
@@ -1421,9 +1423,7 @@ pub(super) fn finish(
         .map(|data| use_budget.copy_term_data(data))
         .transpose()?;
     if let Some(data) = &mut checked_term_data {
-        for (old, new) in changes {
-            super::replace_term_data_node(data, old, new, use_budget)?;
-        }
+        super::replace_term_data_node(data, changes, Some(&mut *use_budget))?;
         super::value_validity_requirements::ordinals::relabel_term_data_with_budget(
             &renumbered,
             &synthetics,
@@ -2298,7 +2298,7 @@ mod stack_safety {
 
     /// A member under 100,000 nested arrays and objects is renamed on a
     /// 512 KiB stack. `serde_json::Value` drops recursively, so the test
-    /// leaks the document.
+    /// discards the document from a heap stack.
     #[test]
     fn rename_member_names_walks_a_deep_document_on_a_small_stack() {
         on_small_stack(|| {
@@ -2315,7 +2315,7 @@ mod stack_safety {
                 &[json!("A")],
                 &[("old", "new")]
             ));
-            std::mem::forget(value);
+            fsl_foundation::node_wire::discard_node_json(value);
         });
     }
 }

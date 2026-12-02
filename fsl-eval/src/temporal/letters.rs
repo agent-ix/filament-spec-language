@@ -57,6 +57,8 @@ pub enum AtomReading {
 pub enum LetterStop {
     /// The work budget ran out (ADR-014 TR-5).
     Incomplete(Incomplete),
+    /// A family reported a semantic incomplete result, not a meter denial.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// A window aggregate outgrew `max_window_values` (ADR-018 V-7).
     WindowLimit(WindowLimitReached),
     /// A window cannot be read on the trace.

@@ -282,6 +282,8 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         .expect("the bounded subject reads the clause");
     let direct = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: direct_subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -340,6 +342,8 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         .expect("the unbounded subject reads the clause");
     let refusal = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: unbounded_subject,
             workers: 1,
             temporal_clock_selections: &[],

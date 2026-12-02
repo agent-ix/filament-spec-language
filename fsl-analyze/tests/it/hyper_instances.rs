@@ -223,6 +223,8 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
         let run = check_single_existential(
             SingleExistentialRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause,
                 evaluator_clause: &evaluator_clause,
                 subject: held.subject(&package, both()),
@@ -256,6 +258,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             limits: ModelCheckLimits::default(),
             max_depth: None,
             seed: run.seed,
+            state_constraint: false,
         };
         let settled = settle_existential(&request, decided, &method, &Cancel::new())
             .expect("the admitted instance settles");
@@ -834,6 +837,8 @@ fn run_universal(
     let matcher = CheckedStepMatch::new(package, &evaluator_clause);
     check_hyper(
         HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
@@ -867,6 +872,8 @@ fn run_single(
         CheckedHyperLetters::new(package, &evaluator_clause, vec![&system]).expect("letters");
     check_single_existential(
         SingleExistentialRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subject: subject(),
@@ -1287,6 +1294,8 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
     let evaluator_clause = clause.evaluator_view();
     let run = check_single_existential(
         SingleExistentialRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subject: subject(),
@@ -1507,6 +1516,8 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     let limits = ModelCheckLimits::default();
     let mut outcome = check_hyper(
         HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],

@@ -68,16 +68,33 @@ pub struct MeasureProbabilityDocument {
     pub values: Vec<ExactProbabilityValue>,
     /// Remaining-horizon ranks in canonical order.
     pub ranking: Vec<(ProbabilityProductKey, u64)>,
-    objective: MeasureObjective,
-    conditional: Option<Box<Conditional>>,
+    pub(super) objective: MeasureObjective,
+    pub(super) conditional: Option<Box<Conditional>>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum Conditional {
+pub(super) enum Conditional {
     Ratio(
         Box<MeasureProbabilityDocument>,
         Box<MeasureProbabilityDocument>,
     ),
     Vacuous,
+}
+
+impl Drop for MeasureProbabilityDocument {
+    /// A conditional ratio nests whole documents; the nested documents move
+    /// onto a heap stack so a chain of any depth drops without recursion
+    /// (FR-356-AC-8).
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, |document, out| {
+            if let Some(conditional) = document.conditional.take() {
+                if let Conditional::Ratio(numerator, denominator) = *conditional {
+                    out.push(*numerator);
+                    out.push(*denominator);
+                }
+            }
+        });
+    }
 }
 /// A finite-horizon measure document's objective members (FR-1043
 /// "Objective"). It is shared data: the checker derives its own from the
@@ -101,6 +118,8 @@ pub struct MeasureObjective {
     pub optimization: ProbabilityObjective,
     /// FR-201's fairness records, ascending.
     pub fairness: Vec<fairness::Record>,
+    /// Timed product context when this finite measure is over a timed subject.
+    pub timed: Option<TimedProbabilityObjective>,
 }
 
 /// FR-1051 C-2: assemble a finite-horizon measure document from members its
@@ -124,13 +143,13 @@ pub fn assemble_measure_probability_document(
     }
 }
 
-struct Plan<'a> {
-    control: MeasurePlan<'a>,
-    predicates: Vec<&'a CheckedPredicate>,
-    objective: MeasureObjective,
-    payoff: MeasurePayoff,
-    bound: Bound,
-    strict: bool,
+pub(super) struct Plan<'a> {
+    pub(super) control: MeasurePlan<'a>,
+    pub(super) predicates: Vec<&'a CheckedPredicate>,
+    pub(super) objective: MeasureObjective,
+    pub(super) payoff: MeasurePayoff,
+    pub(super) bound: Bound,
+    pub(super) strict: bool,
 }
 
 impl Plan<'_> {
@@ -209,7 +228,7 @@ pub(in crate::probability_certificate) fn ordered(
     }
 }
 
-fn plan<'a>(
+pub(super) fn plan<'a>(
     system: &ModelSystem<'_>,
     claim: &'a CheckedProbabilisticClaim,
     payoff: MeasurePayoffKind,
@@ -219,13 +238,16 @@ fn plan<'a>(
     storage: &mut u64,
 ) -> Result<Plan<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-        != Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
-        || !matches!(
+    let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity());
+    let timed_profile = profile == Some(fsl_semantics::check::TemporalProfile::Timed)
+        && TimedSystem::for_subject(system, &claim.subject).is_ok();
+    let untimed_profile = profile
+        == Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
+        && matches!(
             TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
-        )
-    {
+        );
+    if !timed_profile && !untimed_profile {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let (measure, fraction, bound, q, comparison) = match (&claim.form, payoff) {
@@ -381,6 +403,7 @@ fn plan<'a>(
         },
         optimization,
         fairness,
+        timed: None,
     };
     let compared = || -> Result<_, ProbabilityDocumentError> {
         Ok((
@@ -1549,6 +1572,26 @@ fn read_wire(
             _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
         },
         fairness: fairness::read(&objective.fairness, limits, cancel, meter, storage)?,
+        timed: objective
+            .timed
+            .map(|timed| {
+                Ok::<_, ProbabilityDocumentError>(TimedProbabilityObjective {
+                    route: match timed.route.as_str() {
+                        "digital" => TimedProbabilityRoute::Digital,
+                        "region" => TimedProbabilityRoute::Region,
+                        _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
+                    },
+                    unit: fsl_foundation::node_wire::node_key_from_text(timed.unit.get())
+                        .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
+                    scale: timed.scale,
+                    form: match timed.form.as_str() {
+                        "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
+                        _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
+                    },
+                    chain: None,
+                })
+            })
+            .transpose()?,
     };
     if wire.values.len() > limits.states || wire.ranking.len() > limits.states {
         return Err(exceeded(
@@ -1695,14 +1738,14 @@ pub(super) fn identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    Ok(decode_measure_probability_certificate(
+    let document = decode_measure_probability_certificate(
         bytes,
         limits,
         cancel,
         &mut limits.accounting_meter(cancel),
         &mut 0,
-    )?
-    .identity)
+    )?;
+    Ok(document.identity.clone())
 }
 fn validate_ranges(
     document: &MeasureProbabilityDocument,
@@ -1949,7 +1992,10 @@ fn checked_values(
     }
     Ok(Ok(values))
 }
-fn check_value_bits(value: &Rational, bits: u64) -> Result<(), ProbabilityDocumentError> {
+pub(super) fn check_value_bits(
+    value: &Rational,
+    bits: u64,
+) -> Result<(), ProbabilityDocumentError> {
     let actual = value
         .numerator()
         .magnitude_bits()
@@ -2093,7 +2139,7 @@ fn tight_zero_activation(
     }
     tight_activation(graph, values, meter, cancel)
 }
-fn acceptance(
+pub(super) fn acceptance(
     document: &MeasureProbabilityDocument,
     value: Rational,
     side: ProbabilityBoundSide,
@@ -2148,6 +2194,20 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
+    if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+        == Some(fsl_semantics::check::TemporalProfile::Timed)
+    {
+        return super::timed::check_measure(
+            system,
+            claim,
+            bytes,
+            document,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        );
+    }
     let plan = plan(
         system,
         claim,
@@ -3090,6 +3150,7 @@ mod partial_lower_tests {
                 level: Some(Rational::new(Integer::from(2_i64), Integer::from(5_i64)).unwrap()),
                 optimization: ProbabilityObjective::Minimum,
                 fairness: Vec::new(),
+                timed: None,
             },
             conditional: None,
         };
@@ -3179,15 +3240,16 @@ mod deep_conditional_tests {
                 level: None,
                 optimization: ProbabilityObjective::Minimum,
                 fairness: Vec::new(),
+                timed: None,
             },
             false,
         )
     }
 
     /// FR-356-AC-5: `validate_ranges` checks a 100,000-deep chain of
-    /// conditional ratios on a 512 KiB stack. The document is leaked:
-    /// dropping the boxed ratio chain is a derived recursion of its own.
-    #[trace("FR-356-AC-5")]
+    /// conditional ratios on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
     #[test]
     fn validate_ranges_walks_a_deep_ratio_chain_on_a_small_stack() {
         std::thread::Builder::new()
@@ -3205,7 +3267,6 @@ mod deep_conditional_tests {
                 let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
                 let result = validate_ranges(&document, &Cancel::new(), &mut meter);
                 assert_eq!(result, Ok(()));
-                std::mem::forget(document);
             })
             .expect("the thread starts")
             .join()

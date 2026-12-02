@@ -245,6 +245,9 @@ pub(super) fn refute(
         |budget: &mut CandidateBudget<'_>, state: usize| state_key(product, binding, budget, state);
     let mut values = Vec::new();
     for (state, value) in &evidence.values {
+        if !reached.get(*state).copied().unwrap_or(false) {
+            continue;
+        }
         if let Err(error) = budget.reserve(rational_bytes(value)) {
             return document_failure(error, subject);
         }
@@ -264,6 +267,9 @@ pub(super) fn refute(
         Some(ranks) => {
             let mut rows = Vec::new();
             for (state, rank) in ranks {
+                if !reached.get(*state).copied().unwrap_or(false) {
+                    continue;
+                }
                 match key(budget, *state) {
                     Ok(state) => rows.push((state, *rank)),
                     Err(error) => return document_failure(error, subject),
@@ -359,15 +365,14 @@ pub(super) fn refute(
         Ok(initial_key) => initial_key,
         Err(error) => return document_failure(error, subject),
     };
-    let initials = system.initial();
-    let [first] = initials.as_slice() else {
-        return not_yet();
+    let Some(initial_state) = super::model_initial_state(system, product, start) else {
+        return broken();
     };
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
         instance: None,
-        initial: first.clone(),
+        initial: initial_state,
         initial_key,
         scheduler,
         paths: Vec::new(),
@@ -838,6 +843,7 @@ mod charge_tests {
             accumulator: None,
             pending: None,
             certificate_state: None,
+            activation_binding: None,
         };
         let mut product = ProbProduct {
             states: (0..4).map(state).collect(),

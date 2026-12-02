@@ -710,6 +710,8 @@ impl SettlementBasis {
 /// FR-331's reason a run has no completed result.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum IncompleteCause {
+    /// A family-specific semantic cause reported an incomplete result.
+    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -764,6 +766,7 @@ impl IncompleteCause {
     #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::FamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
@@ -771,6 +774,31 @@ impl IncompleteCause {
             Self::IdleTailUndecided(_) => crate::statistical::IdleTailUndecided::CAUSE,
             Self::RouteUnavailableRegionMdp => "route-unavailable",
             Self::UnresolvedDynamics | Self::CertificateUnchecked => "bounded-search-incomplete",
+        }
+    }
+
+    /// Bytes this cause adds beyond its fixed-size terminal value.
+    #[implements("FR-069-AC-4")]
+    fn measured_bytes(&self) -> usize {
+        match self {
+            Self::FamilySemanticIncomplete(cause) => cause
+                .code
+                .len()
+                .saturating_add(cause.cause.len())
+                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
+                    fields.iter().fold(0usize, |bytes, (key, value)| {
+                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                    })
+                })),
+            Self::TimedOut
+            | Self::Cancelled { .. }
+            | Self::ResourceExhausted
+            | Self::LimitReached { .. }
+            | Self::UnresolvedDynamics
+            | Self::CertificateUnchecked
+            | Self::RouteUnavailableRegionMdp
+            | Self::PrecisionBudget { .. }
+            | Self::IdleTailUndecided(_) => 0,
         }
     }
 }
@@ -951,7 +979,8 @@ pub enum UnavailabilityCause {
     ContractCrossModelState {
         /// The claim form.
         form: crate::contract_check::ContractForm,
-        /// The context model's name, then every other model's.
+        /// The context model's name, then each other model's the item reads,
+        /// in ascending declaration key.
         models: Vec<String>,
     },
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
@@ -1114,6 +1143,7 @@ impl UnavailabilityCause {
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::Pending
             | TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => None,
         }
     }
@@ -1165,6 +1195,16 @@ pub enum InconclusiveCause {
     UndecidedSuccessor,
     /// The subject supplies no initial state.
     NoInitialState,
+    /// FR-126-AC-33: inexact fingerprint exploration completed without a
+    /// candidate, so this collision-risk bound cannot establish a proof.
+    FingerprintCollisionBound {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact run seed used by HMAC-SHA-256.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+    },
     /// A liveness lasso exists only after memory-origin fairness constraints
     /// are omitted. It is diagnostic evidence, never a refutation or proof.
     RefutedIgnoringConstraints,
@@ -1228,6 +1268,17 @@ pub enum InconclusiveCause {
         setting: &'static str,
         /// The original numeric byte bound and full attempted input size.
         exceeded: crate::BoundExceeded,
+    },
+    /// A replay re-read stopped at a stage limit other than
+    /// `replay.input_bytes` (an `i2.*` reader or native-join limit): the
+    /// refusal's code, and the limit itself, which names its setting, its
+    /// configured bound and the count the refused charge would have reached
+    /// (FR-255-AC-58, FR-255 Behavior 1).
+    ReplayRefusedAtLimit {
+        /// The refusal's catalog code.
+        code: Code,
+        /// The limit reached.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
     },
     /// A requested package or refinement identity differs from the current
     /// package or refinement identity (FR-149, FR-282, FR-331).
@@ -1496,6 +1547,25 @@ impl InconclusiveCause {
                     exceeded: *exceeded,
                 }
             }
+            ReplayRefusal::Package(admission)
+            | ReplayRefusal::PackageWithIdentity {
+                refusal: admission, ..
+            } => match admission.limit() {
+                Some(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit),
+                },
+                None => Self::ReplayRefused(refusal.code()),
+            },
+            ReplayRefusal::Recompile {
+                refusal: compile, ..
+            } => match &**compile {
+                crate::spine::CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit.clone()),
+                },
+                _ => Self::ReplayRefused(refusal.code()),
+            },
             _ => Self::ReplayRefused(refusal.code()),
         }
     }
@@ -1512,6 +1582,7 @@ impl InconclusiveCause {
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
             Self::UndecidedSuccessor => "undecided-successor",
             Self::NoInitialState => "no-initial-state",
+            Self::FingerprintCollisionBound { .. } => "fingerprint-collision-bound",
             Self::RefutedIgnoringConstraints => "refuted-ignoring-constraints",
             Self::NoInstance => "no-instance",
             Self::TemporalPending => "pending",
@@ -1523,7 +1594,9 @@ impl InconclusiveCause {
             Self::ProtocolAssumptionNotEstablished(_) => "protocol-assumption-not-established",
             Self::CertificateRejected { .. } => "certificate-rejected",
             Self::ReplayParity(_) => REPLAY_PARITY_KIND,
-            Self::ReplayRefused(_) | Self::ReplayRefusedAtBound { .. } => REPLAY_REFUSED_KIND,
+            Self::ReplayRefused(_)
+            | Self::ReplayRefusedAtBound { .. }
+            | Self::ReplayRefusedAtLimit { .. } => REPLAY_REFUSED_KIND,
             Self::StaleDependency { .. } => "stale-dependency",
             Self::ScalarAgrees(_) => "scalar-agrees",
             Self::SolverInconclusive { .. } => "solver-inconclusive",
@@ -1560,6 +1633,7 @@ impl InconclusiveCause {
             | Self::HypothesesNotEstablished { .. }
             | Self::UndecidedSuccessor
             | Self::NoInitialState
+            | Self::FingerprintCollisionBound { .. }
             | Self::RefutedIgnoringConstraints
             | Self::NoInstance
             | Self::TemporalPending
@@ -1606,7 +1680,9 @@ impl InconclusiveCause {
             }
             Self::WellDefinednessUnchecked { .. } => 0,
             Self::ReplayParity(cause) => cause.measured_bytes(),
-            Self::ReplayRefused(_) | Self::ReplayRefusedAtBound { .. } => 0,
+            Self::ReplayRefused(_)
+            | Self::ReplayRefusedAtBound { .. }
+            | Self::ReplayRefusedAtLimit { .. } => 0,
             Self::ScalarAgrees(agreement) => agreement.measured_bytes(),
         }
     }
@@ -1681,12 +1757,28 @@ pub enum TerminalValue {
     Inconclusive(InconclusiveCause),
     /// A backend result of `failed`: the tool itself failed.
     Failed,
+    /// FR-331's provider-defined failure while reading or writing model-check
+    /// spill storage.
+    SpillStorageFailed(SpillStorageFailure),
     /// FR-291: a `failed` result whose cause is a plugin-run failure.
     ToolFailed(ToolFailure),
     /// FR-192: a completed statistical run's `measured` result, on its own
     /// axis with no truth and no basis; never proof evidence (ADR-024
     /// SV-1, SV-10).
     Measured(Box<StatisticalVerdict>),
+}
+
+/// FR-331's stable cause for a model-check scratch-store failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpillStorageFailure {
+    /// The affected frontier or seen set.
+    pub store: &'static str,
+    /// The failed create/read/write/flush/verify/close/remove operation.
+    pub operation: &'static str,
+    /// Stable platform-neutral storage error category.
+    pub category: &'static str,
+    /// The affected segment, if the operation names one.
+    pub segment: Option<u64>,
 }
 
 impl ReportedInconclusiveCause {
@@ -1745,7 +1837,9 @@ impl TerminalValue {
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
             Self::Incomplete(_) => Category::Incomplete,
-            Self::Failed | Self::ToolFailed(_) => Category::InternalFailure,
+            Self::Failed | Self::SpillStorageFailed(_) | Self::ToolFailed(_) => {
+                Category::InternalFailure
+            }
             // FR-192 (ADR-024 RU-2): a rejected measurement fails the
             // pipeline as a violation does.
             Self::Measured(verdict) => match verdict.decision {
@@ -1783,6 +1877,7 @@ impl TerminalValue {
             | Self::Unsupported(_)
             | Self::Incomplete(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
             | Self::Measured(_) => None,
         }
@@ -1842,9 +1937,10 @@ impl TerminalValue {
             | Self::Refuted
             | Self::Declined { .. }
             | Self::Unsupported(_)
-            | Self::Incomplete(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_) => 0,
+            Self::Incomplete(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
         }
     }
@@ -2625,6 +2721,19 @@ impl TerminalRecord {
         Self::failed(request_index, backend).with_diagnostic(Some(diagnostic))
     }
 
+    /// Build a failed record with FR-331's typed spill-storage cause.
+    pub fn spill_storage_failed(
+        request_index: RequestIndex,
+        backend: BackendId,
+        cause: SpillStorageFailure,
+    ) -> Self {
+        Self::with_backend(
+            request_index,
+            backend,
+            TerminalValue::SpillStorageFailed(cause),
+        )
+    }
+
     /// The record of a settled state-graph instance (FR-169) produced by
     /// `backend`.
     pub fn of_state_graph(
@@ -3376,6 +3485,52 @@ mod tests {
         }
     }
 
+    /// FR-069-AC-4: semantic-incomplete terminal causes retain owned catalog
+    /// field bytes in the reader measurement and enforce the exact boundary.
+    #[trace("FR-069-AC-4")]
+    #[test]
+    fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
+        use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+
+        let terminal = |fields: Option<std::collections::BTreeMap<String, String>>| {
+            TerminalRecord::incomplete(
+                RequestIndex::new(0),
+                BackendId::new("kani-backend-1"),
+                IncompleteCause::FamilySemanticIncomplete(Box::new(SemanticIncomplete {
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
+                    fields,
+                    occurrence_index: Some(2),
+                })),
+            )
+        };
+        let bare = source(vec![terminal(None)]);
+        let result = source(vec![terminal(Some(std::collections::BTreeMap::from([(
+            "field".to_owned(),
+            "Aλ".to_owned(),
+        )])))]);
+        let measured = measured_encoded_bytes(&result);
+        let expected_field_bytes = "field".len() + "Aλ".len();
+        assert_eq!(
+            measured - measured_encoded_bytes(&bare),
+            u128::try_from(expected_field_bytes).expect("small field payload")
+        );
+
+        let exact = ReplayLimits::default()
+            .with_input_bytes(u64::try_from(measured).expect("small semantic incomplete result"));
+        assert!(read_backend_provider_envelope(&result, exact).is_ok());
+        let one_short = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured - 1).expect("small semantic incomplete result"),
+        );
+        assert_eq!(
+            read_backend_provider_envelope(&result, one_short),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: one_short.input_bytes,
+                actual: measured,
+            }))
+        );
+    }
+
     /// A completed verdict with no test and no witness.
     fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict {
         use crate::statistical::{
@@ -3417,6 +3572,7 @@ mod tests {
             },
             tests: Vec::new(),
             witnesses: Vec::new(),
+            witnesses_found: 0,
         }
     }
 

@@ -22,6 +22,9 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, Rational};
+use fsl_foundation::walk::{
+    debug_tree, drop_children, fold as fold_tree, DebugField, DebugNode, Entered, Flow, Fold, Kids,
+};
 use fsl_replay::ClockPlace;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -120,7 +123,11 @@ impl Window {
 
 /// The checked formula as its nodes give it, before negation normal form;
 /// the product maps the checked formula's nodes onto it one to one.
-#[derive(Clone, Debug)]
+///
+/// Its nesting is the formula's, so it is as deep as the claim's author wrote
+/// it. `Clone`, `Debug` and `Drop` walk it on a heap stack, so a source of any
+/// depth uses a small fixed native stack; `Debug` writes the text the derived
+/// form would.
 pub(super) enum Source {
     Constant(bool),
     /// A state predicate; `clocked` when it reads a clock atom.
@@ -137,9 +144,162 @@ pub(super) enum Source {
     Until(Window, Box<Source>, Box<Source>),
 }
 
+/// How a [`Source`] node is rebuilt over its operands' copies.
+#[derive(Clone, Copy)]
+enum SourceOp {
+    Not,
+    And,
+    Or,
+    Implies,
+    Eventually(Window),
+    Always(Window),
+    Until(Window),
+}
+
+impl Source {
+    /// The operator of a compound node and its operands in order; `None` for
+    /// a leaf.
+    fn compound(&self) -> Option<(SourceOp, &Self, Option<&Self>)> {
+        match self {
+            Self::Not(operand) => Some((SourceOp::Not, operand, None)),
+            Self::And(left, right) => Some((SourceOp::And, left, Some(right))),
+            Self::Or(left, right) => Some((SourceOp::Or, left, Some(right))),
+            Self::Implies(left, right) => Some((SourceOp::Implies, left, Some(right))),
+            Self::Eventually(window, operand) => {
+                Some((SourceOp::Eventually(*window), operand, None))
+            }
+            Self::Always(window, operand) => Some((SourceOp::Always(*window), operand, None)),
+            Self::Until(window, left, right) => Some((SourceOp::Until(*window), left, Some(right))),
+            Self::Constant(_) | Self::Atom { .. } => None,
+        }
+    }
+}
+
+/// The copy [`Source::clone`] builds, bottom-up.
+struct SourceCopy<'s>(std::marker::PhantomData<&'s Source>);
+
+impl<'s> Fold for SourceCopy<'s> {
+    type Node = &'s Source;
+    type Frame = SourceOp;
+    type Out = Source;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        source: &'s Source,
+        kids: &mut Kids<'_, '_, &'s Source>,
+    ) -> Result<Entered<SourceOp, Source>, Self::Err> {
+        Ok(match source.compound() {
+            Some((op, first, second)) => {
+                kids.push(first);
+                kids.extend(second);
+                Entered::Open(op)
+            }
+            None => Entered::Done(match source {
+                Source::Atom { atom, clocked } => Source::Atom {
+                    atom: *atom,
+                    clocked: *clocked,
+                },
+                Source::Constant(value) => Source::Constant(*value),
+                _ => unreachable!("a node with no operand is a constant or an atom"),
+            }),
+        })
+    }
+
+    fn exit(&mut self, op: SourceOp, kids: &mut [Source]) -> Result<Source, Self::Err> {
+        let mut take =
+            |at: usize| Box::new(std::mem::replace(&mut kids[at], Source::Constant(false)));
+        Ok(match op {
+            SourceOp::Not => Source::Not(take(0)),
+            SourceOp::And => Source::And(take(0), take(1)),
+            SourceOp::Or => Source::Or(take(0), take(1)),
+            SourceOp::Implies => Source::Implies(take(0), take(1)),
+            SourceOp::Eventually(window) => Source::Eventually(window, take(0)),
+            SourceOp::Always(window) => Source::Always(window, take(0)),
+            SourceOp::Until(window) => Source::Until(window, take(0), take(1)),
+        })
+    }
+}
+
+impl Clone for Source {
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold_tree(&mut SourceCopy(std::marker::PhantomData), self);
+        copy
+    }
+}
+
+impl std::fmt::Debug for Source {
+    /// The derived form, written from a heap stack.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_tree(f, self, |source| match source {
+            Self::Constant(value) => DebugNode::tuple("Constant", [DebugField::Value(value)]),
+            Self::Atom { atom, clocked } => DebugNode::record(
+                "Atom",
+                [
+                    ("atom", DebugField::Value(atom)),
+                    ("clocked", DebugField::Value(clocked)),
+                ],
+            ),
+            Self::Not(operand) => DebugNode::tuple("Not", [DebugField::Node(&**operand)]),
+            Self::And(left, right) => DebugNode::tuple(
+                "And",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Or(left, right) => DebugNode::tuple(
+                "Or",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Implies(left, right) => DebugNode::tuple(
+                "Implies",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Eventually(window, operand) => DebugNode::tuple(
+                "Eventually",
+                [DebugField::Value(window), DebugField::Node(&**operand)],
+            ),
+            Self::Always(window, operand) => DebugNode::tuple(
+                "Always",
+                [DebugField::Value(window), DebugField::Node(&**operand)],
+            ),
+            Self::Until(window, left, right) => DebugNode::tuple(
+                "Until",
+                [
+                    DebugField::Value(window),
+                    DebugField::Node(&**left),
+                    DebugField::Node(&**right),
+                ],
+            ),
+        })
+    }
+}
+
+impl Drop for Source {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |source, out| {
+            let mut take = |child: &mut Box<Self>| {
+                out.push(std::mem::replace(&mut **child, Self::Constant(false)));
+            };
+            match source {
+                Self::Constant(_) | Self::Atom { .. } => {}
+                Self::Not(operand) | Self::Eventually(_, operand) | Self::Always(_, operand) => {
+                    take(operand);
+                }
+                Self::And(left, right)
+                | Self::Or(left, right)
+                | Self::Implies(left, right)
+                | Self::Until(_, left, right) => {
+                    take(left);
+                    take(right);
+                }
+            }
+        });
+    }
+}
+
 /// A formula in negation normal form; interval operators are named by their
-/// occurrence.
-#[derive(Clone, Debug)]
+/// occurrence. `Clone`, `Debug` and `Drop` walk it on a heap stack, as
+/// [`Source`]'s do.
 pub(super) enum Nnf {
     Constant(bool),
     Atom {
@@ -150,6 +310,121 @@ pub(super) enum Nnf {
     And(Box<Nnf>, Box<Nnf>),
     Or(Box<Nnf>, Box<Nnf>),
     Operator(usize),
+}
+
+impl Nnf {
+    /// The connective of a compound node and its operands; `None` for a leaf.
+    fn connective(&self) -> Option<(bool, &Self, &Self)> {
+        match self {
+            Self::And(left, right) => Some((true, left, right)),
+            Self::Or(left, right) => Some((false, left, right)),
+            Self::Constant(_) | Self::Atom { .. } | Self::Operator(_) => None,
+        }
+    }
+
+    /// A node with no operand, copied.
+    fn leaf(&self) -> Self {
+        match self {
+            Self::Constant(value) => Self::Constant(*value),
+            Self::Atom {
+                atom,
+                clocked,
+                negated,
+            } => Self::Atom {
+                atom: *atom,
+                clocked: *clocked,
+                negated: *negated,
+            },
+            Self::Operator(occurrence) => Self::Operator(*occurrence),
+            Self::And(..) | Self::Or(..) => unreachable!("a connective has operands"),
+        }
+    }
+}
+
+/// The copy [`Nnf::clone`] builds, bottom-up; the frame is whether the node
+/// is a conjunction.
+struct NnfCopy<'n>(std::marker::PhantomData<&'n Nnf>);
+
+impl<'n> Fold for NnfCopy<'n> {
+    type Node = &'n Nnf;
+    type Frame = bool;
+    type Out = Nnf;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'n Nnf,
+        kids: &mut Kids<'_, '_, &'n Nnf>,
+    ) -> Result<Entered<bool, Nnf>, Self::Err> {
+        Ok(match node.connective() {
+            Some((conjunction, left, right)) => {
+                kids.extend([left, right]);
+                Entered::Open(conjunction)
+            }
+            None => Entered::Done(node.leaf()),
+        })
+    }
+
+    fn exit(&mut self, conjunction: bool, kids: &mut [Nnf]) -> Result<Nnf, Self::Err> {
+        let left = Box::new(std::mem::replace(&mut kids[0], Nnf::Constant(false)));
+        let right = Box::new(std::mem::replace(&mut kids[1], Nnf::Constant(false)));
+        Ok(if conjunction {
+            Nnf::And(left, right)
+        } else {
+            Nnf::Or(left, right)
+        })
+    }
+}
+
+impl Clone for Nnf {
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold_tree(&mut NnfCopy(std::marker::PhantomData), self);
+        copy
+    }
+}
+
+impl std::fmt::Debug for Nnf {
+    /// The derived form, written from a heap stack.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_tree(f, self, |node| match node {
+            Self::Constant(value) => DebugNode::tuple("Constant", [DebugField::Value(value)]),
+            Self::Atom {
+                atom,
+                clocked,
+                negated,
+            } => DebugNode::record(
+                "Atom",
+                [
+                    ("atom", DebugField::Value(atom)),
+                    ("clocked", DebugField::Value(clocked)),
+                    ("negated", DebugField::Value(negated)),
+                ],
+            ),
+            Self::And(left, right) => DebugNode::tuple(
+                "And",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Or(left, right) => DebugNode::tuple(
+                "Or",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Operator(occurrence) => {
+                DebugNode::tuple("Operator", [DebugField::Value(occurrence)])
+            }
+        })
+    }
+}
+
+impl Drop for Nnf {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |node, out| {
+            if let Self::And(left, right) | Self::Or(left, right) = node {
+                out.push(std::mem::replace(&mut **left, Self::Constant(false)));
+                out.push(std::mem::replace(&mut **right, Self::Constant(false)));
+            }
+        });
+    }
 }
 
 /// One interval operator occurrence in negation normal form.
@@ -212,125 +487,255 @@ impl Formula {
     }
 }
 
-fn nnf(source: &Source, negated: bool, operators: &mut Vec<Option<Operator>>) -> Nnf {
-    let pair = |left: &Source,
-                right: &Source,
-                left_negated: bool,
-                right_negated: bool,
-                operators: &mut Vec<Option<Operator>>| {
-        let left = Box::new(nnf(left, left_negated, operators));
-        let right = Box::new(nnf(right, right_negated, operators));
-        (left, right)
-    };
-    match source {
-        Source::Constant(value) => Nnf::Constant(*value != negated),
-        Source::Atom { atom, clocked } => Nnf::Atom {
-            atom: *atom,
-            clocked: *clocked,
-            negated,
-        },
-        Source::Not(operand) => nnf(operand, !negated, operators),
-        Source::And(left, right) => {
-            let (left, right) = pair(left, right, negated, negated, operators);
-            if negated {
-                Nnf::Or(left, right)
-            } else {
-                Nnf::And(left, right)
+/// [`Formula::of`]'s walk on an explicit heap stack, so a source of any depth
+/// is read in constant native stack. An interval operator reserves its
+/// occurrence on entry, so the occurrences keep the source's pre-order, and
+/// fills it on exit.
+struct ToNnf<'o, 's> {
+    sources: std::marker::PhantomData<&'s Source>,
+    operators: &'o mut Vec<Option<Operator>>,
+}
+
+/// What a [`Source`] node becomes over its operands' normal forms.
+enum Build {
+    /// The operand's own form (a negation moves to its operand).
+    Same,
+    Join {
+        conjunction: bool,
+    },
+    Interval {
+        occurrence: usize,
+        kind: Kind,
+        window: Window,
+        has_left: bool,
+    },
+}
+
+impl<'s> Fold for ToNnf<'_, 's> {
+    /// A source node and whether an odd number of `not` encloses it.
+    type Node = (&'s Source, bool);
+    type Frame = Build;
+    type Out = Nnf;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        (source, negated): (&'s Source, bool),
+        kids: &mut Kids<'_, '_, (&'s Source, bool)>,
+    ) -> Result<Entered<Build, Nnf>, Self::Err> {
+        let build = match source {
+            Source::Constant(value) => return Ok(Entered::Done(Nnf::Constant(*value != negated))),
+            Source::Atom { atom, clocked } => {
+                return Ok(Entered::Done(Nnf::Atom {
+                    atom: *atom,
+                    clocked: *clocked,
+                    negated,
+                }))
             }
-        }
-        Source::Or(left, right) => {
-            let (left, right) = pair(left, right, negated, negated, operators);
-            if negated {
-                Nnf::And(left, right)
-            } else {
-                Nnf::Or(left, right)
+            Source::Not(operand) => {
+                kids.push((operand, !negated));
+                Build::Same
             }
-        }
-        Source::Implies(left, right) => {
-            // `p implies q` is `(not p) or q`; its negation `p and not q`.
-            let (left, right) = pair(left, right, !negated, negated, operators);
-            if negated {
-                Nnf::And(left, right)
-            } else {
-                Nnf::Or(left, right)
+            Source::And(left, right) | Source::Or(left, right) => {
+                kids.extend([(&**left, negated), (&**right, negated)]);
+                Build::Join {
+                    conjunction: matches!(source, Source::And(..)) != negated,
+                }
             }
-        }
-        Source::Eventually(window, body) | Source::Always(window, body) => {
-            let occurrence = operators.len();
-            operators.push(None);
-            let body = nnf(body, negated, operators);
-            let eventually = matches!(source, Source::Eventually(..));
-            let kind = if eventually != negated {
-                Kind::Eventually
-            } else {
-                Kind::Always
-            };
-            operators[occurrence] = Some(Operator {
+            Source::Implies(left, right) => {
+                // `p implies q` is `(not p) or q`; its negation `p and not q`.
+                kids.extend([(&**left, !negated), (&**right, negated)]);
+                Build::Join {
+                    conjunction: negated,
+                }
+            }
+            Source::Eventually(window, body) | Source::Always(window, body) => {
+                let occurrence = self.operators.len();
+                self.operators.push(None);
+                kids.push((body, negated));
+                let eventually = matches!(source, Source::Eventually(..));
+                Build::Interval {
+                    occurrence,
+                    kind: if eventually != negated {
+                        Kind::Eventually
+                    } else {
+                        Kind::Always
+                    },
+                    window: *window,
+                    has_left: false,
+                }
+            }
+            Source::Until(window, left, right) => {
+                let occurrence = self.operators.len();
+                self.operators.push(None);
+                kids.extend([(&**left, negated), (&**right, negated)]);
+                Build::Interval {
+                    occurrence,
+                    kind: if negated { Kind::Release } else { Kind::Until },
+                    window: *window,
+                    has_left: true,
+                }
+            }
+        };
+        Ok(Entered::Open(build))
+    }
+
+    fn exit(&mut self, build: Build, kids: &mut [Nnf]) -> Result<Nnf, Self::Err> {
+        let mut take = |at: usize| std::mem::replace(&mut kids[at], Nnf::Constant(false));
+        Ok(match build {
+            Build::Same => take(0),
+            Build::Join { conjunction } => {
+                let (left, right) = (Box::new(take(0)), Box::new(take(1)));
+                if conjunction {
+                    Nnf::And(left, right)
+                } else {
+                    Nnf::Or(left, right)
+                }
+            }
+            Build::Interval {
+                occurrence,
                 kind,
-                window: *window,
-                left: None,
-                body,
-            });
-            Nnf::Operator(occurrence)
+                window,
+                has_left,
+            } => {
+                let left = has_left.then(|| take(0));
+                let body = take(usize::from(has_left));
+                self.operators[occurrence] = Some(Operator {
+                    kind,
+                    window,
+                    left,
+                    body,
+                });
+                Nnf::Operator(occurrence)
+            }
+        })
+    }
+}
+
+fn nnf(source: &Source, negated: bool, operators: &mut Vec<Option<Operator>>) -> Nnf {
+    let Ok(form) = fold_tree(
+        &mut ToNnf {
+            sources: std::marker::PhantomData,
+            operators,
+        },
+        (source, negated),
+    );
+    form
+}
+
+/// What a read of the normal form joins at an open node.
+#[derive(Clone, Copy)]
+enum Join<'f> {
+    And,
+    Or,
+    /// An interval operator: its left operand (if any) then its body.
+    Operator(&'f Operator),
+}
+
+/// Name the operands of `node` for a read of the normal form, left operand
+/// first, and say how they join; `None` for a leaf. A read follows an
+/// `Operator` node into its operator's operands.
+fn operands<'f>(
+    formula: &'f Formula,
+    node: &'f Nnf,
+    kids: &mut Kids<'_, '_, &'f Nnf>,
+) -> Option<Join<'f>> {
+    match node {
+        Nnf::And(left, right) => {
+            kids.extend([&**left, &**right]);
+            Some(Join::And)
         }
-        Source::Until(window, left, right) => {
-            let occurrence = operators.len();
-            operators.push(None);
-            let left = nnf(left, negated, operators);
-            let body = nnf(right, negated, operators);
-            operators[occurrence] = Some(Operator {
-                kind: if negated { Kind::Release } else { Kind::Until },
-                window: *window,
-                left: Some(left),
-                body,
-            });
-            Nnf::Operator(occurrence)
+        Nnf::Or(left, right) => {
+            kids.extend([&**left, &**right]);
+            Some(Join::Or)
         }
+        Nnf::Operator(occurrence) => {
+            let operator = &formula.operators[*occurrence];
+            kids.extend(operator.left.as_ref());
+            kids.push(&operator.body);
+            Some(Join::Operator(operator))
+        }
+        Nnf::Constant(_) | Nnf::Atom { .. } => None,
     }
 }
 
 fn has_operator(node: &Nnf) -> bool {
-    match node {
-        Nnf::Constant(_) | Nnf::Atom { .. } => false,
-        Nnf::And(left, right) | Nnf::Or(left, right) => has_operator(left) || has_operator(right),
-        Nnf::Operator(_) => true,
+    // An operator node is found before any operand is read, so no operator
+    // table is needed: a connective is searched through its operands only.
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        match node {
+            Nnf::Constant(_) | Nnf::Atom { .. } => {}
+            Nnf::And(left, right) | Nnf::Or(left, right) => pending.extend([&**right, &**left]),
+            Nnf::Operator(_) => return true,
+        }
+    }
+    false
+}
+
+/// [`has_clock_atom`] on a heap stack: the first clocked atom ends the read.
+struct ClockAtom<'f>(&'f Formula);
+
+impl<'f> Fold for ClockAtom<'f> {
+    type Node = &'f Nnf;
+    type Frame = ();
+    type Out = bool;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'f Nnf,
+        kids: &mut Kids<'_, '_, &'f Nnf>,
+    ) -> Result<Entered<(), bool>, Self::Err> {
+        Ok(match operands(self.0, node, kids) {
+            Some(_) => Entered::Open(()),
+            None => Entered::Done(matches!(node, Nnf::Atom { clocked: true, .. })),
+        })
+    }
+
+    fn after_child(&mut self, (): &mut (), child: &bool) -> Result<Flow, Self::Err> {
+        Ok(if *child { Flow::Skip } else { Flow::Continue })
+    }
+
+    fn exit(&mut self, (): (), kids: &mut [bool]) -> Result<bool, Self::Err> {
+        Ok(kids.iter().any(|clocked| *clocked))
     }
 }
 
 fn has_clock_atom(node: &Nnf, formula: &Formula) -> bool {
-    match node {
-        Nnf::Constant(_) => false,
-        Nnf::Atom { clocked, .. } => *clocked,
-        Nnf::And(left, right) | Nnf::Or(left, right) => {
-            has_clock_atom(left, formula) || has_clock_atom(right, formula)
-        }
-        Nnf::Operator(occurrence) => {
-            let operator = &formula.operators[*occurrence];
-            has_clock_atom(&operator.body, formula)
-                || operator
-                    .left
-                    .as_ref()
-                    .is_some_and(|left| has_clock_atom(left, formula))
-        }
+    let Ok(found) = fold_tree(&mut ClockAtom(formula), node);
+    found
+}
+
+/// [`chain_sum`] on a heap stack.
+struct ChainSum<'f>(&'f Formula);
+
+impl<'f> Fold for ChainSum<'f> {
+    type Node = &'f Nnf;
+    type Frame = u64;
+    type Out = u64;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'f Nnf,
+        kids: &mut Kids<'_, '_, &'f Nnf>,
+    ) -> Result<Entered<u64, u64>, Self::Err> {
+        Ok(match operands(self.0, node, kids) {
+            Some(Join::Operator(operator)) => Entered::Open(operator.window.upper),
+            Some(_) => Entered::Open(0),
+            None => Entered::Done(0),
+        })
+    }
+
+    fn exit(&mut self, upper: u64, kids: &mut [u64]) -> Result<u64, Self::Err> {
+        Ok(upper.saturating_add(kids.iter().copied().max().unwrap_or(0)))
     }
 }
 
 fn chain_sum(node: &Nnf, formula: &Formula) -> u64 {
-    match node {
-        Nnf::Constant(_) | Nnf::Atom { .. } => 0,
-        Nnf::And(left, right) | Nnf::Or(left, right) => {
-            chain_sum(left, formula).max(chain_sum(right, formula))
-        }
-        Nnf::Operator(occurrence) => {
-            let operator = &formula.operators[*occurrence];
-            let below = operator
-                .left
-                .as_ref()
-                .map_or(0, |left| chain_sum(left, formula))
-                .max(chain_sum(&operator.body, formula));
-            operator.window.upper.saturating_add(below)
-        }
-    }
+    let Ok(sum) = fold_tree(&mut ChainSum(formula), node);
+    sum
 }
 
 /// Where an obligation clock lies: its integer part and fraction class.
@@ -363,13 +768,130 @@ pub(super) struct Obligation<T> {
 }
 
 /// A residual (FR-196 "Residual").
-#[derive(Clone, Debug)]
+///
+/// Its nesting is the formula's, so a residual started from a deep formula is
+/// as deep. `Clone`, `Debug` and `Drop` (through [`Operands`]) walk it on a
+/// heap stack, and so do its consumers, so a residual of any depth uses a
+/// small fixed native stack; `Debug` writes the text the derived form would.
+///
+/// The limit is the `serde_json::Value` of [`encode`] and [`monitor_key`]:
+/// it is built from a heap stack, but its own `Clone`, `Drop`, `PartialEq`
+/// and `Hash` recurse, so a `Value` of a deep residual is not stack-safe
+/// (QSL-3996).
 pub(super) enum Residual<T> {
     Accept,
     Reject,
     Pending(Obligation<T>),
-    And(Vec<Residual<T>>),
-    Or(Vec<Residual<T>>),
+    And(Operands<T>),
+    Or(Operands<T>),
+}
+
+/// The operands of a connective. Its `Drop` moves every nested residual onto
+/// a heap stack, so a residual drops without recursion. (A `serde_json::Value`
+/// built from a residual by [`encode`] is a separate value and does not.)
+pub(super) struct Operands<T>(Vec<Residual<T>>);
+
+impl<T> From<Vec<Residual<T>>> for Operands<T> {
+    fn from(operands: Vec<Residual<T>>) -> Self {
+        Self(operands)
+    }
+}
+
+impl<T> Operands<T> {
+    /// The operands, handed over.
+    fn into_vec(mut self) -> Vec<Residual<T>> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl<T> Drop for Operands<T> {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        if self.0.is_empty() {
+            return;
+        }
+        let mut root = Residual::And(Operands(std::mem::take(&mut self.0)));
+        drop_children(&mut root, |node, out| {
+            if let Residual::And(operands) | Residual::Or(operands) = node {
+                out.append(&mut operands.0);
+            }
+        });
+    }
+}
+
+/// A finished child taken out of a fold's result list, leaving a constant.
+fn taken<T>(kid: &mut Residual<T>) -> Residual<T> {
+    std::mem::replace(kid, Residual::Accept)
+}
+
+/// The copy [`Residual::clone`] builds, bottom-up; the frame is whether the
+/// node is a conjunction.
+struct ResidualCopy<'r, T>(std::marker::PhantomData<&'r T>);
+
+impl<'r, T: Clone> Fold for ResidualCopy<'r, T> {
+    type Node = &'r Residual<T>;
+    type Frame = bool;
+    type Out = Residual<T>;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'r Residual<T>,
+        kids: &mut Kids<'_, '_, &'r Residual<T>>,
+    ) -> Result<Entered<bool, Residual<T>>, Self::Err> {
+        Ok(match node {
+            Residual::Accept => Entered::Done(Residual::Accept),
+            Residual::Reject => Entered::Done(Residual::Reject),
+            Residual::Pending(obligation) => Entered::Done(Residual::Pending(obligation.clone())),
+            Residual::And(operands) => {
+                kids.extend(operands.0.iter());
+                Entered::Open(true)
+            }
+            Residual::Or(operands) => {
+                kids.extend(operands.0.iter());
+                Entered::Open(false)
+            }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        conjunction: bool,
+        kids: &mut [Residual<T>],
+    ) -> Result<Residual<T>, Self::Err> {
+        let operands = Operands(kids.iter_mut().map(taken).collect());
+        Ok(if conjunction {
+            Residual::And(operands)
+        } else {
+            Residual::Or(operands)
+        })
+    }
+}
+
+impl<T: Clone> Clone for Residual<T> {
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold_tree(&mut ResidualCopy(std::marker::PhantomData), self);
+        copy
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Residual<T> {
+    /// The derived form, written from a heap stack.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_tree(f, self, |node| match node {
+            Self::Accept => DebugNode::unit("Accept"),
+            Self::Reject => DebugNode::unit("Reject"),
+            Self::Pending(obligation) => {
+                DebugNode::tuple("Pending", [DebugField::Value(obligation)])
+            }
+            Self::And(operands) => {
+                DebugNode::tuple("And", [DebugField::Nodes(operands.0.iter().collect())])
+            }
+            Self::Or(operands) => {
+                DebugNode::tuple("Or", [DebugField::Nodes(operands.0.iter().collect())])
+            }
+        })
+    }
 }
 
 impl<T> Residual<T> {
@@ -390,35 +912,67 @@ impl<T> Residual<T> {
         }
     }
 
+    /// Every pending obligation, in order, found on a heap stack.
     pub(super) fn obligations<'r>(&'r self, found: &mut Vec<&'r Obligation<T>>) {
-        match self {
-            Self::Accept | Self::Reject => {}
-            Self::Pending(obligation) => found.push(obligation),
-            Self::And(operands) | Self::Or(operands) => {
-                for operand in operands {
-                    operand.obligations(found);
-                }
+        let mut pending = vec![self];
+        while let Some(node) = pending.pop() {
+            match node {
+                Self::Accept | Self::Reject => {}
+                Self::Pending(obligation) => found.push(obligation),
+                Self::And(operands) | Self::Or(operands) => pending.extend(operands.0.iter().rev()),
             }
         }
     }
 
     fn map_obligations(self, change: &mut dyn FnMut(Obligation<T>) -> Self) -> Self {
-        match self {
-            Self::Pending(obligation) => change(obligation),
-            Self::And(operands) => Self::And(
-                operands
-                    .into_iter()
-                    .map(|operand| operand.map_obligations(change))
-                    .collect(),
-            ),
-            Self::Or(operands) => Self::Or(
-                operands
-                    .into_iter()
-                    .map(|operand| operand.map_obligations(change))
-                    .collect(),
-            ),
-            constant => constant,
-        }
+        let Ok(mapped) = fold_tree(&mut MapObligations { change }, self);
+        mapped
+    }
+}
+
+/// [`Residual::map_obligations`] on a heap stack: each obligation is replaced
+/// by what `change` gives, in order, and the connectives are rebuilt over
+/// their operands' results.
+struct MapObligations<'c, T> {
+    change: &'c mut dyn FnMut(Obligation<T>) -> Residual<T>,
+}
+
+impl<T> Fold for MapObligations<'_, T> {
+    type Node = Residual<T>;
+    type Frame = bool;
+    type Out = Residual<T>;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: Residual<T>,
+        kids: &mut Kids<'_, '_, Residual<T>>,
+    ) -> Result<Entered<bool, Residual<T>>, Self::Err> {
+        Ok(match node {
+            Residual::Pending(obligation) => Entered::Done((self.change)(obligation)),
+            Residual::And(operands) => {
+                kids.extend(operands.into_vec());
+                Entered::Open(true)
+            }
+            Residual::Or(operands) => {
+                kids.extend(operands.into_vec());
+                Entered::Open(false)
+            }
+            constant => Entered::Done(constant),
+        })
+    }
+
+    fn exit(
+        &mut self,
+        conjunction: bool,
+        kids: &mut [Residual<T>],
+    ) -> Result<Residual<T>, Self::Err> {
+        let operands = Operands(kids.iter_mut().map(taken).collect());
+        Ok(if conjunction {
+            Residual::And(operands)
+        } else {
+            Residual::Or(operands)
+        })
     }
 }
 
@@ -426,6 +980,10 @@ impl<T> Residual<T> {
 
 /// `S(node)` at a position whose atoms are `letter`; a new obligation starts
 /// at elapsed 0 with `fresh` and is read at once.
+///
+/// `S` and `R` call each other once per nested interval operator, so both run
+/// on one heap stack ([`Begin`]) and a formula of any depth uses a small
+/// fixed native stack.
 #[implements("FR-204-AC-21")]
 fn start<T: Clone>(
     formula: &Formula,
@@ -433,28 +991,7 @@ fn start<T: Clone>(
     letter: &dyn Fn(usize) -> bool,
     fresh: &T,
 ) -> Residual<T> {
-    match node {
-        Nnf::Constant(value) => Residual::constant(*value),
-        Nnf::Atom { atom, negated, .. } => Residual::constant(letter(*atom) != *negated),
-        Nnf::And(left, right) => Residual::And(vec![
-            start(formula, left, letter, fresh),
-            start(formula, right, letter, fresh),
-        ]),
-        Nnf::Or(left, right) => Residual::Or(vec![
-            start(formula, left, letter, fresh),
-            start(formula, right, letter, fresh),
-        ]),
-        Nnf::Operator(occurrence) => {
-            let operator = &formula.operators[*occurrence];
-            let obligation = Obligation {
-                kind: operator.kind,
-                occurrence: u64::try_from(*occurrence).unwrap_or(u64::MAX),
-                place: Place::ZERO,
-                tag: fresh.clone(),
-            };
-            read_obligation(formula, obligation, letter, fresh)
-        }
-    }
+    begin(formula, Task::Start(node), letter, fresh)
 }
 
 /// `R` of one obligation at a position.
@@ -465,31 +1002,163 @@ fn read_obligation<T: Clone>(
     letter: &dyn Fn(usize) -> bool,
     fresh: &T,
 ) -> Residual<T> {
-    let Some(operator) = formula.operator(obligation.occurrence) else {
-        // A reader admits no unknown occurrence; keep it pending.
-        return Residual::Pending(obligation);
-    };
-    let inside = operator.window.contains(obligation.place);
-    let body = || start(formula, &operator.body, letter, fresh);
-    let left = || {
-        operator
-            .left
-            .as_ref()
-            .map_or(Residual::Accept, |left| start(formula, left, letter, fresh))
-    };
-    let met = |otherwise: bool| {
+    begin(formula, Task::Read(obligation), letter, fresh)
+}
+
+fn begin<'a, T: Clone>(
+    formula: &'a Formula,
+    task: Task<'a, T>,
+    letter: &'a dyn Fn(usize) -> bool,
+    fresh: &'a T,
+) -> Residual<T> {
+    let Ok(residual) = fold_tree(
+        &mut Begin {
+            formula,
+            letter,
+            fresh,
+        },
+        task,
+    );
+    residual
+}
+
+/// One step of [`Begin`]: `S` of a node or `R` of an obligation.
+enum Task<'a, T> {
+    Start(&'a Nnf),
+    Read(Obligation<T>),
+}
+
+/// What [`Begin`] joins at an open node.
+enum Joined<T> {
+    /// An `and` or an `or` (`true` for `and`) of its two operands' starts.
+    Connective(bool),
+    /// An obligation read: `inside` says the body was started, `left` the
+    /// left operand was.
+    Operator {
+        kind: Kind,
+        inside: bool,
+        left: bool,
+        obligation: Obligation<T>,
+    },
+}
+
+struct Begin<'a, T> {
+    formula: &'a Formula,
+    letter: &'a dyn Fn(usize) -> bool,
+    fresh: &'a T,
+}
+
+impl<'a, T: Clone> Begin<'a, T> {
+    fn read(
+        &self,
+        obligation: Obligation<T>,
+        kids: &mut Kids<'_, '_, Task<'a, T>>,
+    ) -> Entered<Joined<T>, Residual<T>> {
+        let Some(operator) = self.formula.operator(obligation.occurrence) else {
+            // A reader admits no unknown occurrence; keep it pending.
+            return Entered::Done(Residual::Pending(obligation));
+        };
+        let inside = operator.window.contains(obligation.place);
+        let left = matches!(operator.kind, Kind::Until | Kind::Release) && operator.left.is_some();
+        // The body is started before the left operand, as `S` and `R` did.
         if inside {
-            body()
-        } else {
-            Residual::constant(otherwise)
+            kids.push(Task::Start(&operator.body));
         }
-    };
-    let pending = Residual::Pending(obligation);
-    match operator.kind {
-        Kind::Eventually => Residual::Or(vec![met(false), pending]),
-        Kind::Always => Residual::And(vec![met(true), pending]),
-        Kind::Until => Residual::Or(vec![met(false), Residual::And(vec![left(), pending])]),
-        Kind::Release => Residual::And(vec![met(true), Residual::Or(vec![left(), pending])]),
+        if let (true, Some(node)) = (left, operator.left.as_ref()) {
+            kids.push(Task::Start(node));
+        }
+        Entered::Open(Joined::Operator {
+            kind: operator.kind,
+            inside,
+            left,
+            obligation,
+        })
+    }
+}
+
+impl<'a, T: Clone> Fold for Begin<'a, T> {
+    type Node = Task<'a, T>;
+    type Frame = Joined<T>;
+    type Out = Residual<T>;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        task: Task<'a, T>,
+        kids: &mut Kids<'_, '_, Task<'a, T>>,
+    ) -> Result<Entered<Joined<T>, Residual<T>>, Self::Err> {
+        let node = match task {
+            Task::Read(obligation) => return Ok(self.read(obligation, kids)),
+            Task::Start(node) => node,
+        };
+        Ok(match node {
+            Nnf::Constant(value) => Entered::Done(Residual::constant(*value)),
+            Nnf::Atom { atom, negated, .. } => {
+                Entered::Done(Residual::constant((self.letter)(*atom) != *negated))
+            }
+            Nnf::And(left, right) => {
+                kids.extend([Task::Start(left), Task::Start(right)]);
+                Entered::Open(Joined::Connective(true))
+            }
+            Nnf::Or(left, right) => {
+                kids.extend([Task::Start(left), Task::Start(right)]);
+                Entered::Open(Joined::Connective(false))
+            }
+            Nnf::Operator(occurrence) => {
+                let operator = &self.formula.operators[*occurrence];
+                let obligation = Obligation {
+                    kind: operator.kind,
+                    occurrence: u64::try_from(*occurrence).unwrap_or(u64::MAX),
+                    place: Place::ZERO,
+                    tag: self.fresh.clone(),
+                };
+                self.read(obligation, kids)
+            }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        join: Joined<T>,
+        kids: &mut [Residual<T>],
+    ) -> Result<Residual<T>, Self::Err> {
+        let mut kids = kids.iter_mut().map(taken);
+        Ok(match join {
+            Joined::Connective(conjunction) => {
+                let operands = Operands(kids.collect());
+                if conjunction {
+                    Residual::And(operands)
+                } else {
+                    Residual::Or(operands)
+                }
+            }
+            Joined::Operator {
+                kind,
+                inside,
+                left,
+                obligation,
+            } => {
+                let body = inside.then(|| kids.next().expect("the body was started"));
+                let left = if left {
+                    kids.next().expect("the left operand was started")
+                } else {
+                    Residual::Accept
+                };
+                let met = |otherwise: bool| body.unwrap_or_else(|| Residual::constant(otherwise));
+                let pending = Residual::Pending(obligation);
+                let pair = |first: Residual<T>, second: Residual<T>| Operands(vec![first, second]);
+                match kind {
+                    Kind::Eventually => Residual::Or(pair(met(false), pending)),
+                    Kind::Always => Residual::And(pair(met(true), pending)),
+                    Kind::Until => {
+                        Residual::Or(pair(met(false), Residual::And(pair(left, pending))))
+                    }
+                    Kind::Release => {
+                        Residual::And(pair(met(true), Residual::Or(pair(left, pending))))
+                    }
+                }
+            }
+        })
     }
 }
 
@@ -645,12 +1314,46 @@ fn region_is_open<T>(model: &[ClockPlace], residual: &Residual<T>) -> bool {
 /// pending `always` or `release` holds.
 #[implements("FR-204-AC-21")]
 pub(super) fn time_lock_value<T>(residual: &Residual<T>) -> bool {
-    match residual {
-        Residual::Accept => true,
-        Residual::Reject => false,
-        Residual::Pending(obligation) => !obligation.kind.is_existential(),
-        Residual::And(operands) => operands.iter().all(time_lock_value),
-        Residual::Or(operands) => operands.iter().any(time_lock_value),
+    let Ok(value) = fold_tree(&mut TimeLock(std::marker::PhantomData), residual);
+    value
+}
+
+/// [`time_lock_value`] on a heap stack; the frame is whether the node is a
+/// conjunction.
+struct TimeLock<'r, T>(std::marker::PhantomData<&'r T>);
+
+impl<'r, T> Fold for TimeLock<'r, T> {
+    type Node = &'r Residual<T>;
+    type Frame = bool;
+    type Out = bool;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'r Residual<T>,
+        kids: &mut Kids<'_, '_, &'r Residual<T>>,
+    ) -> Result<Entered<bool, bool>, Self::Err> {
+        Ok(match node {
+            Residual::Accept => Entered::Done(true),
+            Residual::Reject => Entered::Done(false),
+            Residual::Pending(obligation) => Entered::Done(!obligation.kind.is_existential()),
+            Residual::And(operands) => {
+                kids.extend(operands.0.iter());
+                Entered::Open(true)
+            }
+            Residual::Or(operands) => {
+                kids.extend(operands.0.iter());
+                Entered::Open(false)
+            }
+        })
+    }
+
+    fn exit(&mut self, conjunction: bool, kids: &mut [bool]) -> Result<bool, Self::Err> {
+        Ok(if conjunction {
+            kids.iter().all(|kid| *kid)
+        } else {
+            kids.iter().any(|kid| *kid)
+        })
     }
 }
 
@@ -662,74 +1365,324 @@ fn jcs(value: &Value) -> Vec<u8> {
         .expect("a residual member is a finite JSON array of strings")
 }
 
-/// The residual's member value (`["window", this]` is the monitor key).
+/// The residual's member value (`["window", this]` is the monitor key),
+/// built from a heap stack. The `Value` itself is not stack-safe to drop,
+/// copy or compare when deep; a caller that holds a deep residual uses
+/// [`encode_bytes`], or hands the value on to a consumer that does not copy it
+/// and drops it with `quire_canonical::drop_value` (QSL-3996).
+/// [`monitor_key`] holds the same limits.
 pub(super) fn encode<T>(residual: &Residual<T>) -> Value {
-    match residual {
-        Residual::Accept => json!(["accept"]),
-        Residual::Reject => json!(["reject"]),
-        Residual::Pending(obligation) => json!([
-            obligation.kind.spelling(),
-            obligation.occurrence.to_string(),
-            obligation.place.integer.to_string(),
-            obligation.place.class.to_string()
-        ]),
-        Residual::And(operands) | Residual::Or(operands) => {
-            let head = if matches!(residual, Residual::And(_)) {
-                "and"
-            } else {
-                "or"
+    let Ok(member) = fold_tree(&mut EncodeMember(std::marker::PhantomData), residual);
+    member
+}
+
+/// [`encode`]'s walk; the frame is the connective's head.
+struct EncodeMember<'r, T>(std::marker::PhantomData<&'r T>);
+
+impl<'r, T> Fold for EncodeMember<'r, T> {
+    type Node = &'r Residual<T>;
+    type Frame = &'static str;
+    type Out = Value;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'r Residual<T>,
+        kids: &mut Kids<'_, '_, &'r Residual<T>>,
+    ) -> Result<Entered<&'static str, Value>, Self::Err> {
+        Ok(match node {
+            Residual::Accept => Entered::Done(json!(["accept"])),
+            Residual::Reject => Entered::Done(json!(["reject"])),
+            Residual::Pending(obligation) => Entered::Done(json!([
+                obligation.kind.spelling(),
+                obligation.occurrence.to_string(),
+                obligation.place.integer.to_string(),
+                obligation.place.class.to_string()
+            ])),
+            Residual::And(operands) => {
+                kids.extend(operands.0.iter());
+                Entered::Open("and")
+            }
+            Residual::Or(operands) => {
+                kids.extend(operands.0.iter());
+                Entered::Open("or")
+            }
+        })
+    }
+
+    fn exit(&mut self, head: &'static str, kids: &mut [Value]) -> Result<Value, Self::Err> {
+        let mut members = vec![json!(head)];
+        members.extend(kids.iter_mut().map(Value::take));
+        Ok(Value::Array(members))
+    }
+}
+
+/// The residual's JCS bytes, written from a heap stack: an array of strings
+/// of the characters a spelling or a decimal has, so none needs escaping.
+pub(super) fn encode_bytes<T>(residual: &Residual<T>) -> Vec<u8> {
+    EncodedBytes::of(residual).collect()
+}
+
+/// A step of [`EncodedBytes`]: a node still to write, or text between nodes.
+enum ByteStep<'r, T> {
+    Node(&'r Residual<T>),
+    Text(&'static [u8]),
+}
+
+/// A residual's JCS bytes one at a time, from a heap stack. Two residuals
+/// compare in byte order without either being written out whole, so a sort
+/// of operands stops at the first byte that differs.
+struct EncodedBytes<'r, T> {
+    stack: Vec<ByteStep<'r, T>>,
+    /// Bytes written but not yet yielded, last first.
+    ready: Vec<u8>,
+}
+
+impl<'r, T> EncodedBytes<'r, T> {
+    fn of(residual: &'r Residual<T>) -> Self {
+        Self {
+            stack: vec![ByteStep::Node(residual)],
+            ready: Vec::new(),
+        }
+    }
+
+    fn write(&mut self, text: &[u8]) {
+        self.ready.extend(text.iter().rev());
+    }
+}
+
+impl<T> Iterator for EncodedBytes<'_, T> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        loop {
+            if let Some(byte) = self.ready.pop() {
+                return Some(byte);
+            }
+            let node = match self.stack.pop()? {
+                ByteStep::Text(text) => {
+                    self.write(text);
+                    continue;
+                }
+                ByteStep::Node(node) => node,
             };
-            let mut members = vec![json!(head)];
-            members.extend(operands.iter().map(encode));
-            Value::Array(members)
+            match node {
+                Residual::Accept => self.write(br#"["accept"]"#),
+                Residual::Reject => self.write(br#"["reject"]"#),
+                Residual::Pending(obligation) => {
+                    let text = format!(
+                        r#"["{}","{}","{}","{}"]"#,
+                        obligation.kind.spelling(),
+                        obligation.occurrence,
+                        obligation.place.integer,
+                        obligation.place.class
+                    );
+                    self.write(text.as_bytes());
+                }
+                Residual::And(operands) | Residual::Or(operands) => {
+                    self.write(if matches!(node, Residual::And(_)) {
+                        br#"["and""#
+                    } else {
+                        br#"["or""#
+                    });
+                    self.stack.push(ByteStep::Text(b"]"));
+                    for operand in operands.0.iter().rev() {
+                        self.stack.push(ByteStep::Node(operand));
+                        self.stack.push(ByteStep::Text(b","));
+                    }
+                }
+            }
         }
     }
 }
 
-/// The residual's JCS bytes.
-pub(super) fn encode_bytes<T>(residual: &Residual<T>) -> Vec<u8> {
-    jcs(&encode(residual))
+/// The bytes of a key member that is an array of strings, one at a time,
+/// from a heap stack: the JCS form of every member [`read_member`] accepts.
+struct MemberBytes<'v> {
+    stack: Vec<MemberStep<'v>>,
+    ready: Vec<u8>,
+}
+
+enum MemberStep<'v> {
+    Node(&'v Value),
+    Text(&'static [u8]),
+}
+
+impl<'v> MemberBytes<'v> {
+    fn of(member: &'v Value) -> Self {
+        Self {
+            stack: vec![MemberStep::Node(member)],
+            ready: Vec::new(),
+        }
+    }
+}
+
+impl Iterator for MemberBytes<'_> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        loop {
+            if let Some(byte) = self.ready.pop() {
+                return Some(byte);
+            }
+            match self.stack.pop()? {
+                MemberStep::Text(text) => self.ready.extend(text.iter().rev()),
+                MemberStep::Node(Value::String(text)) => {
+                    self.ready.push(b'"');
+                    self.ready.extend(text.bytes().rev());
+                    self.ready.push(b'"');
+                }
+                MemberStep::Node(Value::Array(members)) => {
+                    self.ready.push(b'[');
+                    self.stack.push(MemberStep::Text(b"]"));
+                    for (at, member) in members.iter().enumerate().rev() {
+                        self.stack.push(MemberStep::Node(member));
+                        if at > 0 {
+                            self.stack.push(MemberStep::Text(b","));
+                        }
+                    }
+                }
+                MemberStep::Node(other) => {
+                    self.ready.extend(other.to_string().bytes().rev());
+                }
+            }
+        }
+    }
+}
+
+/// A residual `levels` deep with two obligations left at every level: an
+/// `and` or `or` (alternating) over an `always` obligation (occurrence 0) and
+/// the level below, which ends in an `eventually` obligation (occurrence 1).
+/// Unsorted, the level below comes first and every third level repeats the
+/// obligation; sorted, the obligation comes first, once. The test seam of
+/// QSL-3996 keys it through the digital builder.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn pending_chain(levels: usize, sorted: bool) -> Residual<()> {
+    let obligation = || {
+        Residual::Pending(Obligation {
+            kind: Kind::Always,
+            occurrence: 0,
+            place: Place::ZERO,
+            tag: (),
+        })
+    };
+    let mut chain = Residual::Pending(Obligation {
+        kind: Kind::Eventually,
+        occurrence: 1,
+        place: Place::ZERO,
+        tag: (),
+    });
+    for level in 0..levels {
+        let operands = if sorted {
+            vec![obligation(), chain]
+        } else if level % 3 == 0 {
+            vec![chain, obligation(), obligation()]
+        } else {
+            vec![chain, obligation()]
+        };
+        chain = if level % 2 == 0 {
+            Residual::Or(Operands(operands))
+        } else {
+            Residual::And(Operands(operands))
+        };
+    }
+    chain
+}
+
+/// The bytes of `["window", residual]`, written from a heap stack.
+#[cfg(feature = "test-support")]
+pub(super) fn monitor_key_bytes<T>(residual: &Residual<T>) -> Vec<u8> {
+    let mut bytes = b"[\"window\",".to_vec();
+    bytes.extend(encode_bytes(residual));
+    bytes.push(b']');
+    bytes
 }
 
 /// The monitor key member, `["window", residual]`.
 pub(super) fn monitor_key<T>(residual: &Residual<T>) -> Value {
-    json!(["window", encode(residual)])
+    Value::Array(vec![json!("window"), encode(residual)])
 }
 
 /// Flatten, fold constants, remove duplicate operands, sort them on their
 /// JCS bytes and replace a one-operand connective by its operand, bottom up.
 fn shape<T>(residual: Residual<T>) -> Residual<T> {
-    let conjunction = matches!(residual, Residual::And(_));
-    let operands = match residual {
-        Residual::And(operands) | Residual::Or(operands) => operands,
-        leaf => return leaf,
-    };
-    // `and` drops accept and is absorbed by reject; `or` the dual.
-    let (unit, absorbing) = (conjunction, !conjunction);
-    let mut flat = Vec::new();
-    for operand in operands {
-        match shape(operand) {
-            Residual::And(inner) if conjunction => flat.extend(inner),
-            Residual::Or(inner) if !conjunction => flat.extend(inner),
-            other => match other.decided() {
-                Some(value) if value == absorbing => return Residual::constant(absorbing),
-                Some(value) if value == unit => {}
-                _ => flat.push(other),
-            },
-        }
+    let Ok(shaped) = fold_tree(&mut Shape(std::marker::PhantomData), residual);
+    shaped
+}
+
+/// [`shape`] on a heap stack; the frame is whether the node is a conjunction.
+struct Shape<T>(std::marker::PhantomData<T>);
+
+impl<T> Fold for Shape<T> {
+    type Node = Residual<T>;
+    type Frame = bool;
+    type Out = Residual<T>;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: Residual<T>,
+        kids: &mut Kids<'_, '_, Residual<T>>,
+    ) -> Result<Entered<bool, Residual<T>>, Self::Err> {
+        Ok(match node {
+            Residual::And(operands) => {
+                kids.extend(operands.into_vec());
+                Entered::Open(true)
+            }
+            Residual::Or(operands) => {
+                kids.extend(operands.into_vec());
+                Entered::Open(false)
+            }
+            leaf => Entered::Done(leaf),
+        })
     }
-    let mut keyed: Vec<(Vec<u8>, Residual<T>)> = flat
-        .into_iter()
-        .map(|operand| (encode_bytes(&operand), operand))
-        .collect();
-    keyed.sort_by(|left, right| left.0.cmp(&right.0));
-    keyed.dedup_by(|later, earlier| later.0 == earlier.0);
-    let mut operands: Vec<Residual<T>> = keyed.into_iter().map(|(_, operand)| operand).collect();
-    match operands.len() {
-        0 => Residual::constant(unit),
-        1 => operands.pop().expect("one operand"),
-        _ if conjunction => Residual::And(operands),
-        _ => Residual::Or(operands),
+
+    /// An operand that decides the connective leaves the rest unread.
+    fn after_child(
+        &mut self,
+        conjunction: &mut bool,
+        operand: &Residual<T>,
+    ) -> Result<Flow, Self::Err> {
+        Ok(if operand.decided() == Some(!*conjunction) {
+            Flow::Skip
+        } else {
+            Flow::Continue
+        })
+    }
+
+    fn exit(
+        &mut self,
+        conjunction: bool,
+        kids: &mut [Residual<T>],
+    ) -> Result<Residual<T>, Self::Err> {
+        // `and` drops accept and is absorbed by reject; `or` the dual.
+        let (unit, absorbing) = (conjunction, !conjunction);
+        let mut flat = Vec::new();
+        for operand in kids.iter_mut().map(taken) {
+            match operand {
+                Residual::And(inner) if conjunction => flat.extend(inner.into_vec()),
+                Residual::Or(inner) if !conjunction => flat.extend(inner.into_vec()),
+                other => match other.decided() {
+                    Some(value) if value == absorbing => return Ok(Residual::constant(absorbing)),
+                    Some(value) if value == unit => {}
+                    _ => flat.push(other),
+                },
+            }
+        }
+        // Fewer than two operands need no sort or duplicate check.
+        if flat.len() < 2 {
+            return Ok(flat.pop().unwrap_or_else(|| Residual::constant(unit)));
+        }
+        // Sorted and deduplicated on the operands' bytes, compared as they
+        // are written, so no operand's bytes are kept or written whole.
+        let mut operands = flat;
+        operands.sort_by(|left, right| EncodedBytes::of(left).cmp(EncodedBytes::of(right)));
+        operands.dedup_by(|later, earlier| EncodedBytes::of(later).eq(EncodedBytes::of(earlier)));
+        Ok(match operands.len() {
+            1 => operands.pop().expect("one operand"),
+            _ if conjunction => Residual::And(Operands(operands)),
+            _ => Residual::Or(Operands(operands)),
+        })
     }
 }
 
@@ -834,70 +1787,131 @@ fn decimal<N: std::str::FromStr>(value: &Value) -> Result<N, KeyRefusal> {
     text.parse().map_err(|_| KeyRefusal::Decimal)
 }
 
-fn read_member(formula: &Formula, value: &Value) -> Result<Residual<()>, KeyRefusal> {
-    let members = value.as_array().ok_or(KeyRefusal::Shape)?;
-    let head = members
-        .first()
-        .and_then(Value::as_str)
-        .ok_or(KeyRefusal::Shape)?;
-    match head {
-        "accept" | "reject" => {
-            if members.len() != 1 {
-                return Err(KeyRefusal::Arity);
-            }
-            Ok(Residual::constant(head == "accept"))
-        }
-        "and" | "or" => {
-            if members.len() < 3 {
-                return Err(KeyRefusal::Arity);
-            }
-            let mut operands = Vec::with_capacity(members.len() - 1);
-            let mut previous: Option<Vec<u8>> = None;
-            for member in &members[1..] {
-                let operand = read_member(formula, member)?;
-                match operand {
-                    Residual::Accept | Residual::Reject => return Err(KeyRefusal::ConstantOperand),
-                    Residual::And(_) if head == "and" => return Err(KeyRefusal::NestedConnective),
-                    Residual::Or(_) if head == "or" => return Err(KeyRefusal::NestedConnective),
-                    _ => {}
+/// [`read_member`] on a heap stack: the members are entered in order, and the
+/// checks of each operand run when it is finished, before the next is entered.
+struct ReadMember<'f, 'v> {
+    formula: &'f Formula,
+    value: std::marker::PhantomData<&'v Value>,
+}
+
+/// An open `and` or `or` member.
+struct Connective<'v> {
+    conjunction: bool,
+    /// The operand members, and how many are finished.
+    members: &'v [Value],
+    seen: usize,
+}
+
+impl<'v> Fold for ReadMember<'_, 'v> {
+    type Node = &'v Value;
+    type Frame = Connective<'v>;
+    type Out = Residual<()>;
+    type Err = KeyRefusal;
+
+    fn enter(
+        &mut self,
+        value: &'v Value,
+        kids: &mut Kids<'_, '_, &'v Value>,
+    ) -> Result<Entered<Connective<'v>, Residual<()>>, KeyRefusal> {
+        let members = value.as_array().ok_or(KeyRefusal::Shape)?;
+        let head = members
+            .first()
+            .and_then(Value::as_str)
+            .ok_or(KeyRefusal::Shape)?;
+        match head {
+            "accept" | "reject" => {
+                if members.len() != 1 {
+                    return Err(KeyRefusal::Arity);
                 }
-                let bytes = jcs(member);
-                if previous.as_ref().is_some_and(|previous| *previous >= bytes) {
-                    return Err(KeyRefusal::Order);
+                Ok(Entered::Done(Residual::constant(head == "accept")))
+            }
+            "and" | "or" => {
+                if members.len() < 3 {
+                    return Err(KeyRefusal::Arity);
                 }
-                previous = Some(bytes);
-                operands.push(operand);
+                kids.extend(&members[1..]);
+                Ok(Entered::Open(Connective {
+                    conjunction: head == "and",
+                    members: &members[1..],
+                    seen: 0,
+                }))
             }
-            Ok(if head == "and" {
-                Residual::And(operands)
-            } else {
-                Residual::Or(operands)
-            })
-        }
-        kind => {
-            if members.len() != 4 {
-                return Err(KeyRefusal::Arity);
+            kind => {
+                if members.len() != 4 {
+                    return Err(KeyRefusal::Arity);
+                }
+                let kind = Kind::of(kind).ok_or(KeyRefusal::Kind)?;
+                let occurrence: u64 = decimal(&members[1])?;
+                let integer: u64 = decimal(&members[2])?;
+                let class: u32 = decimal(&members[3])?;
+                let operator = self
+                    .formula
+                    .operator(occurrence)
+                    .ok_or(KeyRefusal::Occurrence)?;
+                if operator.kind != kind {
+                    return Err(KeyRefusal::Kind);
+                }
+                let place = Place { integer, class };
+                if operator.window.passed(place) {
+                    return Err(KeyRefusal::Expired);
+                }
+                Ok(Entered::Done(Residual::Pending(Obligation {
+                    kind,
+                    occurrence,
+                    place,
+                    tag: (),
+                })))
             }
-            let kind = Kind::of(kind).ok_or(KeyRefusal::Kind)?;
-            let occurrence: u64 = decimal(&members[1])?;
-            let integer: u64 = decimal(&members[2])?;
-            let class: u32 = decimal(&members[3])?;
-            let operator = formula.operator(occurrence).ok_or(KeyRefusal::Occurrence)?;
-            if operator.kind != kind {
-                return Err(KeyRefusal::Kind);
-            }
-            let place = Place { integer, class };
-            if operator.window.passed(place) {
-                return Err(KeyRefusal::Expired);
-            }
-            Ok(Residual::Pending(Obligation {
-                kind,
-                occurrence,
-                place,
-                tag: (),
-            }))
         }
     }
+
+    fn after_child(
+        &mut self,
+        open: &mut Connective<'v>,
+        operand: &Residual<()>,
+    ) -> Result<Flow, KeyRefusal> {
+        match operand {
+            Residual::Accept | Residual::Reject => return Err(KeyRefusal::ConstantOperand),
+            Residual::And(_) if open.conjunction => return Err(KeyRefusal::NestedConnective),
+            Residual::Or(_) if !open.conjunction => return Err(KeyRefusal::NestedConnective),
+            _ => {}
+        }
+        // An accepted operand's member is its JCS form (an array of
+        // strings), compared as it is written, so no member is written whole.
+        let at = open.seen;
+        open.seen += 1;
+        if let Some(previous) = at.checked_sub(1).and_then(|at| open.members.get(at)) {
+            if MemberBytes::of(previous).cmp(MemberBytes::of(&open.members[at]))
+                != std::cmp::Ordering::Less
+            {
+                return Err(KeyRefusal::Order);
+            }
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn exit(
+        &mut self,
+        open: Connective<'v>,
+        kids: &mut [Residual<()>],
+    ) -> Result<Residual<()>, KeyRefusal> {
+        let operands = Operands(kids.iter_mut().map(taken).collect());
+        Ok(if open.conjunction {
+            Residual::And(operands)
+        } else {
+            Residual::Or(operands)
+        })
+    }
+}
+
+fn read_member(formula: &Formula, value: &Value) -> Result<Residual<()>, KeyRefusal> {
+    fold_tree(
+        &mut ReadMember {
+            formula,
+            value: std::marker::PhantomData,
+        },
+        value,
+    )
 }
 
 /// Read a residual member of a key whose model clocks have the fraction
@@ -994,53 +2008,97 @@ impl TailState {
             Tag::Ready => "idle-ready",
             Tag::Delayed => "idle-delayed",
         };
-        jcs(&json!([tag, model, encode(&self.residual)]))
+        // The member is written from bytes: a `Value` of a deep residual is not
+        // stack-safe to copy or drop (QSL-3996). The bytes are `jcs` of the array.
+        let mut key = b"[".to_vec();
+        key.extend(jcs(&json!(tag)));
+        key.push(b',');
+        key.extend(jcs(&Value::Array(model)));
+        key.push(b',');
+        key.extend(encode_bytes(&self.residual));
+        key.push(b']');
+        key
     }
 }
 
 /// Item 3's tail truth of `node` at `q`'s letter: `None` where it has none.
 fn tail_truth(formula: &Formula, node: &Nnf, letter: &dyn Fn(usize) -> bool) -> Option<bool> {
-    match node {
-        Nnf::Constant(value) => Some(*value),
-        Nnf::Atom {
-            atom,
-            clocked,
-            negated,
-        } => (!clocked).then(|| letter(*atom) != *negated),
-        Nnf::And(left, right) => {
-            let (left, right) = (
-                tail_truth(formula, left, letter),
-                tail_truth(formula, right, letter),
-            );
-            if left == Some(false) || right == Some(false) {
-                Some(false)
-            } else if left == Some(true) && right == Some(true) {
-                Some(true)
-            } else {
-                None
+    let Ok(truth) = fold_tree(&mut TailTruth { formula, letter }, node);
+    truth
+}
+
+/// [`tail_truth`] on a heap stack. An interval operator reads its body only.
+struct TailTruth<'f, 'l> {
+    formula: &'f Formula,
+    letter: &'l dyn Fn(usize) -> bool,
+}
+
+/// What [`TailTruth`] joins at an open node.
+enum Tail {
+    And,
+    Or,
+    Operator(Kind),
+}
+
+impl<'f> Fold for TailTruth<'f, '_> {
+    type Node = &'f Nnf;
+    type Frame = Tail;
+    type Out = Option<bool>;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'f Nnf,
+        kids: &mut Kids<'_, '_, &'f Nnf>,
+    ) -> Result<Entered<Tail, Option<bool>>, Self::Err> {
+        Ok(match node {
+            Nnf::Constant(value) => Entered::Done(Some(*value)),
+            Nnf::Atom {
+                atom,
+                clocked,
+                negated,
+            } => Entered::Done((!clocked).then(|| (self.letter)(*atom) != *negated)),
+            Nnf::And(left, right) => {
+                kids.extend([&**left, &**right]);
+                Entered::Open(Tail::And)
             }
-        }
-        Nnf::Or(left, right) => {
-            let (left, right) = (
-                tail_truth(formula, left, letter),
-                tail_truth(formula, right, letter),
-            );
-            if left == Some(true) || right == Some(true) {
-                Some(true)
-            } else if left == Some(false) && right == Some(false) {
-                Some(false)
-            } else {
-                None
+            Nnf::Or(left, right) => {
+                kids.extend([&**left, &**right]);
+                Entered::Open(Tail::Or)
             }
-        }
-        Nnf::Operator(occurrence) => {
-            let operator = &formula.operators[*occurrence];
-            let body = tail_truth(formula, &operator.body, letter);
-            match operator.kind {
-                Kind::Eventually | Kind::Until => (body == Some(false)).then_some(false),
-                Kind::Always | Kind::Release => (body == Some(true)).then_some(true),
+            Nnf::Operator(occurrence) => {
+                let operator = &self.formula.operators[*occurrence];
+                kids.push(&operator.body);
+                Entered::Open(Tail::Operator(operator.kind))
             }
-        }
+        })
+    }
+
+    fn exit(&mut self, tail: Tail, kids: &mut [Option<bool>]) -> Result<Option<bool>, Self::Err> {
+        Ok(match tail {
+            Tail::And => {
+                if kids[0] == Some(false) || kids[1] == Some(false) {
+                    Some(false)
+                } else if kids[0] == Some(true) && kids[1] == Some(true) {
+                    Some(true)
+                } else {
+                    None
+                }
+            }
+            Tail::Or => {
+                if kids[0] == Some(true) || kids[1] == Some(true) {
+                    Some(true)
+                } else if kids[0] == Some(false) && kids[1] == Some(false) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Tail::Operator(Kind::Eventually | Kind::Until) => {
+                (kids[0] == Some(false)).then_some(false)
+            }
+            Tail::Operator(Kind::Always | Kind::Release) => (kids[0] == Some(true)).then_some(true),
+        })
     }
 }
 
@@ -1303,30 +2361,60 @@ fn obligation_place(place: ClockPlace, cap: u64) -> Place {
 }
 
 fn retag<T, U>(residual: Residual<T>, change: &mut dyn FnMut(&Obligation<T>) -> U) -> Residual<U> {
-    match residual {
-        Residual::Accept => Residual::Accept,
-        Residual::Reject => Residual::Reject,
-        Residual::Pending(obligation) => {
-            let tag = change(&obligation);
-            Residual::Pending(Obligation {
-                kind: obligation.kind,
-                occurrence: obligation.occurrence,
-                place: obligation.place,
-                tag,
-            })
-        }
-        Residual::And(operands) => Residual::And(
-            operands
-                .into_iter()
-                .map(|operand| retag(operand, change))
-                .collect(),
-        ),
-        Residual::Or(operands) => Residual::Or(
-            operands
-                .into_iter()
-                .map(|operand| retag(operand, change))
-                .collect(),
-        ),
+    let Ok(retagged) = fold_tree(&mut Retag { change }, residual);
+    retagged
+}
+
+/// [`retag`] on a heap stack.
+struct Retag<'c, T, U> {
+    change: &'c mut dyn FnMut(&Obligation<T>) -> U,
+}
+
+impl<T, U> Fold for Retag<'_, T, U> {
+    type Node = Residual<T>;
+    type Frame = bool;
+    type Out = Residual<U>;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: Residual<T>,
+        kids: &mut Kids<'_, '_, Residual<T>>,
+    ) -> Result<Entered<bool, Residual<U>>, Self::Err> {
+        Ok(match node {
+            Residual::Accept => Entered::Done(Residual::Accept),
+            Residual::Reject => Entered::Done(Residual::Reject),
+            Residual::Pending(obligation) => {
+                let tag = (self.change)(&obligation);
+                Entered::Done(Residual::Pending(Obligation {
+                    kind: obligation.kind,
+                    occurrence: obligation.occurrence,
+                    place: obligation.place,
+                    tag,
+                }))
+            }
+            Residual::And(operands) => {
+                kids.extend(operands.into_vec());
+                Entered::Open(true)
+            }
+            Residual::Or(operands) => {
+                kids.extend(operands.into_vec());
+                Entered::Open(false)
+            }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        conjunction: bool,
+        kids: &mut [Residual<U>],
+    ) -> Result<Residual<U>, Self::Err> {
+        let operands = Operands(kids.iter_mut().map(taken).collect());
+        Ok(if conjunction {
+            Residual::And(operands)
+        } else {
+            Residual::Or(operands)
+        })
     }
 }
 
@@ -1559,6 +2647,9 @@ impl ConcreteRun {
 }
 
 #[cfg(test)]
+mod stack_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -1627,8 +2718,8 @@ mod tests {
         match head {
             "accept" => Residual::Accept,
             "reject" => Residual::Reject,
-            "and" => Residual::And(operands()),
-            "or" => Residual::Or(operands()),
+            "and" => Residual::And(Operands(operands())),
+            "or" => Residual::Or(Operands(operands())),
             kind => {
                 let number = |index: usize| {
                     members[index]

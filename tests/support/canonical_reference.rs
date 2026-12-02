@@ -13,6 +13,9 @@ pub fn config_version(key: &str) -> Value {
         "ordinal": 0
     });
     let identity: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
-    json!({"type": "reference", "universe": declaration.clone(),
-        "object_type": declaration, "identity": identity})
+    json!({"type": "reference", "universe": declaration,
+        "object_type": {"owner_effective_type": null, "original": {
+            "package": spine::PACKAGE_IDENTITY,
+            "node": format!("ix://{}/ConfigVersion", spine::PACKAGE_IDENTITY)
+        }}, "identity": identity})
 }

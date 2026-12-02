@@ -2158,6 +2158,11 @@ fn evaluate(
             });
             outcome.settlement = None;
         }
+        WindowVerdict::FamilyIncomplete(cause) => {
+            outcome.activation = ActivationState::Unavailable;
+            outcome.incomplete = Some(EvidenceIncomplete::Family(cause));
+            outcome.settlement = None;
+        }
         WindowVerdict::ActivationIncomplete { .. }
         | WindowVerdict::Inactive
         | WindowVerdict::ActivationUnknown => {

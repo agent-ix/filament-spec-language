@@ -29,23 +29,6 @@ fn accepted(check: &Result<ExactProbabilityCertificateCheck, ProbabilityDocument
     matches!(check, Ok(ExactProbabilityCertificateCheck::Accepted(_)))
 }
 
-/// For forms outside the package projection, assert that the package route
-/// omits the claim and let the caller skip that route.
-pub(crate) fn package_route_lacks(
-    route: &str,
-    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
-    name: &str,
-) -> bool {
-    if route != "package" {
-        return false;
-    }
-    assert!(
-        claims.iter().all(|claim| claim.name != name),
-        "the package route does not read the claim {name}"
-    );
-    true
-}
-
 pub(crate) fn route_item(
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
 ) -> ObligationIdentity {

@@ -42,7 +42,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Barrier, OnceLock};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
@@ -113,6 +113,55 @@ fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, fsl_foundation::Code::MissingDeclaration);
     assert_eq!(errors[0].cause.as_str(), "missing-name");
+}
+
+#[trace("NFR-141-AC-28")]
+#[test]
+fn package_input_and_admission_parse_each_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = package_input([bytes.as_slice()]).expect("package input parses");
+    let (_, document) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("package admits");
+    let (_, reused) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the cached package admits again");
+
+    assert_eq!(packages.parse_count(), 1);
+    assert!(std::sync::Arc::ptr_eq(&document, &reused));
+    assert_eq!(document.tree()["package"]["identity"], "acme/orders");
+}
+
+#[trace("NFR-141-AC-28")]
+#[test]
+fn concurrent_admission_parses_each_package_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = std::sync::Arc::new(
+        std::iter::once(("acme/orders".to_owned(), bytes.to_vec())).collect::<PackageInput>(),
+    );
+    let barrier = std::sync::Arc::new(Barrier::new(16));
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            let packages = std::sync::Arc::clone(&packages);
+            let barrier = std::sync::Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                admit(
+                    "acme/orders",
+                    &packages,
+                    fsl_foundation::IntakeLimits::default(),
+                )
+                .expect("concurrent package admission succeeds");
+            });
+        }
+    });
+    assert_eq!(packages.parse_count(), 1);
 }
 
 fn package_with_dimension_and_unit_graph() -> Value {
@@ -2574,6 +2623,48 @@ fn lift_document_blocks_on_a_duplicate_identity() {
         }
         other => panic!("expected LiftFailure::Blocked, got {other:?}"),
     }
+}
+
+/// FR-710 requires duplicate clause members to refuse at the second source name.
+#[trace("FR-710-AC-4", "TC-1943")]
+#[test]
+fn duplicate_operation_clauses_refuse_at_the_second_name() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/dup";
+object Counter {
+  number: Int[0,4];
+  operation right() modifies self.number { pre Start { self.number = 0 }; }
+  operation left() modifies self.number { pre Start { self.number = 0 }; }
+}
+population counters: Counter;
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "duplicate-operation-clause"),
+        "duplicate-clause.fsl",
+        source.as_bytes(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .expect("the duplicate-clause source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+
+    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
+        &parsed,
+        ModelNormalizationLimits::default(),
+    )
+    .expect_err("the compiler must refuse duplicate clause members before writing a document");
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one located refusal: {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.code,
+        fsl_forms::cst::CompleteCode::AmbiguousDeclaration
+    );
+    assert_eq!(diagnostic.cause().as_str(), "ambiguous-name");
+    let span = diagnostic.byte_span().expect("located refusal");
+    let second_name = source.rfind("Start").expect("second clause name");
+    assert_eq!(span.start, second_name);
+    assert_eq!(span.end, second_name + "Start".len());
 }
 
 /// A bare-string core kind refuses at the member `kind` of the declaration,

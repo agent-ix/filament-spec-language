@@ -137,6 +137,8 @@ pub(crate) struct WindowState {
     pub(crate) horizon: u64,
     /// The window clock `w`, at most `H + 1`.
     pub(crate) clock: u64,
+    /// Whether `clock` counts model positions rather than elapsed units.
+    pub(crate) positions: bool,
     /// The measure.
     pub(crate) control: WindowControl,
 }
@@ -193,7 +195,7 @@ impl WindowState {
 impl WindowMeasure {
     /// The monitor at position 0, where the window clock is 0, reading
     /// `at`.
-    pub(crate) fn start(&self, horizon: u64, at: Reading) -> WindowState {
+    pub(crate) fn start(&self, horizon: u64, positions: bool, at: Reading) -> WindowState {
         let control = match self {
             Self::Steps { .. } | Self::Accumulate { .. } => WindowControl::Interval {
                 phase: match (at.from, at.until) {
@@ -219,6 +221,7 @@ impl WindowMeasure {
         WindowState {
             horizon,
             clock: 0,
+            positions,
             control,
         }
     }
@@ -229,7 +232,7 @@ impl WindowMeasure {
     /// then all read. A reward-weighted fraction keeps collecting, because
     /// the step leaving its last window position still weighs it.
     pub(crate) fn delay(&self, state: &mut WindowState, units: u64) {
-        if state.is_decided() {
+        if state.is_decided() || state.positions {
             return;
         }
         state.clock = state
@@ -257,7 +260,14 @@ impl WindowMeasure {
         if state.is_decided() {
             return;
         }
-        let in_window = state.in_window();
+        let current_in_window = state.in_window();
+        if state.positions {
+            state.clock = state
+                .clock
+                .saturating_add(1)
+                .min(state.horizon.saturating_add(1));
+        }
+        let post_in_window = state.in_window();
         match (self, &mut state.control) {
             (
                 Self::Steps { bound } | Self::Accumulate { bound },
@@ -279,7 +289,7 @@ impl WindowMeasure {
                         };
                     }
                 }
-                *phase = if !in_window {
+                *phase = if !post_in_window {
                     ended(*phase)
                 } else {
                     match *phase {
@@ -301,13 +311,16 @@ impl WindowMeasure {
                     total,
                 },
             ) => {
-                if *weight == FractionWeight::Reward {
+                // An elapsed window weighs the step leaving its last position even
+                // when the delay already took the clock past `H`; a position-count
+                // window weighs only the positions inside it.
+                if (!state.positions || current_in_window) && *weight == FractionWeight::Reward {
                     *total = total.add(reward);
                     if *here {
                         *weighted = weighted.add(reward);
                     }
                 }
-                if in_window {
+                if post_in_window {
                     *here = post.holds;
                     if *weight == FractionWeight::Positions {
                         *total = total.add(&one());
@@ -488,7 +501,7 @@ mod tests {
     }
 
     fn walk(measure: &WindowMeasure, horizon: u64, start: Reading, moves: &[Move]) -> WindowState {
-        let mut state = measure.start(horizon, start);
+        let mut state = measure.start(horizon, false, start);
         for next in moves {
             match next {
                 Move::Delay(units) => measure.delay(&mut state, *units),
@@ -864,7 +877,7 @@ mod tests {
 
         let steps = steps_at_most(2);
         let read = |phase: u8| ab(phase == 0, phase == 2);
-        let mut state = steps.start(5, read(0));
+        let mut state = steps.start(5, false, read(0));
         steps.delay(&mut state, 2);
         steps.step(&mut state, &n(1), read(1));
         let mut seen = Vec::new();
@@ -936,7 +949,7 @@ mod tests {
     #[trace("FSpec-FR-421-AC-15")]
     fn a_fraction_collects_until_its_last_position_is_left() {
         let measure = mean(FractionWeight::Reward);
-        let mut state = measure.start(5, p(false));
+        let mut state = measure.start(5, false, p(false));
         measure.delay(&mut state, 2);
         measure.step(&mut state, &n(1), p(true));
         measure.delay(&mut state, 10);
@@ -1012,10 +1025,10 @@ mod tests {
         let at_least = WindowMeasure::Steps {
             bound: Bound::AtLeast(n(5)),
         };
-        let inactive = at_most.start(5, ab(false, false));
+        let inactive = at_most.start(5, false, ab(false, false));
         assert_eq!(at_most.locked_payoff(&inactive), WindowPayoff::Value(n(0)));
         assert_eq!(at_least.locked_payoff(&inactive), WindowPayoff::Value(n(0)));
-        let active = at_most.start(5, ab(true, false));
+        let active = at_most.start(5, false, ab(true, false));
         assert_eq!(at_most.locked_payoff(&active), WindowPayoff::Value(n(0)));
         assert_eq!(at_least.locked_payoff(&active), WindowPayoff::Value(n(1)));
         let fraction = mean(FractionWeight::Reward);
@@ -1036,7 +1049,7 @@ mod tests {
     #[trace("FR-204-AC-27")]
     fn the_window_clock_caps_and_freezes() {
         let measure = steps_at_most(5);
-        let mut state = measure.start(3, ab(false, false));
+        let mut state = measure.start(3, false, ab(false, false));
         measure.delay(&mut state, 10);
         assert_eq!(state.clock, 4);
         assert!(state.is_decided());

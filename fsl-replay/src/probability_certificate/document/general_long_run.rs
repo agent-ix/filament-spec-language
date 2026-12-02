@@ -16,7 +16,9 @@ mod envelope;
 pub(in crate::probability_certificate) use super::timed::{
     check_general_long_run as check, replay_general_long_run as replay,
 };
-pub(super) use envelope::{identity_with_budget, read_with_budget, read_with_metadata};
+#[cfg(test)]
+use envelope::read_with_budget;
+pub(super) use envelope::{identity_with_budget, read_with_metadata};
 pub use envelope::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
     GeneralLongRunDocument, ProbabilityLimitReading,
@@ -329,6 +331,7 @@ fn bad_control() -> ModelKeyError {
     ModelKeyError::Unsupported("closed General control or complete key")
 }
 
+#[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn with_default_admission<T>(
     limits: ProbabilityDocumentLimits,
     operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
@@ -342,8 +345,9 @@ fn with_default_admission<T>(
         limits.storage_bytes,
         &cancel,
     );
-    let mut identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-    identity.input_bytes = limits.bytes;
+    let identity = filament_semantic_value::identity_limits::IdentityLimits {
+        input_bytes: limits.bytes,
+    };
     let result = operation(&ModelKeyScope::new(identity, &mut admission, &cancel));
     result.map_err(|error| match error {
         ModelKeyError::Unsupported(_) => malformed(),
@@ -621,6 +625,15 @@ fn transport_limits() -> ProbabilityDocumentLimits {
     }
 }
 
+/// Family identification does not establish a source or numerical premise.
+pub(in crate::probability_certificate) fn owns(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &crate::Cancel,
+) -> Result<bool, ProbabilityDocumentError> {
+    Ok(super::profile_dispatch(bytes, limits, cancel)? == super::ProfileDispatch::GeneralLongRun)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,7 +686,7 @@ mod tests {
             clocks: Vec::new(),
             claim_clocks: Vec::new(),
             tail: DigitalTail::Running,
-            monitor: Some(control.to_json().unwrap()),
+            monitor: Some(control.to_json().unwrap().into()),
             accumulator: None,
             pending: None,
             corner: Some(Corner {
@@ -1353,13 +1366,4 @@ mod tests {
         let mut meter = limits().accounting_meter(&cancel);
         assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
     }
-}
-
-/// Family identification does not establish a source or numerical premise.
-pub(in crate::probability_certificate) fn owns(
-    bytes: &[u8],
-    limits: ProbabilityDocumentLimits,
-    cancel: &crate::Cancel,
-) -> Result<bool, ProbabilityDocumentError> {
-    Ok(super::profile_dispatch(bytes, limits, cancel)? == super::ProfileDispatch::GeneralLongRun)
 }

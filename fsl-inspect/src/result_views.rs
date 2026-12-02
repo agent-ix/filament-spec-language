@@ -245,8 +245,9 @@ pub struct StateGraphView<'a, S, T, F> {
 pub struct RetainedNodeView<'a, S, F> {
     /// Live payload, when the producer has not released it.
     pub state: Option<&'a S>,
-    /// Canonical state identity bytes.
-    pub key: &'a [u8],
+    /// Canonical state key bytes, absent when the producer retained only a
+    /// fingerprint identity.
+    pub key: Option<&'a [u8]>,
     /// Breadth-first depth.
     pub depth: usize,
     /// Findings recorded at this state.
@@ -275,7 +276,7 @@ pub fn inspect_state_graph<'a, S, T, F, R>(
         budget.charge(cancel)?;
         states.push(RetainedNodeView {
             state: state.state.as_ref(),
-            key: &state.key,
+            key: state.key.as_deref(),
             depth: state.depth,
             findings: &state.findings,
             expanded: state.expanded,

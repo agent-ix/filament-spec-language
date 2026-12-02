@@ -7,6 +7,7 @@ use fsl_foundation::diagnostic::Code;
 
 use crate::reference_budget::{NormalizationReferenceBudget, PhysicalReferenceBudget};
 use crate::reference_codec::{ReferenceCodecError, ReferenceFailure};
+use ix_trace_rs::implements;
 
 pub(crate) fn catalog_refusal(
     cause: fsl_package::ReferenceCatalogError,
@@ -204,6 +205,10 @@ pub(crate) fn take_normalization_refusal(
     })
 }
 
+/// The catalog code of a codec refusal. A well-formed reference the selected
+/// observation does not hold is a dangling reference, the one code its cause
+/// `absent-target-in-complete-population` belongs to (FR-106).
+#[implements("FR-940-AC-62")]
 pub(crate) fn reference_error_code(error: &ReferenceCodecError) -> Code {
     use fsl_semantics::model::observation::AdmissionFailure;
     match error {
@@ -230,10 +235,10 @@ pub(crate) fn reference_error_code(error: &ReferenceCodecError) -> Code {
             ReferenceFailure::MalformedWire
             | ReferenceFailure::UnknownDeclaration
             | ReferenceFailure::MissingObservation
-            | ReferenceFailure::UnknownObject
             | ReferenceFailure::InvalidIdentity
             | ReferenceFailure::MissingPopulation
             | ReferenceFailure::WrongPopulation => Code::InvalidRuntimeInput,
+            ReferenceFailure::UnknownObject => Code::DanglingReference,
             ReferenceFailure::ForeignCatalog
             | ReferenceFailure::ForeignObservation
             | ReferenceFailure::IncompatibleUniverse => Code::ForeignReference,
@@ -386,7 +391,7 @@ mod tests {
             ),
             (
                 ReferenceFailure::UnknownObject,
-                Code::InvalidRuntimeInput,
+                Code::DanglingReference,
                 "absent-target-in-complete-population",
             ),
         ] {

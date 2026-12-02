@@ -97,7 +97,9 @@ fn run_with_model(
     for (name, member) in members {
         request[name] = member;
     }
-    if request["model_based_test"]["initial"].is_string() {
+    if request["model_based_test"]["initial"].is_string()
+        || request["verification_plan"]["initial"].is_string()
+    {
         let snapshot_path = directory.path().join("spine-snapshot.json");
         let bytes = std::fs::read(&snapshot_path).expect("the spine snapshot exists");
         let mut snapshot: Value = serde_json::from_slice(&bytes).expect("a JSON snapshot");
@@ -113,6 +115,29 @@ fn run_with_model(
     write_request(
         directory.path(),
         &json!({"format": "native-run/1", "request": request}),
+    )
+}
+
+/// Run a request with one checked native library dependency. The importing
+/// source and dependency use the same healthy spine fixtures as `run`.
+fn run_with_library(unit: &str, library: &str, member: (&str, Value)) -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    spine::write(directory.path(), Case::Healthy).unwrap();
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    std::fs::write(directory.path().join("library.native"), library).unwrap();
+    let mut app_source = source("unit.native");
+    app_source["identity"] = json!("app");
+    let mut lib_source = source("library.native");
+    lib_source["identity"] = json!("lib");
+    let mut request = json!({
+        "models":[{"format":"semantic-ir/2.0.0","source":source("spine-model.semantic-ir.json")}],
+            "program":{"source":app_source},
+            "libraries":[{"identity":"lib","source":lib_source}]
+    });
+    request[member.0] = member.1;
+    write_request(
+        directory.path(),
+        &json!({"format":"native-run/1","request":request}),
     )
 }
 
@@ -443,33 +468,63 @@ fn the_planner_returns_optimal_and_infeasible_with_certificates() {
 
 // ---- FR-756: TLA+ and Lean export --------------------------------------
 
-/// FR-756-AC-1: each profile echoes its id and family and classifies the
-/// counter's state clause `value <= 5` `preserved`; two exports are byte-equal.
+/// FR-756-AC-1: the TLA profile echoes its id and family; two exports are byte-equal.
 #[test]
 #[trace("TC-2106", "FR-756-AC-1")]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
-fn tla_and_lean_exports_echo_their_profile_and_preserve_a_finite_invariant() {
-    for (profile, family) in [
-        ("filament.output.tla2/v1", "tla"),
-        ("filament.output.lean4/v1", "lean"),
-    ] {
-        let export = || {
-            crate::plan_export_surface::counter_export(
-                json!({"profile": profile, "obligations": ["Bounded"]}),
-            )
-        };
-        let (_, first) = export();
-        let (_, second) = export();
-        assert_eq!(first, second, "deterministic");
-        assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
-        assert_eq!(first["export"]["target_family"], family, "{first}");
+fn tla_export_echoes_its_profile_and_family() {
+    let profile = "filament.output.tla2/v1";
+    let export = || {
+        crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        )
+    };
+    let (first_exit, first) = export();
+    let (second_exit, second) = export();
+    assert_eq!(first_exit, 0, "{first}");
+    assert_eq!(second_exit, 0, "{second}");
+    assert_eq!(first, second, "deterministic");
+    assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
+    assert_eq!(first["export"]["target_family"], "tla", "{first}");
+}
+
+/// FR-756-AC-1: the Lean profile echoes its id and family; two exports are byte-equal.
+#[test]
+#[trace("TC-2106", "FR-756-AC-1")]
+#[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
+fn lean_export_echoes_its_profile_and_family() {
+    let profile = "filament.output.lean4/v1";
+    let export = || {
+        crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        )
+    };
+    let (first_exit, first) = export();
+    let (second_exit, second) = export();
+    assert_eq!(first_exit, 0, "{first}");
+    assert_eq!(second_exit, 0, "{second}");
+    assert_eq!(first, second, "deterministic");
+    assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
+    assert_eq!(first["export"]["target_family"], "lean", "{first}");
+}
+
+/// FR-756-AC-1: both target profiles preserve the counter's finite state invariant.
+#[test]
+#[trace("TC-2106", "FR-756-AC-1")]
+#[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
+fn finite_invariant_is_preserved_by_tla_and_lean_exports() {
+    for profile in ["filament.output.tla2/v1", "filament.output.lean4/v1"] {
+        let (exit, value) = crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        );
+        assert_eq!(exit, 0, "{value}");
         assert_eq!(
-            first["export"]["records"][0]["obligation"], "Bounded",
-            "{first}"
+            value["export"]["records"][0]["obligation"], "Bounded",
+            "{value}"
         );
         assert_eq!(
-            first["export"]["records"][0]["disposition"], "preserved",
-            "{first}"
+            value["export"]["records"][0]["disposition"], "preserved",
+            "{value}"
         );
     }
 }
@@ -1015,6 +1070,49 @@ fn a_plan_synthesis_runs_the_plan_search_not_the_enumerator() {
     assert!(outcome.get("candidates").is_none(), "{value}");
 }
 
+/// FR-255-AC-55: a plan synthesis applies a caller's observation setting: one
+/// byte refuses the initial snapshot naming `observation.input_bytes`, and a
+/// generous setting lets the plan search run.
+#[test]
+#[trace("FR-255-AC-55")]
+fn a_plan_synthesis_applies_the_callers_observation_setting() {
+    let unit = format!(
+        "{PLAN_HEADER}type Lengths = Int[0, 3];\n\
+         synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
+         satisfies {{ Reach.length >= 1 }};\n"
+    );
+    let run_under = |bytes: u64| {
+        let directory = tempfile::tempdir().unwrap();
+        crate::support::plan_model::write(directory.path());
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let limits = std::collections::BTreeMap::from([(Setting::ObservationInputBytes, bytes)]);
+        write_request_overridden(
+            directory.path(),
+            &json!({"format": "native-run/1", "request": {
+                "models": [{"format": "semantic-ir/2.0.0", "source": source("planning-model.semantic-ir.json")}],
+                "program": {"source": source("unit.native")},
+                "synthesis": {"declaration": "Reach", "initial": "planning-initial.json"}
+            }}),
+            &fsl_command::command::RequestOverrides {
+                limits: Some(&limits),
+                ..Default::default()
+            },
+        )
+    };
+    let (exit, value) = run_under(1_048_576);
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(
+        value["synthesis"]["format"], "filament.plan-outcome/v1",
+        "{value}"
+    );
+    let (exit, value) = run_under(1);
+    assert_ne!(exit, 0, "{value}");
+    assert!(
+        value.to_string().contains("observation.input_bytes"),
+        "{value}"
+    );
+}
+
 /// FSpec FR-194-AC-10: a search stopped by its work limit is `incomplete`
 /// naming the limit, never `no-candidate`.
 #[test]
@@ -1056,7 +1154,7 @@ fn reach(objective: &str, policy: Value) -> Value {
 #[test]
 #[trace("TC-2105", "FR-755-AC-3")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-4")]
-#[ignore = "QSL-2874: positive-length canonical policy monitors remain required after wiring and lambda"]
+#[trace("FSpec-TC-1603", "FSpec-FR-803-AC-2")]
 fn the_planner_keeps_plans_within_policy() {
     let value = reach("", json!(["NotOne"]));
     let result = &value["synthesis"];
@@ -1158,7 +1256,6 @@ fn a_test_seam_named_on_the_wire_is_an_unknown_member() {
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-2")]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-4")]
 #[trace("FSpec-TC-1604", "FSpec-FR-297-AC-5")]
-#[ignore = "QSL-2873: Lean profile, obligation refusal and family check not implemented yet"]
 fn lean_export_refusals_and_family_check() {
     let unit = format!(
         "{MODEL_HEADER}invariant Low using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
@@ -1203,18 +1300,51 @@ fn lean_export_refusals_and_family_check() {
 }
 
 /// FSpec FR-651-AC-5: TLC's reachable state count and verdict over the
-/// counter's TLA+ export equal FSL's exploration of the same model, six
-/// states with `Bounded` holding; the export reports no native count.
+/// counter's TLA+ export equal FSL's independent analyze result; the export
+/// reports no native count.
 #[test]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-5")]
-#[ignore = "QSL-2873: TLA+ export conformance with an observer not implemented yet"]
 fn tla_export_agrees_with_fsl_exploration() {
+    let (analysis_exit, analysis) = crate::plan_export_surface::counter_analysis();
+    assert_eq!(analysis_exit, 0, "{analysis}");
+    let fsl_item = analysis["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .expect("FSL analyzed the Bounded item");
+    let fsl_states = fsl_item["exploration"]["states"]
+        .as_str()
+        .and_then(|states| states.parse::<u64>().ok())
+        .expect("FSL reported explored states");
+    let fsl_verdict = match fsl_item["category"].as_str() {
+        Some("success") => "holds",
+        Some("violation") => "violated",
+        other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
+    };
     let (_, value) = crate::plan_export_surface::counter_export(json!({
         "profile": "filament.output.tla2/v1", "obligations": ["Bounded"], "observer": "tlc"}));
     let export = &value["export"];
     assert!(export.get("native").is_none(), "{value}");
-    assert_eq!(export["observer"]["reachable_states"], 6, "{value}");
-    assert_eq!(export["observer"]["verdict"], "holds", "{value}");
+    let observer = &export["observer"];
+    match observer["outcome"].as_str() {
+        Some("tool-not-found") => assert_eq!(observer["reason"], "tlc not found", "{value}"),
+        Some("tool-unavailable") => {
+            assert_eq!(observer["tool"], "tlc", "{value}");
+            assert!(
+                observer["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("accepted versions: none")),
+                "{value}"
+            );
+        }
+        Some("completed") => {
+            assert_eq!(
+                observer["reachable_states"], fsl_states,
+                "{value}; FSL: {analysis}"
+            );
+            assert_eq!(observer["verdict"], fsl_verdict, "{value}; FSL: {analysis}");
+        }
+        other => panic!("unexpected TLC observer outcome {other:?}: {value}"),
+    }
 }
 
 /// FR-757-AC-2 and AC-3: native and `tl-mltl` verdicts agree at every
@@ -1444,6 +1574,140 @@ fn model_based_test_request_rules() {
                 && message.contains("mutually exclusive")
         }),
         "{conflict}"
+    );
+}
+
+/// FR-190 accepts the exact structural identity of a callable declared in an
+/// imported package; FR-192 emits the same identity for an alias-qualified
+/// verification-plan claim.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-29", "FSpec-FR-190-AC-48")]
+#[trace("FSpec-TC-1600", "FSpec-FR-192-AC-13")]
+fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_testing() {
+    let library = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        predicate Nonneg using v (q: Int[0, 3]): Boolean { q >= 0 }\n";
+    let app_header = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        import \"lib\" as l;\n\
+        model Config = \"example/config-version\";\n\
+        type Counts = Int[0, 3];\n";
+    let unit = format!(
+        "{app_header}\
+         verify Release using v {{\n\
+           check libraryCheck claim l::Nonneg method model_based_test domain Counts bound 20;\n\
+         }}\n"
+    );
+    let (exit, emitted) = run_with_library(
+        &unit,
+        &library,
+        (
+            "verification_plan",
+            json!({"plan":"Release","emit":true,"execute":true,"seed":7}),
+        ),
+    );
+    assert_eq!(exit, 0, "{emitted}");
+    let document = &emitted["verification_plan"]["document"];
+    assert_eq!(document["package"], "app", "{emitted}");
+    let node_id = document["nodes"][0]["claim"]["node"].clone();
+    assert!(node_id.is_object(), "{emitted}");
+    assert_eq!(node_id["package"], "lib", "{emitted}");
+    assert_eq!(
+        document["nodes"][0]["domain"]["package"], "app",
+        "{emitted}"
+    );
+    assert_eq!(
+        document["nodes"][0]["domain"]["node"], "Counts",
+        "{emitted}"
+    );
+    let plan_run = &emitted["verification_plan"]["dispositions"]["libraryCheck"];
+    assert_eq!(plan_run["status"], "tested", "{emitted}");
+    assert_eq!(plan_run["result"]["package"], "app", "{emitted}");
+    assert_eq!(plan_run["result"]["clause"]["package"], "lib", "{emitted}");
+
+    let (exit, direct) = run_with_library(
+        app_header,
+        &library,
+        (
+            "model_based_test",
+            json!({"clause":node_id,"seed":7,"max_cases":20}),
+        ),
+    );
+    assert_eq!(exit, 0, "{direct}");
+    assert_eq!(direct["model_based_test"]["result"], "tested", "{direct}");
+    assert_eq!(direct["model_based_test"]["package"], "app", "{direct}");
+    assert_eq!(
+        direct["model_based_test"]["clause"]["package"], "lib",
+        "{direct}"
+    );
+
+    let (exit, refusal) = run_with_library(
+        app_header,
+        &library,
+        (
+            "model_based_test",
+            json!({"clause":{"package":"lib","path":[],"ordinal":0},
+                "seed":7,"max_cases":20}),
+        ),
+    );
+    assert_eq!(exit, 20, "{refusal}");
+    assert_eq!(refusal["cause"], "invalid-value", "{refusal}");
+}
+
+/// FR-192 permits the model-qualified operation anchor only for
+/// `model_based_test`, and the emitted node is the operation frame identity.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-192-AC-14")]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-37")]
+fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_selection() {
+    let model = crate::support::plan_model::document();
+    let unit = format!(
+        "{MODEL_HEADER}post Updates using v on Config::ConfigVersion::attemptUpdate {{ true }}\n\
+         verify Release using v {{\n\
+           check tested claim Config::ConfigVersion::attemptUpdate method model_based_test domain Config::ConfigVersion bound 20;\n\
+         }}\n"
+    );
+    let (exit, emitted) = run_with_model(
+        &unit,
+        true,
+        vec![(
+            "verification_plan",
+            json!({"plan":"Release","emit":true,"execute":true,
+                "initial":"spine-snapshot.json","seed":7,"max_trace_length":8}),
+        )],
+        Some(&model),
+    );
+    assert_eq!(exit, 21, "{emitted}");
+    let node_id = emitted["verification_plan"]["document"]["nodes"][0]["claim"]["node"].clone();
+    assert!(node_id.is_object(), "{emitted}");
+    let planned = &emitted["verification_plan"]["dispositions"]["tested"];
+    assert_eq!(planned["status"], "unsupported", "{emitted}");
+    assert_frame_diagnostic(&planned["result"]);
+
+    let (exit, direct) = run_with_model(
+        &format!(
+            "{MODEL_HEADER}post Updates using v on Config::ConfigVersion::attemptUpdate {{ true }}\n"
+        ),
+        true,
+        vec![(
+            "model_based_test",
+            json!({"clause":node_id,"seed":7,"max_cases":20,
+                "max_trace_length":8,"initial":"spine-snapshot.json"}),
+        )],
+        Some(&model),
+    );
+    assert_eq!(exit, 21, "{direct}");
+    assert_frame_diagnostic(&direct["model_based_test"]);
+}
+
+fn assert_frame_diagnostic(record: &Value) {
+    assert_eq!(record["result"], "unsupported", "{record}");
+    assert!(record.get("cause").is_none(), "{record}");
+    let expected = br#"{"cause":"unsupported-requested-capability","code":"unsupported_projection","detail":{"form":"frame","kind":"operation-contract","reason":"no-contract-level-reading"}}"#;
+    assert_eq!(
+        fsl_foundation::canonical_json::encode(&record["diagnostic"]).expect("canonical JSON"),
+        expected,
+        "{record}"
     );
 }
 

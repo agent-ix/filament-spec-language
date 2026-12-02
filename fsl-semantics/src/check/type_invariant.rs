@@ -15,6 +15,7 @@
 //! [`Expression`]: fsl_forms::Expression
 //! [`SelectedModel::type_invariants`]: crate::model::intake::SelectedModel::type_invariants
 
+use crate::check::Edge;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -99,7 +100,7 @@ impl TypeInvariantDeclaration {
     pub(crate) fn refusal(&self, refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
         SemanticCheckRefusal {
             location: refusal.location,
-            cause: Box::new(CheckCause::TypeInvariant(Box::new(TypeInvariantRefusal {
+            cause: Box::new(CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
                 clause: self.invariant.clause.clone(),
                 position: self.invariant.position,
                 cause: *refusal.cause,

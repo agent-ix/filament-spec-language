@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input test-deep-format test-deep-measurements ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -351,6 +351,11 @@ test-deep-measurements:
 		scale_and_runtime_measurements::deep_input_generator_returns_outcomes_for_ten_thousand_inputs \
 		the_native_build_requires_no_optional_feature
 
+# Large package-emission qualification; run only this exact test in its
+# named lane so the 100,000-step families do not enter the default test run.
+explicit-limit-qualification:
+	cargo test --locked -j 4 --package fsl-package --lib -- --ignored --exact --test-threads=4 emit::tests::deep_bodies::explicit_limit::two_100000_step_families_measure_complete_wire_and_native_work
+
 # The no-default-features checks: a from-clean build (its own target-dir, so
 # it never reuses this build's cached artifacts) and the parse example.
 #
@@ -479,8 +484,9 @@ examples-check:
 
 .PHONY: examples-acceptance
 examples-acceptance:
-	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked --package fsl-command --test it -- --ignored --exact cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity
-	cargo test --locked --package filament-spec-language --test it -- --ignored --exact temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
+	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples
+	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity
+	cargo test --locked -j 4 --package filament-spec-language --test it -- --ignored --exact --test-threads=4 temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
 
 # Timing probe: wall time of the termination check over 5k to 40k self-recursive
 # members; asserts only the refusal count, so it runs by exact name in release.
@@ -554,6 +560,11 @@ arch-lint-qualified-core:
 # Needs only this repository, so it is part of `ci:`.
 arch-lint-trusted-base:
 	cargo run --locked -p arch-lint -- trusted-base --fsl .
+
+# Inventory unclassified recursion and stale exceptions against FR-356.
+.PHONY: recursion-scan
+recursion-scan:
+	cargo run --jobs 4 --locked -p arch-lint -- recursion-scan --fsl .
 
 # Runs the three checks that need only this repository.
 # `arch-lint-direction` needs IR_CLONE/RT_CLONE/CG_CLONE, and

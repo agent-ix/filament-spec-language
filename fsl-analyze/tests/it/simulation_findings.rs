@@ -31,8 +31,10 @@ fn assert_violation(finding: &Value, trace: u64, position: u64) {
     // FSpec FR-181's reference: the identity of counter `a` is 61.
     assert_eq!(finding["self"]["type"], "reference", "{finding}");
     assert_eq!(finding["self"]["identity"], "61", "{finding}");
-    assert!(
-        finding["self"]["object_type"]["path"].is_array(),
+    assert_eq!(
+        finding["self"]["object_type"],
+        json!({"owner_effective_type": null, "original": {
+            "package": "test/counter", "node": "ix://test/counter/Counter"}}),
         "{finding}"
     );
     assert_eq!(
@@ -55,7 +57,7 @@ fn assert_violation(finding: &Value, trace: u64, position: u64) {
     "FSpec-FR-181-AC-33",
     "FR-940-AC-61"
 )]
-
+#[trace("FSpec-FR-181-AC-21")]
 fn a_violated_invariant_is_a_finding_on_the_violating_run() {
     let ws = Workspace::new("simulation-findings-violated");
     let request = counter_request(

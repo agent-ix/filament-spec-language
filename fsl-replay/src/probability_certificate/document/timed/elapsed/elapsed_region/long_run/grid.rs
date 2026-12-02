@@ -91,10 +91,12 @@ pub(super) fn reconstruct(
         timed,
         scale,
         &compared,
-        budget.limits,
-        budget.cancel,
-        budget.meter,
-        budget.storage,
+        &mut reset_long_run::ScaleAdmission {
+            limits: budget.limits,
+            cancel: budget.cancel,
+            meter: budget.meter,
+            storage: budget.storage,
+        },
     )?;
     let caps = facts.caps;
     if caps

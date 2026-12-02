@@ -776,41 +776,56 @@ fn value_type(
     form: &TypeForm,
     scalars: &mut Vec<DomainPackageRecord>,
 ) -> Result<(ValueTypeRef, Multiplicity), AssemblyError> {
-    if let TypeFormHead::Collection(kind) = &form.head {
-        let unsupported = || fault(SourceObjectFault::UnsupportedType, form.span);
-        let [element] = form.arguments.as_slice() else {
-            return Err(unsupported());
+    // The collection levels are followed down in a loop (FR-356 Behavior 5:
+    // no native recursion per level). A level's shape is checked on the way
+    // down, the element type once at the bottom, and each level's bounds on
+    // the way back up, innermost first: the order the nested calls refused in.
+    // Only the outermost level's multiplicity is the member's.
+    let mut levels: Vec<&TypeForm> = Vec::new();
+    let mut current = form;
+    while matches!(current.head, TypeFormHead::Collection(_)) {
+        let [element] = current.arguments.as_slice() else {
+            return Err(fault(SourceObjectFault::UnsupportedType, current.span));
         };
-        let (element, _) = value_type(model, context, owner, site, element, scalars)?;
-        let bound = |at: usize| {
-            form.bounds
-                .get(at)
-                .and_then(|text| text.parse::<u64>().ok())
-        };
-        let (lower, upper) = match (bound(0), bound(1)) {
-            (Some(lower), Some(upper)) if lower <= upper => (lower, Some(upper)),
-            (None, None) if form.bounds.is_empty() => (0, None),
-            _ => return Err(unsupported()),
-        };
-        return Ok((
-            element,
-            Multiplicity {
-                lower,
-                upper,
-                ordered: matches!(
-                    kind,
-                    filament_exact::CollectionKind::Sequence
-                        | filament_exact::CollectionKind::OrderedSet
-                ),
-                unique: matches!(
-                    kind,
-                    filament_exact::CollectionKind::Set
-                        | filament_exact::CollectionKind::OrderedSet
-                ),
-            },
-        ));
+        levels.push(current);
+        current = element;
     }
-    scalar_type(model, context, owner, site, form, scalars).map(|ty| (ty, one()))
+    let element = scalar_type(model, context, owner, site, current, scalars)?;
+    let mut multiplicity = one();
+    for level in levels.into_iter().rev() {
+        multiplicity = collection_multiplicity(level)?;
+    }
+    Ok((element, multiplicity))
+}
+
+/// The multiplicity a collection `form` gives its member: its kind's order
+/// and uniqueness, and its cardinality bounds.
+fn collection_multiplicity(form: &TypeForm) -> Result<Multiplicity, AssemblyError> {
+    let TypeFormHead::Collection(kind) = &form.head else {
+        return Err(fault(SourceObjectFault::UnsupportedType, form.span));
+    };
+    let bound = |at: usize| {
+        form.bounds
+            .get(at)
+            .and_then(|text| text.parse::<u64>().ok())
+    };
+    let (lower, upper) = match (bound(0), bound(1)) {
+        (Some(lower), Some(upper)) if lower <= upper => (lower, Some(upper)),
+        (None, None) if form.bounds.is_empty() => (0, None),
+        _ => return Err(fault(SourceObjectFault::UnsupportedType, form.span)),
+    };
+    Ok(Multiplicity {
+        lower,
+        upper,
+        ordered: matches!(
+            kind,
+            filament_exact::CollectionKind::Sequence | filament_exact::CollectionKind::OrderedSet
+        ),
+        unique: matches!(
+            kind,
+            filament_exact::CollectionKind::Set | filament_exact::CollectionKind::OrderedSet
+        ),
+    })
 }
 
 /// The package value type of a single-valued `form`.
@@ -1110,4 +1125,172 @@ pub fn source_identity(package_name: &str, position: usize) -> String {
 #[must_use]
 pub fn source_type_node_key(package_name: &str, object: &str) -> Option<filament_exact::NodeKey> {
     super::node_path::source_object_node_key(package_name, object)
+}
+
+#[cfg(test)]
+mod stack_safe_source_model_value_type_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::CollectionKind;
+    use ix_trace_rs::trace;
+
+    const SPAN: Span = Span { start: 0, end: 0 };
+
+    /// The old recursive `value_type`.
+    fn value_type_recursive(
+        model: &Model<'_>,
+        context: &Context<'_>,
+        owner: &str,
+        site: &str,
+        form: &TypeForm,
+        scalars: &mut Vec<DomainPackageRecord>,
+    ) -> Result<(ValueTypeRef, Multiplicity), AssemblyError> {
+        if let TypeFormHead::Collection(kind) = &form.head {
+            let unsupported = || fault(SourceObjectFault::UnsupportedType, form.span);
+            let [element] = form.arguments.as_slice() else {
+                return Err(unsupported());
+            };
+            let (element, _) = value_type_recursive(model, context, owner, site, element, scalars)?;
+            let bound = |at: usize| {
+                form.bounds
+                    .get(at)
+                    .and_then(|text| text.parse::<u64>().ok())
+            };
+            let (lower, upper) = match (bound(0), bound(1)) {
+                (Some(lower), Some(upper)) if lower <= upper => (lower, Some(upper)),
+                (None, None) if form.bounds.is_empty() => (0, None),
+                _ => return Err(unsupported()),
+            };
+            return Ok((
+                element,
+                Multiplicity {
+                    lower,
+                    upper,
+                    ordered: matches!(
+                        kind,
+                        filament_exact::CollectionKind::Sequence
+                            | filament_exact::CollectionKind::OrderedSet
+                    ),
+                    unique: matches!(
+                        kind,
+                        filament_exact::CollectionKind::Set
+                            | filament_exact::CollectionKind::OrderedSet
+                    ),
+                },
+            ));
+        }
+        scalar_type(model, context, owner, site, form, scalars).map(|ty| (ty, one()))
+    }
+
+    fn collection(kind: CollectionKind, bounds: &[&str], element: TypeForm) -> TypeForm {
+        TypeForm::new(TypeFormHead::Collection(kind), SPAN)
+            .with_arguments(vec![element])
+            .with_bounds(bounds.iter().map(|bound| (*bound).to_owned()).collect())
+    }
+
+    fn leaf(head: BuiltinType, bounds: &[&str]) -> TypeForm {
+        TypeForm::builtin(head, SPAN)
+            .with_bounds(bounds.iter().map(|bound| (*bound).to_owned()).collect())
+    }
+
+    /// Run `body` with an empty source model: no object types and no foreign
+    /// packages, so only the collection levels and the leaf decide.
+    fn with_model<T>(body: impl FnOnce(&Model<'_>, &Context<'_>) -> T) -> T {
+        let model = Model {
+            objects: &[],
+            by_name: BTreeMap::new(),
+            supertypes: Vec::new(),
+            ancestors: Vec::new(),
+        };
+        let declared = BTreeSet::new();
+        let context = Context {
+            identity: "m",
+            declared_types: &declared,
+            foreign: &[],
+        };
+        body(&model, &context)
+    }
+
+    /// Every form of up to four collection levels (kinds, good and bad bounds,
+    /// and a level with two arguments) over a scalar, a refused scalar and a
+    /// bounded `Int` that adds a scalar record.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_source_model_value_type_matches_recursive() {
+        let mut forms = vec![
+            leaf(BuiltinType::Boolean, &[]),
+            leaf(BuiltinType::Clock, &[]),
+            leaf(BuiltinType::Int, &["0", "9"]),
+            TypeForm::name("Missing", SPAN),
+        ];
+        let mut level = forms.clone();
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for inner in &level {
+                for kind in [CollectionKind::Sequence, CollectionKind::Set] {
+                    for bounds in [&[][..], &["0", "3"], &["5", "2"], &["x"]] {
+                        next.push(collection(kind, bounds, inner.clone()));
+                    }
+                }
+                next.push(
+                    TypeForm::new(TypeFormHead::Collection(CollectionKind::Bag), SPAN)
+                        .with_arguments(vec![inner.clone(), inner.clone()]),
+                );
+            }
+            forms.extend(next.iter().cloned());
+            level = next;
+        }
+        let (mut accepted, mut refused) = (0, 0);
+        with_model(|model, context| {
+            for form in &forms {
+                let (mut new_scalars, mut old_scalars) = (Vec::new(), Vec::new());
+                let new = format!(
+                    "{:?}",
+                    value_type(model, context, "O", "f", form, &mut new_scalars)
+                );
+                let old = format!(
+                    "{:?}",
+                    value_type_recursive(model, context, "O", "f", form, &mut old_scalars)
+                );
+                assert_eq!(new, old, "{form:?}");
+                assert_eq!(
+                    format!("{new_scalars:?}"),
+                    format!("{old_scalars:?}"),
+                    "{form:?}"
+                );
+                if new.starts_with("Ok") {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+        });
+        assert!(accepted > 100 && refused > 100, "{accepted} {refused}");
+    }
+
+    /// A 100,000-deep collection form on 512 KiB: the member's multiplicity is
+    /// the outermost level's, its type the innermost scalar.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_source_model_value_type_deep() {
+        on_small_stack(|| {
+            let form = (0..100_000).fold(leaf(BuiltinType::Boolean, &[]), |inner, _| {
+                collection(CollectionKind::Sequence, &[], inner)
+            });
+            let (element, multiplicity) = with_model(|model, context| {
+                value_type(model, context, "O", "f", &form, &mut Vec::new())
+                    .expect("a deep collection form resolves")
+            });
+            assert_eq!(element, ValueTypeRef::Native(NativeValueType::Boolean));
+            assert_eq!(
+                multiplicity,
+                Multiplicity {
+                    lower: 0,
+                    upper: None,
+                    ordered: true,
+                    unique: false
+                }
+            );
+        });
+    }
 }

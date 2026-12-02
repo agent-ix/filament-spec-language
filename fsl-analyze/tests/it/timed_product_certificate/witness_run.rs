@@ -23,7 +23,7 @@ use serde_json::json;
 
 #[cfg(feature = "test-support")]
 use super::request;
-use super::{is_refuted, ratio, settle, settle_witness_tampered, unsupported_cause, PROFILES};
+use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
 use crate::timed_world::{self, World};
 
 /// `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
@@ -121,8 +121,7 @@ fn five_tied() -> World {
 
 /// `send` reaches phase 1 at 2 ms; `retry` and `reply` then tie at that
 /// timestamp. Both orders reach the same final model state, while retry then
-/// reply takes one more discrete step. The non-origin claim takes the
-/// independent bounded-event replay path rather than the time-window route.
+/// reply takes one more discrete step.
 fn steps_tied() -> World {
     let body = format!(
         "{}\
@@ -167,12 +166,87 @@ fn steps_tied() -> World {
     )
 }
 
-fn assert_ac8_unsupported_without_certificate(world: &World, claim: &str) {
-    let record = settle(world, claim);
-    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
-    assert!(record.terminal().is_none(), "{record:#?}");
-    assert!(record.exact_probabilistic.is_none(), "{record:#?}");
-    assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
+/// The per-instance guard becomes true only after `arm`; the Steps window
+/// must start there, then measure send and reply from that position.
+fn steps_late_activation() -> World {
+    let body = format!(
+        "{}\
+         pre Arm using v on M::Call::arm {{ self.phase = 0 and self.x >= 1 ms }}\n\
+         post Armed using v on M::Call::arm {{ self.phase = 1 }}\n\
+         delay M::Call::arm ~ discrete {{ 1 ms: 1 }};\n\
+         pre Send using v on M::Call::send {{ self.phase = 1 and self.x >= 2 ms }}\n\
+         post Sent using v on M::Call::send {{ self.phase = 2 }}\n\
+         delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+         pre Reply using v on M::Call::reply {{ self.phase = 2 }}\n\
+         post Replied using v on M::Call::reply {{ self.phase = 3 }}\n\
+         delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+         probabilistic LateActivation using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
+           holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 1 ] }}\n\
+         probabilistic LateActivationFits using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 1) {{ probability <= 0.5 [ steps from \
+           holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 2 ] }}\n\
+         probabilistic LateActivationHolds using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
+           holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 2 ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world_holding(
+        &timed_world::document(
+            &["x"],
+            &[
+                ("arm", &["phase"]),
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+            ],
+        ),
+        PROFILES,
+        &body,
+        &json!({}),
+    )
+}
+
+/// A random transition with a clocked guard: replay must keep its random draw
+/// paired with the transition selected at that clock valuation.
+fn clocked_random() -> World {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("send", &["late", "x"])]))
+            .expect("the timed fixture is JSON");
+    let operation = document["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .filter_map(|ty| {
+            ty.get_mut("operations")
+                .and_then(|operations| operations.as_array_mut())
+        })
+        .flatten()
+        .find(|operation| operation["name"] == "send")
+        .expect("the send operation");
+    let parameter = timed_world::ident("Call/send/lost");
+    operation["params"] = json!([{
+        "identity": parameter, "name": "lost", "typeRef": "ix://filament/native/Boolean",
+        "presence": "required", "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = not lost }}\n\
+         delay M::Call::send ~ discrete {{ 1 ms: 1 }};\n\
+         random M::Call::send(lost) ~ {{ true: 1, false: 1 }};\n\
+         probabilistic Claim using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability >= 0.9 [ eventually[0 ms, 3 ms] holds(c.late) ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world_holding(
+        &serde_json::to_vec(&document).expect("serializes"),
+        PROFILES,
+        &body,
+        &json!({"late": {"boolean": false}}),
+    )
 }
 
 fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
@@ -185,8 +259,123 @@ fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
         .clone()
 }
 
+/// The exact event probability, derived from the independently replayed mass
+/// of the paths that refute the claim's bound.
+fn refuted_probability(
+    world: &World,
+    claim: &str,
+    lower_bound: bool,
+) -> (ProbabilisticCounterexample, filament_exact::Rational) {
+    let record = settle(world, claim);
+    assert!(is_refuted(&record), "{record:#?}");
+    let witness = record
+        .probabilistic_counterexample
+        .expect("the refutation carries its witness");
+    let mass = witness
+        .mass()
+        .expect("a path-set refutation has a mass")
+        .clone();
+    let event_probability = if lower_bound {
+        ratio(1, 1).sub(&mass)
+    } else {
+        mass
+    };
+    (witness.evidence().clone(), event_probability)
+}
+
 fn steps(witness: &ProbabilisticCounterexample) -> impl Iterator<Item = &ProbabilityWitnessStep> {
     witness.paths.iter().flat_map(|path| path.steps.iter())
+}
+
+fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
+    steps(witness).any(|step| {
+        let action_matches = step
+            .action
+            .as_ref()
+            .is_some_and(|action| action.operation.contains(&format!("/Call/{name}\"")));
+        let scheduled = match &step.choice {
+            ProductAction::Identity(schedule) | ProductAction::WorkloadResolve { schedule, .. } => {
+                Some(schedule)
+            }
+            _ => None,
+        };
+        let choice_matches = scheduled
+            .and_then(|schedule| {
+                serde_json::from_slice::<serde_json::Value>(schedule.as_bytes()).ok()
+            })
+            .and_then(|schedule| schedule.get(0).cloned())
+            .and_then(|operation| {
+                operation
+                    .get("node")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .is_some_and(|operation| operation.ends_with(&format!("/Call/{name}")));
+        action_matches || choice_matches
+    })
+}
+
+fn operation_count(witness: &ProbabilisticCounterexample) -> usize {
+    let mut operations = Vec::new();
+    for step in steps(witness) {
+        if let Some(action) = &step.action {
+            if let Ok(action) = serde_json::from_str::<serde_json::Value>(&action.operation) {
+                if let Some(operation) = action.get("node").and_then(serde_json::Value::as_str) {
+                    operations.push(operation.to_owned());
+                }
+            }
+        }
+        let schedule = match &step.choice {
+            ProductAction::Identity(schedule) | ProductAction::WorkloadResolve { schedule, .. } => {
+                Some(schedule)
+            }
+            _ => None,
+        };
+        if let Some(operation) = schedule
+            .and_then(|schedule| {
+                serde_json::from_slice::<serde_json::Value>(schedule.as_bytes()).ok()
+            })
+            .and_then(|schedule| schedule.get(0).cloned())
+            .and_then(|operation| {
+                operation
+                    .get("node")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+        {
+            operations.push(operation);
+        }
+    }
+    operations.sort();
+    operations.dedup();
+    operations.len()
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum StepCountKey {
+    Exact(u64),
+    AboveBound,
+}
+
+fn measure_key(key: &fsl_replay::ProbabilityProductKey) -> (StepCountKey, String) {
+    let value: serde_json::Value =
+        serde_json::from_slice(key.as_bytes()).expect("a canonical product key");
+    let count = match &value[6][2] {
+        value if value.as_str().is_some() => StepCountKey::Exact(
+            value
+                .as_str()
+                .expect("an exact step count")
+                .parse()
+                .expect("an integer step count"),
+        ),
+        value if value == &serde_json::json!(["above-bound"]) => StepCountKey::AboveBound,
+        _ => panic!("a step-count accumulator: {}", value[6][2]),
+    };
+    let phase = value[5][2]
+        .as_str()
+        .expect("a measure monitor phase")
+        .to_owned();
+    (count, phase)
 }
 
 /// Tamper the first step of every path that `pick` selects, and assert that no
@@ -505,20 +694,229 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
     );
 }
 
-#[trace("TC-3211", "FR-875-AC-8")]
+#[trace("FR-204-AC-52", "FR-875-AC-11")]
 #[test]
-fn timed_on_each_steps_boundary_scenarios_are_unsupported_without_certificate() {
+fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
     let world = steps_tied();
-    for claim in ["SchedulerMin", "SchedulerMax", "ZeroSteps"] {
-        assert_ac8_unsupported_without_certificate(&world, claim);
-    }
+
+    let (scheduler_min, scheduler_min_value) = refuted_probability(&world, "SchedulerMin", true);
+    assert_eq!(scheduler_min_value, ratio(0, 1));
+    assert!(has_operation(&scheduler_min, "retry"));
+    assert!(has_operation(&scheduler_min, "reply"));
+    let scheduler_terminal = scheduler_min
+        .paths
+        .iter()
+        .find_map(|path| path.steps.last().map(|step| &step.post_key))
+        .expect("the three-step refutation has a terminal key");
+    assert_eq!(
+        measure_key(scheduler_terminal),
+        (StepCountKey::AboveBound, "complete".to_owned())
+    );
+    assert_eq!(operation_count(&scheduler_min), 3);
+
+    let (scheduler_boundary, scheduler_max_value) =
+        refuted_probability(&world, "SchedulerMax", false);
+    assert_eq!(scheduler_max_value, ratio(1, 1));
+    assert!(!has_operation(&scheduler_boundary, "retry"));
+    assert!(has_operation(&scheduler_boundary, "reply"));
+    let boundary_terminal = scheduler_boundary
+        .paths
+        .iter()
+        .find_map(|path| path.steps.last().map(|step| &step.post_key))
+        .expect("the boundary refutation has a terminal key");
+    assert_eq!(
+        measure_key(boundary_terminal),
+        (StepCountKey::Exact(2), "complete".to_owned())
+    );
+
+    let (workload_min, workload_min_value) = refuted_probability(&world, "WorkloadMin", true);
+    assert_eq!(workload_min_value, ratio(1, 2));
+    assert!(has_operation(&workload_min, "retry"));
+    assert!(has_operation(&workload_min, "reply"));
+    assert_eq!(operation_count(&workload_min), 3);
+    let workload_terminal = workload_min
+        .paths
+        .iter()
+        .find_map(|path| {
+            path.steps
+                .last()
+                .filter(|step| {
+                    measure_key(&step.post_key) == (StepCountKey::AboveBound, "complete".to_owned())
+                })
+                .map(|step| &step.post_key)
+        })
+        .expect("the workload's retry-first tie is a three-step refutation");
+    assert_eq!(
+        measure_key(workload_terminal),
+        (StepCountKey::AboveBound, "complete".to_owned())
+    );
+
+    let (workload_boundary, workload_max_value) = refuted_probability(&world, "WorkloadMax", false);
+    assert_eq!(workload_max_value, ratio(1, 2));
+    assert!(has_operation(&workload_boundary, "reply"));
+    let workload_boundary_key = workload_boundary
+        .paths
+        .iter()
+        .find_map(|path| {
+            path.steps
+                .last()
+                .filter(|step| {
+                    measure_key(&step.post_key) == (StepCountKey::Exact(2), "complete".to_owned())
+                })
+                .map(|step| &step.post_key)
+        })
+        .expect("the workload's reply-first tie meets the two-step boundary");
+    assert_eq!(
+        measure_key(workload_boundary_key),
+        (StepCountKey::Exact(2), "complete".to_owned())
+    );
+
+    let (zero, zero_value) = refuted_probability(&world, "ZeroSteps", false);
+    assert_eq!(zero_value, ratio(1, 1));
+    assert!(zero.paths.iter().all(|path| path.steps.is_empty()));
+    assert_eq!(
+        measure_key(&zero.initial_key),
+        (StepCountKey::Exact(0), "complete".to_owned())
+    );
 }
 
-#[trace("TC-3211", "FR-875-AC-8")]
+#[trace("FR-204-AC-53", "FR-875-AC-11")]
 #[test]
-fn timed_on_each_forged_path_scenario_has_no_certificate_to_replay() {
+fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
     let world = steps_tied();
-    for claim in ["WorkloadMin", "WorkloadMax"] {
-        assert_ac8_unsupported_without_certificate(&world, claim);
-    }
+    let forged_from = witness(&world, "WorkloadMin");
+    let reply_from_boundary = witness(&world, "WorkloadMax");
+    let reply_step = reply_from_boundary
+        .paths
+        .iter()
+        .flat_map(|path| path.steps.iter())
+        .find(|step| {
+            step.action
+                .as_ref()
+                .is_some_and(|action| action.operation.contains("/reply"))
+        })
+        .expect("the boundary witness records reply")
+        .clone();
+    assert!(has_operation(&forged_from, "retry"));
+    assert!(has_operation(&forged_from, "reply"));
+
+    let record = settle_witness_tampered(&world, "WorkloadMin", move |witness| {
+        for path in &mut witness.paths {
+            let Some(retry) = path.steps.iter().position(|step| {
+                step.action
+                    .as_ref()
+                    .is_some_and(|action| action.operation.contains("/retry"))
+            }) else {
+                continue;
+            };
+            if path.steps[retry + 1..].iter().any(|step| {
+                step.action
+                    .as_ref()
+                    .is_some_and(|action| action.operation.contains("/reply"))
+            }) {
+                // Remove the concrete retry from the path, retaining the
+                // terminal key that still states three measured operations.
+                path.steps.remove(retry);
+            } else {
+                // A tied chain can be represented by one witness edge. Replace
+                // its concrete run with the honest one-operation reply while
+                // preserving that edge's three-step product key.
+                let terminal_key = path.steps[retry].post_key.clone();
+                let mut one_operation = reply_step.clone();
+                one_operation.post_key = terminal_key;
+                path.steps[retry] = one_operation;
+            }
+        }
+    });
+    assert!(
+        !matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "a path with fewer actual steps than its measured key is refused: {record:#?}"
+    );
+    assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
+}
+
+#[trace("FR-204-AC-52", "FR-875-AC-11")]
+#[test]
+fn timed_steps_replay_starts_when_a_per_instance_guard_becomes_true() {
+    let world = steps_late_activation();
+    let (counterexample, probability) = refuted_probability(&world, "LateActivation", true);
+    assert_eq!(probability, ratio(0, 1));
+    assert!(has_operation(&counterexample, "arm"));
+    assert!(has_operation(&counterexample, "send"));
+    assert!(has_operation(&counterexample, "reply"));
+    assert!(counterexample.paths.iter().all(|path| {
+        path.steps.last().is_some_and(|step| {
+            measure_key(&step.post_key) == (StepCountKey::AboveBound, "complete".to_owned())
+        })
+    }));
+}
+
+/// SR-002 FND-001: the step that activates the instance (`arm`) and the prefix
+/// before it do not count toward the bounded Steps measure. `send` and `reply`
+/// are the two counted steps, so the event `steps <= 2` has probability 1 and
+/// the claim `probability <= 0.5` of it is refuted; were `arm` counted the
+/// event would have probability 0 and the claim would not be refuted.
+#[trace("FR-204-AC-52", "FR-875-AC-11")]
+#[test]
+fn timed_steps_do_not_count_the_steps_before_a_per_instance_activation() {
+    let (counterexample, probability) =
+        refuted_probability(&steps_late_activation(), "LateActivationFits", false);
+    assert_eq!(probability, ratio(1, 1));
+    assert!(has_operation(&counterexample, "arm"));
+    assert!(has_operation(&counterexample, "reply"));
+}
+
+#[trace("TC-639", "FR-204-AC-38")]
+#[test]
+fn clocked_random_replay_rejects_a_draw_from_another_transition() {
+    let world = clocked_random();
+    let honest = witness(&world, "Claim");
+    let draw = steps(&honest)
+        .filter(|step| {
+            step.action
+                .as_ref()
+                .is_some_and(|action| action.operation.contains("/send"))
+        })
+        .find_map(|step| step.draw.clone())
+        .expect("the clocked random send records a draw");
+    assert!(matches!(draw.as_slice(), [Value::Boolean(_)]));
+    let record = settle_witness_tampered(&world, "Claim", move |witness| {
+        for step in witness.paths.iter_mut().flat_map(|path| &mut path.steps) {
+            if !step
+                .action
+                .as_ref()
+                .is_some_and(|action| action.operation.contains("/send"))
+            {
+                continue;
+            }
+            if let Some([Value::Boolean(value)]) = step.draw.as_deref_mut() {
+                *value = !*value;
+            }
+        }
+    });
+    assert!(!is_refuted(&record), "{record:#?}");
+    assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
+}
+
+/// QSL-3838 stage 3a: a holding `on each` timed Steps claim would need a
+/// Proved certificate, which is outside the supported subset (only replayable
+/// Paths, that is refutations, are). It settles as the typed not-yet stop, not
+/// as a failed run. Hand value: `arm` is uncounted, so `send` and `reply`
+/// make 2 steps with probability 1 and `probability >= 0.5 [steps <= 2]` holds.
+#[trace("FR-204-AC-57", "FR-875-AC-11")]
+#[test]
+fn timed_steps_on_each_holding_claim_stops_as_not_yet() {
+    let record = settle(&steps_late_activation(), "LateActivationHolds");
+    let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+        panic!("a typed stop, not a terminal record: {record:#?}");
+    };
+    let cause = disposed
+        .diagnostic
+        .as_ref()
+        .map(|diagnostic| diagnostic.code.cause().to_owned())
+        .unwrap_or_default();
+    assert_eq!(cause, "not-yet-implemented", "{record:#?}");
 }

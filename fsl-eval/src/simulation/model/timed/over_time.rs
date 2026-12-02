@@ -1708,8 +1708,8 @@ mod fields_read_tests {
     }
 
     /// A field under 100,000 nested `flatten`s and `map` sources is read on a
-    /// 512 KiB stack. `Written` belongs to the checker and still drops
-    /// recursively, so the test takes it apart one level at a time.
+    /// 512 KiB stack; `Written` drops without recursion, so the test leaves
+    /// it to drop at the end.
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn fields_read_takes_a_100000_deep_write_on_a_small_stack() {
@@ -1733,12 +1733,6 @@ mod fields_read_tests {
                 let mut read = Vec::new();
                 fields_read(&written, &mut read);
                 assert_eq!(read, ["deep"]);
-                loop {
-                    written = match written {
-                        Written::Flatten(source) | Written::Map { source, .. } => *source,
-                        _ => break,
-                    };
-                }
             })
             .expect("the thread starts")
             .join()

@@ -50,6 +50,12 @@ extern crate self as fsl_replay;
 #[path = "../../fsl-analyze/tests/it/timed_world.rs"]
 mod timed_world;
 
+// ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
+// module that reads it.
+#[cfg(test)]
+#[path = "../../tests/support/refinement_cas.rs"]
+mod refinement_cas;
+
 #[cfg(test)]
 #[allow(
     dead_code,
@@ -281,8 +287,6 @@ pub use composite::{
 pub use exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
-#[cfg(feature = "bench-counters")]
-pub use execute::replay_with_parse_counter;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
     replay_value_parity, replay_with_cancel, replay_with_cancel_and_temporal_selections,
@@ -292,10 +296,14 @@ pub use execute::{
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
     ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
 };
+#[cfg(feature = "bench-counters")]
+pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
 pub use hybrid::{
-    hybrid_locus_site, hybrid_locus_wire, settle_hybrid_candidates, AdmittedHybridProcessItem,
-    AdmittedHybridProcessRequest, BoundDimension, BudgetRefusal, CertificateRecord,
-    CertificateStatus, ClaimHorizon, HybridAnswer, HybridEntryRefusal, HybridProcessDependency,
+    exact_hybrid_plan_initial_state, hybrid_locus_site, hybrid_locus_wire,
+    settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
+    BoundDimension, BudgetRefusal, CertificateRecord, CertificateStatus, ClaimHorizon,
+    HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
+    HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
     HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
     HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage, HybridProvider,
     HybridSettlement, HybridSolveRequest, HybridVerdict, NegativeHorizon, OptionRefusal,
@@ -526,21 +534,23 @@ pub use planner::{
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
 pub use probability_certificate::FairnessRecord;
+pub use probability_certificate::MonitorMember;
 #[cfg(feature = "test-support")]
 pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
     assemble_measure_probability_document, assemble_probability_proof_document,
     check_probability_certificate_package, check_probability_certificate_source,
     conditional_measure_probability_certificate, digital_key_clocks,
-    digital_probability_product_key, read_general_long_run_probability_certificate,
-    read_long_run_probability_certificate, read_measure_probability_certificate,
-    read_probability_certificate, read_probability_proof_document,
-    read_reset_long_run_probability_certificate, read_value_bounds_measure_certificate,
-    read_value_bounds_probability_certificate, read_value_bounds_probability_proof_document,
-    read_weighted_long_run_probability_certificate, write_elapsed_quantile_subsystem,
+    digital_probability_product_key, is_digital_timed_key,
+    read_general_long_run_probability_certificate, read_long_run_probability_certificate,
+    read_measure_probability_certificate, read_probability_certificate,
+    read_probability_proof_document, read_reset_long_run_probability_certificate,
+    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
+    read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
+    timed_certificate_model_state, write_elapsed_quantile_subsystem,
     write_fair_probability_certificate, write_general_long_run_probability_certificate,
     write_long_run_probability_certificate, write_measure_probability_certificate,
-    write_probability_certificate, write_probability_proof_document,
+    write_on_each_window_document, write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
@@ -550,25 +560,26 @@ pub use probability_certificate::{
     ExactProbabilityGraphError, ExactProbabilityValue, GeneralLongRunControl,
     GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
     LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
-    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, ProbabilisticCounterexample,
-    ProbabilisticSchedulerChoice, ProbabilityBoundSide, ProbabilityCertificateDocument,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
-    ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
-    ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
-    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
-    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
-    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
-    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
-    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
-    ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl,
-    ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization,
-    ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain, TimedChainBranch,
-    TimedChainState, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
-    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
-    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
-    WorkloadFreeDelayRefusal,
+    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
+    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
+    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
+    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
+    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
+    ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
+    ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityObjective,
+    ProbabilityPackageRequest, ProbabilityProductKey, ProbabilityProofDocument,
+    ProbabilityRewardObjective, ProbabilitySourceError, ProbabilitySourceLimits,
+    ProbabilitySourceRequest, ProbabilityStateEvent, ProbabilitySubsystemCertificate,
+    ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
+    ProbabilityWitnessPath, ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile,
+    RegionClock, RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor,
+    ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection,
+    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain,
+    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
+    ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
@@ -596,10 +607,10 @@ pub use proof_result::{
     MemoryBoundMember, PluginReplayContext, PluginReplayRefusal, PluginResultRefusal,
     PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
     Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis, SmtCrossCheckTool,
-    StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal,
-    SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue,
-    ToolFailure, TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault,
-    WeakAccessFailure,
+    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
+    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
+    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

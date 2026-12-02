@@ -60,6 +60,7 @@ fn exact(optimization: ProbabilityObjective) -> MeasureProbabilityDocument {
             level: None,
             optimization,
             fairness: Vec::new(),
+            timed: None,
         },
         conditional: None,
     }

@@ -1145,21 +1145,38 @@ pub fn protocol_domains(
 /// enumerate (a `String` or `Text` field, say, which `classify_extent` takes
 /// as bounded) is as unbounded to the run as an `Integer`: every leaf that
 /// cannot be enumerated is a domain of the request, at its child-index path.
+#[implements("FR-1048-AC-3")]
 fn check_attempt_types(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
     evaluator: &dyn ModelEvaluator,
 ) -> Result<(), NotSimulated> {
-    let mut domains = BTreeMap::new();
     let keys = evaluator.protocol_node_keys(&protocol.name);
-    for (index, template) in protocol.obligations.compensations.iter().enumerate() {
-        let Some(node) = keys.and_then(|keys| keys.compensations.get(&index)) else {
-            continue;
-        };
-        if model.enumerates(&template.attempt_type) {
+    check_attempt_domains(
+        model,
+        protocol
+            .obligations
+            .compensations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, template)| {
+                keys.and_then(|keys| keys.compensations.get(&index))
+                    .map(|key| (key, &template.attempt_type))
+            }),
+    )
+}
+
+#[implements("FR-1048-AC-3")]
+fn check_attempt_domains<'a>(
+    model: &ModelSystem<'_>,
+    attempts: impl IntoIterator<Item = (&'a NodeKey, &'a ValueType)>,
+) -> Result<(), NotSimulated> {
+    let mut domains = BTreeMap::new();
+    for (node, value_type) in attempts {
+        if model.enumerates(value_type) {
             continue;
         }
-        for path in model.unenumerable_paths(&template.attempt_type) {
+        for path in model.unenumerable_paths(value_type) {
             domains.insert(
                 DomainKey::Node {
                     node: node.clone(),
@@ -1209,6 +1226,7 @@ pub fn check_protocol_bounds(
 ///
 /// # Errors
 /// Returns the same typed root and capacity refusals as [`check_protocol_bounds`].
+#[implements("FR-1048-AC-2", "FR-1048-AC-3", "FR-1048-AC-6")]
 pub fn check_package_protocol_bounds(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1220,7 +1238,11 @@ pub fn check_package_protocol_bounds(
     for control in program.controls.values().filter(|control| {
         matches!(
             control.operation,
-            ControlOperation::Event | ControlOperation::Send | ControlOperation::Receive
+            ControlOperation::Event
+                | ControlOperation::Effect
+                | ControlOperation::Commit
+                | ControlOperation::Send
+                | ControlOperation::Receive
         )
     }) {
         if let Some((key, value_type)) = control
@@ -1240,7 +1262,26 @@ pub fn check_package_protocol_bounds(
         Vec::new(),
         super::model::root_classification_type(&program.finish_binder_type),
     ));
+    domains.extend(program.templates.iter().filter_map(|template| {
+        template.identity.as_ref().map(|key| {
+            (
+                key.clone(),
+                Vec::new(),
+                super::model::root_classification_type(&template.attempt_type),
+            )
+        })
+    }));
     check_protocol_root_bounds(model, &domains, capacities, position_limit)?;
+    check_attempt_domains(
+        model,
+        program.templates.iter().filter_map(|template| {
+            template
+                .identity
+                .as_ref()
+                .map(|key| (key, &template.attempt_type))
+        }),
+    )
+    .map_err(|refusal| with_unbound_capacities(refusal, capacities))?;
     check_capacity_bounds(capacities)
 }
 
@@ -1485,6 +1526,7 @@ pub fn load_buffering_shapes(
 
 /// FR-220, FR-940: classify weak-memory accesses from an admitted package
 /// protocol program, without a source `CheckedProtocol`.
+#[implements("FR-1048-AC-5", "FR-1048-AC-8")]
 pub fn classify_package_accesses(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1496,6 +1538,9 @@ pub fn classify_package_accesses(
         .governing_models()
         .map_err(ProtocolRefusal::Memory)?;
     let runtime = Program::new_package(model, program, capacities)?;
+    if !governing.values().any(|resolved| resolved.is_weak()) {
+        return Ok(WeakAccesses::default());
+    }
     access::classify_package(
         model,
         &runtime,
@@ -1644,7 +1689,7 @@ pub struct ProtocolLoopProofTarget {
 }
 
 /// Why a protocol loop-proof item failed at a reachable decision.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProtocolLoopProofFailure {
     /// The invariant evaluated to false.
     InvariantFalse,
@@ -1656,12 +1701,14 @@ pub enum ProtocolLoopProofFailure {
     VariantBelowFloor,
     /// Evaluation exhausted a named resource before deciding the body.
     EvaluationIncomplete,
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// The checked body refused evaluation.
     EvaluationRefused,
 }
 
 /// A concrete loop-proof refutation found while expanding a state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProtocolLoopProofViolation {
     /// The checked repeat node.
     pub repeat: fsl_semantics::source::ProtocolNodeId,
@@ -2029,22 +2076,18 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         Self::new_package_with_loop_proof(model, subject, memory, None)
     }
 
-    /// Build the admitted package protocol product for one literal invariant.
+    /// Build the admitted package protocol product for one checker proof item.
     ///
     /// # Errors
     /// Refuses an unsupported proof form or a target without an admitted proof.
     #[implements("FR-125-AC-9", "FR-896-AC-7")]
+    #[implements("FR-1048-AC-4", "FR-1048-AC-5", "FR-1048-AC-8")]
     pub fn new_package_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
         memory: M,
         loop_proof_target: Option<ProtocolLoopProofTarget>,
     ) -> Result<Self, ProtocolRefusal> {
-        if loop_proof_target.is_some_and(|target| target.kind != ProtocolLoopProofKind::Invariant) {
-            return Err(ProtocolRefusal::Unsupported(
-                Unsupported::PackageRepeatProof,
-            ));
-        }
         let input = &subject.model.simulation.input;
         let form = input
             .protocol_definition(&subject.protocol)
@@ -2128,21 +2171,28 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let program = Program::new_package(&model, &package, &capacities)?;
         let mut enabled = WeakAccesses::default();
         let mut weak = WeakAccesses::default();
-        for over in over_values.iter() {
-            enabled.extend(classify_package_accesses(
-                &model,
-                &package,
-                &over,
-                false,
-                &capacities,
-            )?);
-            weak.extend(classify_package_accesses(
-                &model,
-                &package,
-                &over,
-                true,
-                &capacities,
-            )?);
+        if governing.values().any(|resolved| resolved.is_weak()) {
+            let first_model = model.generated_initial().next();
+            for over in over_values.iter() {
+                enabled.extend(access::classify_package(
+                    &model,
+                    &program,
+                    &package,
+                    &governing,
+                    first_model.as_ref(),
+                    &over,
+                    access::ClassificationMode::Enabled,
+                )?);
+                weak.extend(access::classify_package(
+                    &model,
+                    &program,
+                    &package,
+                    &governing,
+                    first_model.as_ref(),
+                    &over,
+                    access::ClassificationMode::Potential,
+                )?);
+            }
         }
         let weak_ancestors = access::weak_ancestors(&program, &governing)?;
         let mut weak_parallel_paths = BTreeSet::new();
@@ -2894,7 +2944,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     value_enc(value, self.model.typing()),
                 ));
             }
-            if let Some(violation) = instance.loop_proof_violation {
+            if let Some(violation) = &instance.loop_proof_violation {
                 let node = self
                     .program
                     .text(violation.repeat)
@@ -2913,7 +2963,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                             ),
                             (
                                 "failure",
-                                Enc::text(match violation.failure {
+                                Enc::text(match &violation.failure {
                                     ProtocolLoopProofFailure::InvariantFalse => "invariant-false",
                                     ProtocolLoopProofFailure::Undefined => "undefined",
                                     ProtocolLoopProofFailure::VariantDidNotDecrease => {
@@ -2924,6 +2974,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                                     }
                                     ProtocolLoopProofFailure::EvaluationIncomplete => {
                                         "evaluation-incomplete"
+                                    }
+                                    ProtocolLoopProofFailure::FamilyIncomplete(_) => {
+                                        "family-semantic-incomplete"
                                     }
                                     ProtocolLoopProofFailure::EvaluationRefused => {
                                         "evaluation-refused"
@@ -3206,6 +3259,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-063-AC-7")]
     #[implements("FR-226-AC-13")]
+    #[implements("FR-090-AC-27")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3222,25 +3276,85 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
-        let result = match evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
-            FamilyOutcome::Evaluated(Outcome::Undefined(_))
-            | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
-                Err(ProtocolLoopProofFailure::Undefined)
-            }
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
-                Err(ProtocolLoopProofFailure::EvaluationIncomplete)
-            }
-            FamilyOutcome::Evaluated(Outcome::Refused(_))
-            | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
-                Err(ProtocolLoopProofFailure::EvaluationRefused)
-            }
-            // FR-063: a seam over `FamilyOutcome`; the probe arm is only in
-            // the builds of the crates above this one.
-            #[cfg(seam_probe_eval_downstream)]
-            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
+        Ok(loop_value_outcome(evaluation.outcome))
+    }
+
+    /// Read a checker-owned admitted proof with the live binder frame and
+    /// original observation provenance, through the shared value evaluator.
+    #[implements("FR-1048-AC-4")]
+    #[implements("FR-090-AC-27")]
+    fn evaluate_package_loop_value(
+        &self,
+        proof: &fsl_package::BareProtocolProof,
+        frame: Vec<Option<Value>>,
+        state: &ModelSimState,
+    ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
+        let package = self.package_program.as_ref().ok_or_else(broken)?;
+        let observation = self.package_observation(state)?;
+        let required: BTreeSet<_> = proof
+            .sources()
+            .iter()
+            .map(|source| source.binder().clone())
+            .collect();
+        let frame = self
+            .program
+            .package_binders
+            .iter()
+            .zip(frame)
+            .filter_map(|(binder, value)| binder.as_ref().map(|binder| (binder, value)));
+        let binders = self.package_binders_for_reads(frame, &observation, &required)?;
+        let supply = package
+            .supply(binders, Some(&observation))
+            .map_err(|_| broken())?;
+        let evaluated = self
+            .evaluator
+            .evaluate_package_protocol_proof(proof, &supply, &mut self.model.fresh_meter())
+            .map_err(|_| broken())?;
+        let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
+            return Err(broken());
         };
-        Ok(result)
+        Ok(loop_value_outcome(evaluation.outcome))
+    }
+
+    /// Evaluate an ordinary stage expression using its admitted binder identities.
+    #[implements("FR-1048-AC-3", "FR-1048-AC-5")]
+    fn evaluate_expression(
+        &self,
+        expression: &program::Expression<'_>,
+        frame: Vec<Option<Value>>,
+        state: &ModelSimState,
+    ) -> Result<filament_eval::Evaluation, ExpansionStop> {
+        match expression {
+            program::Expression::Source(body) => {
+                let observation = self.model.observation_of(state)?;
+                self.evaluator
+                    .evaluate_protocol_slot(
+                        body,
+                        frame,
+                        &observation.environment,
+                        &mut self.model.fresh_meter(),
+                    )
+                    .map_err(|_| broken())
+            }
+            program::Expression::Package { slot, binders } => {
+                let package = self.package_program.as_ref().ok_or_else(broken)?;
+                let observation = self.package_observation(state)?;
+                let values =
+                    self.package_supplied_binders(binders.iter().zip(frame), &observation, slot)?;
+                let supply = package
+                    .supply_for_slot(slot, values, Some(&observation))
+                    .map_err(|_| broken())?;
+                match package
+                    .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
+                    .map_err(|_| broken())?
+                {
+                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
+                        Ok(evaluation)
+                    }
+                    crate::value::ProtocolSlotEvaluation::Unavailable { .. } => Err(broken()),
+                }
+            }
+        }
     }
 
     /// [`Self::evaluate`] over a thread's observation, whose synthesized
@@ -3482,6 +3596,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Package live-frame and FIFO payload values without inferring their
     /// reference origins from population membership.
+    #[implements(
+        "FR-1048-AC-1",
+        "FR-1048-AC-2",
+        "FR-1048-AC-3",
+        "FR-1048-AC-4",
+        "FR-1048-AC-5",
+        "FR-1048-AC-8"
+    )]
     fn package_supplied_binders<'b>(
         &self,
         binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
@@ -3496,29 +3618,71 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         )>,
         ExpansionStop,
     > {
+        let package = self.package_program.as_ref().ok_or_else(broken)?;
+        let required = package
+            .slot_binders(slot)
+            .map_err(|_| broken())?
+            .into_iter()
+            .collect();
+        self.package_binders_for_reads(binders, observation, &required)
+    }
+
+    /// Canonical parameter nodes can be shared by disjoint source scopes.
+    /// The thread frame supplies the single live binding; absent sibling
+    /// slots must not become duplicate caller supplies.
+    #[implements(
+        "FR-1048-AC-1",
+        "FR-1048-AC-2",
+        "FR-1048-AC-3",
+        "FR-1048-AC-4",
+        "FR-1048-AC-5",
+        "FR-1048-AC-8"
+    )]
+    fn package_binders_for_reads<'b>(
+        &self,
+        binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
+        observation: &filament_semantic_value::admission::ObservationAdmission<
+            fsl_package::AdmittedProtocolObservation<'_>,
+        >,
+        required: &BTreeSet<NodeKey>,
+    ) -> Result<
+        Vec<(
+            fsl_package::CheckedNodeId,
+            crate::value::ProtocolSuppliedValue,
+        )>,
+        ExpansionStop,
+    > {
         let filament_semantic_value::admission::ObservationAdmission::Admitted(_) = observation
         else {
             return Err(broken());
         };
         let subject = self.package_subject.ok_or_else(broken)?;
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let required: BTreeSet<_> = package
-            .slot_binders(slot)
-            .map_err(|_| broken())?
-            .into_iter()
-            .collect();
-        binders
-            .into_iter()
-            .filter(|(binder, _)| {
-                self.evaluator
-                    .package_node_key(binder)
-                    .is_some_and(|key| required.contains(&key))
-            })
+        let mut selected = BTreeMap::<NodeKey, (fsl_package::CheckedNodeId, Option<Value>)>::new();
+        for (binder, value) in binders {
+            let key = self.evaluator.package_node_key(binder).ok_or_else(broken)?;
+            if !required.contains(&key) {
+                continue;
+            }
+            match selected.entry(key) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert((binder.clone(), value));
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    if value.is_some() {
+                        if entry.get().1.is_some() {
+                            return Err(broken());
+                        }
+                        entry.insert((binder.clone(), value));
+                    }
+                }
+            }
+        }
+        selected
+            .into_values()
             .map(|(binder, value)| {
-                Ok((
-                    binder.clone(),
-                    package_binder_value(value, binder, &package.over, &subject.over)?,
-                ))
+                let value = package_binder_value(value, &binder, &package.over, &subject.over)?;
+                Ok((binder, value))
             })
             .collect()
     }
@@ -3630,6 +3794,34 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 }
 
+/// Preserve the same loop-proof outcome on the source and package routes.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7", "FR-090-AC-27", "FR-1048-AC-4")]
+fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLoopProofFailure> {
+    match outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
+        FamilyOutcome::Evaluated(Outcome::Undefined(_))
+        | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
+            Err(ProtocolLoopProofFailure::Undefined)
+        }
+        FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
+            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
+        }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+            Err(ProtocolLoopProofFailure::FamilyIncomplete(
+                crate::semantic_incomplete::snapshot(cause.as_ref()),
+            ))
+        }
+        FamilyOutcome::Evaluated(Outcome::Refused(_))
+        | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
+            Err(ProtocolLoopProofFailure::EvaluationRefused)
+        }
+        // FR-063: the probe arm is only in builds of downstream crates.
+        #[cfg(seam_probe_eval_downstream)]
+        FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
+    }
+}
+
 /// Preserve value and typed non-value outcomes for both expression routes.
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7")]
@@ -3648,6 +3840,9 @@ fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, 
             filament_eval::FamilyResult::Undefined(cause) => {
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
+            filament_eval::FamilyResult::Incomplete(cause) => ClauseOutcome::FamilyIncomplete(
+                crate::semantic_incomplete::snapshot(cause.as_ref()),
+            ),
         }),
         // FR-063: a seam over `FamilyOutcome`, as above.
         #[cfg(seam_probe_eval_downstream)]
@@ -4009,6 +4204,27 @@ mod tests {
     use quire_canonical::Limits;
 
     use super::*;
+
+    #[trace("FR-090-AC-27", "FR-1048-AC-4")]
+    #[test]
+    fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
+        let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);
+        let result = loop_value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
+            Box::new(cause),
+        )));
+        let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
+            panic!("the shared source/package conversion preserves the family incomplete")
+        };
+        assert_eq!(
+            actual,
+            crate::semantic_incomplete::SemanticIncomplete {
+                code: "unavailable_observation".to_owned(),
+                cause: "missing-required-valuation".to_owned(),
+                fields: None,
+                occurrence_index: Some(7),
+            }
+        );
+    }
 
     /// The same root fault is reported within budget and never constructed
     /// when its root identity crosses the budget. A repeated key coalesces:

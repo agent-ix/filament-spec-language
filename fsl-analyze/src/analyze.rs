@@ -329,6 +329,24 @@ impl Engine {
         })
     }
 
+    /// The linked value checker and reference hybrid solver as one opt-in
+    /// backend identity. This engine is not included by [`Engines::fsl`] or
+    /// [`Engines::fsl_with_reference_hybrid`].
+    ///
+    /// # Errors
+    ///
+    /// Only if the registry's admission rules refuse the combined descriptor.
+    #[implements("FR-075-AC-1", "FR-075-AC-19")]
+    pub fn combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
+        Ok(Self {
+            descriptor: combined_value_hybrid_descriptor()?,
+            tool: BackendTool::linked(),
+            provider: None,
+            hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
+            hybrid_exchange: None,
+        })
+    }
+
     /// An engine whose hybrid provider runs in a process of its own
     /// (FR-750): `descriptor` is its `Process` descriptor, `tool` its FSpec
     /// FR-331 tool record and `exchange` the transport of its request and
@@ -625,6 +643,53 @@ fn hybrid_reference_descriptor() -> Result<BackendDescriptor, RegistrationRefusa
     })
 }
 
+const COMBINED_VALUE_HYBRID_BACKEND: &str = "fsl-value-hybrid-reference";
+
+fn combined_value_hybrid_descriptor() -> Result<BackendDescriptor, RegistrationRefusal> {
+    use fsl_hybrid_reference::{MAX_SOLVER_STEPS, MAX_SOLVER_TIME, OPTION_DEFAULTS};
+    use fsl_route::{DynamicsKind, DynamicsMember, FairnessKindsMember, SolverBounds};
+
+    fsl_route::descriptor_from_manifest_with_dynamics(
+        Candidate::new(BackendId::new(COMBINED_VALUE_HYBRID_BACKEND)),
+        ProviderOrigin::Linked,
+        [
+            (
+                Some(Capability::ValueValidity.to_wire()),
+                Some(Mode::Bounded.to_wire()),
+            ),
+            (
+                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(Mode::Bounded.to_wire()),
+            ),
+            (
+                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(Mode::Unbounded.to_wire()),
+            ),
+        ],
+        fsl_route::ManifestMembers {
+            domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
+            fairness_kinds: Some(FairnessKindsMember::List(&[])),
+            evidence_kinds: None,
+            memory_models: None,
+            reductions: None,
+        },
+        Some(DynamicsMember::List(&[DynamicsKind::Hybrid.to_wire()])),
+        Some(SolverBounds {
+            max_solver_steps: Some(MAX_SOLVER_STEPS),
+            max_solver_time: Some(MAX_SOLVER_TIME),
+        }),
+    )
+    .map(|descriptor| {
+        descriptor
+            .with_max_cases(value_check::manifest::DEFAULT_MAX_CASES)
+            .with_options(
+                OPTION_DEFAULTS
+                    .iter()
+                    .map(|(name, default)| ((*name).to_owned(), (*default).to_owned())),
+            )
+    })
+}
+
 /// `Engines::with` was given an engine whose `BackendId` the set holds
 /// (FR-281): `invalid_capability`/`duplicate-backend`.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -707,7 +772,11 @@ pub fn checked_model_subject<'a>(
 fn replay_documents(
     binding: &SubjectBinding<'_>,
 ) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-    let mut documents: Vec<_> = binding.packages.values().cloned().collect();
+    let mut documents: Vec<Vec<u8>> = binding
+        .packages
+        .values()
+        .map(|bytes| bytes.as_ref().clone())
+        .collect();
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)
             .map_err(document::effect_decision::ReceiptError::into_replay_error)?
@@ -1224,9 +1293,36 @@ pub struct AnalyzeLimits {
     /// coverage"), each over the published default and each refused when an
     /// item states the same limit itself.
     pub engines: EngineBounds,
+    /// Search identity and spill strategy forwarded to each exact state-key
+    /// EN-1 route (FR-126-AC-33, FR-126-AC-34).
+    pub model_check_search: ModelCheckSearchOptions,
+}
+
+/// Opt-in search settings shared by EN-1 analysis routes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ModelCheckSearchOptions {
+    /// Use inexact fingerprints for state coalescing; found evidence is still
+    /// replayed through its route's ordinary path.
+    pub fingerprint: Option<crate::model_check::FingerprintOptions>,
+    /// Positive resident-memory ceiling for frontier and seen-set storage.
+    pub spill_memory_ceiling_bytes: Option<u64>,
 }
 
 impl AnalyzeLimits {
+    /// The `stage_limits` a replay request carries so the replay re-read of
+    /// the package runs under the caller's `i2.*` limits and not the published
+    /// defaults (FR-255 "Lifecycle caller-limit coverage"). Only the `i2.*`
+    /// settings the replay route reads with are forwarded; `analysis.*` and the
+    /// other settings native replay refuses (FR-255-AC-52) never are.
+    #[implements("FR-255-AC-57")]
+    #[must_use]
+    pub fn replay_stage_limits(&self) -> std::collections::BTreeMap<String, u64> {
+        fsl_foundation::SettingLimits::bounds(&self.read)
+            .into_iter()
+            .map(|(setting, bound)| (setting.name().to_owned(), bound))
+            .collect()
+    }
+
     /// Semantic budgets at their published defaults and the caller's deadline.
     /// Diagnostic work has no default grant.
     #[implements("FR-281-AC-26")]
@@ -1259,6 +1355,7 @@ impl AnalyzeLimits {
             read,
             replay: fsl_replay::ReplayLimits::default(),
             engines: EngineBounds::default(),
+            model_check_search: ModelCheckSearchOptions::default(),
         }
     }
 }
@@ -2231,6 +2328,25 @@ impl Engines {
         Ok(engines)
     }
 
+    /// [`Engines::fsl`] with the value checker and reference hybrid solver
+    /// composed as one linked backend. The default engine set and
+    /// [`Self::fsl_with_reference_hybrid`] keep their separate registrations.
+    ///
+    /// # Errors
+    ///
+    /// Only if the registry's admission rules refuse the combined descriptor.
+    #[implements("FR-075-AC-1", "FR-075-AC-19")]
+    pub fn fsl_with_combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
+        let mut engines = Self::fsl()?;
+        engines
+            .engines
+            .retain(|engine| engine.id().as_str() != value_check::manifest::BACKEND_ID);
+        engines
+            .engines
+            .push(Engine::combined_value_hybrid_reference()?);
+        Ok(engines)
+    }
+
     /// These engines under the run's provider `options` (FR-964): the
     /// FSpec FR-462 limits every provider request of the run carries. A
     /// provider-routing entry sets them once for the run; no engine holds
@@ -2290,6 +2406,21 @@ impl Engines {
         }
         self.engines.push(engine);
         Ok(())
+    }
+
+    /// Ask the first registered in-process hybrid engine to validate one
+    /// FR-819 plan candidate. Engines that only support ordinary hybrid
+    /// claims are skipped until they implement the plan request.
+    #[implements("FR-1021-AC-3")]
+    pub fn solve_hybrid_plan(
+        &self,
+        request: &fsl_replay::HybridPlanSolveRequest<'_>,
+        cancel: &Cancel,
+    ) -> Option<fsl_replay::HybridPlanAnswer> {
+        self.engines
+            .iter()
+            .find_map(|engine| engine.hybrid_provider())
+            .map(|provider| provider.solve_plan(request, cancel))
     }
 
     pub(crate) fn get(&self, backend: &BackendId) -> Option<&Engine> {
@@ -2635,6 +2766,8 @@ pub(crate) enum Refusal {
     /// `failed` with the refusal's diagnostic and its detail (FR-750
     /// "Replay refusals": the invariant a checked package broke).
     FailedWithDetail(CatalogCode, Box<serde_json::Map<String, serde_json::Value>>),
+    /// FR-331 provider-defined EN-1 spill storage failure.
+    SpillStorage(fsl_replay::SpillStorageFailure),
     /// FR-750: `unsupported`, `unsupported_construct`/`expression-form`, the
     /// detail of a hybrid provider's construct outside its class, which the
     /// record completes with the backend.
@@ -3928,6 +4061,11 @@ fn claim_terminal(
                 required: None,
             },
         ),
+        Ok(Outcome::FamilyIncomplete(cause)) => TerminalRecord::incomplete(
+            index,
+            backend,
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+        ),
         Err(refusal) => TerminalRecord::declined_with(
             index,
             backend,
@@ -4399,6 +4537,10 @@ fn settle(
         ),
         EngineReport::Refused(Refusal::Failed(code)) => record(
             terminal(TerminalRecord::failed_with(index, backend, code)),
+            None,
+        ),
+        EngineReport::Refused(Refusal::SpillStorage(cause)) => record(
+            terminal(TerminalRecord::spill_storage_failed(index, backend, cause)),
             None,
         ),
         EngineReport::Refused(Refusal::FailedWithDetail(code, detail)) => record(

@@ -278,6 +278,7 @@ impl TerminalRecord {
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => return Ok(self),
             TerminalValue::Inconclusive(_) => CrossCheckVerdict::Inconclusive,
             TerminalValue::Tested | TerminalValue::Measured(_) => {

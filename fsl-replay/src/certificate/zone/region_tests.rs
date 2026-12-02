@@ -753,25 +753,30 @@ fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
     assert_eq!(deep, expected);
 }
 
-/// Choosing the classes of 120 clocks, one level per clock, walks on a
-/// 32 KiB stack (FR-356-AC-5). Cost, not method, caps the clock count: the
-/// zone holds `(clocks + 1)^2` bounds and every level scans them, so 100,000
-/// clocks would need 10^10 cells; the stack is cut to 32 KiB instead.
+/// Choosing the classes of 120 clocks, one level per clock, walks on
+/// a 32 KiB stack of its own (FR-356-AC-5). Cost, not method, caps the clock
+/// count: the zone holds `(clocks + 1)^2` bounds and every level scans them,
+/// so 100,000 clocks would need 10^10 cells; the stack is cut to 32 KiB
+/// instead, plus the fixed cost below.
 #[trace("FR-356-AC-5", "TC-902")]
 #[test]
 fn a_walk_over_many_clocks_runs_on_a_small_stack() {
-    let flow = std::thread::Builder::new()
-        .stack_size(32 * 1024)
-        .spawn(|| {
-            let clocks = 120;
-            Zone::<Integer>::universe(clocks + 1)
-                .walk_regions(&ceilings(&vec![1; clocks]), &[], &mut || true, &mut |_| {
-                    Ok(false)
-                })
-                .expect("the walk completes")
-        })
-        .expect("the thread starts")
-        .join()
-        .expect("the walk does not overflow the stack");
-    assert!(matches!(flow, super::Flow::Stop));
+    use crate::hybrid_replay::deep::on_stack;
+    /// What a new thread needs before its closure runs in the lib test
+    /// binary, whose global allocator is `allocation-counter` (d26d7ef552).
+    /// Its table is only about 3 KiB; the rest is debug-mode temporaries at
+    /// the thread's first allocation. Measured on a no-op thread
+    /// (QSL-3988): the smallest passing stack is 37 KiB. A constant too small
+    /// aborts the whole binary with a stack overflow instead of failing this
+    /// test. 48 KiB leaves 11 KiB spare.
+    const THREAD_START_OVERHEAD: usize = 48 * 1024;
+    on_stack(32 * 1024 + THREAD_START_OVERHEAD, || {
+        let clocks = 120;
+        let flow = Zone::<Integer>::universe(clocks + 1)
+            .walk_regions(&ceilings(&vec![1; clocks]), &[], &mut || true, &mut |_| {
+                Ok(false)
+            })
+            .expect("the walk completes");
+        assert!(matches!(flow, super::Flow::Stop));
+    });
 }

@@ -592,6 +592,36 @@ impl ModelSystem<'_> {
         }
     }
 
+    /// The parameter positions drawn by the operation named by `text`, in
+    /// declaration order. These are excluded from a plan's scheduled action
+    /// identity (FSpec FR-809).
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    pub fn random_parameter_positions<'s>(
+        &'s self,
+        text: &str,
+    ) -> impl Iterator<Item = usize> + 's {
+        self.random_of_text(text)
+            .iter()
+            .map(|support| support.position)
+    }
+
+    /// The exact checked mass assigned to `value` at one random parameter.
+    /// Plan search uses this alongside the native candidate cursor, which
+    /// avoids materializing the legacy full expansion.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    pub fn random_value_probability(
+        &self,
+        text: &str,
+        position: usize,
+        value: &Value,
+    ) -> Option<Rational> {
+        self.random_of_text(text)
+            .iter()
+            .find(|support| support.position == position)?
+            .probability(value)
+            .cloned()
+    }
+
     /// `value` in FR-181 typed canonical form under this system's
     /// declarations, as a transition identity spells its arguments. `None`
     /// when the value has no canonical form.

@@ -447,6 +447,14 @@ const CORPUS: &[Entry] = &[
         forged: true,
     },
     Entry {
+        route: "R-63",
+        ticket: "QSL-3683",
+        file: "tests/it/qsl_3680_timed_windows.rs",
+        test: "on_each_timed_window_checker_refuses_a_forged_route",
+        asserts: "ObjectiveMismatch",
+        forged: true,
+    },
+    Entry {
         route: "R-62",
         ticket: "QSL-3550",
         file: "tests/it/operation_contract/false_claim.rs",
@@ -570,14 +578,14 @@ fn table_routes() -> Vec<u32> {
     routes
 }
 
-/// The Routes table names R-1 to R-62 once each, every corpus entry names a
+/// The Routes table names R-1 to R-63 once each, every corpus entry names a
 /// route of the table, and each entry's test exists in its file as a test
 /// whose file mentions the rule the entry says it asserts.
 #[trace("FR-1051")]
 #[test]
-fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
+fn the_routes_table_names_sixty_three_routes_and_the_corpus_names_only_them() {
     let routes = table_routes();
-    assert_eq!(routes, (1..=62).collect::<Vec<_>>());
+    assert_eq!(routes, (1..=63).collect::<Vec<_>>());
     let table: BTreeSet<String> = routes.iter().map(|route| format!("R-{route}")).collect();
     for entry in CORPUS {
         assert!(
@@ -612,7 +620,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        60,
+        61,
         "every entry forges a certificate or a witness except R-26 and R-28, which are decided violated"
     );
 }

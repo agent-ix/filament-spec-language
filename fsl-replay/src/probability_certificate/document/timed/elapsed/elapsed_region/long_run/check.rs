@@ -148,7 +148,16 @@ fn checked_subject(
         Rational::new(Integer::from(1_u64), Integer::from(2_u64)).map_err(|_| unavailable())?;
     for (component, core) in components.iter().zip(&offered.certificate.components) {
         if realization::controller(
-            &graph, component, core, minimum, &half, &half, grid.scale, budget,
+            &graph,
+            component,
+            core,
+            minimum,
+            realization::Accuracy {
+                delta: &half,
+                epsilon: &half,
+            },
+            grid.scale,
+            budget,
         )?
         .is_none()
         {
@@ -306,9 +315,11 @@ pub(in crate::probability_certificate) fn replay(
         }),
         &offered.certificate.values,
         &bound,
-        limits,
-        cancel,
-        budget.meter,
-        budget.storage,
+        &mut document::reset_long_run::ScaleAdmission {
+            limits,
+            cancel,
+            meter: budget.meter,
+            storage: budget.storage,
+        },
     )
 }

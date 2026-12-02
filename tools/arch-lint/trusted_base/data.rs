@@ -39,6 +39,11 @@ const CLASSES: Classes = Classes {
         ),
         ("outcome/counterexample.rs", "replay_task_product_trace"),
         ("outcome/counterexample.rs", "TaskProductTraceReplayRefusal"),
+        ("timed.rs", "clock_constraints"),
+        ("timed.rs", "clock_constraints_with_budget"),
+        ("timed.rs", "follow_carries"),
+        ("timed.rs", "follow_carries_with_budget"),
+        ("timed.rs", "model_constants"),
     ],
     checker_crates: &["tools/fsl-probability-check"],
     settling_files: &[
@@ -542,29 +547,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         )],
     ),
     row(
-        "S-15",
-        Rule::SharedSemantics,
-        &[("timed.rs", &["fsl-replay/src/timed.rs"])],
-    ),
-    row(
-        "P-2",
-        Rule::ProducerCall,
-        &[
-            (
-                "probability_certificate.rs",
-                &["fsl-replay/src/probability_certificate.rs"],
-            ),
-            (
-                "probability_certificate/key_admission.rs",
-                &["fsl-replay/src/probability_certificate/key_admission.rs"],
-            ),
-            (
-                "probability_certificate/document/timed.rs",
-                &["fsl-replay/src/probability_certificate/document/timed.rs"],
-            ),
-        ],
-    ),
-    row(
         "P-6",
         Rule::ProducerCall,
         &[
@@ -725,7 +707,7 @@ const ROUTES: &[&str] = &[
     "R-26", "R-27", "R-28", "R-29", "R-30", "R-31", "R-32", "R-33", "R-34", "R-35", "R-36", "R-37",
     "R-38", "R-39", "R-40", "R-41", "R-42", "R-43", "R-44", "R-45", "R-46", "R-47", "R-48", "R-49",
     "R-50", "R-51", "R-52", "R-53", "R-54", "R-55", "R-56", "R-57", "R-58", "R-59", "R-60", "R-61",
-    "R-62",
+    "R-62", "R-63",
 ];
 
 /// The check's data for this repository.

@@ -28,14 +28,14 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    settle_state_graph, AppliedReduction, CertificateLocus, CertificateRule, Certification,
-    ClauseIdentity, ClauseRootRefusal, DisagreementCause, Execution, GraphEvidence,
-    GraphReplayResult, GraphReplaySettlement, GraphWitness, HyperIdentity, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath, OpenCause, ProofBasis,
-    ReachedLimit, ResultLabel, RunEnd, SettlementBasis, StateGraphCertificate, StateGraphIdentity,
-    StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm,
-    StateGraphRecord, TerminalValue, Truth, Verdict, WitnessPath, WitnessSource,
-    DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    combine_instance_records, settle_state_graph, AppliedReduction, CertificateLocus,
+    CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
+    Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
+    HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
+    ModelPath, OpenCause, ProofBasis, ReachedLimit, ResultLabel, RunEnd, SettlementBasis,
+    StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, Truth, Verdict,
+    WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -58,6 +58,7 @@ fn method(limits: ModelCheckLimits) -> StateGraphMethod {
         limits,
         max_depth: None,
         seed: DEFAULT_WITNESS_SEED,
+        state_constraint: false,
     }
 }
 
@@ -195,6 +196,8 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         reductions: Default::default(),
         deadlock_freedom: false,
         max_depth: None,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         limits: no_samples(),
         workers: 1,
         seed: None,
@@ -225,6 +228,58 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         .all(|record| record.method == EXPLICIT_STATE));
 }
 
+/// FR-621-AC-25(k): the request's state constraint is carried into its proof
+/// records, and the selector chooses q's constrained record over p's.
+#[trace("TC-3219", "FR-621-AC-25")]
+#[test]
+fn the_state_graph_request_constraint_reaches_instance_record_selection() {
+    let claims = "constraint AllStates using v on Config::ConfigVersion at current { self.versionNumber >= 0 }\n\
+         always possible AlwaysReachesTwo using v over (c: Config::ConfigVersion) { c.versionNumber = 2 }\n";
+    let world = config_world(claims, &[(0, 0)]);
+    let settle = |state_constraint: bool| {
+        let mut request = world.request(AB, vec![world.item("AlwaysReachesTwo")], no_samples());
+        if state_constraint {
+            request.reductions.constraint = Some("AllStates".to_owned());
+        }
+        check_and_settle_state_graph(request, &Cancel::new(), |_| {
+            Ok(GraphReplayResult {
+                settlement: GraphReplaySettlement::Reproduced,
+                evaluated_predicates: Vec::new(),
+                closure_nodes: None,
+                first_target: None,
+                unique_path: false,
+            })
+        })
+        .expect("the requested state-graph run settles")
+        .records[0][0]
+            .clone()
+    };
+    let p = settle(false);
+    let q = settle(true);
+
+    assert_eq!(
+        p.value,
+        TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Certified,
+        }
+    );
+    assert_eq!(
+        q.value,
+        TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Uncertified,
+        }
+    );
+    assert!(!p.state_constraint, "p's request has no state constraint");
+    assert!(q.state_constraint, "q's request selects AllStates");
+    assert_eq!(
+        combine_instance_records(&[p, q]),
+        1,
+        "FR-621-AC-25(k) selects q's state-constrained record"
+    );
+}
+
 /// FR-167-AC-8: worker count preserves results, including the state-limit
 /// frontier where only the first two successors fit.
 #[trace("TC-592", "FR-167-AC-8")]
@@ -233,6 +288,8 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     let keys = ["a", "b", "c", "d"];
     let world = config_world_over("", REACHES_TWO, &keys, &[vec![0, 0, 0, 0]]);
     let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(&keys, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
@@ -302,6 +359,8 @@ fn state_graph_worker_counts_preserve_ordered_results() {
 fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(AB, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
@@ -1428,6 +1487,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
     let horizon = Settling {
         method: StateGraphMethod {
             max_depth: Some(3),
+            state_constraint: false,
             ..method(no_samples())
         },
         ..Settling::of(no_samples())

@@ -309,6 +309,7 @@ pub(super) fn check<'a>(
             RunRequest {
                 max_depth: request.max_depth,
                 workers: request.workers,
+                fingerprint: request.fingerprint,
                 partial_order: request.reductions.partial_order,
                 stutter_closure,
                 limits: request.limits,
@@ -343,6 +344,7 @@ pub(super) fn check<'a>(
 pub(super) struct ProtocolLivenessOptions<'c> {
     pub(super) workers: usize,
     pub(super) limits: fsl_replay::ModelCheckLimits,
+    pub(super) fingerprint: Option<super::FingerprintOptions>,
     pub(super) ignore_memory_constraints: bool,
     pub(super) instance_bound: Option<InstanceBound>,
     /// The request's state constraint (FR-158).
@@ -460,6 +462,7 @@ where
         RunRequest {
             max_depth,
             workers: options.workers,
+            fingerprint: options.fingerprint,
             partial_order: false,
             stutter_closure: false,
             limits: options.limits,
@@ -753,6 +756,7 @@ fn retained<'l, S: LiveSubject>(
             limits,
             identity,
             max_depth: None,
+            fingerprint: run.request.fingerprint,
         },
         run.request.workers,
         hooks,
@@ -1300,6 +1304,7 @@ impl Totals {
 struct RunRequest<'p> {
     max_depth: Option<usize>,
     workers: usize,
+    fingerprint: Option<super::FingerprintOptions>,
     /// Whether partial-order reduction is selected (FR-156).
     partial_order: bool,
     /// Add an unfair self-loop at every model state (FR-380).
@@ -1449,6 +1454,8 @@ enum Finding<T> {
 enum Halt {
     /// A model expansion stopped.
     Expansion(ExpansionStop),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// An atom's evaluation exhausted the meter.
     Meter(filament_exact::LimitKind),
     /// The caller cancelled the run.
@@ -2483,6 +2490,9 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                         findings: vec![Finding::ConstraintUndefined(cause)],
                     });
                 }
+                Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                    return Err(self.record(Halt::FamilyIncomplete(cause)));
+                }
                 Err(stop) => return Err(self.record(Halt::Expansion(stop))),
             }
         }
@@ -3314,11 +3324,23 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// Every binding is proved: the reductions in the order symmetry,
     /// partial-order (ADR-021 RV-1), else the component certificate.
+    #[implements("FR-126-AC-33")]
     fn proof(
         &self,
         explored: &[Explored<'r, S>],
         stats: RunStats,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
+        if let Some(options) = self.request.fingerprint {
+            let fingerprint_key_inputs = explored.iter().fold(0_u64, |total, run| {
+                total.saturating_add(run.graph.fingerprint_key_inputs())
+            });
+            return Ok(ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+                stats,
+            });
+        }
         let mut reductions: Vec<AppliedReduction> = explored
             .iter()
             .filter_map(|run| run.binding.applied.clone())
@@ -3506,6 +3528,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 fsl_replay::meter_bound(&self.request.meter, counter),
             ),
             Halt::Cancelled(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None),
+            Halt::FamilyIncomplete(cause) => Ending::Stopped(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Halt::Automaton(limit) => reached(ModelCheckLimit::MaxAutomatonStates, limit),
             Halt::RetainedBytes(bound) => reached(ModelCheckLimit::AnalysisRetainedBytes, bound),
             Halt::InitialStates => reached(
@@ -3781,6 +3807,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     }
                     Ok(ConstraintValue::Undefined { cause, .. }) => {
                         constraint_undefined = Some((name, cause));
+                    }
+                    Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                        run.product.record(Halt::FamilyIncomplete(cause));
+                        stop(&mut phase)?;
+                        return Ok(phase);
                     }
                     Err(halt) => {
                         run.product.record(Halt::Expansion(halt));

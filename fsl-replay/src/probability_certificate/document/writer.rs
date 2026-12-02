@@ -63,6 +63,7 @@ impl Reservation for Reserve<'_, '_> {
 
 struct Events<'a> {
     document: &'a ProbabilityCertificateDocument,
+    positive_infinity_values: &'a [ProbabilityProductKey],
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: &'a [super::fairness::Record],
@@ -220,6 +221,28 @@ impl Events<'_> {
         self.text.integer(value.numerator(), writer)?;
         writer.name("denominator")?;
         self.text.integer(value.denominator(), writer)?;
+        writer.end_object()
+    }
+
+    fn value_row<S: Sink + ?Sized>(
+        &self,
+        state: &ProbabilityProductKey,
+        value: Option<&Rational>,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), Error> {
+        self.text.poll()?;
+        writer.begin_object()?;
+        writer.name("state")?;
+        self.text.key(state, writer, false)?;
+        writer.name("value")?;
+        if let Some(value) = value {
+            self.rational(value, writer)?;
+        } else {
+            writer.begin_object()?;
+            writer.name("positive_infinity")?;
+            writer.bool(true)?;
+            writer.end_object()?;
+        }
         writer.end_object()
     }
 
@@ -433,19 +456,43 @@ impl Encode for Events<'_> {
         }
         writer.name("values")?;
         writer.begin_array()?;
-        for row in &self.document.values {
-            self.text.poll()?;
-            writer.begin_object()?;
-            writer.name("state")?;
-            self.text.key(&row.state, writer, false)?;
-            writer.name("value")?;
-            writer.begin_object()?;
-            writer.name("numerator")?;
-            self.text.integer(row.value.numerator(), writer)?;
-            writer.name("denominator")?;
-            self.text.integer(row.value.denominator(), writer)?;
-            writer.end_object()?;
-            writer.end_object()?;
+        if self
+            .document
+            .values
+            .windows(2)
+            .any(|rows| rows[0].state >= rows[1].state)
+            || self
+                .positive_infinity_values
+                .windows(2)
+                .any(|keys| keys[0] >= keys[1])
+        {
+            return Err(Error::Serialize("noncanonical exact value rows".to_owned()));
+        }
+        let mut finite = self.document.values.iter().peekable();
+        let mut infinite = self.positive_infinity_values.iter().peekable();
+        while finite.peek().is_some() || infinite.peek().is_some() {
+            match (finite.peek(), infinite.peek()) {
+                (Some(row), Some(key)) if row.state == **key => {
+                    return Err(Error::Serialize("duplicate exact value row".to_owned()));
+                }
+                (Some(row), Some(key)) if row.state < **key => {
+                    self.value_row(&row.state, Some(&row.value), writer)?;
+                    finite.next();
+                }
+                (Some(_), Some(key)) => {
+                    self.value_row(key, None, writer)?;
+                    infinite.next();
+                }
+                (Some(row), None) => {
+                    self.value_row(&row.state, Some(&row.value), writer)?;
+                    finite.next();
+                }
+                (None, Some(key)) => {
+                    self.value_row(key, None, writer)?;
+                    infinite.next();
+                }
+                (None, None) => break,
+            }
         }
         writer.end_array()?;
         writer.name("ranking")?;
@@ -500,7 +547,7 @@ pub(super) fn encode_profile(
     cancel: &Cancel,
     cyclic_mdp: bool,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    encode_fair_profile(document, limits, cancel, cyclic_mdp, false, &[])
+    encode_fair_profile(document, limits, cancel, cyclic_mdp, false, &[], &[])
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
@@ -511,6 +558,7 @@ pub(super) fn encode_fair_profile(
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: &[super::fairness::Record],
+    positive_infinity_values: &[ProbabilityProductKey],
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     encode_role_profile(
         document,
@@ -519,6 +567,7 @@ pub(super) fn encode_fair_profile(
         cyclic_mdp,
         fair_mdp,
         fairness,
+        positive_infinity_values,
         CertificateRole::Claim,
     )
 }
@@ -531,6 +580,7 @@ fn encode_role_profile(
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: &[super::fairness::Record],
+    positive_infinity_values: &[ProbabilityProductKey],
     role: CertificateRole,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     poll(cancel)?;
@@ -540,6 +590,23 @@ fn encode_role_profile(
     if document.reward.is_some() && document.event.is_some() {
         return Err(ProbabilityDocumentError::Malformed);
     }
+    if !positive_infinity_values.is_empty()
+        && (document.reward.is_none() || document.timed.is_some() || fair_mdp)
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    if positive_infinity_values
+        .windows(2)
+        .any(|pair| pair[0] >= pair[1])
+        || positive_infinity_values.iter().any(|key| {
+            document
+                .values
+                .binary_search_by(|row| row.state.cmp(key))
+                .is_ok()
+        })
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
     if (cyclic_mdp || document.cyclic_dtmc) && !document.failures.is_empty() {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -547,7 +614,12 @@ fn encode_role_profile(
         .targets
         .len()
         .max(document.failures.len())
-        .max(document.values.len())
+        .max(
+            document
+                .values
+                .len()
+                .saturating_add(positive_infinity_values.len()),
+        )
         .max(document.ranking.len());
     if rows > limits.states {
         return Err(exceeded(
@@ -558,6 +630,7 @@ fn encode_role_profile(
     }
     let events = Events {
         document,
+        positive_infinity_values,
         cyclic_mdp,
         fair_mdp,
         fairness,
@@ -688,6 +761,7 @@ pub(super) fn write_elapsed_quantile_subsystem(
         false,
         false,
         &[],
+        &[],
         CertificateRole::Counterpart,
     )?;
     read_probability_certificate(&bytes, limits, cancel)?;
@@ -708,6 +782,7 @@ mod tests {
         for (bytes, storage_bytes) in [(3, 1_000_000), (1_000_000, 0)] {
             let events = Events {
                 document: &document,
+                positive_infinity_values: &[],
                 role: CertificateRole::Claim,
                 cyclic_mdp: false,
                 fair_mdp: false,
@@ -813,6 +888,7 @@ mod tests {
         let cap = 1 + 2 * (encoded_key + 2);
         let events = Events {
             document: &document,
+            positive_infinity_values: &[],
             role: CertificateRole::Claim,
             cyclic_mdp: false,
             fair_mdp: false,
@@ -855,6 +931,7 @@ mod tests {
         ] {
             let events = Events {
                 document: &document,
+                positive_infinity_values: &[],
                 role: CertificateRole::Claim,
                 cyclic_mdp: false,
                 fair_mdp: false,

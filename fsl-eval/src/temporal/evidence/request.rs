@@ -320,6 +320,8 @@ pub enum Indeterminate {
 /// Why a call returned no truth although it ran (FR-523, FR-524).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvidenceIncomplete {
+    /// A semantic family result was incomplete independently of the meter.
+    Family(crate::semantic_incomplete::SemanticIncomplete),
     /// A counter reached its ceiling.
     Limit(LimitReached),
     /// The meter denied a `temporal.visit` charge.

@@ -70,9 +70,6 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: the work-scoped on-each replay refuses another list"
         );
-        if crate::probability_subject_api::package_route_lacks(route, claims, "False") {
-            return;
-        }
         assert!(
             claims.iter().any(|claim| claim.name == "False"),
             "{route}: the horizon-zero claim is projected"
@@ -166,9 +163,6 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
     let witness = super::undefined_evidence(&world, "Open");
     let limits = world.request("Open", ModelCheckLimits::default()).limits;
     world.on_both_routes(|route, subject, claims| {
-        if crate::probability_subject_api::package_route_lacks(route, claims, "Open") {
-            return;
-        }
         assert!(
             claims.iter().any(|claim| claim.name == "Open"),
             "{route}: the bounded claim is projected"

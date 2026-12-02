@@ -187,7 +187,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-6", "fsl_eval::temporal::letters::CaptureReading", 10),
     shared("S-6", "fsl_eval::temporal::letters::LetterStop", 23),
     shared("S-6", "fsl_eval::temporal::letters::TemporalLetters", 2),
-    shared("S-6", "fsl_eval::temporal::letters::UndefinedCause", 25),
+    shared("S-6", "fsl_eval::temporal::letters::UndefinedCause", 26),
     shared("S-6", "fsl_eval::temporal::observed::letters_valuation", 1),
     shared("S-6", "fsl_eval::temporal::observed::ValuationStop", 2),
     shared("S-6", "fsl_eval::temporal::outcome::TemporalOutcome", 27),
@@ -456,7 +456,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-12",
         "fsl_replay::product_action::ProductAction::parse",
-        5,
+        6,
     ),
     shared(
         "S-12",
@@ -488,25 +488,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "S-14",
         "fsl_replay::model_check::identity::StateGraphIdentity::resolve",
         1,
-    ),
-    shared("S-15", "fsl_replay::timed::clock_constraints", 10),
-    shared("S-15", "fsl_replay::timed::follow_carries", 4),
-    shared("S-15", "fsl_replay::timed::model_constants", 4),
-    shared(
-        "S-15",
-        "fsl_replay::timed::clock_constraints_with_budget",
-        1,
-    ),
-    shared("S-15", "fsl_replay::timed::follow_carries_with_budget", 1),
-    call(
-        "P-2",
-        "fsl_replay::probability_certificate::digital_probability_product_key",
-        3,
-    ),
-    call(
-        "P-2",
-        "fsl_replay::probability_certificate::document::timed::digital_key_clocks",
-        2,
     ),
     call("P-6", "fsl_replay::refinement::history::initial_history", 1),
     call("P-6", "fsl_replay::refinement::history::step_history", 1),

@@ -14,6 +14,7 @@ pub(super) struct Continuations {
     pub(super) can_reach_divergent_observations: BTreeSet<ProbabilityProductKey>,
     /// Raw accounting components excluded from physical staying semantics.
     /// This set is NEVER a physical-lock or payoff-zero certificate.
+    #[cfg(test)]
     pub(super) no_observing_stay: Vec<BTreeSet<ProbabilityProductKey>>,
 }
 
@@ -73,7 +74,7 @@ pub(super) fn classify(
         )?;
     // Numerical closed-stay availability uses MECs. Its complement never
     // defines physical lockhood.
-    let mut no_observing_stay = Vec::new();
+    let mut no_observing_stay = Vec::<BTreeSet<ProbabilityProductKey>>::new();
     for component in components {
         let mut elapsed = false;
         let mut observed = false;
@@ -155,6 +156,7 @@ pub(super) fn classify(
             .into_iter()
             .map(|state| keys[state].clone())
             .collect(),
+        #[cfg(test)]
         no_observing_stay,
     })
 }

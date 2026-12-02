@@ -340,6 +340,13 @@ literal enabledness assertion about an excluded closure point.
     `probability op θ [fraction ... op θ']` pays `[t/T op θ']`, a time-locked
     value 0 reading as `t/T = 0`. A complete fraction with `T = 0` has no
     value, a division by zero (FSpec FR-407-AC-28).
+  - A quantile of a time-window measure (FR-204 "Time-window measures") is
+    certified by FR-1043's documents over this same digital product, and
+    every key such a document or its witness names SHALL be this
+    time-window-measure key, byte for byte: FR-196's untimed measure key is
+    never written around it, the monitor's `remaining` stays `null`, and a
+    censored state keeps its amount. Both sides write and read the key
+    through the one digital key type (ADR-038 RL-5).
 - Over every scheduler, a tie decision state (FR-204 "Ties under every
   scheduler") SHALL be keyed by the complete key of the state it is, with
   FR-196's `pending` member `["tied",remaining]`: `remaining` is the
@@ -402,6 +409,7 @@ source transition nor a numerical certificate condition.
 | FR-920-AC-10 | Both declared reset-position projection values round trip through the typed conditional codec; reset-position/v1 preserves its existing bytes and premises. Unknown values still reject at projection, with no extra clock mask or legacy-family fallback. | Test |
 | FR-920-AC-11 | The seven General controls and distinct COMMIT role use one shared native codec with original activation and authenticated clock-place identities. Malformed controls, roles, key references and pending shapes reject without falling back to the ordinary or reset-position family; their legacy round trips retain their bytes. | Test |
 | FR-920-AC-12 | General long-run evidence uses the exact published original identity/objective, values, ranking, policy, components and fixed corner-limit/v1 realization member sets. Its conditional form uses the existing ratio/optimum/vacuous roles without outer components or realization. All five optimization labels and the original liminf/limsup direction round trip through shared typed owners; unknown fields, wrong family/role or recipe payload reject, and the old timed/reset families continue rejecting General-only forms. | Test |
+| FR-920-AC-13 | On TC-709's `Send` (send at 2 ms, reply at 12 ms, costs 1 and 3), every value and ranking key of the FR-204-AC-56 quantile certificate of `steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2`, and every key of the replayed witness refuting `steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5` (which reaches the censored phase), is byte for byte the time-window-measure key the one digital key type writes from its own members: the model member is the digital state key with `["window",H,w]`, the monitor `["measure",null,phase]` and the accumulator `["steps",activated,amount]`, never `["censored"]`. The same document with one key rewritten to carry FR-196's untimed measure key around it, or with the monitor `["measure","0",phase]`, names a key the rebuilt product does not reach and is rejected `malformed` at `values`. | Test (TC-709) |
 
 ## Dependencies
 

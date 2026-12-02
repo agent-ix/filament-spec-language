@@ -92,6 +92,20 @@ impl Fixture {
             .as_array_mut()
             .expect("operations")
             .retain(|operation| matches!(operation["name"].as_str(), Some("touch" | "flag")));
+        let mut choose = cell["operations"][0].clone();
+        choose["identity"] = json!("ix://test/fill/Cell/choose");
+        choose["name"] = json!("choose");
+        choose["params"] = json!([{
+            "identity": "ix://test/fill/Cell/choose/n", "name": "n",
+            "typeRef": "ix://test/fill/Level", "presence": "required",
+            "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": choose["origin"].clone()
+        }]);
+        cell["operations"]
+            .as_array_mut()
+            .expect("operations")
+            .push(choose);
         let mut other = cell["relationships"][0].clone();
         other["identity"] = json!("ix://test/fill/relationship/other");
         cell["relationships"]
@@ -308,6 +322,333 @@ fn attempt_fixture(captures: &str, run: &str, owns: bool) -> Fixture {
         "post FlagPost using v on M::Cell::flag { self.v = 1 }\n",
         filament_semantic_value::checking::CheckMode::Linked,
     )
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-1")]
+fn package_protocol_forms_correlated_recommendations_execute_and_filter() {
+    for (relationship, expected) in [("Owns", true), ("Other", false)] {
+        let run = format!(
+            "{} recommend Advice by w on M::Cell::touch contracts [] as (advice: Boolean)
+             related by {relationship} (k, k) {{ true }};",
+            attempt("related by Owns (k, k)", "true")
+        );
+        let fixture = attempt_fixture("", &run, true);
+        let graph = fixture.graph();
+        assert_eq!(has_step(&graph, StepKind::Recommend), expected);
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-1", "FR-1048-AC-2")]
+fn package_protocol_forms_all_six_correlated_controls_execute_with_their_binders() {
+    let channel = controls(
+        "related by Owns ((if seen then k else k), k)",
+        "related by Owns ((if tx then k else k), k)",
+    )
+    .replace("send Tx ", "send Sent ")
+    .replace("of Tx ", "of Sent ");
+    let run = format!(
+        "{}
+        effect Applied of Main::Tx as (applied: Boolean)
+            related by Owns ((if applied then k else k), k) {{ applied }};
+        event Seen by w as (seen: Boolean)
+            related by Owns ((if applied then k else k), k) {{ seen }};
+        recommend Advice by w on M::Cell::touch contracts [] as (advice: Boolean)
+            related by Owns ((if seen then k else k), k) {{ true }};
+        {channel}",
+        attempt("related by Owns (k, k)", "true")
+    );
+    for owns in [false, true] {
+        let fixture = attempt_fixture("", &run, owns);
+        let graph = fixture.graph();
+        for kind in [
+            StepKind::Attempt,
+            StepKind::Event,
+            StepKind::Recommend,
+            StepKind::Send,
+            StepKind::Receive,
+        ] {
+            assert_eq!(has_step(&graph, kind), owns, "{kind:?}");
+        }
+        for node in ["Main/Applied", "Main/Seen"] {
+            assert_eq!(
+                graph
+                    .iter()
+                    .flat_map(|state| &state.steps)
+                    .any(|(step, _)| step.node() == Some(node)),
+                owns,
+                "{node}"
+            );
+        }
+    }
+}
+
+fn weak_correlation_routes<M: fill::Explored + Clone>(
+    fixture: &Fixture,
+    memory: M,
+    expected_actions: (bool, bool, bool),
+) {
+    fixture.with_routes(true, |source, package| {
+        let source = ProtocolSystem::new(
+            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            source,
+            memory.clone(),
+        )
+        .expect("source correlation supports this resolved memory model");
+        let package = ProtocolSystem::new_package(
+            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            package,
+            memory,
+        )
+        .expect("package correlation supports the source form");
+        let workers = std::num::NonZeroUsize::new(1).expect("one worker");
+        let source_states = fill::reachable_with_workers(&source, workers).0;
+        let package_states = fill::reachable_with_workers(&package, workers).0;
+        assert_eq!(source_states.len(), package_states.len());
+        let mut sent = false;
+        let mut received = false;
+        let mut undefined = false;
+        for state in &source_states {
+            let counterpart = package_states
+                .iter()
+                .find(|other| other.key == state.key)
+                .expect("each source state has the same package state, queues and memory");
+            assert_eq!(state.steps.len(), counterpart.steps.len());
+            let (source_expansion, _) = source
+                .successors_bounded(&state.state)
+                .expect("source expansion");
+            let (package_expansion, _) = package
+                .successors_bounded(&counterpart.state)
+                .expect("package expansion");
+            assert_eq!(source_expansion.findings, package_expansion.findings);
+            undefined |= source_expansion.findings.iter().any(|finding| {
+                matches!(
+                    finding,
+                    fsl_eval::simulation::model::ModelFinding::ProtocolExpressionUndetermined { .. }
+                )
+            });
+            for (step, next) in &state.steps {
+                sent |= step.kind() == StepKind::Send;
+                received |= step.kind() == StepKind::Receive;
+                let (_, actual_next) = counterpart
+                    .steps
+                    .iter()
+                    .find(|(other, _)| other == step)
+                    .expect("same transition and message identity");
+                assert_eq!(source_states[*next].key, package_states[*actual_next].key);
+                assert_eq!(
+                    source
+                        .footprints(&state.state, &[step])
+                        .expect("source footprint"),
+                    package
+                        .footprints(&counterpart.state, &[step])
+                        .expect("package footprint"),
+                );
+            }
+        }
+        assert_eq!((sent, received, undefined), expected_actions);
+    });
+}
+
+fn weak_channel_fixture(model: &str, position: &str) -> Fixture {
+    let correlated = controls(
+        "related by Owns ((if k.v = 0 then saved else k), k)",
+        "related by Owns ((if tx then saved else k), k)",
+    );
+    let idle = "check Idle using v { true };";
+    let inside = if position == "inside" {
+        correlated.as_str()
+    } else {
+        idle
+    };
+    let background = format!(
+        "parallel Background memory {model} {{ branch work sequence Work {{ {inside} }}
+                 branch idle sequence Other {{ check AlsoIdle using v {{ true }}; }} }}
+                 join all [work, idle];"
+    );
+    let run = match position {
+        "before" => format!("{correlated} {background}"),
+        "after" => format!("{background} {correlated}"),
+        "beside" => format!(
+            "choice Route by w visible () {{
+                    case chosen when {{ true }} sequence Selected {{ {correlated} }}
+                    case other when {{ false }} sequence Unrelated {{ {background} }}
+                }}"
+        ),
+        _ => background,
+    };
+    Fixture::new("capture saved: Reference<M::Cell> = k;", &run, true)
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-8")]
+fn package_protocol_forms_weak_channel_correlation_inside_outside_and_beside_parallels() {
+    use fsl_eval::simulation::protocol::{Ra, Tso};
+    for model in ["sc", "tso", "ra"] {
+        for position in ["inside", "before", "after", "beside"] {
+            let fixture = weak_channel_fixture(model, position);
+            match model {
+                "tso" => weak_correlation_routes(&fixture, Tso::default(), (true, true, false)),
+                "ra" => weak_correlation_routes(&fixture, Ra::default(), (true, true, false)),
+                _ => weak_correlation_routes(&fixture, Sc, (true, true, false)),
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-8")]
+fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_deleted_copies() {
+    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+    for model in ["sc", "tso", "ra"] {
+        for position in ["inside", "before", "after", "beside"] {
+            let fixture = weak_channel_fixture(model, position);
+            let ws = Workspace::new(&format!(
+                "weak-correlation-{model}-{position}-source-absent"
+            ));
+            let limits = match model {
+                "tso" => json!({"max_store_buffer": 2}),
+                "ra" => json!({"max_messages": 2}),
+                _ => json!({}),
+            };
+            let path = request_over(
+                &ws,
+                &fill::unit_text(&fixture.body),
+                &fixture.model,
+                &fixture
+                    .documents
+                    .snapshots
+                    .values()
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                json!({"subject": {"protocol": {"protocol": "P",
+                    "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+                    "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
+                    "items": [{"claim": "P", "kind": "temporal-satisfaction",
+                        "temporal": {"item_kind": "deadlock-freedom", "limits": limits}}]}),
+            );
+            let source = analyze(&path);
+            assert_eq!(label(&source.item(0)), "refuted", "{}", source.document());
+            let package = crate::package_protocol_forms::package_without_sources(&ws, &path);
+            assert_eq!(package.exit, source.exit, "{}", package.document());
+            assert_eq!(package.document()["items"], source.document()["items"]);
+            let item = package.item(0);
+            assert_eq!(item["replay"]["reproduced"], true, "{item}");
+            let models = item["request"]["memory"]
+                .as_array()
+                .expect("resolved memory models");
+            assert_eq!(models.len(), 1, "{item}");
+            assert_eq!(models[0]["model"], model, "{item}");
+            let prefix = item["counterexample"]["prefix"].as_array().expect("prefix");
+            for kind in ["send", "receive"] {
+                assert!(
+                    prefix.iter().any(|step| step["transition"]["step"] == kind),
+                    "{item}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-8")]
+fn package_protocol_forms_weak_correlations_filter_false_and_undefined_candidates() {
+    use fsl_eval::simulation::protocol::{Ra, Tso};
+    for model in ["sc", "tso", "ra"] {
+        for (send, receive, owns, expected) in [
+            (
+                "related by Owns (k, k)",
+                "related by Owns (k, k)",
+                false,
+                (false, false, false),
+            ),
+            (
+                "related by Owns (k, k)",
+                "related by Other (k, k)",
+                true,
+                (true, false, false),
+            ),
+            (
+                "related by Owns ((if q(if tx then 0 else 1) >= 0 then k else k), k)",
+                "related by Owns (k, k)",
+                true,
+                (false, false, true),
+            ),
+        ] {
+            let correlated = controls(send, receive);
+            let run = format!(
+                "parallel Both memory {model} {{
+                 branch work sequence Work {{ {correlated} }}
+                 branch idle sequence Idle {{ check OK using v {{ true }}; }}
+                 }} join all [work, idle];"
+            );
+            let fixture = Fixture::with_prelude(
+                "",
+                "",
+                &run,
+                owns,
+                "function q using v(x: Integer): Integer pure { 6 mod x }\n",
+                filament_semantic_value::checking::CheckMode::Kernel,
+            );
+            match model {
+                "tso" => weak_correlation_routes(&fixture, Tso::default(), expected),
+                "ra" => weak_correlation_routes(&fixture, Ra::default(), expected),
+                _ => weak_correlation_routes(&fixture, Sc, expected),
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-1", "FR-1048-AC-8")]
+fn package_protocol_forms_correlation_binders_keep_the_active_reverse_label_scope() {
+    use fsl_eval::simulation::protocol::{Ra, Tso};
+    let branch = format!(
+        "send Before via spare as (prior: Boolean) {{ prior }}; {}",
+        controls(
+            "related by Owns ((if prior then saved else k), saved)",
+            "related by Owns (saved, (if tx then saved else k))"
+        )
+    );
+    for model in ["sc", "tso", "ra"] {
+        for choice in [false, true] {
+            let run = if choice {
+                format!(
+                    "choice Route by w visible () {{
+                    case z when {{ true }} sequence WorkZ {{ {branch} }}
+                    case a when {{ false }} sequence WorkA {{ {branch} }}
+                }} parallel Background memory {model} {{
+                    branch z sequence Z {{ check OK using v {{ true }}; }}
+                    branch a sequence A {{ check AlsoOK using v {{ true }}; }}
+                }} join all [z, a];"
+                )
+            } else {
+                let other = branch
+                    .replace("prior", "otherprior")
+                    .replace("tx", "othertx")
+                    .replace("rx", "otherrx");
+                format!(
+                    "parallel Both memory {model} {{
+                    branch z sequence WorkZ {{ {branch} }}
+                    branch a sequence WorkA {{ {other} }}
+                }} join all [z, a];"
+                )
+            };
+            let fixture = Fixture::with_channels(
+                "capture saved: Reference<M::Cell> = k;",
+                "channel spare from w to w carries Boolean ordering unordered
+                 delivery exactly-once-premise capacity 2 overflow block;",
+                &run,
+                true,
+            );
+            match model {
+                "tso" => weak_correlation_routes(&fixture, Tso::default(), (true, true, false)),
+                "ra" => weak_correlation_routes(&fixture, Ra::default(), (true, true, false)),
+                _ => weak_correlation_routes(&fixture, Sc, (true, true, false)),
+            }
+        }
+    }
 }
 
 // Attempt application keeps the first satisfying result for each poststate.
@@ -627,21 +968,16 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
     );
 }
 
-#[trace("FR-940-AC-6", "FR-731-AC-1")]
+#[trace("FR-940-AC-6", "FR-731-AC-1", "FR-1048-AC-1")]
 #[test]
-fn correlated_recommend_remains_named_unsupported() {
+fn a_false_recommendation_premise_filters_the_call_without_refusing_the_form() {
     let fixture = Fixture::new("", "recommend Work by w on M::Cell::touch contracts [] as (advice: Boolean) related by Other (k, k) { true };", true);
-    fixture.with_routes(true, |_, native| {
-        assert!(matches!(
-            PackageProtocolProgram::new(&native.model.simulation.input, "P", &[]),
-            Err(PackageProgramRefusal::Correlation { .. })
-        ));
-    });
+    assert!(!has_step(&fixture.graph(), StepKind::Recommend));
 }
 
-#[trace("FR-940-AC-6", "FR-731-AC-1")]
+#[trace("FR-940-AC-6", "FR-731-AC-1", "FR-1048-AC-8")]
 #[test]
-fn weak_package_profile_refuses_correlation_outside_parallel_and_sc_override_executes() {
+fn an_unrelated_weak_parallel_does_not_refuse_correlation_and_sc_override_executes() {
     for control in [controls("related by Owns (k, k)", ""), "attempt Tx by w on M::Cell::touch contracts [] as (worked: Boolean) related by Owns (k, k) { true };".to_owned()] {
     let run = format!("{control} parallel Background memory sc {{ branch idle sequence Idle {{ check OK using v {{ true }}; }} branch other sequence Other {{ check AlsoOK using v {{ true }}; }} }} join all [idle, other];");
     let fixture = Fixture::new("", &run, true);
@@ -660,10 +996,8 @@ fn weak_package_profile_refuses_correlation_outside_parallel_and_sc_override_exe
                 parallel: "P::Main::Background".to_owned(),
                 model,
             }];
-            assert!(matches!(
-                PackageProtocolProgram::new(&native.model.simulation.input, "P", &selection),
-                Err(PackageProgramRefusal::Correlation { .. })
-            ));
+            PackageProtocolProgram::new(&native.model.simulation.input, "P", &selection)
+                .expect("an unrelated weak parallel does not change the control's eligibility");
         }
         let sc = ResolvedMemory::resolve_package(
             &form,
@@ -683,6 +1017,8 @@ fn weak_package_profile_refuses_correlation_outside_parallel_and_sc_override_exe
 fn witness(fixture: &Fixture) -> fsl_replay::TemporalCounterexample<ProtocolTransition> {
     let outcome = fsl_analyze::model_check::check_protocol(
         fsl_analyze::model_check::ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: fixture.subject(),
@@ -753,6 +1089,8 @@ fn replay_both(
             ModelTraceSettlement::Reproduced { .. }
         )),
         (ReplayExpectation::Related(alias), Err(ReplayRefusal::ModelTrace(refusal))) => {
+            assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
+            assert_eq!(refusal.cause(), "invalid-value");
             assert!(
                 matches!(&*refusal, ModelTraceRefusal::ProtocolRelatedBy { step: 0, node, relationship }
                     if node == "Main/Tx" && relationship == alias),
@@ -805,6 +1143,108 @@ fn replay_both(
         &letters,
         ReplayLimits::default(),
     ));
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-8")]
+fn package_protocol_forms_weak_replay_retains_authored_alias_order_and_constraint_precedence() {
+    for model in ["sc", "tso", "ra"] {
+        let background = format!(
+            "parallel Background memory {model} {{
+            branch a sequence A {{ check OK using v {{ true }}; }}
+            branch b sequence B {{ check AlsoOK using v {{ true }}; }}
+        }} join all [a, b];"
+        );
+        let run = |premises: &str| {
+            format!(
+                "{} {background}",
+                controls(premises, "related by Owns (k, k)")
+            )
+        };
+        let passing = Fixture::new(
+            "",
+            &run("related by owns (k, k) related by Owns (k, k) related by owns (k, k)"),
+            true,
+        );
+        let valid = witness(&passing);
+        assert_eq!(valid.prefix[0].transition.kind(), StepKind::Send);
+        replay_both(&passing, valid.clone(), ReplayExpectation::Reproduced);
+        for (premises, owns, alias) in [
+            (
+                "related by owns (k, k) related by Owns (k, k) related by owns (k, k)",
+                false,
+                "owns",
+            ),
+            (
+                "related by owns (k, k) related by Other (k, k) related by owns (k, k)",
+                true,
+                "Other",
+            ),
+            (
+                "related by Other (k, k) related by owns (k, k) related by Other (k, k)",
+                true,
+                "Other",
+            ),
+        ] {
+            let fixture = Fixture::new("", &run(premises), owns);
+            let mut forged = witness(&fixture);
+            assert!(forged.prefix.is_empty());
+            forged.prefix.push(valid.prefix[0].clone());
+            replay_both(&fixture, forged, ReplayExpectation::Related(alias));
+        }
+        let blocked = run("related by owns (k, k)").replace("{ tx }", "{ false }");
+        let fixture = Fixture::new("", &blocked, false);
+        let mut forged = witness(&fixture);
+        assert!(forged.prefix.is_empty());
+        forged.prefix.push(valid.prefix[0].clone());
+        replay_both(&fixture, forged, ReplayExpectation::NotEnabled);
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-1")]
+fn package_protocol_forms_recommendation_replay_refuses_altered_arguments() {
+    let run = "recommend Advice by w on M::Cell::choose contracts [Chosen]
+        as (advice: Boolean) related by Owns (k, k) { true };";
+    let fixture = |argument| {
+        Fixture::with_prelude(
+            "",
+            "",
+            run,
+            true,
+            &format!("pre Chosen using v on M::Cell::choose {{ n = {argument} }}\n"),
+            filament_semantic_value::checking::CheckMode::Linked,
+        )
+    };
+    let original = fixture(0);
+    let valid = witness(&original);
+    let original_step = &valid.prefix[0].transition;
+    assert_eq!(original_step.kind(), StepKind::Recommend);
+    let original_record = original_step.recommendation().expect("recommendation");
+    assert_eq!(original_record.arguments.len(), 1);
+    replay_both(&original, valid.clone(), ReplayExpectation::Reproduced);
+
+    let foreign = fixture(1);
+    let alternate = witness(&foreign);
+    let foreign_step = &alternate.prefix[0].transition;
+    let foreign_record = foreign_step
+        .recommendation()
+        .expect("foreign recommendation");
+    assert_ne!(original_record.arguments, foreign_record.arguments);
+    let mut forged = valid;
+    forged.prefix[0].transition = forged.prefix[0]
+        .transition
+        .clone()
+        .with_recommendation_arguments_from(foreign_step);
+    let altered = forged.prefix[0]
+        .transition
+        .recommendation()
+        .expect("altered recommendation");
+    assert_eq!(altered.arguments, foreign_record.arguments);
+    assert_eq!(altered.node, original_record.node);
+    assert_eq!(altered.operation, original_record.operation);
+    assert_eq!(altered.receiver, original_record.receiver);
+    replay_both(&original, forged, ReplayExpectation::NotEnabled);
 }
 
 #[trace("FR-731-AC-2", "FR-731-AC-3", "FR-940-AC-6", "FSpec-FR-831")]

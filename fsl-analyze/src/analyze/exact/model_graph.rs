@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's own breadth-first model graph for subject admission
-//! (FR-1051 P-5): states reached from the one initial state, labelled by the
+//! (FR-1051 P-5): states reached from every initial state, labelled by the
 //! key the reading chooses, with each state's target reading and its
 //! positive-probability choices. The checker builds its graph with its own
 //! code; neither calls the other.
@@ -16,6 +16,7 @@ use fsl_replay::{
     ProbabilityDocumentLimit, ProbabilityKeyAdmission,
 };
 use fsl_semantics::check::{CheckedPredicate, Workload};
+use ix_trace_rs::implements;
 
 /// One positive-probability successor.
 pub(super) struct Edge {
@@ -33,7 +34,7 @@ pub(super) struct Node {
 
 /// A built graph.
 pub(super) struct Graph {
-    pub(super) initial: Vec<u8>,
+    pub(super) initials: Vec<Vec<u8>>,
     pub(super) states: BTreeMap<Vec<u8>, Node>,
 }
 
@@ -64,6 +65,7 @@ pub(super) trait Reading {
         &mut self,
         scope: &mut Scope<'_>,
         state: &ModelSimState,
+        binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError>;
     /// Admit `bytes` of retained graph storage.
     fn reserve(
@@ -79,6 +81,7 @@ pub(super) trait Reading {
         key: &[u8],
         state: &ModelSimState,
         terminal: Option<bool>,
+        binding: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError>;
 }
 
@@ -87,6 +90,8 @@ pub(super) trait Reading {
 pub(super) struct Question<'a> {
     pub(super) target: Option<&'a CheckedPredicate>,
     pub(super) binding: Option<&'a ObjectReference>,
+    /// Additional `over` instances. Each gets its own keys and predicate reads.
+    pub(super) additional_bindings: &'a [ObjectReference],
     pub(super) workload: Option<&'a Workload>,
     pub(super) stop_at_target: bool,
     pub(super) visit_after_target: bool,
@@ -238,7 +243,14 @@ fn overflow() -> Built {
     Built::Graph(ExactProbabilityGraphError::TooManyEdges)
 }
 
-/// Build the graph breadth-first from the one initial state.
+/// Build the graph breadth-first from all admitted initial states.
+#[implements(
+    "FR-203-AC-23",
+    "FR-203-AC-24",
+    "FR-203-AC-25",
+    "FR-203-AC-26",
+    "FR-203-AC-27"
+)]
 pub(super) fn build(
     system: &ModelSystem<'_>,
     question: Question<'_>,
@@ -247,37 +259,52 @@ pub(super) fn build(
     cancel: &Cancel,
 ) -> Result<Graph, Built> {
     poll(cancel)?;
-    let [first] = <[ModelSimState; 1]>::try_from(system.initial())
-        .map_err(|_| Built::Graph(ExactProbabilityGraphError::UnsupportedInitial))?;
+    let initials = system.initial();
+    if initials.is_empty() {
+        return Err(Built::Graph(ExactProbabilityGraphError::NoInitialState));
+    }
     if question.states == 0 {
         return Err(Built::Graph(ExactProbabilityGraphError::LimitReached));
     }
     let (pair, label, entry) = sizes();
-    let root = reading.key(scope, &first)?;
-    reading.reserve(
-        scope,
-        root.len()
-            .checked_mul(2)
-            .and_then(|bytes| bytes.checked_add(pair))
-            .and_then(|bytes| bytes.checked_add(label))
-            .ok_or_else(overflow)?,
-    )?;
-    let mut pending = VecDeque::from([(root.clone(), first)]);
-    let mut seen = BTreeSet::from([root.clone()]);
+    let binding_count = 1_usize.saturating_add(question.additional_bindings.len());
+    let mut roots = Vec::with_capacity(initials.len().saturating_mul(binding_count));
+    let mut pending = VecDeque::new();
+    let mut seen = BTreeSet::new();
+    let bindings =
+        std::iter::once(question.binding).chain(question.additional_bindings.iter().map(Some));
+    for binding in bindings {
+        for initial in &initials {
+            poll(cancel)?;
+            let root = reading.key(scope, initial, binding)?;
+            reading.reserve(
+                scope,
+                root.len()
+                    .checked_mul(2)
+                    .and_then(|bytes| bytes.checked_add(pair))
+                    .and_then(|bytes| bytes.checked_add(label))
+                    .ok_or_else(overflow)?,
+            )?;
+            if seen.insert(root.clone()) {
+                roots.push(root.clone());
+                pending.push_back((root, initial.clone(), binding));
+            }
+        }
+    }
     let mut states = BTreeMap::new();
     let mut edges = 0_usize;
-    while let Some((key, state)) = pending.pop_front() {
+    while let Some((key, state, binding)) = pending.pop_front() {
         poll(cancel)?;
         let expanded = question
             .expand
             .is_none_or(|named| named.contains(key.as_slice()));
         if expanded && !question.visit_after_target {
-            reading.visit(scope, &key, &state, None)?;
+            reading.visit(scope, &key, &state, None, binding)?;
         }
         let terminal = match question.target {
             Some(target) => {
                 let readings = system
-                    .state_predicates_with_cancel(&state, &[(target, question.binding)], cancel)
+                    .state_predicates_with_cancel(&state, &[(target, binding)], cancel)
                     .map_err(|stop| match poll(cancel) {
                         Err(error) => error,
                         Ok(()) => ProbabilityDocumentError::Build(Box::new(
@@ -303,7 +330,7 @@ pub(super) fn build(
             None => None,
         };
         if expanded && question.visit_after_target {
-            reading.visit(scope, &key, &state, terminal)?;
+            reading.visit(scope, &key, &state, terminal, binding)?;
         }
         if !expanded || terminal.is_some() && question.stop_at_target {
             reading.reserve(scope, entry)?;
@@ -351,7 +378,7 @@ pub(super) fn build(
                 if probability.is_zero() {
                     continue;
                 }
-                let target = reading.key(scope, &successor)?;
+                let target = reading.key(scope, &successor, binding)?;
                 edges = edges.checked_add(1).ok_or_else(overflow)?;
                 if edges > question.edges {
                     return Err(Built::Graph(ExactProbabilityGraphError::EdgeLimitReached));
@@ -376,7 +403,7 @@ pub(super) fn build(
                             .ok_or_else(overflow)?,
                     )?;
                     seen.insert(target.clone());
-                    pending.push_back((target.clone(), successor));
+                    pending.push_back((target.clone(), successor, binding));
                 }
                 choice.push(Edge {
                     target,
@@ -389,7 +416,7 @@ pub(super) fn build(
         states.insert(key, Node { terminal, choices });
     }
     Ok(Graph {
-        initial: root,
+        initials: roots,
         states,
     })
 }

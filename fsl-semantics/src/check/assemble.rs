@@ -28,7 +28,7 @@
 //! A predicate is a function of kind `Predicate` and assembles as a function.
 
 use filament_checked::node::AuthoredBound;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use filament_exact::{
     Cancel, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
@@ -2642,225 +2642,337 @@ fn model_value_type(
     variant_shapes: &BTreeMap<&DeclarationKey, EnumShape>,
     units: &BTreeMap<String, filament_exact::UnitId>,
 ) -> Result<ValueType, Unmapped> {
-    // A package sequence type is the sequence of its items (FSpec FR-154),
-    // a chain of them nested sequences, and a package alias the type it
-    // aliases; one that returns to a type it passed is broken.
-    let (items, sequences) =
-        unaliased(value_type, |key| records.get(key).copied()).ok_or(Unmapped::Broken)?;
-    if !std::ptr::eq(items, value_type) {
+    fsl_foundation::walk::fold(
+        &mut MappedType {
+            records,
+            identities,
+            meaning_handles,
+            variant_shapes,
+            units,
+        },
+        (value_type, multiplicity),
+    )
+}
+
+/// The inputs of [`model_value_type`]'s walk over the package type graph
+/// (FR-356 Behavior 5: no native recursion per level of the type).
+struct MappedType<'a> {
+    records: &'a BTreeMap<&'a DeclarationKey, &'a DomainPackageRecord>,
+    identities: &'a BTreeMap<DeclarationKey, EffectiveId>,
+    meaning_handles: &'a BTreeMap<DeclarationKey, NodeKey>,
+    variant_shapes: &'a BTreeMap<&'a DeclarationKey, EnumShape>,
+    units: &'a BTreeMap<String, filament_exact::UnitId>,
+}
+
+/// What an open node of [`MappedType`] keeps until its children finish.
+enum MappedFrame<'a> {
+    /// A sequence or alias chain: its one child is the unaliased type, and
+    /// `sequences` nested sequences wrap it.
+    Wrapped {
+        sequences: usize,
+        multiplicity: Multiplicity,
+    },
+    /// A package option type: its one child is the payload.
+    Option { multiplicity: Multiplicity },
+    /// A package map type: the children are the key type (unless the key is
+    /// a native `Text`, which is `key`) and then the value type.
+    Map {
+        map: &'a MapTypeRecord,
+        multiplicity: Multiplicity,
+        key: Option<ValueType>,
+        bound: Option<CardinalityBound>,
+        awaiting_key: bool,
+    },
+}
+
+/// A package map type's declared entry-count bound.
+fn map_bound(map: &MapTypeRecord) -> Result<Option<CardinalityBound>, Unmapped> {
+    match map.upper {
+        Some(upper) => Ok(Some(
+            CardinalityBound::new(map.lower, upper).map_err(|_| Unmapped::Broken)?,
+        )),
+        None => Ok(None),
+    }
+}
+
+impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
+    type Node = (&'a ValueTypeRef, Multiplicity);
+    type Frame = MappedFrame<'a>;
+    type Out = ValueType;
+    type Err = Unmapped;
+
+    fn enter(
+        &mut self,
+        (value_type, multiplicity): Self::Node,
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, Self::Node>,
+    ) -> Result<fsl_foundation::walk::Entered<Self::Frame, ValueType>, Unmapped> {
+        use fsl_foundation::walk::Entered;
+
+        let Self {
+            records,
+            identities,
+            meaning_handles,
+            variant_shapes,
+            units,
+        } = *self;
         let single = Multiplicity {
             lower: 1,
             upper: Some(1),
             ordered: false,
             unique: true,
         };
-        let mut element = model_value_type(
-            items,
-            single,
-            records,
-            identities,
-            meaning_handles,
-            variant_shapes,
-            units,
-        )?;
-        for _ in 0..sequences {
-            element =
-                ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None));
+        // A package sequence type is the sequence of its items (FSpec FR-154),
+        // a chain of them nested sequences, and a package alias the type it
+        // aliases; one that returns to a type it passed is broken.
+        let (items, sequences) =
+            unaliased(value_type, |key| records.get(key).copied()).ok_or(Unmapped::Broken)?;
+        if !std::ptr::eq(items, value_type) {
+            kids.push((items, single));
+            return Ok(Entered::Open(MappedFrame::Wrapped {
+                sequences,
+                multiplicity,
+            }));
         }
-        return with_multiplicity(element, multiplicity);
-    }
-    let element = match value_type {
-        ValueTypeRef::Clock => return Err(Unmapped::Unsupported),
-        ValueTypeRef::Resolved(value_type) => {
-            return with_multiplicity((**value_type).clone(), multiplicity);
-        }
-        ValueTypeRef::Native(native) => match native {
-            NativeValueType::Boolean => ValueType::Boolean,
-            NativeValueType::Integer => ValueType::Integer,
-            NativeValueType::Uuid => ValueType::Uuid,
-            NativeValueType::Timestamp => ValueType::Timestamp,
-            NativeValueType::Duration => ValueType::Quantity(
-                units
-                    .get("s")
-                    .ok_or_else(|| Unmapped::QuantityName("s".to_owned()))?
-                    .clone(),
-            ),
-            NativeValueType::Bytes => ValueType::Bytes,
-            NativeValueType::JsonObject => ValueType::JsonObject,
-            NativeValueType::Float32 => {
-                ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact))
+        let element = match value_type {
+            ValueTypeRef::Clock => return Err(Unmapped::Unsupported),
+            ValueTypeRef::Resolved(value_type) => {
+                return Ok(Entered::Done(with_multiplicity(
+                    (**value_type).clone(),
+                    multiplicity,
+                )?));
             }
-            NativeValueType::Float64 => {
-                ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact))
-            }
-            // FR-056 admits these native names at the domain-package boundary,
-            // but the current checked-model value algebra has no corresponding
-            // element types. Preserve them in intake; do not coerce either to
-            // text or an integer during assembly.
-            NativeValueType::String => ValueType::String,
-            // Bare, these have no checked type: the member is admitted and
-            // refused where used (FR-056-AC-43).
-            NativeValueType::Rational | NativeValueType::Decimal | NativeValueType::Text => {
-                return Err(Unmapped::Untyped(String::new()));
-            }
-        },
-        ValueTypeRef::Unit(name) => ValueType::Quantity(
-            units
-                .get(name)
-                .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
-                .clone(),
-        ),
-        ValueTypeRef::Package(key) => match records.get(key) {
-            Some(DomainPackageRecord::ObjectType(_)) => {
-                ValueType::Reference(identities.get(key).ok_or(Unmapped::Broken)?.clone())
-            }
-            Some(
-                DomainPackageRecord::RecordValueType(_)
-                | DomainPackageRecord::TupleValueType(_)
-                | DomainPackageRecord::EventType(_),
-            ) => ValueType::Composite(meaning_handles.get(key).ok_or(Unmapped::Broken)?.clone()),
-            Some(DomainPackageRecord::ScalarType(scalar)) => match &scalar.domain {
-                ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
-                    IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
-                        .map_err(|_| Unmapped::Unsupported)?,
-                ),
-                ScalarValueDomain::Text(text) => ValueType::Text(*text),
-                ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
-                ScalarValueDomain::Rational {
-                    domain: Some(domain),
-                    unit: None,
-                } => ValueType::Rational(domain.clone()),
-                ScalarValueDomain::Rational {
-                    domain: Some(domain),
-                    unit: Some(name),
-                } => {
-                    let unit = units
-                        .get(name)
-                        .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
-                        .clone();
-                    ValueType::carried_quantity(CarriedQuantityType::new(
-                        unit,
-                        QuantityCarrier::Rational(domain.clone()),
-                    ))
-                }
-                // FR-505-AC-6: a Rational value type with no constraints
-                // has no checked type, as a bare native Rational has none.
-                ScalarValueDomain::Rational { domain: None, .. } => {
-                    return Err(Unmapped::Untyped(String::new()));
-                }
-                ScalarValueDomain::Native(NativeValueType::Uuid) => ValueType::Uuid,
-                ScalarValueDomain::Native(NativeValueType::Timestamp) => ValueType::Timestamp,
-                ScalarValueDomain::Native(NativeValueType::Bytes) => ValueType::Bytes,
-                ScalarValueDomain::Native(NativeValueType::JsonObject) => ValueType::JsonObject,
-                // A value type bound to native Decimal by `target` carries no
-                // policy, so it has no checked type, as the bare native has none.
-                ScalarValueDomain::Native(NativeValueType::Decimal) => {
-                    return Err(Unmapped::Untyped(String::new()));
-                }
-                ScalarValueDomain::Native(_) => return Err(Unmapped::Unsupported),
-            },
-            Some(DomainPackageRecord::OptionType(option)) => {
-                let (inner, sequences) = unaliased(&option.inner, |key| records.get(key).copied())
-                    .ok_or(Unmapped::Unsupported)?;
-                // Option cannot directly wrap another option or a clock
-                // place, including through aliases. A sequence boundary is
-                // a real value type boundary, so Sequence<Option<T>> remains
-                // valid as the payload of a different option.
-                if sequences == 0
-                    && (matches!(inner, ValueTypeRef::Clock)
-                        || matches!(inner, ValueTypeRef::Package(key)
-                            if matches!(records.get(key), Some(DomainPackageRecord::OptionType(_)))))
-                {
-                    return Err(Unmapped::Unsupported);
-                }
-                ValueType::option(model_value_type(
-                    &option.inner,
-                    Multiplicity {
-                        lower: 1,
-                        upper: Some(1),
-                        ordered: false,
-                        unique: true,
-                    },
-                    records,
-                    identities,
-                    meaning_handles,
-                    variant_shapes,
-                    units,
-                )?)
-            }
-            Some(DomainPackageRecord::MapType(map)) => {
-                // A package map type declares its key type, value type and
-                // entry-count bound (FSpec FR-154 "Map types").
-                let element = |value_type: &ValueTypeRef| {
-                    model_value_type(
-                        value_type,
-                        Multiplicity {
-                            lower: 1,
-                            upper: Some(1),
-                            ordered: false,
-                            unique: true,
-                        },
-                        records,
-                        identities,
-                        meaning_handles,
-                        variant_shapes,
-                        units,
-                    )
-                };
-                // A native `Text` key (no bounds, no profile) is keyed by its
-                // exact Unicode scalar sequence as a `String` key is (FSpec
-                // FR-154 "Map types", FR-144): it is the key type only, a
-                // member typed bare `Text` still has no type. Float keys are
-                // still rejected by `MapType`'s canonical key rules.
-                let mut named = &map.keys;
-                for _ in 0..=records.len() {
-                    match named {
-                        ValueTypeRef::Package(alias) => match records.get(alias) {
-                            Some(DomainPackageRecord::AliasType(alias)) => named = &alias.target,
-                            _ => break,
-                        },
-                        _ => break,
-                    }
-                }
-                let key_type = if matches!(named, ValueTypeRef::Native(NativeValueType::Text)) {
-                    ValueType::String
-                } else if matches!(
-                    named,
-                    ValueTypeRef::Native(NativeValueType::Float32 | NativeValueType::Float64)
-                ) {
-                    return Err(Unmapped::Unsupported);
-                } else {
-                    element(&map.keys)?
-                };
-                let bound = match map.upper {
-                    Some(upper) => Some(
-                        filament_exact::CardinalityBound::new(map.lower, upper)
-                            .map_err(|_| Unmapped::Broken)?,
-                    ),
-                    None => None,
-                };
-                ValueType::Map(std::sync::Arc::new(
-                    filament_exact::MapType::new(key_type, element(&map.values)?, bound)
-                        .map_err(|_| Unmapped::Unsupported)?,
-                ))
-            }
-            // FR-360 item 3: a payload-free variant type is its enum type,
-            // never a `Reference`. Payload-bearing variants use their union
-            // composite handle instead.
-            Some(DomainPackageRecord::Enum(_)) => match variant_shapes.get(key) {
-                Some(shape) => ValueType::Enum(shape.clone()),
-                None => ValueType::Composite(
-                    meaning_handles
-                        .get(key)
-                        .ok_or(Unmapped::Unsupported)?
+            ValueTypeRef::Native(native) => match native {
+                NativeValueType::Boolean => ValueType::Boolean,
+                NativeValueType::Integer => ValueType::Integer,
+                NativeValueType::Uuid => ValueType::Uuid,
+                NativeValueType::Timestamp => ValueType::Timestamp,
+                NativeValueType::Duration => ValueType::Quantity(
+                    units
+                        .get("s")
+                        .ok_or_else(|| Unmapped::QuantityName("s".to_owned()))?
                         .clone(),
                 ),
+                NativeValueType::Bytes => ValueType::Bytes,
+                NativeValueType::JsonObject => ValueType::JsonObject,
+                NativeValueType::Float32 => {
+                    ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact))
+                }
+                NativeValueType::Float64 => {
+                    ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact))
+                }
+                // FR-056 admits these native names at the domain-package boundary,
+                // but the current checked-model value algebra has no corresponding
+                // element types. Preserve them in intake; do not coerce either to
+                // text or an integer during assembly.
+                NativeValueType::String => ValueType::String,
+                // Bare, these have no checked type: the member is admitted and
+                // refused where used (FR-056-AC-43).
+                NativeValueType::Rational | NativeValueType::Decimal | NativeValueType::Text => {
+                    return Err(Unmapped::Untyped(String::new()));
+                }
             },
-            Some(_) => return Err(Unmapped::Unsupported),
-            None => return Err(Unmapped::Broken),
-        },
-    };
-    with_multiplicity(element, multiplicity)
+            ValueTypeRef::Unit(name) => ValueType::Quantity(
+                units
+                    .get(name)
+                    .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
+                    .clone(),
+            ),
+            ValueTypeRef::Package(key) => match records.get(key) {
+                Some(DomainPackageRecord::ObjectType(_)) => {
+                    ValueType::Reference(identities.get(key).ok_or(Unmapped::Broken)?.clone())
+                }
+                Some(
+                    DomainPackageRecord::RecordValueType(_)
+                    | DomainPackageRecord::TupleValueType(_)
+                    | DomainPackageRecord::EventType(_),
+                ) => {
+                    ValueType::Composite(meaning_handles.get(key).ok_or(Unmapped::Broken)?.clone())
+                }
+                Some(DomainPackageRecord::ScalarType(scalar)) => match &scalar.domain {
+                    ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
+                        IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
+                            .map_err(|_| Unmapped::Unsupported)?,
+                    ),
+                    ScalarValueDomain::Text(text) => ValueType::Text(*text),
+                    ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
+                    ScalarValueDomain::Rational {
+                        domain: Some(domain),
+                        unit: None,
+                    } => ValueType::Rational(domain.clone()),
+                    ScalarValueDomain::Rational {
+                        domain: Some(domain),
+                        unit: Some(name),
+                    } => {
+                        let unit = units
+                            .get(name)
+                            .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
+                            .clone();
+                        ValueType::carried_quantity(CarriedQuantityType::new(
+                            unit,
+                            QuantityCarrier::Rational(domain.clone()),
+                        ))
+                    }
+                    // FR-505-AC-6: a Rational value type with no constraints
+                    // has no checked type, as a bare native Rational has none.
+                    ScalarValueDomain::Rational { domain: None, .. } => {
+                        return Err(Unmapped::Untyped(String::new()));
+                    }
+                    ScalarValueDomain::Native(NativeValueType::Uuid) => ValueType::Uuid,
+                    ScalarValueDomain::Native(NativeValueType::Timestamp) => ValueType::Timestamp,
+                    ScalarValueDomain::Native(NativeValueType::Bytes) => ValueType::Bytes,
+                    ScalarValueDomain::Native(NativeValueType::JsonObject) => ValueType::JsonObject,
+                    // A value type bound to native Decimal by `target` carries no
+                    // policy, so it has no checked type, as the bare native has none.
+                    ScalarValueDomain::Native(NativeValueType::Decimal) => {
+                        return Err(Unmapped::Untyped(String::new()));
+                    }
+                    ScalarValueDomain::Native(_) => return Err(Unmapped::Unsupported),
+                },
+                Some(DomainPackageRecord::OptionType(option)) => {
+                    let (inner, sequences) =
+                        unaliased(&option.inner, |key| records.get(key).copied())
+                            .ok_or(Unmapped::Unsupported)?;
+                    // Option cannot directly wrap another option or a clock
+                    // place, including through aliases. A sequence boundary is
+                    // a real value type boundary, so Sequence<Option<T>> remains
+                    // valid as the payload of a different option.
+                    if sequences == 0
+                        && (matches!(inner, ValueTypeRef::Clock)
+                            || matches!(inner, ValueTypeRef::Package(key)
+                                if matches!(records.get(key), Some(DomainPackageRecord::OptionType(_)))))
+                    {
+                        return Err(Unmapped::Unsupported);
+                    }
+                    kids.push((&option.inner, single));
+                    return Ok(Entered::Open(MappedFrame::Option { multiplicity }));
+                }
+                Some(DomainPackageRecord::MapType(map)) => {
+                    // A package map type declares its key type, value type and
+                    // entry-count bound (FSpec FR-154 "Map types").
+                    //
+                    // A native `Text` key (no bounds, no profile) is keyed by its
+                    // exact Unicode scalar sequence as a `String` key is (FSpec
+                    // FR-154 "Map types", FR-144): it is the key type only, a
+                    // member typed bare `Text` still has no type. Float keys are
+                    // still rejected by `MapType`'s canonical key rules.
+                    let mut named = &map.keys;
+                    for _ in 0..=records.len() {
+                        match named {
+                            ValueTypeRef::Package(alias) => match records.get(alias) {
+                                Some(DomainPackageRecord::AliasType(alias)) => {
+                                    named = &alias.target
+                                }
+                                _ => break,
+                            },
+                            _ => break,
+                        }
+                    }
+                    if matches!(named, ValueTypeRef::Native(NativeValueType::Text)) {
+                        let bound = map_bound(map)?;
+                        kids.push((&map.values, single));
+                        return Ok(Entered::Open(MappedFrame::Map {
+                            map,
+                            multiplicity,
+                            key: Some(ValueType::String),
+                            bound,
+                            awaiting_key: false,
+                        }));
+                    } else if matches!(
+                        named,
+                        ValueTypeRef::Native(NativeValueType::Float32 | NativeValueType::Float64)
+                    ) {
+                        return Err(Unmapped::Unsupported);
+                    }
+                    // The bound is read after the key type resolved and before
+                    // the value type does, as the recursive body did.
+                    kids.push((&map.keys, single));
+                    kids.push((&map.values, single));
+                    return Ok(Entered::Open(MappedFrame::Map {
+                        map,
+                        multiplicity,
+                        key: None,
+                        bound: None,
+                        awaiting_key: true,
+                    }));
+                }
+                // FR-360 item 3: a payload-free variant type is its enum type,
+                // never a `Reference`. Payload-bearing variants use their union
+                // composite handle instead.
+                Some(DomainPackageRecord::Enum(_)) => match variant_shapes.get(key) {
+                    Some(shape) => ValueType::Enum(shape.clone()),
+                    None => ValueType::Composite(
+                        meaning_handles
+                            .get(key)
+                            .ok_or(Unmapped::Unsupported)?
+                            .clone(),
+                    ),
+                },
+                Some(_) => return Err(Unmapped::Unsupported),
+                None => return Err(Unmapped::Broken),
+            },
+        };
+        Ok(Entered::Done(with_multiplicity(element, multiplicity)?))
+    }
+
+    fn after_child(
+        &mut self,
+        frame: &mut Self::Frame,
+        _child: &ValueType,
+    ) -> Result<fsl_foundation::walk::Flow, Unmapped> {
+        if let MappedFrame::Map {
+            map,
+            bound,
+            awaiting_key,
+            ..
+        } = frame
+        {
+            if *awaiting_key {
+                *awaiting_key = false;
+                *bound = map_bound(map)?;
+            }
+        }
+        Ok(fsl_foundation::walk::Flow::Continue)
+    }
+
+    fn exit(&mut self, frame: Self::Frame, kids: &mut [ValueType]) -> Result<ValueType, Unmapped> {
+        // The child values are moved out; `Boolean` is the cheap stand-in.
+        let last = kids.len().saturating_sub(1);
+        let mut take = |at: usize| std::mem::replace(&mut kids[at], ValueType::Boolean);
+        match frame {
+            MappedFrame::Wrapped {
+                sequences,
+                multiplicity,
+            } => {
+                let mut element = take(0);
+                for _ in 0..sequences {
+                    element = ValueType::collection(CollectionType::new(
+                        CollectionKind::Sequence,
+                        element,
+                        None,
+                    ));
+                }
+                with_multiplicity(element, multiplicity)
+            }
+            MappedFrame::Option { multiplicity } => {
+                with_multiplicity(ValueType::option(take(0)), multiplicity)
+            }
+            MappedFrame::Map {
+                multiplicity,
+                key,
+                bound,
+                ..
+            } => {
+                let key_type = match key {
+                    Some(key) => key,
+                    None => take(0),
+                };
+                let values = take(last);
+                let map = filament_exact::MapType::new(key_type, values, bound)
+                    .map_err(|_| Unmapped::Unsupported)?;
+                with_multiplicity(ValueType::Map(std::sync::Arc::new(map)), multiplicity)
+            }
+        }
+    }
 }
 
 /// A single clock place, read through aliases without crossing a collection.
@@ -2868,16 +2980,17 @@ fn clock_place_type(
     value_type: &ValueTypeRef,
     records: &BTreeMap<&DeclarationKey, &DomainPackageRecord>,
 ) -> bool {
-    match unaliased(value_type, |key| records.get(key).copied()) {
-        Some((ValueTypeRef::Clock, _)) => true,
-        Some((ValueTypeRef::Package(key), 0)) => match records.get(key) {
-            Some(DomainPackageRecord::SequenceType(sequence)) => {
-                clock_place_type(&sequence.items, records)
-            }
-            Some(DomainPackageRecord::MapType(map)) => clock_place_type(&map.values, records),
-            _ => false,
-        },
-        _ => false,
+    let mut current = value_type;
+    loop {
+        match unaliased(current, |key| records.get(key).copied()) {
+            Some((ValueTypeRef::Clock, _)) => return true,
+            Some((ValueTypeRef::Package(key), 0)) => match records.get(key) {
+                Some(DomainPackageRecord::SequenceType(sequence)) => current = &sequence.items,
+                Some(DomainPackageRecord::MapType(map)) => current = &map.values,
+                _ => return false,
+            },
+            _ => return false,
+        }
     }
 }
 
@@ -3988,6 +4101,20 @@ pub fn model_operation_table<'v>(
 /// Assemble the data declarations of an already normalized selected model.
 /// The caller supplies the authenticated declaration span and retains its
 /// existing unit environment; this does not normalize the model again.
+fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeShape) -> bool {
+    let (CompositeShape::Union(held), CompositeShape::Union(declared)) = (held, declared) else {
+        return false;
+    };
+    held.len() == declared.len()
+        && held.iter().zip(declared).all(|(held, declared)| {
+            held.member().is_some()
+                && declared.member().is_none()
+                && held.identifier() == declared.identifier()
+                && held.positions() == declared.positions()
+        })
+}
+
+#[implements("FR-940-AC-29")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
@@ -4032,11 +4159,17 @@ pub(crate) fn dense_model_data_environment(
         .map(|declaration| (declaration.key(), declaration.clone()))
         .collect();
     for declaration in declared.composites {
-        if composites
-            .get(&declaration.key())
-            .is_some_and(|held| held.shape() != declaration.shape())
-        {
-            return Err(unread(declaration.name().to_owned()));
+        if let Some(held) = composites.get(&declaration.key()) {
+            if held.shape() != declaration.shape() {
+                if verified_union_matches_resolved(held.shape(), declaration.shape()) {
+                    // Dense-model assembly carries the same union topology
+                    // with resolved names. Retain the admitted package
+                    // declaration, whose verified members are required to
+                    // construct runtime union values.
+                    continue;
+                }
+                return Err(unread(declaration.name().to_owned()));
+            }
         }
         composites.insert(declaration.key(), declaration);
     }
@@ -4128,16 +4261,28 @@ fn relax_widening(
         chain.push(next);
     }
     let mut changed = false;
-    for object_type in object_types
-        .iter_mut()
+    let same_declaration_types: Vec<_> = object_types
+        .iter()
         .filter(|ty| ty.name() == declaration)
-    {
+        .flat_map(|ty| ty.attributes())
+        .filter(|field| {
+            field.redefines().is_some_and(|link| chain.contains(link))
+                && (field.value_type() != &value_type || field.presence() != presence)
+        })
+        .map(|field| (field.value_type().clone(), field.presence()))
+        .collect();
+    for object_type in object_types.iter_mut() {
+        let same_declaration = object_type.name() == declaration;
         let attributes = object_type
             .attributes()
             .iter()
             .map(|field| {
+                let matches_failed_shape = same_declaration_types.iter().any(|(kind, required)| {
+                    field.value_type() == kind && field.presence() == *required
+                });
                 if let Some(link) = field.redefines().filter(|link| {
-                    chain.contains(link)
+                    (same_declaration && chain.contains(link)
+                        || (!same_declaration && **link == *widened && matches_failed_shape))
                         && (field.value_type() != &value_type || field.presence() != presence)
                 }) {
                     changed = true;
@@ -4182,45 +4327,72 @@ fn differs_only_in_cardinality(child: &ValueType, target: &ValueType) -> bool {
 /// presence or reference widening stays declared and still refuses. The
 /// target is matched by the key of the redefined member.
 fn declare_cardinality_narrowing(object_types: &mut [ObjectTypeDeclaration]) {
-    for _ in 0..=object_types.len() {
-        let mut changed = false;
-        for index in 0..object_types.len() {
-            let mut attributes = Vec::with_capacity(object_types[index].attributes().len());
-            let mut touched = false;
-            for field in object_types[index].attributes() {
-                let target = field.redefines().and_then(|target| {
-                    object_types
-                        .iter()
-                        .find(|ty| ty.key() == target.owner)
-                        .and_then(|ty| ty.attributes().iter().find(|f| f.name() == target.name))
-                });
-                match target {
-                    Some(target)
-                        if differs_only_in_cardinality(field.value_type(), target.value_type()) =>
-                    {
-                        touched = true;
-                        let mut retargeted = FieldDeclaration::new(
-                            field.name(),
-                            target.value_type().clone(),
-                            field.presence(),
-                        );
-                        if let Some(link) = field.redefines() {
-                            retargeted = retargeted.with_redefines(link.clone());
-                        }
-                        attributes.push(retargeted);
-                    }
-                    _ => attributes.push(field.clone()),
-                }
-            }
-            if touched {
-                changed = true;
-                let ty = &object_types[index];
-                object_types[index] = ObjectTypeDeclaration::new(ty.key(), ty.name(), attributes)
-                    .with_supertypes(ty.supertypes().to_vec());
+    let mut fields = object_types
+        .iter()
+        .map(|object_type| object_type.attributes().to_vec())
+        .collect::<Vec<_>>();
+    let mut first_field_by_key = HashMap::new();
+    for (owner, object_type) in object_types.iter().enumerate() {
+        for (field, declaration) in object_type.attributes().iter().enumerate() {
+            first_field_by_key
+                .entry((object_type.key().clone(), declaration.name().to_owned()))
+                .or_insert((owner, field));
+        }
+    }
+
+    let mut children = fields
+        .iter()
+        .map(|owner_fields| vec![Vec::new(); owner_fields.len()])
+        .collect::<Vec<_>>();
+    for (owner, owner_fields) in fields.iter().enumerate() {
+        for (field, declaration) in owner_fields.iter().enumerate() {
+            let Some(target) = declaration.redefines() else {
+                continue;
+            };
+            if let Some(&(target_owner, target_field)) =
+                first_field_by_key.get(&(target.owner.clone(), target.name.clone()))
+            {
+                children[target_owner][target_field].push((owner, field));
             }
         }
-        if !changed {
-            break;
+    }
+
+    let mut pending = fields
+        .iter()
+        .enumerate()
+        .flat_map(|(owner, declarations)| (0..declarations.len()).map(move |field| (owner, field)))
+        .collect::<VecDeque<_>>();
+    let mut changed_owners = vec![false; object_types.len()];
+    while let Some((owner, field)) = pending.pop_front() {
+        let Some(target) = fields[owner][field]
+            .redefines()
+            .and_then(|target| first_field_by_key.get(&(target.owner.clone(), target.name.clone())))
+            .map(|&(target_owner, target_field)| &fields[target_owner][target_field])
+        else {
+            continue;
+        };
+        let declaration = &fields[owner][field];
+        if differs_only_in_cardinality(declaration.value_type(), target.value_type()) {
+            let mut retargeted = FieldDeclaration::new(
+                declaration.name(),
+                target.value_type().clone(),
+                declaration.presence(),
+            );
+            if let Some(link) = declaration.redefines() {
+                retargeted = retargeted.with_redefines(link.clone());
+            }
+            fields[owner][field] = retargeted;
+            changed_owners[owner] = true;
+            pending.extend(children[owner][field].iter().copied());
+        }
+    }
+
+    for (index, (object_type, attributes)) in object_types.iter_mut().zip(fields).enumerate() {
+        if changed_owners[index] {
+            let updated =
+                ObjectTypeDeclaration::new(object_type.key(), object_type.name(), attributes)
+                    .with_supertypes(object_type.supertypes().to_vec());
+            *object_type = updated;
         }
     }
 }
@@ -5709,6 +5881,11 @@ impl PackageDeclarations {
             unit.objects
                 .iter()
                 .map(|object| (object.name.name.clone(), object.name.span)),
+        );
+        declared_type_spans.extend(
+            unit.aliases
+                .iter()
+                .map(|alias| (alias.name.name.clone(), alias.name.span)),
         );
         // FR-094: generated roots for selected model declarations are located
         // at the source `model` selection that admits their package.
@@ -7488,3 +7665,6 @@ mod tests;
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod dimensionless_tests;
+
+#[cfg(test)]
+mod stack_safe_tests;

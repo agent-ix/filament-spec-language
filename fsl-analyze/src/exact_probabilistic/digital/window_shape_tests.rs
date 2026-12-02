@@ -436,24 +436,7 @@ fn a_deep_window_formula_is_shaped_on_a_small_stack() {
             assert!(found.iter().all(|end| **end == half(0) || **end == half(2)));
             // The ends 0/2 and 2/2 are whole units at scale 1.
             let source = shape.source(1).expect("every end is a whole unit");
-            // The source is a residual formula, whose own drop is outside
-            // this walk; take it apart one level at a time.
-            let mut pending = vec![source];
-            while let Some(source) = pending.pop() {
-                match source {
-                    residual::Source::Constant(_) | residual::Source::Atom { .. } => {}
-                    residual::Source::Not(operand)
-                    | residual::Source::Eventually(_, operand)
-                    | residual::Source::Always(_, operand) => pending.push(*operand),
-                    residual::Source::And(left, right)
-                    | residual::Source::Or(left, right)
-                    | residual::Source::Implies(left, right)
-                    | residual::Source::Until(_, left, right) => {
-                        pending.push(*left);
-                        pending.push(*right);
-                    }
-                }
-            }
+            drop(source);
             drop(shape);
         })
         .expect("the thread starts")

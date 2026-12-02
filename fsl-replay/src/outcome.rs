@@ -238,7 +238,9 @@ impl ItemLabel {
             TerminalValue::Declined { .. } => Self::Declined,
             TerminalValue::Unsupported(_) => Self::Unsupported,
             TerminalValue::Incomplete(_) => Self::Incomplete,
-            TerminalValue::Failed | TerminalValue::ToolFailed(_) => Self::Failed,
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
         }
     }
@@ -480,6 +482,21 @@ pub struct ItemDiagnostic {
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
+    /// A provider failure's FR-331 cause type.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    provider_type: Option<&'static str>,
+    /// The failed spill store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store: Option<&'static str>,
+    /// The failed spill operation.
+    #[serde(rename = "operation", skip_serializing_if = "Option::is_none")]
+    spill_operation: Option<&'static str>,
+    /// The stable spill error category.
+    #[serde(rename = "category", skip_serializing_if = "Option::is_none")]
+    storage_category: Option<&'static str>,
+    /// The spill segment, when named by the operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    segment: Option<u64>,
     /// A `bounded-search-incomplete`, `idle-tail-undecided` or
     /// `route-unavailable` cause's reason.
     #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
@@ -549,6 +566,15 @@ pub struct ItemCause {
     /// An `insufficient-data` cause's `min_count`.
     #[serde(skip_serializing_if = "Option::is_none")]
     min_count: Option<u64>,
+    /// The selected width of an inexact fingerprint search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_bits: Option<u8>,
+    /// The run-specific HMAC key as 64 lowercase hexadecimal digits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_seed: Option<String>,
+    /// Every canonical-key input occurrence counted by an inexact search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_key_inputs: Option<u64>,
     /// An accounting limit's attempted counter value, as a decimal string.
     #[serde(skip_serializing_if = "Option::is_none")]
     counter: Option<String>,
@@ -581,7 +607,8 @@ pub struct ItemCause {
     /// (FR-192).
     #[serde(skip_serializing_if = "Option::is_none")]
     refusal: Option<&'static str>,
-    /// A `cross-model-state` refusal's model names (FR-485-AC-20).
+    /// A `cross-model-state` refusal's model names (FSpec FR-485-AC-20): the
+    /// context model's, then each other model's the item reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     models: Option<Vec<String>>,
     /// A `total-above-draw-range` cause's scaled total, as a decimal string
@@ -859,6 +886,11 @@ impl ItemCause {
     fn kind(kind: &'static str) -> Self {
         Self {
             kind: Some(kind),
+            provider_type: None,
+            store: None,
+            spill_operation: None,
+            storage_category: None,
+            segment: None,
             search_reason: None,
             at: None,
             locus: None,
@@ -884,6 +916,9 @@ impl ItemCause {
             required: None,
             count: None,
             min_count: None,
+            fingerprint_bits: None,
+            fingerprint_seed: None,
+            fingerprint_key_inputs: None,
             counter: None,
             lower: None,
             upper: None,
@@ -941,7 +976,7 @@ impl ItemCause {
     }
 
     #[implements("FR-290-AC-16")]
-    #[implements("FR-940-AC-61")]
+    #[implements("FR-127-AC-20", "FR-940-AC-61")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
@@ -967,6 +1002,15 @@ impl ItemCause {
             }) => {
                 item.count = Some(*count);
                 item.min_count = Some(*min_count);
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+            }) => {
+                item.fingerprint_bits = Some(*fingerprint_bits);
+                item.fingerprint_seed = Some(hex_bytes(fingerprint_seed));
+                item.fingerprint_key_inputs = Some(*fingerprint_key_inputs);
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::HypothesesNotEstablished {
                 hypothesis,
@@ -1106,6 +1150,20 @@ impl ItemCause {
                 item.setting = Some(setting);
                 item.bound = Some(exceeded.bound.to_string());
                 item.message = Some(exceeded.to_string());
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayRefusedAtLimit {
+                code,
+                limit,
+            }) => {
+                item.code = Some(code.as_str().to_owned());
+                item.cause = Some(limit.kind().catalog_cause().to_owned());
+                item.setting = Some(limit.setting().name());
+                item.bound = Some(limit.configured_bound().to_string());
+                item.message = Some(
+                    limit
+                        .render(fsl_foundation::diagnostic::RequestKind::Replay)
+                        .to_string(),
+                );
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::StaleDependency {
                 requested,
@@ -1499,6 +1557,7 @@ impl OutcomeItem {
     #[implements("FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6")]
     #[implements("FR-159-AC-3")]
+    #[implements("FR-621-AC-15")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1640,6 +1699,7 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::FamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -1655,6 +1715,15 @@ impl OutcomeItem {
             TerminalValue::Failed => record.diagnostic().map(|diagnostic| ItemCause {
                 code: Some(diagnostic.code().to_owned()),
                 ..ItemCause::kind(diagnostic.cause())
+            }),
+            TerminalValue::SpillStorageFailed(failure) => Some(ItemCause {
+                kind: None,
+                provider_type: Some("spill-storage-failed"),
+                store: Some(failure.store),
+                spill_operation: Some(failure.operation),
+                storage_category: Some(failure.category),
+                segment: failure.segment,
+                ..ItemCause::kind("spill-storage-failed")
             }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
         };
@@ -1682,6 +1751,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_)
             | TerminalValue::Measured(_) => (None, None),
         };
@@ -1695,6 +1765,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => None,
         };
         let diagnostic = match (
@@ -1738,10 +1809,14 @@ impl OutcomeItem {
         let measured = measured.filter(|_| verdict.is_some());
         let notes = match value {
             TerminalValue::Measured(measured_verdict) if verdict.is_some() => {
-                omitted_witnesses(measured_verdict)
+                let mut notes: Vec<ItemNote> = omitted_witnesses(measured_verdict)
                     .into_iter()
                     .map(ItemNote::WitnessOmitted)
-                    .collect()
+                    .collect();
+                if let Some(note) = witnesses_beyond_limit(measured_verdict) {
+                    notes.push(ItemNote::WitnessesBeyondLimit(note));
+                }
+                notes
             }
             _ => Vec::new(),
         };
@@ -2068,20 +2143,41 @@ fn statistical_decision_wire(
     })
 }
 
-/// FSpec FR-410's `estimate`. The backend-provider `Estimate` schema has no
-/// spelling for an absent estimate or a censored quantile, so neither is
-/// written: `None` for no estimate, and no `quantile` member for a censored one.
+/// FSpec FR-410's `estimate`: write the numeric estimate and, when present,
+/// the quantile. A censored quantile carries its finite horizon; an absent
+/// numeric estimate has no member in the backend-provider schema.
+#[implements("FSpec-FR-410-AC-7")]
 fn statistical_estimate_wire(
     estimate: Option<&filament_exact::Rational>,
     quantile: Option<&statistical::MeasureValue>,
 ) -> Option<serde_json::Value> {
     let mut value = serde_json::Map::new();
     value.insert("value".to_owned(), rational_wire(estimate?));
-    if let Some(statistical::MeasureValue::Value(quantile)) = quantile {
-        value.insert(
-            "quantile".to_owned(),
-            serde_json::json!({"value": rational_wire(quantile)}),
-        );
+    match quantile {
+        Some(statistical::MeasureValue::Value(quantile)) => {
+            value.insert(
+                "quantile".to_owned(),
+                serde_json::json!({"value": rational_wire(quantile)}),
+            );
+        }
+        Some(statistical::MeasureValue::Censored {
+            horizon: Some(horizon),
+        }) => {
+            let horizon = match horizon {
+                statistical::MeasureHorizon::Steps(value) => serde_json::json!({
+                    "value": {"numerator": value.to_string(), "denominator": "1"}
+                }),
+                statistical::MeasureHorizon::Time { value, unit } => serde_json::json!({
+                    "value": rational_wire(value),
+                    "unit": unit,
+                }),
+            };
+            value.insert(
+                "quantile".to_owned(),
+                serde_json::json!({"type": "censored", "horizon": horizon}),
+            );
+        }
+        Some(statistical::MeasureValue::Censored { horizon: None }) | None => {}
     }
     Some(serde_json::Value::Object(value))
 }
@@ -2133,6 +2229,31 @@ fn serialize_decimal<T: std::fmt::Display, S: Serializer>(
 #[serde(tag = "code", content = "details", rename_all = "kebab-case")]
 enum ItemNote {
     WitnessOmitted(OmittedWitness),
+    WitnessesBeyondLimit(WitnessesBeyondLimit),
+}
+
+/// The sampled and retained violating witnesses when the caller-set limit
+/// dropped some of them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct WitnessesBeyondLimit {
+    /// Violating witnesses retained in the verdict.
+    kept: String,
+    /// Violating witnesses sampled before the limit was applied.
+    found: String,
+}
+
+#[implements("FR-621-AC-15")]
+fn witnesses_beyond_limit(verdict: &StatisticalVerdict) -> Option<WitnessesBeyondLimit> {
+    let kept = verdict
+        .witnesses
+        .iter()
+        .filter(|witness| !matches!(&witness.value, statistical::WitnessValue::Undefined(_)))
+        .count();
+    let kept = u64::try_from(kept).unwrap_or(u64::MAX);
+    (verdict.witnesses_found > kept).then(|| WitnessesBeyondLimit {
+        kept: kept.to_string(),
+        found: verdict.witnesses_found.to_string(),
+    })
 }
 
 /// Every witness of `verdict` that is not written to its `witnesses`, in test
@@ -2170,6 +2291,7 @@ pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
 #[implements("FSpec-FR-410-AC-10")]
 #[implements("FSpec-FR-410-AC-11")]
 #[implements("FSpec-FR-410-AC-3")]
+#[implements("FSpec-FR-410-AC-7")]
 /// The one statistical verdict writer used by native and backend outcomes.
 /// Runtime-bound backend conversion follows this native spelling while its
 /// original model declarations and resource owners are still available.
@@ -2360,6 +2482,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             TemporalVerdict::Incomplete(incomplete) => {
                 Some(accounting_limit_cause(incomplete, "limit-reached", None))
             }
+            TemporalVerdict::FamilyIncomplete(_) => None,
             TemporalVerdict::Cancelled(source) => Some(ItemCause {
                 source: Some(*source),
                 ..ItemCause::kind("cancelled")
@@ -2474,6 +2597,12 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 Some("resource_exhausted"),
             ))
         }
+        ClauseDisposition::Evaluate(CallOutcome::FamilyIncomplete(cause)) => Some(ItemCause {
+            kind: Some("family-semantic-incomplete"),
+            code: Some(cause.code.clone()),
+            cause: Some(cause.cause.clone()),
+            ..ItemCause::kind("family-semantic-incomplete")
+        }),
         ClauseDisposition::Evaluate(
             CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_),
         ) => Some(ItemCause::kind("incomplete")),
@@ -2529,6 +2658,16 @@ fn accounting_limit_cause(
         setting: Some(setting),
         ..ItemCause::kind(kind)
     }
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+    }
+    encoded
 }
 
 /// A diagnostic's position (ADR-013 T-5), as the document writes it.
@@ -3016,6 +3155,20 @@ pub enum ExecuteResult {
     Incomplete {
         /// The exhausted limit.
         limit: ResultLimit,
+    },
+    /// A semantic family incomplete cause, distinct from meter exhaustion.
+    #[serde(rename = "incomplete")]
+    FamilyIncomplete {
+        /// The shared family catalog code.
+        code: String,
+        /// The shared family catalog cause.
+        cause: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        /// The optional shared catalog fields.
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        /// The source occurrence index when the cause exposes one.
+        occurrence_index: Option<usize>,
     },
     /// A typed relationship-correlation incompleteness (FR-1045).
     #[serde(rename = "incomplete")]
@@ -4034,6 +4187,14 @@ impl OutcomeDocument {
                     limit: ResultLimit::from(incomplete),
                 }));
             }
+            CallOutcome::FamilyIncomplete(cause) => {
+                document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
+                    code: cause.code.clone(),
+                    cause: cause.cause.clone(),
+                    fields: cause.fields.clone(),
+                    occurrence_index: cause.occurrence_index,
+                }));
+            }
             CallOutcome::RelationshipIncomplete(reasons) => {
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::IncompleteReasons {
                     reasons: reasons.clone(),
@@ -4285,6 +4446,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
         ReplayRefusal::ConsumingUse { .. }
+        | ReplayRefusal::FamilyIncomplete(_)
         | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)
         | ReplayRefusal::PackageWithIdentity { .. }
@@ -4391,6 +4553,91 @@ mod tests {
 
     use super::*;
     use crate::identity::QualifiedName;
+    use crate::SpillStorageFailure;
+
+    #[trace("TC-3136", "FR-621-AC-15")]
+    #[test]
+    fn witness_limit_note_writes_exact_kept_and_found_counts() {
+        let probability = filament_exact::Rational::new(
+            filament_exact::Integer::one(),
+            filament_exact::Integer::one(),
+        )
+        .expect("nonzero denominator");
+        let mut verdict = measured_verdict_for_reader(Decision::Rejected);
+        verdict.witnesses = (0..2)
+            .map(|trace| statistical::SampledWitness {
+                test: 0,
+                trace,
+                steps: Vec::new(),
+                end: None,
+                path_probability: probability.clone(),
+                value: statistical::WitnessValue::Event(false),
+                wire: None,
+            })
+            .collect();
+        verdict.witnesses_found = 5;
+
+        let note = witnesses_beyond_limit(&verdict).expect("three were dropped");
+        assert_eq!(
+            serde_json::to_value(ItemNote::WitnessesBeyondLimit(note))
+                .expect("the note is serializable"),
+            json!({"code": "witnesses-beyond-limit",
+                "details": {"kept": "2", "found": "5"}})
+        );
+    }
+
+    #[test]
+    #[trace("TC-3244", "FR-127-AC-20")]
+    fn fingerprint_collision_cause_reports_its_selected_parameters() {
+        let seed = [0xab; 32];
+        let cause =
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: 64,
+                fingerprint_seed: seed,
+                fingerprint_key_inputs: 19,
+            });
+
+        let written = serde_json::to_value(ItemCause::inconclusive(&cause))
+            .expect("the fingerprint cause serializes");
+
+        assert_eq!(written["kind"], "fingerprint-collision-bound");
+        assert_eq!(written["fingerprint_bits"], 64);
+        assert_eq!(written["fingerprint_seed"], "ab".repeat(32));
+        assert_eq!(written["fingerprint_key_inputs"], 19);
+    }
+
+    /// FR-331-AC-77 (TC-3245): spill storage failures settle as failed with
+    /// the provider cause's complete, path-free payload.
+    #[trace("TC-3245", "FR-331-AC-77")]
+    #[test]
+    fn spill_storage_failure_serializes_the_provider_cause() {
+        let record = TerminalRecord::spill_storage_failed(
+            RequestIndex::new(0),
+            BackendId::new("fsl-model-check"),
+            SpillStorageFailure {
+                store: "frontier",
+                operation: "write",
+                category: "no-space",
+                segment: Some(3),
+            },
+        );
+        let item = OutcomeItem::from_terminal(&record);
+        let written = serde_json::to_value(item).expect("the failure cause serializes");
+
+        assert_eq!(written["result"], "failed");
+        assert_eq!(
+            written["cause"],
+            json!({
+                "type": "spill-storage-failed",
+                "store": "frontier",
+                "operation": "write",
+                "category": "no-space",
+                "segment": 3,
+            })
+        );
+        assert!(written.get("basis").is_none());
+        assert!(written.get("certificate").is_none());
+    }
 
     fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {
         let ratio = |n: i64, d: i64| {
@@ -4463,6 +4710,7 @@ mod tests {
                 undefined: None,
             }],
             witnesses: Vec::new(),
+            witnesses_found: 0,
         }
     }
 
@@ -4956,7 +5204,7 @@ mod tests {
         let parsed = parse(&request, limits.source, &cancel)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
             .expect("selects")
             .into_value();
         let checked = check(
@@ -5137,7 +5385,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6631,7 +6879,7 @@ mod tests {
                 "fixture".to_owned(),
                 "unit.native",
                 FIXTURE.as_bytes(),
-                &BTreeMap::new(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
@@ -6676,7 +6924,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6708,7 +6956,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
@@ -6743,7 +6991,7 @@ mod tests {
         let parsed = parse(&request, limits.source, &live)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
             .expect("selects")
             .into_value();
         let cancelled = Cancel::new();
@@ -7024,7 +7272,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             text.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &Call {

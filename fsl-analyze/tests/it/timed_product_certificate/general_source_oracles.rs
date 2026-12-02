@@ -188,7 +188,7 @@ fn assert_same_discrete(system: &ModelSystem<'_>, left: &TimedState, right: &Tim
 
 /// Use exactly the analyzed request's document and scalar ceilings. The
 /// legacy tiny-codec fixture's independent default meter is not this source.
-fn general_check(
+pub(super) fn general_check(
     world: &World,
     name: &str,
     proof: &Value,

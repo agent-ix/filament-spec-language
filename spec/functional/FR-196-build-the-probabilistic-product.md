@@ -157,6 +157,12 @@ key; it does not accept a certificate for a prefix of the sequence. FR-202
 replay expands the ordered label to one trace position per firing identity,
 all at the edge's timestamp.
 
+An active `steps` measure SHALL add one for each identity in `fired`, even
+though the ordered tie is stored as one product edge. It SHALL NOT count one
+step per product edge or per elapsed timestamp. The intermediate measure
+value after each tied identity is represented in FR-202's replay positions;
+the destination product key carries the value after the entire sequence.
+
 Evidence of an undefined read:
 
 ```rust

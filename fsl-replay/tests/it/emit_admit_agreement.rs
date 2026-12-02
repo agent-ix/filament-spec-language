@@ -10,6 +10,15 @@
 //! generator. Their shared spine uses the config-version model fixture, so the checked source,
 //! emitted bytes and strict reader all see the same selected model.
 use std::collections::BTreeMap;
+//! Exclusions (generator forms the suite leaves out until the ticket fixing each lands):
+//! QSL-1142 (a FIFO channel with a value-type key, reader rule `equality_stable`) and
+//! QSL-1903 (a protocol capture initializer with a divisor that may be zero, FR-381).
+//! QSL-1137 (bounded channel payloads) and QSL-1136 (a role on a whole model) are Done and
+//! are not excluded; the typed units this suite generates are value functions, which reach
+//! none of the four forms, so the four named per-form cases (`bounded_channel_payloads_agree`,
+//! `value_key_fifo_agrees`, `unproved_divisor_in_capture_is_refused_by_both`,
+//! `whole_model_role_agrees`) need protocol and model unit generators that QSL-2054 does not
+//! provide and are not written here.
 
 #[path = "../../../tests/support/catalog_bound_mutations.rs"]
 #[allow(dead_code)]
@@ -345,9 +354,14 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     )
     .expect("parse unit")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-        .expect("select models")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .expect("select models")
+    .into_value();
     let law = fsl_replay::admit_integer_division(
         &[fsl_replay::DefinitionRole::IntegerDivisionFloor.reference()],
         None,

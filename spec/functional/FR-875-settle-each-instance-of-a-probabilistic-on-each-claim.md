@@ -15,6 +15,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-196
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-204
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-201
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-407
@@ -113,21 +115,29 @@ message never activates and does not count against the claim.
   result members.
 - The item SHALL NOT be settled `unsupported` for its activation.
 - **Profile boundary.** FR-201's `on-each-reachability/v1` profile admits
-  only an exact, untimed, unbounded `eventually` reachability claim under a
+  an exact, untimed, unbounded `eventually` reachability claim under a
   resolved workload that leaves no choice, with no fairness, clocks, rewards
-  or cyclic continuation. Outside that profile, the current analyzer settles
-  an `on each` item `unsupported` with FR-272's
-  `unsupported_construct`/`not-yet-implemented` diagnostic and no `cause`,
-  numeric value or certificate. The profile excludes every-scheduler and
-  free-delay optima, statistical evidence, cyclic continuation graphs,
-  property forms other than unbounded eventuality reachability, timed
-  subjects, and authored fairness. This is an evidence/profile boundary, not
-  a refusal of the `on each` activation: the source reader admits the
-  activation, and the same form without `on each` may have a profile. Profile
-  rejection occurs after instance formation but before per-instance
-  evaluation; the empty-instance `no-instance` result takes precedence. For
-  an unsupported profile form, at least one actual instance is present in the
-  acceptance cases below, so `unsupported` is not `no-instance`.
+  or cyclic continuation. The timed `on each` extensions are an exact
+  bounded `steps` comparison of the form `steps from holds(A) until holds(B)
+  within h <= n`, under every scheduler or a resolved workload whose delays
+  are all discrete, and the time-window measures of FR-204-AC-57 (a weighted
+  fraction, `steps` or `accumulate` over a time horizon, no `over`) under a
+  resolved workload. It is admitted only when FR-204 selects the digital timed
+  product route and that route emits replayable `Paths` evidence. These timed
+  extensions do not admit timed eventuality or other timed formula/measure
+  forms, free delays, authored fairness, statistical evidence, or the region
+  route. Outside the untimed reachability profile and this specific timed
+  `steps` extension, the analyzer settles an `on each` item `unsupported`
+  with FR-272's `unsupported_construct`/`not-yet-implemented` diagnostic and
+  no `cause`, numeric value or certificate. The untimed profile also excludes
+  cyclic continuation graphs. This is an
+  evidence/profile boundary, not a refusal of the `on each` activation: the
+  source reader admits the activation, and the same form without `on each`
+  may have a profile. Profile rejection occurs after instance formation but
+  before per-instance evaluation; the empty-instance `no-instance` result
+  takes precedence. For an unsupported profile form, at least one actual
+  instance is present in the acceptance cases below, so `unsupported` is not
+  `no-instance`.
 - An in-profile on-each claim whose activation guard or eventuality target is
   undefined at a reachable state of an instance's phase graph settles
   `refuted`, category `violation`, with FR-202's undefined-path witness and
@@ -154,10 +164,11 @@ message never activates and does not count against the claim.
 | FR-875-AC-4 | With a nonempty `Link` snapshot, an on-each eventuality requested under every scheduler, and an on-each eventuality under a workload whose subject has a free delay, each item settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; neither is reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
 | FR-875-AC-5 | With a nonempty `Link` snapshot, an on-each eventuality requested with statistical evidence settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, measurement or certificate; it is not reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
 | FR-875-AC-6 | With a nonempty `Link` snapshot whose on-each instance has a cyclic continuation graph, the item settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; it is not reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
-| FR-875-AC-7 | With a nonempty `Link` snapshot, on-each `always`, `until`, bounded eventuality, expected-reward, long-run-fraction, measure and quantile claims each settle `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; none is reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
-| FR-875-AC-8 | With a nonempty `Link` snapshot, an on-each eventuality over a timed subject and one with an authored fairness set each settle `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; neither is reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
+| FR-875-AC-7 | With a nonempty `Link` snapshot, on-each `always`, `until`, bounded eventuality, expected-reward, long-run-fraction, every measure other than FR-875-AC-11's bounded timed `steps` comparison and FR-204-AC-57's time-window measures, and quantile claims each settle `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; none is reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
+| FR-875-AC-8 | With a nonempty `Link` snapshot, an on-each eventuality over a timed subject and one with an authored fairness set each settle `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; neither is reported as unsupported for activation or as `no-instance`. A timed `on each` bounded `steps` comparison is the sole exception, and only under the digital timed-product conditions of FR-875-AC-11. | Test (TC-3211) |
 | FR-875-AC-9 | With `Link`'s start snapshot holding one undelivered message `m`, an in-profile exact eventuality whose `on each` activation guard `1 div k.attempts > 0` is undefined at the initial reachable state settles `refuted`, category `violation`, with cause `undefined-evaluation`/`division-by-zero`. The exact outcome document carries FR-202's `undefined-path` counterexample; `counterexample.instance` names `m`; no certificate or numeric value is written. The evidence reproduces against the checked subject. | Test |
 | FR-875-AC-10 | With `Link`'s start snapshot holding one undelivered message `m`, an in-profile exact eventuality with guard `not k.delivered` and target `1 div k.attempts > 0` has an undefined target at its initial reachable active state and settles as AC-9. The wire identifies the containing claim occurrence; `counterexample.instance` names `m`; no certificate or numeric value is written. | Test |
+| FR-875-AC-11 | With a nonempty timed `Link` snapshot and an exact bounded `steps from holds(A) until holds(B) within h <= n` claim activated `on each (q: T)`, the analyzer admits the item under every scheduler or a resolved workload with only discrete delays only when FR-204 selects its digital timed-product route and emits replayable `Paths` evidence. When the per-instance guard first holds after an initial prefix (an `arm` step makes `q.phase = 1`), the Steps window starts at that first guarded position: the steps of the prefix and the activating step do not count, so with `send` and `reply` the two counted steps the claim with `<= 1` settles `refuted` on replayable `Paths` evidence, and replay validates the prefix from the instance's initial key. The holding claim `<= 2` is settled `proved` only without `over` under a resolved workload, through FR-204-AC-57's per-instance window documents; the holding claim with both `over` and `on each` under every scheduler stays the typed `not-yet-implemented` stop. Region-route, free-delay, authored-fairness, statistical, and other timed formula or measure forms remain outside this profile and settle `unsupported` as in AC-8. | Test |
 
 ## Dependencies
 

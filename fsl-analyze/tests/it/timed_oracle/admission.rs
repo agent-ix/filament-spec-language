@@ -5,7 +5,7 @@
 //! gives a false verdict.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, AnalyzeRecord, Engines};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
@@ -107,6 +107,10 @@ fn fair_loop_body(claims: &str) -> String {
 /// An unbounded claim, which the infinite-trace profile reads.
 fn unbounded(name: &str, scheduler: &str, form: &str) -> String {
     format!("probabilistic {name} using inf on M over (c: M::Call) {scheduler} on origin {{ {form} }}\n")
+}
+
+fn ratio(numerator: i64, denominator: i64) -> Rational {
+    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
 fn settle(world: &World, claim: &str) -> AnalyzeRecord {
@@ -600,6 +604,7 @@ fn a_free_subject_read_from_a_later_position_is_decided_on_regions() {
 
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-FR-331-AC-74")]
+#[trace("FR-204-AC-58")]
 #[test]
 fn a_nested_window_over_free_delays_needs_regions() {
     let world = models::skew(&every(
@@ -607,7 +612,7 @@ fn a_nested_window_over_free_delays_needs_regions() {
         "probability >= 0.4 [ eventually[0 ms, 4 ms] \
          (holds(c.inflight and not c.late) and eventually[0 ms, 1 ms] holds(c.late)) ]",
     ));
-    assert_region_not_built(&world, "Nested", RegionCause::OtherFormula);
+    assert_region(&world, "Nested");
     // A nested window proper is read by FR-196's window monitor over the
     // region process, on both sides. By hand: `late` is set by `left` at 2 ms
     // (lost) or by `right` at `t + 2` in [2, 3] ms (kept), each a position
@@ -625,24 +630,58 @@ fn a_nested_window_over_free_delays_needs_regions() {
             Some(TerminalValue::Proved {
                 basis: fsl_replay::ProofBasis::ExactValue { value, .. },
                 ..
-            }) if value.value() == &filament_exact::Rational::from_integer(1_i64.into())
+            }) if value.value() == &ratio(1, 1)
         ),
         "Dual: {record:#?}"
     );
 }
 
+/// The claim is decided on the region process, on both sides, and proved with
+/// the exact value `value` (the bound is read at that extremum).
+fn assert_region_proved(world: &World, claim: &str, value: Rational) {
+    assert_region(world, claim);
+    let record = settle(world, claim);
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::ExactValue { value: found, .. },
+                ..
+            }) if found.value() == &value
+        ),
+        "{claim}: {record:#?}"
+    );
+}
+
+/// The claim is decided on the region process and refuted.
+fn assert_region_refuted(world: &World, claim: &str) {
+    assert_region(world, claim);
+    let record = settle(world, claim);
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "{claim}: {record:#?}"
+    );
+}
+
 /// A Boolean combination of windows is read by the same window monitor as a
-/// nested window, over the region process on both sides (QSL-3693). A window
-/// whose operand is itself a combination holding a window is no combination
-/// of windows: the table reads it as another formula, which is not built.
+/// nested window, over the region process on both sides (QSL-3693), and so is
+/// a window over a combination (QSL-3857, FR-204-AC-58). On `Skew` (free
+/// delays) `late` is set by `left` at 2 ms (lost) or by `right` at `t + 2`
+/// (kept, `t` the time of `first`, in [0, 1]); both windows below hold at
+/// every position that reads `late` within their span.
 ///
-/// Remaining work: QSL-3857. A window over a combination
-/// (`eventually[0,4](P and eventually[0,1] Q)`) and `not` or `implies` over
-/// windows are still refused as `OtherFormula`.
+/// The `Nested` conjunct, `eventually[0, 4 ms] (inflight and eventually[0, 1 ms]
+/// late)`, holds on every behaviour: lost, `left` at 2 ms is a position with
+/// `inflight` and `late`; kept, `right` at `t + 2` <= 3 ms is one. The
+/// first conjunct `eventually[0, 4 ms] late` holds too (`late` is set by
+/// 3 ms), so the `and` has value 1 under every scheduler.
 #[trace("TC-2490", "FR-921-AC-5")]
-#[trace("FR-204-AC-21")]
+#[trace("FR-204-AC-58")]
 #[test]
-fn a_combination_of_windows_needs_regions_and_a_nested_combination_is_refused() {
+fn a_combination_of_windows_needs_regions_and_a_window_over_a_combination_is_decided() {
     let world = models::skew(&every(
         "Both",
         "probability >= 0.4 [ eventually[0 ms, 4 ms] holds(c.late) and eventually[1 ms, 4 ms] holds(c.late) ]",
@@ -654,11 +693,75 @@ fn a_combination_of_windows_needs_regions_and_a_nested_combination_is_refused() 
     ));
     assert_region(&either, "Either");
     let nested = models::skew(&every(
-        "Refused",
+        "Nested",
         "probability >= 0.4 [ eventually[0 ms, 4 ms] holds(c.late) and \
          eventually[0 ms, 4 ms] (holds(c.inflight) and eventually[0 ms, 1 ms] holds(c.late)) ]",
     ));
-    assert_region_not_built(&nested, "Refused", RegionCause::OtherFormula);
+    assert_region_proved(&nested, "Nested", ratio(1, 1));
+}
+
+/// `eventually[0, 4 ms] (inflight and not late and eventually[0, 1 ms] late)`
+/// on `Skew`, over every scheduler. By hand, positions are the initial state
+/// (time 0), each step's post-state, and the idle tail after `late`; a delay
+/// is no position. `first` fires at `t` in [0, 1] (the scheduler picks `t`
+/// before the fair coin).
+/// * lost (1/2): `inflight` holds from `first` at `t`; `left` fires at 2 ms
+///   (`y <= 2` forces it, `y >= 2` enables it) setting `late`. The position
+///   at `t` has `inflight and not late` and needs `late` within [t, t + 1],
+///   so `2 <= t + 1`: `t = 1`. At `left` itself `late` holds. Value 1 iff
+///   `t = 1`, else 0.
+/// * kept (1/2): `start` fires at 1 ms (`y <= 1` forces it, `y >= 1` enables
+///   it) setting `inflight`; that position has `not late` and needs `late`
+///   within [1, 2]; `right` fires at `t + 2`, so `t = 0`. Value 1 iff
+///   `t = 0`, else 0.
+///
+/// So `t = 0` gives 1/2, `t = 1` gives 1/2, `t` in (0, 1) gives 0: minimum 0
+/// and maximum 1/2.
+#[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
+#[trace("FR-204-AC-58")]
+#[test]
+fn a_window_over_a_combination_takes_the_region_route_and_is_decided() {
+    let form = "eventually[0 ms, 4 ms] \
+         (holds(c.inflight and not c.late) and eventually[0 ms, 1 ms] holds(c.late))";
+    let least = models::skew(&every("Least", &format!("probability >= 0.4 [ {form} ]")));
+    assert_region_refuted(&least, "Least");
+    let most = models::skew(&every("Most", &format!("probability <= 0.6 [ {form} ]")));
+    assert_region_proved(&most, "Most", ratio(1, 2));
+}
+
+/// `not (eventually[0, 2 ms] late)` on `Skew`: `late` is set at 2 ms when
+/// lost, so the window holds; kept, `right` sets it at `t + 2`, inside the
+/// window only when `t = 0`. The window has value 1 at `t = 0` and 1/2
+/// otherwise, so its `not` has value 0 at `t = 0` and 1/2 otherwise:
+/// minimum 0, maximum 1/2.
+#[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FR-204-AC-58")]
+#[test]
+fn a_negated_window_takes_the_region_route_and_is_decided() {
+    let form = "not (eventually[0 ms, 2 ms] holds(c.late))";
+    let least = models::skew(&every("Least", &format!("probability >= 0.4 [ {form} ]")));
+    assert_region_refuted(&least, "Least");
+    let most = models::skew(&every("Most", &format!("probability <= 0.6 [ {form} ]")));
+    assert_region_proved(&most, "Most", ratio(1, 2));
+}
+
+/// `eventually[0, 1 ms] (inflight and phase = 1) implies eventually[0, 1 ms]
+/// late` on `Skew`. The antecedent holds when lost (`first` at `t <= 1`
+/// leaves phase 1 with `inflight`) and fails when kept (`inflight` is
+/// set only by `start` at 1 ms, into phase 2). Lost, `late` is set at 2 ms,
+/// outside [0, 1]: the consequent fails and the implication is 0. Kept, the
+/// antecedent fails: the implication is 1. Value 1/2 under every scheduler.
+#[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FR-204-AC-58")]
+#[test]
+fn an_implication_between_windows_takes_the_region_route_and_is_decided() {
+    let form = "eventually[0 ms, 1 ms] holds(c.inflight and c.phase = 1) implies \
+         eventually[0 ms, 1 ms] holds(c.late)";
+    let least = models::skew(&every("Least", &format!("probability >= 0.4 [ {form} ]")));
+    assert_region_proved(&least, "Least", ratio(1, 2));
+    let most = models::skew(&every("Most", &format!("probability <= 0.6 [ {form} ]")));
+    assert_region_proved(&most, "Most", ratio(1, 2));
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]

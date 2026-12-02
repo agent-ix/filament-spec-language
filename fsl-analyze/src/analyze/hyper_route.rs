@@ -140,6 +140,10 @@ pub(super) fn hyper_item<'a>(
                 let retained = limits.engines.item_budget(limits.accounting, cancel);
                 let outcome = match check_hyper(
                     HyperCheckRequest {
+                        fingerprint: limits.model_check_search.fingerprint,
+                        spill_memory_ceiling_bytes: limits
+                            .model_check_search
+                            .spill_memory_ceiling_bytes,
                         clause,
                         evaluator_clause: &evaluator_clause,
                         subjects: clause
@@ -248,7 +252,7 @@ struct SingleControl<'a> {
 
 /// Decide and settle an HP-5 item, instance by instance, and report the record
 /// of the instance that decides it.
-#[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12")]
+#[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
 fn single(
     package: &fsl_package::CheckedPackage,
     clause: &fsl_semantics::check::CheckedHyperClause,
@@ -276,6 +280,8 @@ fn single(
     };
     let run = match crate::model_check::check_single_existential(
         crate::model_check::SingleExistentialRequest {
+            fingerprint: limits.model_check_search.fingerprint,
+            spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
             clause,
             evaluator_clause,
             subject,
@@ -309,6 +315,7 @@ fn single(
         limits: budgets,
         max_depth,
         seed: run.seed,
+        state_constraint: form.reductions.constraint.is_some(),
     };
     let mut reports = Vec::with_capacity(run.instances.len());
     for instance in &run.instances {
@@ -552,6 +559,8 @@ fn run_relation(
         .collect();
     let outcome = match crate::model_check::check_model_relation_input(
         crate::model_check::ModelRelationInput {
+            fingerprint: limits.model_check_search.fingerprint,
+            spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
             relation,
             evaluator: input.evaluator,
             subjects: subjects
@@ -836,7 +845,7 @@ impl ReplayEnvelope<'_, '_> {
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
             accounting_limits: self.limits.accounting,
-            stage_limits: std::collections::BTreeMap::new(),
+            stage_limits: self.limits.replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,
             declared_domains: Vec::new(),

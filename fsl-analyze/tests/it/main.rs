@@ -54,6 +54,7 @@ mod manifest_registry;
 mod model_settle_support;
 mod model_world;
 mod observation_mapping;
+mod package_dense_timed_clauses;
 mod package_enum;
 mod package_generated_contract_isolation;
 mod package_loop_invariant;
@@ -82,11 +83,19 @@ mod provision_contract;
 pub(crate) mod published_fspec;
 mod reference_literal_binding;
 mod reference_model;
+#[path = "../../../tests/support/refinement_cas.rs"]
+mod refinement_fixture;
 mod related_by_support;
 mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
 mod shared_wire_conformance;
+mod stack_safe_analysis_request;
+mod stack_safe_operation_contract;
+mod stack_safe_recording;
+mod stack_safe_statistical;
+mod stack_safe_support;
+mod stack_safe_window;
 #[path = "../support/state_space_catalogue.rs"]
 mod state_space_catalogue;
 mod state_space_oracle;

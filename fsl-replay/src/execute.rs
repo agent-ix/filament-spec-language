@@ -41,7 +41,6 @@ use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
 use ix_trace_rs::implements;
@@ -154,6 +153,9 @@ pub enum PackageReadRefusal {
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// A replayed state constraint produced a semantic family incomplete cause.
+    #[error("semantic family evaluation incomplete: {0:?}")]
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// Exact consuming-use projection failed; preserve the native replay result
     /// or original refusal without publishing it as a completed verdict.
     #[error("consuming-use source projection refused: {failure}")]
@@ -708,6 +710,9 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn code(&self) -> Code {
         match self {
+            Self::FamilyIncomplete(cause) => {
+                Code::from_code(&cause.code).unwrap_or(Code::RuntimeInvariant)
+            }
             Self::ConsumingUse { failure, .. } => {
                 Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
             }
@@ -817,6 +822,7 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::FamilyIncomplete(cause) => Some(&cause.cause),
             Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
             Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. } => {
@@ -1465,8 +1471,30 @@ pub fn replay_with_parse_counter(
     )
 }
 
+/// Benchmark-only replay entry that counts source and package document
+/// parser calls in caller-owned counters.
+#[cfg(feature = "bench-counters")]
+pub fn replay_with_parse_counts(
+    wire: ReplayRequestWire,
+    replay_limits: ReplayLimits,
+    source_parse_calls: &mut u64,
+    package_parse_calls: &mut u64,
+) -> Result<ReplayResult, ReplayRefusal> {
+    replay_with_cancel_temporal_selections_and_counter(
+        wire,
+        &[],
+        replay_limits,
+        &Cancel::new(),
+        &mut CallerParseCounts {
+            source: source_parse_calls,
+            packages: package_parse_calls,
+        },
+    )
+}
+
 trait ParseCallCounter {
     fn record_source_parse(&mut self);
+    fn record_package_parses(&mut self, count: usize);
 }
 
 struct NoopParseCallCounter;
@@ -1494,6 +1522,8 @@ impl ParseCallCounter for NoopParseCallCounter {
         #[cfg(test)]
         NOOP_PARSE_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
     }
+
+    fn record_package_parses(&mut self, _count: usize) {}
 }
 
 #[cfg(feature = "bench-counters")]
@@ -1503,6 +1533,26 @@ struct CallerParseCallCounter<'a>(&'a mut u64);
 impl ParseCallCounter for CallerParseCallCounter<'_> {
     fn record_source_parse(&mut self) {
         *self.0 = self.0.saturating_add(1);
+    }
+
+    fn record_package_parses(&mut self, _count: usize) {}
+}
+
+#[cfg(feature = "bench-counters")]
+struct CallerParseCounts<'a> {
+    source: &'a mut u64,
+    packages: &'a mut u64,
+}
+
+#[cfg(feature = "bench-counters")]
+impl ParseCallCounter for CallerParseCounts<'_> {
+    fn record_source_parse(&mut self) {
+        *self.source = self.source.saturating_add(1);
+    }
+
+    fn record_package_parses(&mut self, count: usize) {
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
+        *self.packages = self.packages.saturating_add(count);
     }
 }
 
@@ -2305,6 +2355,8 @@ pub(crate) fn recompile_with_temporal_selections(
     )
 }
 
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
 fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     request: &ReplayRequest,
     limits: &CallerLimits,
@@ -2326,7 +2378,11 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     }
     // Rule 2: the proved package's and each dependency's sources name
     // non-empty sets of unique source units, independent of request order.
-    let definition_documents = DefinitionDocumentOwners::from_request(request);
+    // Parse package documents once for this request and reuse the same
+    // request-local input for owner checks and later admission.
+    let packages = domain_packages(request);
+    let definition_documents =
+        DefinitionDocumentOwners::from_request(request, packages.as_ref().ok());
     let sources = package_sources(request, &definition_documents)?;
     let library_sources = request
         .dependencies()
@@ -2396,7 +2452,8 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
             .check_unit_owner(&labels(source))
             .map_err(ReplayRefusal::DependencyInput)?;
     }
-    let packages = domain_packages(request)?;
+    let packages = packages?;
+    parse_calls.record_package_parses(packages.parse_count());
     // Rule 4: the recompile.
     let package_name =
         LibraryName::new(request.package_name()).map_err(ReplayRefusal::InvalidPackageName)?;
@@ -2424,7 +2481,7 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
         SpineUnitRun {
             units: &units,
             package: &package_name,
-            packages: &packages,
+            packages,
             dependencies: &dependencies,
             clocks,
             limits: limits.spine,
@@ -2616,7 +2673,7 @@ fn internals_value(
 fn domain_packages(
     request: &ReplayRequest,
 ) -> Result<fsl_semantics::model::intake::PackageInput, ReplayRefusal> {
-    package_input(request.byte_provision().package_documents())
+    fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
         .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))
 }
 
@@ -2666,18 +2723,19 @@ struct DefinitionDocumentOwners {
     package_identities: BTreeSet<String>,
 }
 impl DefinitionDocumentOwners {
-    fn from_request(request: &ReplayRequest) -> Self {
+    fn from_request(
+        request: &ReplayRequest,
+        packages: Option<&fsl_semantics::model::intake::PackageInput>,
+    ) -> Self {
         let source_owners = request
             .byte_provision()
             .documents()
             .filter_map(fsl_semantics::model::observation::document_reference)
             .map(|document| (document.authority, document.identity))
             .collect();
-        let package_identities = fsl_semantics::model::intake::package_input(
-            request.byte_provision().package_documents(),
-        )
-        .map(|packages| packages.keys().cloned().collect())
-        .unwrap_or_default();
+        let package_identities = packages
+            .map(|packages| packages.keys().cloned().collect())
+            .unwrap_or_default();
         Self {
             source_owners,
             package_identities,
@@ -2714,7 +2772,7 @@ enum RecompileClocks<'a> {
 struct SpineUnitRun<'a> {
     units: &'a [(SourceIdentity, String, &'a [u8])],
     package: &'a LibraryName,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::PackageInput,
     dependencies: &'a DependencyInput,
     clocks: RecompileClocks<'a>,
     limits: SpineLimits,
@@ -2836,7 +2894,7 @@ fn run_spine_units<C: ParseCallCounter>(
             pointer: None,
         }
     })?;
-    let models = spine::select_units(&admitted, packages, limits.model, limits.source, &cancel)
+    let models = spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
         .map_err(&refusal)?
         .into_value();
     let check_selections: Vec<_> = match clocks {
@@ -2914,7 +2972,7 @@ fn run_spine_units<C: ParseCallCounter>(
             checked,
             emitted,
             package: package.clone(),
-            packages: packages.clone(),
+            packages,
             model_limits: limits.model,
         },
         evidence,

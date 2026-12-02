@@ -299,7 +299,7 @@ fn a_missing_export_member_names_its_shape() {
     assert_refusal(
         Entry::Export(ExportSelection::Evidence),
         &evidence,
-        "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact",
+        "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export",
         &json!({"missing": ["/request/export_evidence"]}),
     );
 }
@@ -317,7 +317,7 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
         ),
         (
             ExportSelection::Evidence,
-            "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact",
+            "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export",
             json!({"missing": ["/request/export_evidence"]}),
         ),
     ];

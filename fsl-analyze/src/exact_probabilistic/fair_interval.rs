@@ -136,6 +136,7 @@ mod tests {
             states: (0..3)
                 .map(|state| ProbKey {
                     binding: None,
+                    activation_binding: None,
                     model: vec![state],
                     monitor: None,
                     accumulator: None,
@@ -217,6 +218,7 @@ mod tests {
             states: (0..4)
                 .map(|state| ProbKey {
                     binding: None,
+                    activation_binding: None,
                     model: vec![state],
                     monitor: None,
                     accumulator: None,

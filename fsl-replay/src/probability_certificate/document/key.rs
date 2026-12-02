@@ -929,6 +929,7 @@ fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocument
         return Err(ProbabilityDocumentError::Malformed);
     };
     let window = window_key(state);
+    let step_measure = step_measure_key(parts[5], window);
     match parts[5].node() {
         Node::Null => {}
         Node::Array(mut monitor) if monitor.len() == 2 => {
@@ -968,6 +969,8 @@ fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocument
                     Some(Node::String("unactivated")) => window,
                     _ => false,
                 };
+            // FR-204 D1's `within n steps` measure carries a discrete
+            // remaining-position count and no elapsed claim-clock slot.
             let fraction = window
                 && matches!(tag, Some(Node::String("fraction")))
                 && matches!(second.map(|part| part.node()), Some(Node::Null))
@@ -975,7 +978,7 @@ fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocument
                     third.map(|part| part.node()),
                     Some(Node::String("collecting" | "complete"))
                 );
-            if !(deadline || measure || fraction) {
+            if !(deadline || measure || step_measure || fraction) {
                 return Err(ProbabilityDocumentError::Malformed);
             }
         }
@@ -986,6 +989,10 @@ fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocument
         // FR-920: only a time-window measure's key carries an accumulator.
         (true, Node::Array(accumulator)) if window_accumulator(accumulator.clone()) => {}
         (true, _) => return Err(ProbabilityDocumentError::Malformed),
+        // FR-204 D1 uses the ordinary Steps/Reward accumulator without an
+        // elapsed claim-clock axis.
+        (false, Node::Array(accumulator))
+            if step_measure && step_measure_accumulator(accumulator.clone()) => {}
         (false, _) => return Err(ProbabilityDocumentError::Unsupported),
     }
     match parts.get(7).map(|part| part.node()) {
@@ -1020,6 +1027,31 @@ fn window_key(model: NodeRef<'_>) -> bool {
             Some(Node::String("window"))
         )
     )
+}
+
+/// FR-204 D1's count-bearing measure monitor, with no elapsed/window axis.
+fn step_measure_key(monitor: NodeRef<'_>, window: bool) -> bool {
+    if window {
+        return false;
+    }
+    let Node::Array(parts) = monitor.node() else {
+        return false;
+    };
+    parts.len() == 3
+        && matches!(
+            parts.clone().next().map(|part| part.node()),
+            Some(Node::String("measure"))
+        )
+        && matches!(
+            parts.clone().nth(1).map(|part| part.node()),
+            Some(Node::Number(_))
+        )
+        && matches!(
+            parts.clone().nth(2).map(|part| part.node()),
+            Some(Node::String(
+                "inactive" | "active" | "complete" | "censored"
+            ))
+        )
 }
 
 /// FR-920's accumulator of a time-window measure, in FR-196's encoding:
@@ -1058,6 +1090,26 @@ fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
                 && unit(parts[2])
                 && rational(parts[3])
                 && rational(parts[4])
+        }
+        _ => false,
+    }
+}
+
+/// FR-204 D1 accepts only the discrete step or reward accumulator forms.
+fn step_measure_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
+    let parts = accumulator.collect::<Vec<_>>();
+    match parts.first().map(|tag| tag.node()) {
+        Some(Node::String("steps")) => {
+            parts.len() == 3
+                && matches!(parts[1].node(), Node::Bool(_))
+                && matches!(parts[2].node(), Node::String(_))
+        }
+        Some(Node::String("reward")) => {
+            parts.len() == 5
+                && matches!(parts[1].node(), Node::Bool(_))
+                && matches!(parts[2].node(), Node::Array(reward) if reward.len() == 2)
+                && matches!(parts[3].node(), Node::Null | Node::Array(_))
+                && matches!(parts[4].node(), Node::Array(pair) if pair.len() == 2)
         }
         _ => false,
     }
@@ -1280,7 +1332,7 @@ mod tests {
                     elapsed: 2,
                 }),
                 tail: crate::DigitalTail::Running,
-                monitor: Some(monitor),
+                monitor: Some(monitor.into()),
                 accumulator: Some(accumulator),
                 pending: None,
                 elapsed: None,

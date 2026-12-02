@@ -19,6 +19,8 @@ use fsl_semantics::check::{
 pub struct LongRunSubject<'a> {
     /// The claim's `over` binding, `None` for a claim with no `over`.
     pub binding: Option<ClaimBinding>,
+    /// All admitted bindings for the exact unconditional product profile.
+    pub bindings: Vec<ClaimBinding>,
     /// The claim's workload, `None` under every scheduler.
     pub workload: Option<&'a Workload>,
     /// The checked weight objective, `None` for an unweighted claim: the
@@ -58,7 +60,11 @@ pub fn long_run_subject<'a>(
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let bindings = super::claim_subject::claim_bindings(system, claim)?;
+    let binding = match bindings.as_slice() {
+        [binding] => Some(binding.clone()),
+        _ => None,
+    };
     let workload = super::claim_subject::claim_workload(system, claim)?;
     let fairness = if claim.fairness.is_empty() {
         Vec::new()
@@ -86,6 +92,7 @@ pub fn long_run_subject<'a>(
     }
     Ok(LongRunSubject {
         binding,
+        bindings,
         workload,
         weight,
         fairness,

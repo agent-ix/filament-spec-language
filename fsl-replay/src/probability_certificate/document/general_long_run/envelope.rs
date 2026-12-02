@@ -81,6 +81,9 @@ enum Realization {
     CornerLimit,
 }
 
+type RawEnvelope =
+    Envelope<Box<RawValue>, Box<RawValue>, Box<RawValue>, Box<RawValue>, Box<RawValue>>;
+
 #[derive(Serialize, Deserialize)]
 #[serde(
     deny_unknown_fields,
@@ -192,7 +195,7 @@ pub(in super::super) fn identity_with_budget(
         ));
     }
     cx.reserve(bytes.len().saturating_mul(8))?;
-    let wire: Envelope<Box<RawValue>, Box<RawValue>, Box<RawValue>, Box<RawValue>, Box<RawValue>> =
+    let wire: RawEnvelope =
         serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
     wire.check_members()?;
     let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
@@ -257,8 +260,9 @@ impl Context<'_> {
     #[implements("FR-921-AC-33", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     fn key(&mut self, text: &str) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         self.work(text.len())?;
-        let mut identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        identity.input_bytes = self.limits.bytes;
+        let identity = filament_semantic_value::identity_limits::IdentityLimits {
+            input_bytes: self.limits.bytes,
+        };
         let mut admission = crate::ProbabilityKeyAdmission::new(
             self.meter,
             self.storage,
@@ -352,8 +356,9 @@ fn admit_action(
         | ProductAction::IdleDelay
         | ProductAction::IdleObserve => Ok(()),
         ProductAction::PostState(key) => {
-            let mut identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-            identity.input_bytes = cx.limits.bytes;
+            let identity = filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: cx.limits.bytes,
+            };
             let mut admission = crate::ProbabilityKeyAdmission::new(
                 cx.meter,
                 cx.storage,

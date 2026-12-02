@@ -3469,7 +3469,10 @@ impl<O> Checker<'_, '_, O> {
     /// The model state of every node an edge reaches from an initial node,
     /// each reached node's successors, and for each edge the successor it
     /// covers: of its transition identity, guard part and horizon piece,
-    /// whose post-state, automaton state and zone its target holds.
+    /// whose post-state, automaton state and zone its target holds. A listed
+    /// transition identity is compared with the recomputed one by its wire
+    /// spelling, as a certificate read without the package holds it.
+    #[implements("FR-120-AC-40")]
     fn reach(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
         let mut queue: Vec<usize> = (0..self.states.len())
@@ -3518,10 +3521,11 @@ impl<O> Checker<'_, '_, O> {
                         }
                         let own = successor.step.as_ref().map(GuardedStep::transition);
                         let identity_matches = match (own, edge.transition.as_ref()) {
-                            (Some(own), Some(listed)) if self.release_ops.is_some() => {
+                            (Some(own), Some(listed)) => {
                                 super::task_product::same_source_transition(own, listed)
                             }
-                            (own, listed) => own == listed,
+                            (None, None) => true,
+                            _ => false,
                         };
                         let same = identity_matches
                             && successor.part == edge.part
@@ -3900,6 +3904,9 @@ impl<O> Checker<'_, '_, O> {
         if expanded.undefined.is_some() && !self.refutes_undefined_guards() {
             return undecided(());
         }
+        if expanded.undefined.is_none() && expanded.refused.is_some() {
+            return undecided(());
+        }
         Ok(expanded.steps)
     }
 
@@ -3920,14 +3927,12 @@ impl<O> Checker<'_, '_, O> {
         }
         // ADR-018 UE-6: a step guard with no value at the node's state is
         // a violation, whatever the claim reads there.
-        if self
-            .timed
-            .guarded_expansion(state)
-            .or_else(undecided)?
-            .undefined
-            .is_some()
-        {
+        let expanded = self.timed.guarded_expansion(state).or_else(undecided)?;
+        if expanded.undefined.is_some() {
             return Ok(true);
+        }
+        if expanded.refused.is_some() {
+            return undecided(());
         }
         let Some(claim) = &self.claim else {
             return self.deadlocked(node);

@@ -519,8 +519,26 @@ pub enum WitnessValue {
 pub enum MeasureValue {
     /// The measure's value, in the reward's own unit for an `accumulate`.
     Value(Rational),
-    /// Activated with no end position: exceeds every finite threshold.
-    Censored,
+    /// Activated with no end position: exceeds every finite threshold. The
+    /// claim's finite window, when the producer recorded it.
+    Censored {
+        /// The finite step or time horizon that censored this measure.
+        horizon: Option<MeasureHorizon>,
+    },
+}
+
+/// The finite window that bounds a censored measure (FSpec FR-410).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MeasureHorizon {
+    /// A horizon measured in model steps.
+    Steps(u64),
+    /// A horizon measured in the model's declared time unit.
+    Time {
+        /// The exact finite time horizon.
+        value: Rational,
+        /// The declared time unit.
+        unit: String,
+    },
 }
 
 /// One sampled witness (FR-193; ADR-024 SV-6): a sample on the violating
@@ -571,6 +589,9 @@ pub struct StatisticalVerdict {
     /// The sampled witnesses kept (FR-193): every undefined one, and up to
     /// `max_witnesses` others, the first in trace-index order across tests.
     pub witnesses: Vec<SampledWitness>,
+    /// The number of violating witnesses sampled, including those dropped by
+    /// the `max_witnesses` limit.
+    pub witnesses_found: u64,
 }
 
 impl StatisticalVerdict {
@@ -678,6 +699,8 @@ pub enum StatisticalStop {
     /// A sample's expansion stopped (ADR-024 ST-10), for example on the
     /// clause meter.
     Expansion(ExpansionStop),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The caller's `Cancel` handle was cancelled (FR-276).
     Cancelled(CancelCause),
     /// The bounded event's automaton would exceed FR-126's

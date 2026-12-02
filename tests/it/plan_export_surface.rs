@@ -7,6 +7,7 @@
 //! asserts on the output document. Separately staged extensions retain named ignores.
 
 use crate::support::config_version_spine::{spine, Case};
+use fsl_analyze::plan_search::PlanFault;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -529,7 +530,7 @@ fn an_exhausted_evaluation_meter_names_its_accounting_setting() {
 /// each completed plan, never refused.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-1")]
-#[ignore = "QSL-2874: positive-length canonical policy monitors remain required after wiring and lambda"]
+#[trace("FSpec-TC-1603", "FSpec-FR-803-AC-2")]
 fn a_non_safety_policy_is_evaluated_on_each_completed_plan() {
     let (exit, value) = plan(
         &plan_unit("Int[0, 3]", "", "Reach.length >= 1"),
@@ -542,7 +543,22 @@ fn a_non_safety_policy_is_evaluated_on_each_completed_plan() {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|state| state.to_string().contains("\"versionNumber\":3"));
+            .any(|state| {
+                state["populations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|population| {
+                        population["objects"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|object| {
+                                object["fields"]["versionNumber"]
+                                    == json!({"type": "integer", "value": "3"})
+                            })
+                    })
+            });
         assert!(visits, "{value}");
     } else {
         assert_eq!(outcome["status"], "infeasible", "{value}");
@@ -864,7 +880,7 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
 #[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
-#[ignore = "QSL-2874: the six reference planning examples are not published yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
+#[ignore = "QSL-2794 pending #4630: O1's IR-main diagnostic overlay does not compile at PendingTypeEnvironment and ClockPlaceReference compatibility sites; rerun after #4630"]
 fn the_six_reference_planning_examples_plan_as_specified() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     let decimal =
@@ -885,12 +901,7 @@ fn the_six_reference_planning_examples_plan_as_specified() {
     ] {
         // FR-1014: the example holds only its envelope; the unit, model,
         // snapshot and plan are FSpec's published fixture files.
-        let directory = tempfile::tempdir().unwrap();
-        let prefix = format!("proposals/planning-v1/fixtures/{case}/");
-        for (path, bytes) in filament_specification::published_files(&prefix) {
-            let name = path.strip_prefix(&prefix).expect("a fixture file");
-            std::fs::write(directory.path().join(name), bytes).unwrap();
-        }
+        let (directory, _) = fixture_request(case, &|unit| unit, json!({}));
         let envelope = root.join(case).join("request.json");
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
@@ -997,6 +1008,41 @@ pub(crate) fn counter_export(member: Value) -> (u8, Value) {
     let path = counter_request(directory.path(), member);
     let (exit, value, _) = run_path(&path, &fsl_command::command::RequestOverrides::default());
     (exit, value)
+}
+
+/// Run FSL's analyze route over the same counter unit, package, initial state
+/// and `Bounded` claim used by its TLA export.
+pub(crate) fn counter_analysis() -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = counter_request(
+        directory.path(),
+        json!({"profile": "filament.output.tla2/v1", "obligations": ["Bounded"]}),
+    );
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read the counter request"))
+            .expect("a counter request document");
+    request["format"] = json!("native-analyze/1");
+    let body = request["request"]
+        .as_object_mut()
+        .expect("the request body");
+    body.remove("export");
+    body.insert("documents".to_owned(), json!([{"file": "counter-0.json"}]));
+    body.insert("items".to_owned(), json!([{"claim": "Bounded"}]));
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&request).expect("serialize native-analyze request"),
+    )
+    .expect("write native-analyze request");
+    let result = fsl_command::command::analyze(
+        &path,
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("analyze the counter with FSL");
+    (
+        result.exit_code,
+        serde_json::from_str(&result.value.to_string()).expect("analyze document JSON"),
+    )
 }
 
 /// The JSON form of an FR-286 outcome document.
@@ -1342,7 +1388,6 @@ fn an_export_outcome_renders_as_four_lines() {
 #[trace("FSpec-TC-1971", "FSpec-FR-812-AC-1")]
 #[trace("FSpec-TC-1973", "FSpec-FR-814-AC-3")]
 #[trace("FSpec-TC-1976", "FSpec-FR-817-AC-1")]
-#[ignore = "QSL-2873: the TLA+ mapper is not implemented yet"]
 fn the_tla_module_is_canonical_text() {
     let (exit, value) = export(
         &low_unit(),
@@ -1378,7 +1423,6 @@ fn the_tla_module_is_canonical_text() {
 #[test]
 #[trace("TC-2867", "FR-1017-AC-1")]
 #[trace("FSpec-TC-1972", "FSpec-FR-813-AC-5")]
-#[ignore = "QSL-2873: the Lean mapper is not implemented yet"]
 fn the_lean_file_states_obligations_without_proofs() {
     let (_, value) = export(
         &low_unit(),
@@ -1409,39 +1453,68 @@ fn the_lean_file_states_obligations_without_proofs() {
 #[test]
 #[trace("TC-2868", "FR-1018-AC-1")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-1")]
-#[ignore = "QSL-2873: the export golden corpus is not published yet"]
 fn the_counter_export_equals_its_golden_files() {
     let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/export");
+    let update = std::env::var_os("FSL_UPDATE_EXPORT_GOLDENS").is_some();
     for (profile, file) in [
         ("filament.output.tla2/v1", "counter.tla"),
         ("filament.output.lean4/v1", "counter.lean"),
     ] {
+        let (_, value) = counter_export(json!({"profile": profile, "obligations": ["Bounded"]}));
+        let actual = value["export"]["target_text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{file}: {value}"));
+        if update {
+            std::fs::create_dir_all(&golden).expect("create the export golden directory");
+            std::fs::write(golden.join(file), actual).expect("write the export golden");
+        }
         let expected = std::fs::read_to_string(golden.join(file))
             .unwrap_or_else(|error| panic!("golden {file}: {error}"));
-        let (_, value) = counter_export(json!({"profile": profile, "obligations": ["Bounded"]}));
-        assert_eq!(value["export"]["target_text"], json!(expected), "{file}");
+        assert_eq!(actual, expected, "{file}");
     }
 }
 
 /// FR-1018-AC-2, FSpec FR-818-AC-2: with TLC present its state count and
-/// verdict equal FSL's exploration of the counter (six states, `Bounded`
-/// holding); without it the oracle names the missing tool. The export
-/// outcome itself reports no native exploration (FSpec FR-817).
+/// verdict equal FSL's independent analyze run over the same counter; without
+/// it the oracle names the missing tool. Export itself reports no exploration.
 #[test]
 #[trace("TC-2868", "FR-1018-AC-2")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
-#[ignore = "QSL-2873: the TLC export oracle is not implemented yet"]
 fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
+    let (analysis_exit, analysis) = counter_analysis();
+    assert_eq!(analysis_exit, 0, "{analysis}");
+    let fsl_item = analysis["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .expect("FSL analyzed the Bounded item");
+    let fsl_states = fsl_item["exploration"]["states"]
+        .as_str()
+        .and_then(|states| states.parse::<u64>().ok())
+        .expect("FSL reported explored states");
+    let fsl_verdict = match fsl_item["category"].as_str() {
+        Some("success") => "holds",
+        Some("violation") => "violated",
+        other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
+    };
     let (_, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
         "obligations": ["Bounded"], "observer": "tlc"}));
     assert!(value["export"].get("native").is_none(), "{value}");
     let observer = &value["export"]["observer"];
     assert!(observer.is_object(), "{value}");
-    if observer["outcome"] == "tool-not-found" {
-        names(observer, "tlc not found");
-    } else {
-        assert_eq!(observer["reachable_states"], 6, "{value}");
-        assert_eq!(observer["verdict"], "holds", "{value}");
+    match observer["outcome"].as_str() {
+        Some("tool-not-found") => names(observer, "tlc not found"),
+        Some("tool-unavailable") => {
+            assert_eq!(observer["tool"], "tlc", "{value}");
+            names(observer, "accepted versions: none");
+        }
+        Some("completed") => {
+            assert_eq!(
+                observer["reachable_states"], fsl_states,
+                "{value}; FSL: {analysis}"
+            );
+            assert_eq!(observer["verdict"], fsl_verdict, "{value}; FSL: {analysis}");
+        }
+        other => panic!("unexpected TLC observer outcome {other:?}: {value}"),
     }
 }
 
@@ -1520,7 +1593,7 @@ fn tank_member(grid: Option<Value>) -> Value {
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-2")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-3")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-4")]
-#[ignore = "QSL-2874: hybrid plan synthesis is not implemented yet"]
+#[ignore = "QSL-2794: waiting for the hybrid provider route in #4680"]
 fn a_hybrid_model_plans_through_its_provider() {
     let grid = || Some(rational("1", "1"));
     let (_, value) = run_with_providers(
@@ -1562,7 +1635,7 @@ fn a_hybrid_model_plans_through_its_provider() {
 #[trace("TC-2871", "FR-1021-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-8")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
-#[ignore = "QSL-2874: the hybrid plan request reader is not implemented yet"]
+#[ignore = "QSL-2794: waiting for the hybrid provider route in #4680"]
 fn a_hybrid_plan_request_reads_an_exact_grid_and_no_engine_member() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
     for (grid, cause) in [
@@ -1604,19 +1677,6 @@ const PLANNING_FIXTURES: &str = "proposals/planning-v1/fixtures/";
 const COUNTER_REACH: &str =
     "synthesis Reach using p grammar M::Counter domain Upto5 satisfies { Reach.final.value = 8 };";
 
-/// FR-755's `PlanFault` seam. Until `fsl_analyze` exposes it, this stand-in
-/// carries the fault and [`run_with_plan_fault`] runs the request unfaulted,
-/// so the seam assertions fail as they should.
-#[derive(Debug)]
-#[allow(
-    dead_code,
-    reason = "read once fsl_analyze's PlanFault replaces this stand-in"
-)]
-enum PlanFault {
-    ReportPlan(Vec<&'static str>),
-    DropSuccessor { entry: usize, successor: usize },
-}
-
 /// Writes FSpec's published fixture `case` into a directory, the unit with
 /// `edit` applied, and returns the directory and its `native-run/1` request
 /// whose `synthesis` member is the fixture's `plan.json` merged with
@@ -1635,6 +1695,30 @@ fn fixture_request(
         files += 1;
     }
     assert_eq!(files, 4, "FSpec publishes the {case} fixture's four files");
+    // The planning-v1 fixture labels its seed as observation `initial` at a
+    // handler anchor. Native-run initial states use the FR-106 current role
+    // and initialization anchor, so translate the fixture metadata at this
+    // request boundary while preserving its model state verbatim.
+    let snapshot_path = directory.path().join("snapshot.json");
+    let mut snapshot: Value =
+        serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+    assert_eq!(snapshot["observation"], "initial");
+    assert_eq!(snapshot["anchor"]["kind"], "handler");
+    snapshot["observation"] = json!("current");
+    snapshot["anchor"]["kind"] = json!("initialization");
+    if case == "timed-go" {
+        // Clock places are not snapshot data members in native-run;
+        // FR-415 initializes each present clock to zero in TimedSystem.
+        let fields = snapshot["populations"][0]["objects"][0]["fields"]
+            .as_object_mut()
+            .expect("timed-go snapshot fields");
+        assert_eq!(
+            fields.remove("x"),
+            Some(json!({"kind": "rational", "numerator": "0", "denominator": "1"})),
+            "the pinned timed-go clock starts at zero"
+        );
+    }
+    std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let unit_path = directory.path().join("unit.native");
     let unit = std::fs::read_to_string(&unit_path).unwrap();
     std::fs::write(&unit_path, edit(unit)).unwrap();
@@ -1653,19 +1737,22 @@ fn fixture_request(
 }
 
 fn run_plan_path(path: &Path) -> (u8, Value) {
-    match fsl_command::command::run(path, &crate::negotiation::Fr290) {
+    run_result(fsl_command::command::run(path, &crate::negotiation::Fr290))
+}
+
+fn run_result(
+    result: std::result::Result<
+        fsl_command::command::RunResult,
+        Box<fsl_command::command::RunError>,
+    >,
+) -> (u8, Value) {
+    match result {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
         ),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }
-}
-
-/// FR-755's `run_with_plan_fault`; see [`PlanFault`].
-fn run_with_plan_fault(path: &Path, fault: &PlanFault) -> (u8, Value) {
-    let _ = fault;
-    run_plan_path(path)
 }
 
 fn fixture(case: &str, edit: &dyn Fn(String) -> String, synthesis: Value) -> (u8, Value) {
@@ -1702,7 +1789,6 @@ fn operations(outcome: &Value) -> Vec<String> {
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-1")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-7")]
-#[ignore = "QSL-2874: plan search over the counter fixture is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_counter_plans_by_length_and_by_step_cost() {
     let (exit, value) = fixture("counter", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1748,7 +1834,6 @@ fn the_counter_plans_by_length_and_by_step_cost() {
 #[trace("TC-2105", "FR-755-AC-2")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-5")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-7")]
-#[ignore = "QSL-2874: the certificate tamper seam is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn a_tampered_certificate_is_rejected_by_the_core() {
     let (_, value) = fixture(
         "counter",
@@ -1762,13 +1847,14 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
     );
 
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (_, value) = run_with_plan_fault(
+    let (_, value) = run_result(fsl_command::command::run_with_plan_fault(
         &path,
+        &crate::negotiation::Fr290,
         &PlanFault::DropSuccessor {
             entry: 0,
             successor: 1,
         },
-    );
+    ));
     let outcome = &value["synthesis"];
     assert_eq!(outcome["status"], "feasible", "{value}");
     assert_eq!(operations(outcome), ["inc", "double", "double"], "{value}");
@@ -1782,13 +1868,14 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
         &counter_goal("Reach.final.value = 21"),
         json!({}),
     );
-    let (exit, value) = run_with_plan_fault(
+    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
         &path,
+        &crate::negotiation::Fr290,
         &PlanFault::DropSuccessor {
             entry: 0,
             successor: 0,
         },
-    );
+    ));
     let outcome = &value["synthesis"];
     assert_eq!(outcome["status"], "incomplete", "{value}");
     names(&outcome["cause"], "certificate-rejected");
@@ -1801,10 +1888,13 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 #[test]
 #[trace("TC-2105", "FR-755-AC-4")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-6")]
-#[ignore = "QSL-2874: the plan substitution seam is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (exit, value) = run_with_plan_fault(&path, &PlanFault::ReportPlan(vec!["double"; 5]));
+    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
+        &path,
+        &crate::negotiation::Fr290,
+        &PlanFault::ReportPlan(vec!["double".to_owned(); 5]),
+    ));
     assert_eq!(exit, 30, "{value}");
     names(&value, "double");
     names(&value, "4");
@@ -1816,7 +1906,6 @@ fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
 #[test]
 #[trace("TC-2862", "FR-1012-AC-6")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-8")]
-#[ignore = "QSL-2874: the canonical plan exploration order is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_canonical_exploration_pins_stopped_counts() {
     for (limits, states, work) in [
         (json!({"max_states": 2}), 2, 6),
@@ -1841,7 +1930,6 @@ fn the_canonical_exploration_pins_stopped_counts() {
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-2")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-3")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-5")]
-#[ignore = "QSL-2874: timed plan search is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn timed_plans_carry_exact_delays() {
     let (_, value) = fixture("timed-tick", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1876,7 +1964,6 @@ fn timed_plans_carry_exact_delays() {
 #[trace("TC-2862", "FR-1012-AC-5")]
 #[trace("FSpec-TC-1959", "FSpec-FR-809-AC-1")]
 #[trace("FSpec-TC-1959", "FSpec-FR-809-AC-2")]
-#[ignore = "QSL-2874: probabilistic plan search is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn probabilistic_plans_compute_exact_probabilities() {
     let (_, value) = fixture("probabilistic-try", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1884,7 +1971,13 @@ fn probabilistic_plans_compute_exact_probabilities() {
     assert_eq!(operations(outcome), ["retry"], "{value}");
     let (_, value) = fixture(
         "probabilistic-try",
-        &|unit| unit.replace("satisfies", "maximize Reach.probability satisfies"),
+        &|unit| {
+            unit.replace("satisfies", "maximize Reach.probability satisfies")
+                .replace(
+                    "Reach.final.done",
+                    "Reach.final.done and forall(s in Reach.steps: s.operation = M::Op::try)",
+                )
+        },
         json!({}),
     );
     let outcome = &value["synthesis"];
@@ -2002,7 +2095,6 @@ fn plan_requests_refuse_at_admission() {
 /// `synthesis` member equals FSpec's published `plan.json`.
 #[test]
 #[trace("TC-2864", "FR-1014-AC-2")]
-#[ignore = "QSL-2874: the planning example envelopes are not published yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn planning_examples_hold_only_their_envelope() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     for case in [
@@ -2022,6 +2114,30 @@ fn planning_examples_hold_only_their_envelope() {
         let request: Value =
             serde_json::from_slice(&std::fs::read(directory.join("request.json")).unwrap())
                 .unwrap();
+        for (file, reference) in [
+            (
+                "model.semantic-ir.json",
+                request["request"]["models"][0]["source"]["file"]
+                    .as_str()
+                    .expect("the model source names its published file"),
+            ),
+            (
+                "unit.native",
+                request["request"]["program"]["source"]["file"]
+                    .as_str()
+                    .expect("the program source names its published file"),
+            ),
+            (
+                "snapshot.json",
+                request["request"]["synthesis"]["initial"]
+                    .as_str()
+                    .expect("the initial state names its published file"),
+            ),
+        ] {
+            assert_eq!(reference, file, "{case}: request references {file}");
+            filament_specification::published_file(&format!("{PLANNING_FIXTURES}{case}/{file}"))
+                .unwrap_or_else(|| panic!("FSpec publishes {case}/{file}"));
+        }
         let published =
             filament_specification::published_file(&format!("{PLANNING_FIXTURES}{case}/plan.json"))
                 .unwrap_or_else(|| panic!("FSpec publishes {case}/plan.json"));
@@ -3165,7 +3281,7 @@ fn an_inadmissible_snapshot_or_supplied_premise_is_refused_at_admit() {
 #[test]
 #[trace("TC-2872", "FR-1022-AC-1")]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-1")]
-#[ignore = "QSL-2875: genuine FR-1022 settlement awaits original-package binding and target-result verification contracts"]
+#[ignore = "QSL-2745: genuine FR-1022 settlement awaits original-package binding and target-result verification contracts"]
 fn a_lean_proof_enters_as_trusted_evidence() {
     let (_, exported) = export(
         &low_unit(),
@@ -3197,7 +3313,7 @@ fn a_lean_proof_enters_as_trusted_evidence() {
 /// obligation member.
 #[test]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-3")]
-#[ignore = "QSL-2875: package-key and record applicability verification is not implemented"]
+#[ignore = "QSL-2745: package-key and record applicability verification is not implemented"]
 fn evidence_for_an_unrepresented_record_is_refused() {
     let (exit, value) = run(
         BRAKING,

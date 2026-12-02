@@ -16,12 +16,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Integer, ObjectReference, Rational};
 use fsl_eval::simulation::model::{
-    ClockValuation, GuardedStep, ModelSimState, PredicateReading, ScheduledIdentity, TimedState,
-    TimedSystem,
+    ClockValuation, GuardedStep, ModelSimState, ScheduledIdentity, TimedState, TimedSystem,
 };
 use fsl_semantics::check::{
-    CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler,
-    Weighting,
+    CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler, Weighting,
 };
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
@@ -261,39 +259,6 @@ impl Frame {
         ))
     }
 
-    /// Every actual operation, including a data/clock no-op, samples P again.
-    /// Waiting/accounting/draw stages call no observation reader.
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-19")]
-    fn observe(
-        &self,
-        timed: &TimedSystem<'_, '_>,
-        predicate: &CheckedPredicate,
-        binding: Option<&ObjectReference>,
-        active: bool,
-        scale: u64,
-        budget: &mut Budget<'_>,
-    ) -> Result<bool, Error> {
-        if !active {
-            return Ok(false);
-        }
-        budget.work(1)?;
-        let point = self.physical(timed, scale, budget)?;
-        let readings = timed
-            .claim_readings(&point, &[(predicate, binding)])
-            .map_err(|stop| Error::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop))))?;
-        let [reading] = readings.as_slice() else {
-            return Err(unavailable());
-        };
-        match reading.at(point.clocks()) {
-            PredicateReading::True => Ok(true),
-            PredicateReading::False => Ok(false),
-            PredicateReading::Undefined { cause, .. } => Err(Error::UndefinedPredicate(cause)),
-            PredicateReading::Refused(outcome) => Err(Error::Build(Box::new(
-                crate::ExactProbBuildIssue::Predicate(outcome),
-            ))),
-        }
-    }
-
     /// The source owns both the place identities and the live reindex map.
     /// All old-coordinate selections are completed before reset overrides.
     #[implements("FR-921-AC-33", "FR-922-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-19")]
@@ -405,13 +370,17 @@ impl Frame {
         timed: &TimedSystem<'_, '_>,
         caps: &[u64],
         scale: u64,
-        binding: Option<&ObjectReference>,
-        activation: Option<(&ObjectReference, ActivationPhase)>,
-        control: &GeneralLongRunControl,
-        pending: Option<&[u8]>,
-        tail: DigitalTail,
+        node: &SourceNode,
         budget: &mut Budget<'_>,
     ) -> Result<ProbabilityProductKey, Error> {
+        let binding = node.binding.as_ref();
+        let activation = node
+            .activation
+            .as_ref()
+            .map(|(instance, phase)| (instance, *phase));
+        let control = &node.control;
+        let pending = node.pending.as_deref();
+        let tail = node.tail;
         use crate::probability_certificate::ProbabilityKeyAdmission;
         if caps.len() != timed.places().len() {
             return Err(unavailable());
@@ -574,7 +543,6 @@ enum Payload {
     None,
     Fire(Vec<PhysicalChoice>),
     Operation {
-        schedule: Schedule,
         continuation: Option<(ProbabilityProductKey, Vec<Schedule>)>,
         posts: Vec<GuardedStep>,
     },
@@ -588,6 +556,33 @@ struct SourceAction {
     /// Only physical post edges take operations. Dispatch/draw identities do not.
     taken: Option<Schedule>,
     observed: bool,
+}
+
+impl SourceAction {
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-19")]
+    fn deterministic(
+        choice: ProductAction,
+        target: ProbabilityProductKey,
+        elapsed: Rational,
+        taken: Option<Schedule>,
+        observed: bool,
+    ) -> Self {
+        Self {
+            choice,
+            successors: vec![(target, Rational::from_integer(Integer::from(1_u64)))],
+            elapsed,
+            taken,
+            observed,
+        }
+    }
+}
+
+/// Original timed source coordinates shared by plan and race reconstruction.
+#[derive(Clone, Copy)]
+struct SourceContext<'a, 'm, 's> {
+    timed: &'a TimedSystem<'m, 's>,
+    caps: &'a [u64],
+    scale: u64,
 }
 
 #[derive(Clone)]
@@ -1245,19 +1240,7 @@ impl SourceGraph {
         {
             self.key_attempts = self.key_attempts.saturating_add(1);
         }
-        let result = node.frame.key(
-            timed,
-            caps,
-            scale,
-            node.binding.as_ref(),
-            node.activation
-                .as_ref()
-                .map(|(instance, phase)| (instance, *phase)),
-            &node.control,
-            node.pending.as_deref(),
-            node.tail,
-            budget,
-        );
+        let result = node.frame.key(timed, caps, scale, &node, budget);
         #[cfg(test)]
         if result.is_err() {
             let (stage, reference_bytes) = match &node.control {
@@ -1360,29 +1343,6 @@ impl SourceGraph {
             .actions
             .push(action);
         Ok(())
-    }
-
-    fn deterministic(
-        &mut self,
-        key: &ProbabilityProductKey,
-        choice: ProductAction,
-        target: ProbabilityProductKey,
-        elapsed: Rational,
-        taken: Option<Schedule>,
-        observed: bool,
-        budget: &mut Budget<'_>,
-    ) -> Result<(), Error> {
-        self.action(
-            key,
-            SourceAction {
-                choice,
-                successors: vec![(target, Rational::from_integer(Integer::from(1_u64)))],
-                elapsed,
-                taken,
-                observed,
-            },
-            budget,
-        )
     }
 }
 
@@ -1598,7 +1558,11 @@ fn enumerate_every(
                 // Starting a plan is not a positive physical delay, including
                 // a plan for an already selected idle continuation.
                 let choice = ProductAction::PostState(target.clone());
-                graph.deterministic(&key, choice, target, zero.clone(), None, false, budget)?;
+                graph.action(
+                    &key,
+                    SourceAction::deterministic(choice, target, zero.clone(), None, false),
+                    budget,
+                )?;
                 if current.tail == DigitalTail::Running
                     && timed_system
                         .is_quiescent(&current.frame.state)
@@ -1620,13 +1584,15 @@ fn enumerate_every(
                         },
                         budget,
                     )?;
-                    graph.deterministic(
+                    graph.action(
                         &key,
-                        ProductAction::EnterIdleTail,
-                        target,
-                        zero,
-                        None,
-                        false,
+                        SourceAction::deterministic(
+                            ProductAction::EnterIdleTail,
+                            target,
+                            zero,
+                            None,
+                            false,
+                        ),
                         budget,
                     )?;
                 }
@@ -1662,7 +1628,11 @@ fn enumerate_every(
                     } else {
                         ProductAction::IdleDelay
                     };
-                    graph.deterministic(&key, choice, target, elapsed, None, false, budget)?;
+                    graph.action(
+                        &key,
+                        SourceAction::deterministic(choice, target, elapsed, None, false),
+                        budget,
+                    )?;
                 }
                 if current.tail == DigitalTail::Running
                     && timed_system
@@ -1688,13 +1658,15 @@ fn enumerate_every(
                         },
                         budget,
                     )?;
-                    graph.deterministic(
+                    graph.action(
                         &key,
-                        ProductAction::EnterIdleTail,
-                        target,
-                        zero.clone(),
-                        None,
-                        false,
+                        SourceAction::deterministic(
+                            ProductAction::EnterIdleTail,
+                            target,
+                            zero.clone(),
+                            None,
+                            false,
+                        ),
                         budget,
                     )?;
                 }
@@ -1726,13 +1698,15 @@ fn enumerate_every(
                             },
                             budget,
                         )?;
-                        graph.deterministic(
+                        graph.action(
                             &key,
-                            ProductAction::IdleObserve,
-                            target,
-                            zero,
-                            None,
-                            true,
+                            SourceAction::deterministic(
+                                ProductAction::IdleObserve,
+                                target,
+                                zero,
+                                None,
+                                true,
+                            ),
                             budget,
                         )?;
                     }
@@ -1742,14 +1716,16 @@ fn enumerate_every(
                         &key,
                         &current,
                         ready,
-                        timed_system,
-                        caps,
-                        scale,
+                        &SourceContext {
+                            timed: timed_system,
+                            caps,
+                            scale,
+                        },
                         budget,
                     )?;
                 }
             }
-            GeneralLongRunControl::Fire { ref tie, .. } => {
+            GeneralLongRunControl::Fire { .. } => {
                 let Payload::Fire(choices) = current.payload.clone() else {
                     return Err(unavailable());
                 };
@@ -1757,18 +1733,17 @@ fn enumerate_every(
                     &mut graph,
                     &key,
                     &current,
-                    &key,
-                    tie,
                     choices,
-                    timed_system,
-                    caps,
-                    scale,
+                    &SourceContext {
+                        timed: timed_system,
+                        caps,
+                        scale,
+                    },
                     budget,
                 )?;
             }
-            GeneralLongRunControl::Operation { .. } => {
+            GeneralLongRunControl::Operation { identity, .. } => {
                 let Payload::Operation {
-                    schedule,
                     continuation,
                     posts,
                 } = current.payload.clone()
@@ -1825,13 +1800,15 @@ fn enumerate_every(
                         },
                         budget,
                     )?;
-                    graph.deterministic(
+                    graph.action(
                         &key,
-                        ProductAction::PostState(target.clone()),
-                        target,
-                        zero.clone(),
-                        Some(schedule.clone()),
-                        true,
+                        SourceAction::deterministic(
+                            ProductAction::PostState(target.clone()),
+                            target,
+                            zero.clone(),
+                            Some(identity.as_ref().clone()),
+                            true,
+                        ),
                         budget,
                     )?;
                 }
@@ -1840,10 +1817,12 @@ fn enumerate_every(
                 &mut graph,
                 &key,
                 &current,
-                timed_system,
                 claim,
-                caps,
-                scale,
+                &SourceContext {
+                    timed: timed_system,
+                    caps,
+                    scale,
+                },
                 budget,
             )?,
             GeneralLongRunControl::Wait { .. } => given::wait(
@@ -2141,6 +2120,7 @@ mod tests {
         "FR-196-AC-30",
         "FR-924-AC-10",
         "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18",
         "FSpec-FR-725-AC-19"
     )]
     #[test]
@@ -2312,8 +2292,11 @@ mod tests {
             held_wait,
             "the graph retains virtual waits for separate observation/progress acceptance"
         );
-        // Insert at the end of the existing native Every/free source graph regression.
-        // The original source graph, keys, actions and probabilities are reused.
+        let continuation = continuation::classify(&graph, &mut budget).unwrap();
+        assert!(
+            !continuation.no_observing_stay.is_empty(),
+            "virtual wait-only cores remain separate from physical progress"
+        );
         let components = graph
             .accepting_components(&timed, claim, 1, &mut budget)
             .unwrap();
@@ -2438,19 +2421,69 @@ mod tests {
                     .unwrap();
             assert!(finite.rate > Rational::from_integer(Integer::from(0_u64)));
             assert_eq!(finite.chain.len(), component.keys.len());
+            assert_eq!(finite.policy.len(), component.keys.len());
+            assert_eq!(finite.elapsed.len(), component.keys.len());
             let epsilon = Rational::new(Integer::from(1_u64), Integer::from(4_u64)).unwrap();
-            assert!(realization::controller(
+            let mut controller = realization::controller(
                 &graph,
                 component,
                 &offered,
                 false,
-                &delta,
-                &epsilon,
+                realization::Accuracy {
+                    delta: &delta,
+                    epsilon: &epsilon,
+                },
                 1,
-                &mut budget
+                &mut budget,
             )
             .unwrap()
-            .is_some());
+            .unwrap();
+            assert_eq!(controller.finite.policy, finite.policy);
+            // A strict physical proposal below one retains the closure endpoint
+            // at one, but specialization must restore its original strict law.
+            let region = CheckerRegion::from_places(&[], &[]).unwrap();
+            let (mut cell, _) =
+                law_cell::LawCell::new(&region, &[], &[], 0, 1, &mut budget).unwrap();
+            cell.minimum(&[0], &mut budget).unwrap();
+            assert!(cell
+                .commit_region(
+                    ClockPlace::Open {
+                        integer: 0,
+                        class: 1
+                    },
+                    1,
+                    &mut budget
+                )
+                .unwrap());
+            let whole = |value| Rational::from_integer(Integer::from(value));
+            let endpoint = [whole(0_u64), whole(1_u64), whole(2_u64), whole(2_u64)];
+            for _ in 0..2 {
+                let assignment = controller
+                    .assignment(&cell, &endpoint, &[whole(1_u64)], &mut budget)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    assignment[1],
+                    whole(1_u64),
+                    "the known source anchor stays fixed"
+                );
+                assert!(
+                    assignment[2] > whole(1_u64) && assignment[2] < whole(2_u64),
+                    "a rounded endpoint must become a strictly positive proposal below one"
+                );
+                assert_eq!(
+                    assignment[2], assignment[3],
+                    "the original sole winner survives specialization"
+                );
+            }
+            let invalid = [whole(0_u64), whole(1_u64), whole(3_u64), whole(3_u64)];
+            assert!(
+                controller
+                    .assignment(&cell, &invalid, &[whole(1_u64)], &mut budget)
+                    .unwrap()
+                    .is_none(),
+                "an endpoint outside the source closure is refused"
+            );
             offered.value = Rational::from_integer(Integer::from(1_u64));
             offered.gain = offered.value.clone();
             assert!(
@@ -2677,11 +2710,10 @@ mod tests {
                 &timed,
                 &[2],
                 1,
-                given_node.binding.as_ref(),
-                None,
-                &forged_control,
-                None,
-                DigitalTail::Running,
+                &SourceNode {
+                    control: forged_control,
+                    ..given_node.clone()
+                },
                 &mut budget,
             )
             .unwrap();
@@ -2752,11 +2784,16 @@ mod tests {
                 &foreign_timed,
                 &[2],
                 1,
-                Some(&foreign_binding),
-                None,
-                &GeneralLongRunControl::Ready { held: foreign_held },
-                None,
-                DigitalTail::Running,
+                &SourceNode {
+                    frame: foreign_frame.clone(),
+                    binding: Some(foreign_binding.clone()),
+                    activation: None,
+                    control: GeneralLongRunControl::Ready { held: foreign_held },
+                    pending: None,
+                    tail: DigitalTail::Running,
+                    payload: Payload::None,
+                    actions: Vec::new(),
+                },
                 &mut budget,
             )
             .unwrap();

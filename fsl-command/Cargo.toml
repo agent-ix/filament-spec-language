@@ -15,6 +15,8 @@ test-support = ["fsl-package/test-support", "fsl-replay/test-support", "fsl-anal
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+nix = { version = "0.31.3", features = ["signal", "process"] }
+tempfile = "3.27.0"
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-replay = { path = "../fsl-replay" }
@@ -40,13 +42,17 @@ filament-observation = { workspace = true }
 quire-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+sha2 = "0.10.9"
 thiserror = "2.0.20"
 # ADR-011, FR-931: the temporal correspondence stage is this crate's
 # only; no other FSL crate names the TL crates. The evaluator and bridge
 # share the same public syntax and evaluator types.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "64007944cc7e4d1b2f6d1d97641b4fcd73ac9880" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "e4d7fc4f432b2678dd190400deba5d47c4b08d9c" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.14.11"
 
 [dev-dependencies]
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
@@ -56,7 +62,6 @@ base64 = "0.22"
 filament-observation = { workspace = true }
 # QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
-tempfile = "3.27.0"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 # FR-400-AC-9: command unit tests construct checked declaration keys.
 filament-checked = { workspace = true, features = ["test-support"] }
