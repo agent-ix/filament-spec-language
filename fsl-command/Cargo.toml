@@ -15,6 +15,7 @@ test-support = ["fsl-package/test-support", "fsl-replay/test-support", "fsl-anal
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+tempfile = "3.27.0"
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-replay = { path = "../fsl-replay" }
@@ -56,7 +57,6 @@ base64 = "0.22"
 filament-observation = { workspace = true }
 # QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
-tempfile = "3.27.0"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 # FR-400-AC-9: command unit tests construct checked declaration keys.
 filament-checked = { workspace = true, features = ["test-support"] }

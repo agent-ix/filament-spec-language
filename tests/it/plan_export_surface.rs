@@ -1342,7 +1342,6 @@ fn an_export_outcome_renders_as_four_lines() {
 #[trace("FSpec-TC-1971", "FSpec-FR-812-AC-1")]
 #[trace("FSpec-TC-1973", "FSpec-FR-814-AC-3")]
 #[trace("FSpec-TC-1976", "FSpec-FR-817-AC-1")]
-#[ignore = "QSL-2873: the TLA+ mapper is not implemented yet"]
 fn the_tla_module_is_canonical_text() {
     let (exit, value) = export(
         &low_unit(),
@@ -1378,7 +1377,6 @@ fn the_tla_module_is_canonical_text() {
 #[test]
 #[trace("TC-2867", "FR-1017-AC-1")]
 #[trace("FSpec-TC-1972", "FSpec-FR-813-AC-5")]
-#[ignore = "QSL-2873: the Lean mapper is not implemented yet"]
 fn the_lean_file_states_obligations_without_proofs() {
     let (_, value) = export(
         &low_unit(),
@@ -1409,17 +1407,24 @@ fn the_lean_file_states_obligations_without_proofs() {
 #[test]
 #[trace("TC-2868", "FR-1018-AC-1")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-1")]
-#[ignore = "QSL-2873: the export golden corpus is not published yet"]
 fn the_counter_export_equals_its_golden_files() {
     let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/export");
+    let update = std::env::var_os("FSL_UPDATE_EXPORT_GOLDENS").is_some();
     for (profile, file) in [
         ("filament.output.tla2/v1", "counter.tla"),
         ("filament.output.lean4/v1", "counter.lean"),
     ] {
+        let (_, value) = counter_export(json!({"profile": profile, "obligations": ["Bounded"]}));
+        let actual = value["export"]["target_text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{file}: {value}"));
+        if update {
+            std::fs::create_dir_all(&golden).expect("create the export golden directory");
+            std::fs::write(golden.join(file), actual).expect("write the export golden");
+        }
         let expected = std::fs::read_to_string(golden.join(file))
             .unwrap_or_else(|error| panic!("golden {file}: {error}"));
-        let (_, value) = counter_export(json!({"profile": profile, "obligations": ["Bounded"]}));
-        assert_eq!(value["export"]["target_text"], json!(expected), "{file}");
+        assert_eq!(actual, expected, "{file}");
     }
 }
 
@@ -1430,7 +1435,6 @@ fn the_counter_export_equals_its_golden_files() {
 #[test]
 #[trace("TC-2868", "FR-1018-AC-2")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
-#[ignore = "QSL-2873: the TLC export oracle is not implemented yet"]
 fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
     let (_, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
         "obligations": ["Bounded"], "observer": "tlc"}));

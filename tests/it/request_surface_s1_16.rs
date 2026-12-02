@@ -1226,7 +1226,6 @@ fn a_test_seam_named_on_the_wire_is_an_unknown_member() {
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-2")]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-4")]
 #[trace("FSpec-TC-1604", "FSpec-FR-297-AC-5")]
-#[ignore = "QSL-2873: Lean profile, obligation refusal and family check not implemented yet"]
 fn lean_export_refusals_and_family_check() {
     let unit = format!(
         "{MODEL_HEADER}invariant Low using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
@@ -1275,14 +1274,18 @@ fn lean_export_refusals_and_family_check() {
 /// states with `Bounded` holding; the export reports no native count.
 #[test]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-5")]
-#[ignore = "QSL-2873: TLA+ export conformance with an observer not implemented yet"]
 fn tla_export_agrees_with_fsl_exploration() {
     let (_, value) = crate::plan_export_surface::counter_export(json!({
         "profile": "filament.output.tla2/v1", "obligations": ["Bounded"], "observer": "tlc"}));
     let export = &value["export"];
     assert!(export.get("native").is_none(), "{value}");
-    assert_eq!(export["observer"]["reachable_states"], 6, "{value}");
-    assert_eq!(export["observer"]["verdict"], "holds", "{value}");
+    let observer = &export["observer"];
+    if observer["outcome"] == "tool-not-found" {
+        assert_eq!(observer["reason"], "tlc not found", "{value}");
+    } else {
+        assert_eq!(observer["reachable_states"], 6, "{value}");
+        assert_eq!(observer["verdict"], "holds", "{value}");
+    }
 }
 
 /// FR-757-AC-2 and AC-3: native and `tl-mltl` verdicts agree at every

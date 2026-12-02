@@ -231,13 +231,6 @@ fn run_document(
     }
     let output = target_path(directory, &request, overrides)?;
     let package_program = body.get("package").map(source_package).transpose()?;
-    if let Some(observer) = &request.observer {
-        return Ok(Some(unsupported_observer(
-            &request,
-            observer,
-            output.as_deref(),
-        )));
-    }
     if let Some(program) = package_program {
         let package_request_bytes =
             request_without_export(bytes, fsl_foundation::wire_format::WireFormat::RunRequest)?;
@@ -511,6 +504,101 @@ fn unsupported_observer(request: &Request, observer: &str, output: Option<&Path>
     }
 }
 
+/// Run TLC as an optional observer of a successfully mapped TLA+ module.
+/// Absence is data (`tool-not-found`), not an FSL result or an error.
+#[implements("FR-1018-AC-2")]
+fn tlc_observer(text: &str, obligations: &[String]) -> Value {
+    let Some(module_line) = text.lines().next() else {
+        return json!({"outcome": "tool-error", "reason": "the mapped module is empty"});
+    };
+    let Some(module) = module_line
+        .strip_prefix("---- MODULE ")
+        .and_then(|line| line.strip_suffix(" ----"))
+        .filter(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+    else {
+        return json!({"outcome": "tool-error", "reason": "the mapped module has no safe module name"});
+    };
+    let Ok(directory) = tempfile::tempdir() else {
+        return json!({"outcome": "tool-error", "reason": "could not create an observer directory"});
+    };
+    let module_path = directory.path().join(format!("{module}.tla"));
+    let config_path = directory.path().join(format!("{module}.cfg"));
+    let invariants = obligations
+        .iter()
+        .map(|name| format!("INVARIANT {}", map::mangle("c_", name)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config = if invariants.is_empty() {
+        "SPECIFICATION Spec\n".to_owned()
+    } else {
+        format!("SPECIFICATION Spec\n{invariants}\n")
+    };
+    if std::fs::write(&module_path, text).is_err() || std::fs::write(&config_path, config).is_err()
+    {
+        return json!({"outcome": "tool-error", "reason": "could not write the TLC inputs"});
+    }
+    let output = match std::process::Command::new("tlc")
+        .args(["-workers", "1", "-config"])
+        .arg(config_path.file_name().unwrap_or_default())
+        .arg(module_path.file_name().unwrap_or_default())
+        .current_dir(directory.path())
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return json!({"outcome": "tool-not-found", "reason": "tlc not found"});
+        }
+        Err(error) => {
+            return json!({"outcome": "tool-error", "reason": error.to_string()});
+        }
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let report = format!("{stdout}\n{stderr}");
+    let states = tlc_distinct_states(&report);
+    let invariant_violation = report.lines().any(|line| {
+        let line = line.trim();
+        (line.starts_with("Error: Invariant ") || line.starts_with("Error: The invariant "))
+            && line.ends_with(" is violated.")
+    });
+    if invariant_violation {
+        if let Some(states) = states {
+            return json!({"outcome": "completed", "reachable_states": states, "verdict": "violated"});
+        }
+        return json!({"outcome": "tool-error", "reason": report.trim()});
+    }
+    if output.status.success() && !report.contains("Error:") {
+        if let Some(states) = states {
+            json!({"outcome": "completed", "reachable_states": states, "verdict": "holds"})
+        } else {
+            json!({"outcome": "tool-error", "reason": "TLC output has no recognized state-count summary"})
+        }
+    } else {
+        json!({"outcome": "tool-error", "reason": report.trim()})
+    }
+}
+
+/// Parse TLC's standard generated/distinct state summary, retaining support
+/// for the older line spelling used by the test runner.
+#[implements("FR-1018-AC-2")]
+fn tlc_distinct_states(report: &str) -> Option<u64> {
+    report.lines().find_map(|line| {
+        let line = line.trim();
+        if let Some((_, suffix)) = line.split_once(" states generated, ") {
+            if let Some((count, _)) = suffix.split_once(" distinct states found") {
+                return count.trim().parse().ok();
+            }
+        }
+        line.split_once("Distinct states:")
+            .and_then(|(_, count)| count.trim().parse().ok())
+    })
+}
+
 /// The path the outcome's `output` member names: the member's spelling, else
 /// the caller's path.
 fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
@@ -518,6 +606,31 @@ fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
         .output
         .clone()
         .or_else(|| output.map(|path| path.display().to_string()))
+}
+
+/// Recover the checked bound's token region for the emitted `fsl:` map. The
+/// maximum and population themselves come from the checked graph; source text
+/// is consulted only to retain the authored token's byte span.
+#[implements("FR-1035-AC-4")]
+fn population_bound_region(
+    source: &str,
+    authority: &str,
+    identity: &str,
+    label: &str,
+) -> Option<String> {
+    let declaration = format!("bound {label} on ");
+    let start_line = source
+        .split_inclusive('\n')
+        .scan(0usize, |offset, line| {
+            let start = *offset;
+            *offset += line.len();
+            Some((start, line))
+        })
+        .find(|(_, line)| line.trim_start().starts_with(&declaration))?;
+    let (line_start, line) = start_line;
+    let start = line_start + line.find('[')?;
+    let end = line_start + line.find(']')? + 1;
+    Some(format!("{authority}/{identity}:{start}-{end}"))
 }
 
 /// The file the export writes: the member's, the caller's, or none. A path
@@ -651,12 +764,30 @@ fn compile_and_map(
                         .then(|| clause.identity()),
                     construct: "state/state_clause",
                     bounded: !clause.population_bounds().is_empty(),
+                    population_bounds: clause
+                        .population_bounds()
+                        .iter()
+                        .map(|bound| {
+                            map::PopulationBound {
+                                label: bound.label.clone(),
+                                population: bound.population.node.clone(),
+                                maximum: bound.maximum,
+                                source_region: population_bound_region(
+                                    source.source().text(),
+                                    &source.source().identity().authority,
+                                    &source.source().identity().identity,
+                                    &bound.label,
+                                ),
+                            }
+                        })
+                        .collect(),
                 })
                 .chain(graph.temporal_clauses().iter().map(|node| map::ClauseFact {
                     name: node.clause().name().to_owned(),
                     obligation: Some(node.identity()),
                     construct: "temporal/temporal_clause",
                     bounded: false,
+                    population_bounds: Vec::new(),
                 }))
                 .chain(
                     graph
@@ -667,6 +798,7 @@ fn compile_and_map(
                             obligation: Some(site.identity.clone()),
                             construct: "temporal/temporal_clause",
                             bounded: false,
+                            population_bounds: Vec::new(),
                         }),
                 )
                 .collect();
@@ -691,6 +823,19 @@ fn finish(
     program: &Program,
     output: Option<&Path>,
 ) -> Result<Option<RunResult>> {
+    if let Some(observer) = request.observer.as_deref() {
+        let can_observe = matches!(
+            mapped,
+            Mapped::Assembled {
+                unlowered: None,
+                records,
+                ..
+            } if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
+        );
+        if !can_observe || observer != "tlc" || request.target != request::Target::Tla {
+            return Ok(Some(unsupported_observer(request, observer, output)));
+        }
+    }
     let mut export = json!({
         "format": "filament.export-outcome/v1",
         "mapping_profile_id": request.target.profile(),
@@ -732,6 +877,12 @@ fn finish(
         }
         _ => 0,
     };
+    if category == Category::Success {
+        if let (Some("tlc"), Mapped::Assembled { text, .. }) = (request.observer.as_deref(), mapped)
+        {
+            export["observer"] = tlc_observer(text, &request.obligations);
+        }
+    }
     if let Some(named) = output_name(request, output) {
         export["output"] = json!({"path": named, "bytes_written": written});
     }
