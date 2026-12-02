@@ -56,6 +56,7 @@ use filament_contract_model::{
     TemporalBinding,
 };
 use filament_semantic_value::protocol::LossSelector;
+use ix_trace_rs::implements;
 
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
@@ -254,7 +255,11 @@ pub struct ProtocolView<'p> {
 /// references directly, without borrowing a source `CheckedProtocol`.
 #[derive(Clone, Debug)]
 pub struct ProtocolControlView<'p> {
-    /// The package-local control identity in `controls` tree order.
+    /// The admitted declaration ordinal, including leading compensation
+    /// templates and structural branch/case declarations. The defensive
+    /// fallback uses the physical tree position when regions are absent;
+    /// reader admission still requires declaration provenance.
+    /// Use identity lookup instead of indexing the control vector with this value.
     pub id: ProtocolNodeId,
     /// The checked package node for this control.
     pub node: &'p CheckedSemanticNodeV2,
@@ -687,6 +692,7 @@ pub fn protocol_view<'p>(
 /// # Errors
 ///
 /// [`ViewRefusal`] as [`protocol_view`] or [`control_body`].
+#[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 pub fn protocol_execution_view<'p>(
     package: &'p CheckedPackageV2,
     protocol: &CheckedNodeId,
@@ -761,6 +767,8 @@ pub fn protocol_execution_view<'p>(
         .last()
         .cloned()
         .ok_or_else(|| missing(view.clause, "declaration.qualified_name"))?;
+    let ordinals = declaration_ordinals(package, &view, &nodes)?;
+    let paths = control_site_paths(package, &name, view.clause)?;
     let mut controls = Vec::with_capacity(view.controls.len());
     for (index, id) in view.controls.iter().enumerate() {
         let node = nodes
@@ -768,10 +776,10 @@ pub fn protocol_execution_view<'p>(
             .copied()
             .ok_or_else(|| missing(view.clause, "run"))?;
         controls.push(ProtocolControlView {
-            id: ProtocolNodeId(index),
+            id: ordinals.get(*id).copied().unwrap_or(ProtocolNodeId(index)),
             node,
             operation: control_operation(node)?,
-            path: control_path(node, &protocol_path),
+            path: paths.get(*id).cloned().ok_or_else(|| missing(id, "run"))?,
             memory: control_memory(node)?,
             body: control_body(node)?,
         });
@@ -787,23 +795,66 @@ pub fn protocol_execution_view<'p>(
     })
 }
 
-#[ix_trace_rs::string_edge]
-fn control_path(node: &CheckedSemanticNodeV2, protocol_path: &[String]) -> Vec<String> {
-    let Some(declaration) = node.declaration.as_ref() else {
-        return Vec::new();
-    };
-    let mut path: Vec<String> = declaration
-        .qualified_name
+/// Recover the runtime declaration numbering from admitted source regions
+/// and physical topology. Structural labels have no package node, but each
+/// introduces one declaration immediately before its body. No source bytes
+/// or checked source representation participate in this projection.
+#[implements("FR-1048-AC-4")]
+fn declaration_ordinals(
+    package: &CheckedPackageV2,
+    view: &ProtocolView<'_>,
+    nodes: &BTreeMap<&CheckedNodeId, &Node>,
+) -> Result<BTreeMap<CheckedNodeId, ProtocolNodeId>, ViewRefusal> {
+    let regions = view
+        .controls
         .iter()
-        .map(ToString::to_string)
-        .collect();
-    if path.starts_with(protocol_path) {
-        path.drain(..protocol_path.len());
+        .map(|id| {
+            package
+                .source_map()
+                .iter()
+                .filter(|entry| {
+                    &entry.node_id == *id
+                        && entry.role == filament_contract_model::CheckedOccurrenceRole::Declaration
+                })
+                .flat_map(|entry| &entry.regions)
+                .min_by(|left, right| {
+                    (&left.source, left.start, left.end).cmp(&(
+                        &right.source,
+                        right.start,
+                        right.end,
+                    ))
+                })
+                .map(|region| ((*id).clone(), (region.source.clone(), region.start)))
+        })
+        .collect::<Option<BTreeMap<_, _>>>();
+    let Some(regions) = regions else {
+        return Ok(BTreeMap::new());
+    };
+    let mut declarations = Vec::new();
+    for id in &view.controls {
+        let (source, start) = regions.get(*id).ok_or_else(|| missing(id, "source_map"))?;
+        declarations.push((source.clone(), *start, true, Some((*id).clone())));
+        let node = nodes.get(id).copied().ok_or_else(|| missing(id, "run"))?;
+        let labels = match control_body(node)? {
+            ControlBody::Choice { cases, .. } => cases,
+            ControlBody::Parallel { branches, .. } => branches,
+            _ => Vec::new(),
+        };
+        for (_, body) in labels {
+            let (source, start) = regions
+                .get(body)
+                .ok_or_else(|| missing(body, "source_map"))?;
+            declarations.push((source.clone(), *start, false, None));
+        }
     }
-    if path.first().is_some_and(|part| part == "run") {
-        path.remove(0);
-    }
-    path
+    declarations.sort();
+    Ok(declarations
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, (_, _, _, node))| {
+            node.map(|node| (node, ProtocolNodeId(view.compensations.len() + index)))
+        })
+        .collect())
 }
 
 /// The control's slot-site path, including the labelled holders omitted
@@ -814,11 +865,25 @@ fn control_path(node: &CheckedSemanticNodeV2, protocol_path: &[String]) -> Vec<S
 /// Returns the native view refusal for missing members, duplicate ancestry
 /// or a control outside the named protocol's run tree.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 pub(crate) fn control_site_path(
     package: &CheckedPackageV2,
     protocol: &str,
     control: &CheckedNodeId,
 ) -> Result<Vec<String>, ViewRefusal> {
+    control_site_paths(package, protocol, control)?
+        .remove(control)
+        .ok_or_else(|| missing(control, "run"))
+}
+
+/// Every static control path, derived once from the admitted run topology.
+#[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
+fn control_site_paths(
+    package: &CheckedPackageV2,
+    protocol: &str,
+    locus: &CheckedNodeId,
+) -> Result<BTreeMap<CheckedNodeId, Vec<String>>, ViewRefusal> {
     let index = Index::new(package);
     let mut clauses = index.nodes.values().copied().filter(|node| {
         has_form(node, WireTag::Protocol, WireForm::ProtocolClause)
@@ -827,13 +892,13 @@ pub(crate) fn control_site_path(
                     && declaration.qualified_name[0].as_ref() == protocol
             })
     });
-    let clause = clauses.next().ok_or_else(|| missing(control, "protocol"))?;
+    let clause = clauses.next().ok_or_else(|| missing(locus, "protocol"))?;
     if clauses.next().is_some() {
-        return Err(malformed(control, "protocol"));
+        return Err(malformed(locus, "protocol"));
     }
     let mut pending = vec![(single(clause, "run")?, Vec::new())];
     let mut seen = BTreeSet::new();
-    let mut selected = None;
+    let mut paths = BTreeMap::new();
     while let Some((id, mut path)) = pending.pop() {
         if !seen.insert(id) {
             return Err(malformed(&clause.node_id, "run"));
@@ -854,9 +919,7 @@ pub(crate) fn control_site_path(
             .last()
             .ok_or_else(|| missing(id, "declaration.qualified_name"))?;
         path.push(own.to_string());
-        if id == control {
-            selected = Some(path.clone());
-        }
+        paths.insert(id.clone(), path.clone());
         let operation = control_operation(node)?;
         match operation {
             ControlOperation::Parallel | ControlOperation::Choice => {
@@ -879,7 +942,7 @@ pub(crate) fn control_site_path(
             ),
         }
     }
-    selected.ok_or_else(|| missing(control, "run"))
+    Ok(paths)
 }
 
 #[ix_trace_rs::string_edge]
@@ -1720,6 +1783,15 @@ pub enum ControlBody<'n> {
         /// The optional constraint expression node.
         constraint: Option<&'n CheckedNodeId>,
     },
+    /// A domain event or commit and its observing role and record binder.
+    Event {
+        /// The role that observes the event or commit.
+        role: &'n CheckedNodeId,
+        /// The admitted record binder.
+        binder: &'n CheckedNodeId,
+        /// The event or commit constraint.
+        constraint: &'n CheckedNodeId,
+    },
     /// A `check` condition slot.
     Check {
         /// The optional constraint expression node.
@@ -1740,6 +1812,7 @@ pub enum ControlBody<'n> {
 ///
 /// [`ViewRefusal`] as [`control_operation`], naming the member a control of
 /// that operation lacks or holds in another shape.
+#[implements("FR-1048-AC-2")]
 pub fn control_body(node: &CheckedSemanticNodeV2) -> Result<ControlBody<'_>, ViewRefusal> {
     Ok(match control_operation(node)? {
         ControlOperation::Sequence => ControlBody::Sequence {
@@ -1806,6 +1879,11 @@ pub fn control_body(node: &CheckedSemanticNodeV2) -> Result<ControlBody<'_>, Vie
             attempt: single(node, "of")?,
             binder: single(node, "binder")?,
             constraint: Some(single(node, "constraint")?),
+        },
+        ControlOperation::Event | ControlOperation::Commit => ControlBody::Event {
+            role: single(node, "role")?,
+            binder: single(node, "binder")?,
+            constraint: single(node, "constraint")?,
         },
         ControlOperation::Check => ControlBody::Check {
             constraint: Some(single(node, "condition")?),

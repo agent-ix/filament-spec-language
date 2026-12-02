@@ -298,6 +298,7 @@ pub(super) fn check_event(
         timed,
         claim,
         binding.as_ref(),
+        None,
         &watch,
         window,
         scale,
@@ -307,6 +308,7 @@ pub(super) fn check_event(
         storage,
         &mut terminals,
         &mut activated,
+        None,
     )?;
     let mut targets = terminals
         .iter()
@@ -427,6 +429,7 @@ fn enumerate(
             timed,
             claim,
             binding.as_ref(),
+            None,
             &watch,
             window,
             scale,
@@ -436,6 +439,7 @@ fn enumerate(
             storage,
             &mut terminals,
             &mut activated,
+            None,
         )?
     };
     Ok((graph, terminals, activated))
@@ -580,6 +584,7 @@ pub(super) fn replay(
         timed: &timed,
         claim,
         binding: reference.as_ref(),
+        activation_binding: None,
         route,
         grid: scale,
         bound: time_units(&query.within, scale).ok_or_else(unsupported)?,

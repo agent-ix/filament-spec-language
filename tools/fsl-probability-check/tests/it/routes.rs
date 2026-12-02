@@ -5,7 +5,7 @@
 use fsl_certificate_mutation::{registered_routes, require_routes, HarnessError};
 use ix_trace_rs::trace;
 
-/// The three registrations here are R-11, R-12 and R-13. R-14 has none, and
+/// The four registrations here are R-11, R-12, R-13 and R-17. R-14 has none, and
 /// `require_routes` names it. (The check that every Routes-table route is
 /// registered belongs with the corpus, not here.)
 #[trace("FR-1051-AC-13")]
@@ -14,9 +14,12 @@ fn require_routes_reads_the_real_registrations_by_routes_table_id() {
     crate::fair_mdp::mutation::cyclic_mdp_fair_certificate_rejects_each_single_mutation();
     crate::bounded::mutation::finite_horizon_measure_certificate_rejects_each_single_mutation();
     crate::value_bounds::mutation::value_bounds_certificate_rejects_each_single_mutation();
+    crate::timed_product::mutation::timed_product_deadline_certificate_rejects_each_single_mutation(
+    );
+    crate::timed_product::mutation::timed_product_window_certificate_rejects_each_single_mutation();
     let registered = registered_routes();
     let registered = || registered.iter().map(String::as_str);
-    require_routes(&["R-11", "R-12", "R-13"], registered())
+    require_routes(&["R-11", "R-12", "R-13", "R-17"], registered())
         .expect("each registration is a Routes-table id");
     assert_eq!(
         require_routes(&["R-11", "R-13", "R-14"], registered()),

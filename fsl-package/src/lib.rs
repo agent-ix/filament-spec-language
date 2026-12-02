@@ -178,7 +178,10 @@ pub use bare::{
     IdentityMember, IdentityWitnessRefusal, ReadIdentityRows, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
-pub use bare_slot::{BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure};
+pub use bare_slot::{
+    BareProtocolProof, BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure,
+    ProtocolProofKind,
+};
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
 pub use bare_state_graph::BareStatePredicate;
@@ -553,7 +556,7 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
-    admit_checked_package_with_catalog, checked_package_evidence,
+    admit_checked_package_with_catalog, checked_package_evidence, incomplete_limit,
     read_checked_package_with_extensions, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]

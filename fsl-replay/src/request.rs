@@ -65,6 +65,10 @@ pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
             | Setting::ExportWorkUnits
+            | Setting::ExportEvidenceMaxWallTime
+            | Setting::ExportEvidenceMaxMemory
+            | Setting::ExportEvidenceMaxOutput
+            | Setting::ExportEvidenceMaxArtifact
             | Setting::ExploreStates
             | Setting::ExploreTransitions
             | Setting::InspectMaxViewEntries
@@ -112,6 +116,10 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "export.output_bytes",
     "export.nodes",
     "export.work_units",
+    "export_evidence.max_wall_time",
+    "export_evidence.max_memory",
+    "export_evidence.max_output",
+    "export_evidence.max_artifact",
     "explore.states",
     "explore.transitions",
     "inspect.max_view_entries",

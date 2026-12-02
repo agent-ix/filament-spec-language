@@ -50,7 +50,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
-    activates_on_each, live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
+    live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
     PackageProtocolProgram, ProtocolRefusal, ProtocolTransition, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::{ExpansionStop, SubjectTransition};
@@ -490,6 +490,7 @@ pub fn settle_model_check_over_stutter_closure(
 ///
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
 #[implements("FR-226-AC-13")]
+#[implements("FR-1048-AC-5")]
 pub fn settle_protocol_check(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
@@ -584,14 +585,10 @@ pub fn settle_protocol_check(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let on_each = certificate
-        .subject
-        .model
-        .simulation
-        .input
-        .evaluator
-        .protocol(&certificate.subject.protocol)
-        .is_some_and(activates_on_each);
+    let input = &certificate.subject.model.simulation.input;
+    let on_each = input
+        .protocol_definition(&certificate.subject.protocol)
+        .is_some_and(|definition| input.protocol_activates_on_each(&definition));
     record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),

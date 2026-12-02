@@ -109,6 +109,20 @@ pub(crate) fn admit_checked_package_with_dependencies(
     }
 }
 
+/// The stage limit a reader ceiling is: the `i2.*` setting that raises it,
+/// its configured bound and the count the refused charge reached (FR-255
+/// Behavior 1, FR-255-AC-58).
+#[must_use]
+pub fn incomplete_limit(
+    incomplete: &filament_contract_model::CheckedPackageIncomplete,
+) -> fsl_foundation::diagnostic::LimitExceeded {
+    fsl_foundation::diagnostic::LimitExceeded::new(
+        crate::checked_v2::limit_setting(incomplete.limit_kind),
+        incomplete.limit,
+        u128::from(incomplete.consumed),
+    )
+}
+
 /// A read ceiling the strict reader reached: `resource_exhausted` at the
 /// node it stopped on, naming the limit, its bound, the count reached and the
 /// `i2.*` setting that raises it (FR-255 Behavior 1, QSL-3543).
@@ -116,11 +130,7 @@ fn reader_ceiling_refusal(
     incomplete: filament_contract_model::CheckedPackageIncomplete,
 ) -> PackageAdmissionRefusal {
     PackageAdmissionRefusal {
-        limit: Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            crate::checked_v2::limit_setting(incomplete.limit_kind),
-            incomplete.limit,
-            u128::from(incomplete.consumed),
-        ))),
+        limit: Some(Box::new(incomplete_limit(&incomplete))),
         code: Code::ResourceExhausted,
         cause: None,
         pointer: incomplete

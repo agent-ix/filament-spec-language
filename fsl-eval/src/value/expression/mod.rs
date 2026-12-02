@@ -38,6 +38,7 @@ pub use slot_admission::object_environment_refusal;
 use slot_supply::SourceView;
 mod value_invariants;
 
+pub(crate) use bare::evaluate_generated_package_protocol_proof;
 pub(crate) use bare::evaluate_generated_package_protocol_slot;
 pub use bare::evaluate_selected_protocol_slot as bare_evaluate_selected_protocol_slot;
 pub(crate) use bare::post_targets as bare_post_targets;
@@ -1480,6 +1481,7 @@ pub fn evaluate_plan_body(
 /// Unlike `evaluate_bare_expression`, the node already belongs to the
 /// checked source graph and needs its synthetic plan scope; it does not
 /// construct a bytes-only expression projection or a second evaluator.
+#[implements("FR-755-AC-2")]
 pub fn evaluate_plan_node(
     package: &CheckedPackage,
     scope: &fsl_semantics::source::Scope,
@@ -1500,6 +1502,7 @@ pub fn evaluate_plan_node(
         meter,
         package.graph().evaluator_dispatch_tables(),
     )
+    .for_plan_objective()
     .run_frame(node.evaluator_node(), frame)
 }
 

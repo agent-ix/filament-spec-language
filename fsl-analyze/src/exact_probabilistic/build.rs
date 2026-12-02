@@ -456,6 +456,7 @@ mod tests {
     fn partial_completion_preserves_omitted_successor_mass() {
         let key = |model| ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -849,6 +850,7 @@ impl Builder<'_, '_, '_, '_> {
                             self.plan.initial_control(&mut self.measure_meter)?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
+                            activation_binding: None,
                             model: hit.model.clone(),
                             monitor,
                             accumulator,
@@ -1070,6 +1072,7 @@ impl Builder<'_, '_, '_, '_> {
     ) -> ProbKey {
         ProbKey {
             binding: self.bindings[binding].0.clone(),
+            activation_binding: None,
             model,
             monitor,
             accumulator,
@@ -2012,4 +2015,30 @@ impl Builder<'_, '_, '_, '_> {
             step: Some(taken),
         })
     }
+}
+
+/// Key a window claim's first state with a residual `depth` levels deep
+/// through the builder's own `check_window_key` and `certificate_key`, for a
+/// test on a small stack (QSL-3996).
+///
+/// # Errors
+///
+/// [`ProductRefusal`] when the subject does not admit or is not timed.
+#[cfg(feature = "test-support")]
+pub fn probe_deep_window_keys(
+    request: ProductRequest<'_>,
+    depth: usize,
+    sorted: bool,
+    cancel: &Cancel,
+) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {
+    let ProductRequest {
+        subject,
+        claim,
+        limits,
+    } = request;
+    let work = WorkScope::new(subject.simulation.meter);
+    let system = admit_in_scope(subject.simulation, work, cancel)?;
+    let timed = TimedSystem::for_subject(&system, &claim.subject)
+        .map_err(|_| fault("a-key-probe-subject-is-timed"))?;
+    super::digital::probe_window_keys(&system, timed, claim, &limits, cancel, depth, sorted)
 }

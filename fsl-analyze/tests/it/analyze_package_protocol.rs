@@ -395,6 +395,7 @@ fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
 /// identity in both graphs, and a blocked continuation replays without source.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208", "FR-208-AC-2", "FR-206", "FR-850")]
 #[test]
+#[trace("FR-1048-AC-5")]
 fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
     use fsl_eval::simulation::protocol::StepKind;
     let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
@@ -425,6 +426,7 @@ fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
 /// role bindings retain the source route's typed refusal before exploration.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-5", "FR-531", "FR-850")]
 #[test]
+#[trace("FR-1048-AC-5")]
 fn package_workflow_roles_empty_universe_and_binding_refusal() {
     let ws = Workspace::new("package-workflow-role-empty");
     let controls = channel_send("Released", "order", "order.n = k.v")
@@ -699,6 +701,34 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     ));
     for (payload, source_refusal) in forged.into_iter().zip(source_refusals) {
         assert_eq!(refuse(replay_package(payload)), source_refusal);
+    }
+}
+
+/// Scope and until lifetimes retain the source route's settlement and replay.
+#[trace("TC-2958", "FR-940-AC-6", "FR-531", "FR-208", "FR-1048-AC-5")]
+#[test]
+fn package_role_scope_and_until_lifetimes_preserve_source_settlement() {
+    for lifetime in ["scope", "until(true)"] {
+        let ws = Workspace::new(&format!("package-workflow-role-lifetime-{lifetime}"));
+        let controls =
+            repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
+        let path = workflow_roles_request(&ws, 2, lifetime, false, &controls, "closing");
+        let source = analyze(&path);
+        assert!(
+            source.item(0).get("record").is_some(),
+            "{}",
+            source.document()
+        );
+        assert!(
+            matches!(label(&source.item(0)), "proved" | "refuted"),
+            "{}",
+            source.document()
+        );
+        let (path, _) = package_request(&ws, &path);
+        std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
+        let package = analyze(&path);
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], source.document()["items"]);
     }
 }
 
@@ -1229,10 +1259,10 @@ fn package_repeat_blocked_attempt_preserves_replay_refusal() {
     }
 }
 
-/// Application-bearing proofs retain their explicit unsupported disposition.
-#[trace("TC-2958", "FR-940-AC-6", "FR-730")]
+/// Application-bearing proofs are selected and executed from admitted bytes.
+#[trace("TC-2958", "FR-940-AC-6", "FR-730", "FR-1048-AC-4")]
 #[test]
-fn package_repeat_proof_refuses_before_execution() {
+fn package_repeat_proof_executes_from_admitted_bytes() {
     let ws = Workspace::new("package-repeat-proof");
     let controls = format!(
         "repeat Again by Machining visible () invariant {{ 1 = 1 }} variant {{ 1 }} while {{ false }} {}",
@@ -1247,31 +1277,13 @@ fn package_repeat_proof_refuses_before_execution() {
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     let (package_path, _) = package_request(&ws, &path);
-    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before proof refusal");
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before proof execution");
     let package = analyze(&package_path);
     let item = package.item(0);
-    assert_eq!(package.exit, 21, "{}", package.document());
-    assert_eq!(
-        item["record"]["diagnostic"]["code"], "unsupported_construct",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["cause"], "not-yet-implemented",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["fact"], "repeat-proof",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["node"]["path"]
-            .as_array()
-            .expect("repeat node path")
-            .last(),
-        Some(&json!("Again")),
-        "{item}"
-    );
-    assert!(item.get("exploration").is_none(), "{item}");
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(item, source.item(0), "{}", package.document());
+    assert_eq!(label(&item), "proved", "{item}");
+    assert!(item.get("exploration").is_some(), "{item}");
 }
 
 fn await_request(
@@ -2161,6 +2173,7 @@ fn symbolic_capacity_request(
     "FSpec-FR-785-AC-3"
 )]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_steps_at_zero_one_and_two() {
     for (capacity, second) in [(0, false), (1, false), (2, false), (2, true)] {
         let ws = Workspace::new(&format!("package-symbolic-capacity-{capacity}-{second}"));
@@ -2346,6 +2359,7 @@ fn capacity_outcome(
     "FSpec-FR-785-AC-3"
 )]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals() {
     use fsl_analyze::model_check::ModelCheckRefusal;
     use fsl_eval::model_subject::CapacityBinding;
@@ -2457,6 +2471,7 @@ fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals()
 /// another capacity and refuses missing, unknown and duplicate bindings by type.
 #[trace("TC-2958", "FR-940-AC-6", "FSpec-TC-1911", "FSpec-FR-785-AC-5")]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
     use fsl_eval::model_subject::CapacityBinding;
     use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal};

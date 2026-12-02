@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 
 mod partial;
 
+pub(crate) mod mutation;
+
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 
 /// The `link` snapshot with the added Boolean `spun` set false (clocks carry no snapshot value).

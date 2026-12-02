@@ -16,6 +16,7 @@ fn ratio(n: i64, d: i64) -> Rational {
 fn key(id: u8) -> ProbKey {
     ProbKey {
         binding: None,
+        activation_binding: None,
         model: vec![id],
         monitor: None,
         accumulator: None,

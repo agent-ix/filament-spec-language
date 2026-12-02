@@ -76,6 +76,9 @@ pub struct StateGraphMethod {
     pub max_depth: Option<u64>,
     /// Phase 0's seed, applied or defaulted.
     pub seed: u64,
+    /// Whether the run applied the state constraint selected in its request
+    /// (FR-621-AC-25(k); the request member is specified by FR-160).
+    pub state_constraint: bool,
 }
 
 /// One state-graph item instance's terminal record (FR-169 Outputs).
@@ -83,6 +86,9 @@ pub struct StateGraphMethod {
 pub struct StateGraphRecord {
     /// The terminal value.
     pub value: TerminalValue,
+    /// Whether the run applied the state constraint selected in its request
+    /// (FR-621-AC-25(k); the request member is specified by FR-160).
+    pub state_constraint: bool,
     /// Its FSpec FR-360 label.
     pub label: ResultLabel,
     /// Its FSpec FR-243 basis.
@@ -120,7 +126,7 @@ pub struct StateGraphRecord {
 /// the outcome's row; a disagreement is
 /// `ReplayParity`; a stopped trap replay is `Incomplete(LimitReached)`; a
 /// refusal is `ReplayRefused`, except an internal fault, which is `Failed`.
-#[implements("FR-169-AC-19")]
+#[implements("FR-169-AC-19", "FR-160-AC-2")]
 pub fn settle_state_graph(
     instance: &StateGraphInstanceOutcome,
     method: &StateGraphMethod,
@@ -228,7 +234,15 @@ pub fn settle_state_graph(
             })
         }),
         StateGraphOutcome::Holds { certificate } => check.row(certificate, || {
-            Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+            if method.state_constraint {
+                Row::proof(
+                    ProofBasis::Exhaustive,
+                    Certification::Uncertified,
+                    SettlementBasis::ClosedScope,
+                )
+            } else {
+                Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+            }
         }),
         StateGraphOutcome::HoldsReduced {
             reductions,
@@ -325,6 +339,7 @@ pub fn settle_state_graph(
 }
 
 /// `row` as the terminal record of `instance` under `method`.
+#[implements("FR-621-AC-25")]
 fn record_of(
     row: Row,
     instance: &StateGraphInstanceOutcome,
@@ -334,6 +349,7 @@ fn record_of(
 ) -> StateGraphRecord {
     StateGraphRecord {
         value: row.value,
+        state_constraint: method.state_constraint,
         label: row.label,
         basis: row.basis,
         execution: row.execution,

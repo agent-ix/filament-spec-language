@@ -71,6 +71,8 @@ pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
+mod monitor_member;
+pub use monitor_member::MonitorMember;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
@@ -347,7 +349,7 @@ pub struct DigitalProductKeyInput {
     /// TS-5 tail control for the state.
     pub tail: DigitalTail,
     /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<Value>,
+    pub monitor: Option<MonitorMember>,
     /// The checked claim's exact measure accumulator, if present.
     pub accumulator: Option<Value>,
     /// The actual pending draw control, if present.
@@ -467,17 +469,19 @@ pub fn digital_probability_product_key(
             tail.tag()
         ]
     ]);
-    let product = json!([
-        "filament.probability-product-key/v1",
-        binding,
-        null,
-        null,
+    let product = Value::Array(vec![
+        json!("filament.probability-product-key/v1"),
+        binding.unwrap_or(Value::Null),
+        Value::Null,
+        Value::Null,
         model,
-        monitor,
-        accumulator,
-        pending
+        monitor.map_or(Value::Null, MonitorMember::into_value),
+        accumulator.unwrap_or(Value::Null),
+        pending.unwrap_or(Value::Null),
     ]);
-    canonical_json(&product).map(ProbabilityProductKey)
+    let key = canonical_json(&product).map(ProbabilityProductKey);
+    quire_canonical::drop_value(product);
+    key
 }
 
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
@@ -3046,6 +3050,9 @@ fn rational(value: i64) -> Rational {
 }
 
 #[cfg(test)]
+mod deep_monitor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -3318,7 +3325,7 @@ mod tests {
                 elapsed: 0,
             }),
             tail: DigitalTail::Running,
-            monitor: Some(json!(["deadline", "eventually", "pending"])),
+            monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
             accumulator: None,
             pending: None,
             elapsed: None,
@@ -3347,7 +3354,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline: Some(DigitalDeadlineKey { limit: 2, elapsed }),
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["deadline", "eventually", "pending"])),
+                monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed: None,
@@ -3747,7 +3754,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["measure", null, "inactive"])),
+                monitor: Some(json!(["measure", null, "inactive"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,
@@ -3792,7 +3799,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["fraction", null, "collecting"])),
+                monitor: Some(json!(["fraction", null, "collecting"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,

@@ -2767,7 +2767,7 @@ fn assert_graph_only_identity_budget(
         let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
         let mut spend = Spend::default();
         let (result, retained) = run(package, limits, &mut spend, &cancel);
-        let refusal = result.err().expect("combined producer/index limit refuses");
+        let refusal = result.expect_err("combined producer/index limit refuses");
         let diagnostic = refusal.limit().expect("original typed resource cause");
         assert_eq!(diagnostic.setting(), setting);
         assert_eq!(diagnostic.configured_bound(), bound);

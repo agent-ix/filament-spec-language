@@ -160,6 +160,14 @@ pub(crate) fn every_delay_given(
     matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
 
+/// Whether no operation of the subject has a delay line (every delay is free).
+pub(crate) fn every_delay_free(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    matches!(delay_class(system, claim), Some(DelayClass::Free))
+}
+
 /// `given` when every operation of the subject has a `discrete` delay,
 /// `free` when none has a delay, `mixed` otherwise; `None` for a continuous
 /// delay.

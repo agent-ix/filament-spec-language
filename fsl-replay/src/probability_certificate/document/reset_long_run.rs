@@ -1436,7 +1436,7 @@ fn key(
         clocks,
         claim_clocks: Vec::new(),
         tail: crate::DigitalTail::Running,
-        monitor: Some(control.to_json()?),
+        monitor: Some(control.to_json()?.into()),
         accumulator: None,
         pending,
         corner: Some(crate::Corner {
@@ -3208,7 +3208,8 @@ mod tests {
             monitor: Some(
                 ResetLongRunControl::Reset { held: false }
                     .to_json()
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
             ),
             accumulator: None,
             pending: None,

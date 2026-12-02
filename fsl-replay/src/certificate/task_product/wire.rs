@@ -415,8 +415,13 @@ fn node_id(value: &Value, pointer: &str) -> Result<(), TaskProductShapeRefusal> 
 /// Whether two source transitions have one wire spelling. The FR-331 wire
 /// carries an operation as one string, the declaration identity text or a name
 /// (FR-120), so a transition read from a certificate equals the checker's own
-/// transition exactly when their wire spellings agree.
+/// transition exactly when their wire spellings agree. Equal identities agree
+/// without being written.
+#[implements("FR-120-AC-40")]
 pub fn same_source_transition(left: &ModelTransition, right: &ModelTransition) -> bool {
+    if left == right {
+        return true;
+    }
     match (
         crate::task_source_transition_wire(left),
         crate::task_source_transition_wire(right),
@@ -1505,8 +1510,8 @@ mod tests {
                         value = Value::Object(wrapper);
                     }
                     assert_eq!(typed_value(&value, "/v").is_ok(), accepted);
-                    // Dropping the nested value is serde_json's own recursion.
-                    std::mem::forget(value);
+                    // serde_json drops recursively; discard it from a heap stack.
+                    fsl_foundation::node_wire::discard_node_json(value);
                 }
             })
             .expect("the thread starts")
@@ -1584,6 +1589,55 @@ mod tests {
         template.release = node;
         other.release = read;
         assert!(template.same_identity(&other));
+    }
+
+    /// Every spelling of one operation a checker meets (the checker's own
+    /// declaration identity, the name a package-less reader reads its wire
+    /// as, and that name restored through the checked package) is the same
+    /// source transition as every other, and as none of another operation's.
+    #[trace("TC-471", "FR-120-AC-40")]
+    #[test]
+    fn every_spelling_of_one_operation_is_the_same_source_transition() {
+        let spellings = |declaration: &str| {
+            let own = transition(declaration);
+            let wire = crate::task_source_transition_wire(&own).expect("wire");
+            let read = source_transition(&wire, "").expect("reads");
+            let restored = crate::OperationIdentities::from_identity_texts([declaration])
+                .restore(read.clone())
+                .expect("restores");
+            assert_eq!(restored, own, "the package restores the declaration");
+            [own, read, restored]
+        };
+        let send = spellings(r#"{"node":"ix://p/M/Call/send","package":"p"}"#);
+        let reply = spellings(r#"{"node":"ix://p/M/Call/reply","package":"p"}"#);
+        let name = transition(r#""tick""#);
+        let name_read = source_transition(
+            &crate::task_source_transition_wire(&name).expect("wire"),
+            "",
+        )
+        .expect("reads");
+        for (left, right) in send
+            .iter()
+            .flat_map(|left| send.iter().map(move |right| (left, right)))
+        {
+            assert!(
+                same_source_transition(left, right),
+                "{} and {} spell one operation",
+                left.operation(),
+                right.operation()
+            );
+        }
+        for (left, right) in send
+            .iter()
+            .flat_map(|left| reply.iter().map(move |right| (left, right)))
+        {
+            assert!(!same_source_transition(left, right));
+            assert!(!same_source_transition(right, left));
+        }
+        assert!(same_source_transition(&name, &name_read));
+        assert!(send
+            .iter()
+            .all(|spelling| !same_source_transition(spelling, &name)));
     }
 
     // FSpec FR-181 hex by hand: `c` is 63, the two characters `63` are 3633

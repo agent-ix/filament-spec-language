@@ -63,8 +63,8 @@ use fsl_replay::{
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{
-    Bound, Capability, CheckedInterval, DeclarationFamily, Event, FormulaNode, ProbForm,
-    ProbScheduler, ReachTarget, UnaryTemporal,
+    Bound, Capability, CheckedInterval, CheckedProbabilisticClaim, DeclarationFamily, Event,
+    FormulaNode, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal,
 };
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -610,6 +610,7 @@ fn is_unbounded_eventually_formula(formula: &fsl_semantics::check::CheckedTempor
     )
 }
 
+#[track_caller]
 fn broken() -> EngineReport {
     EngineReport::Refused(Refusal::Failed(BROKEN))
 }
@@ -899,6 +900,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
     "FR-203-AC-32"
 )]
 #[implements("FR-204-AC-1", "FR-204-AC-21")]
+#[implements("FR-875-AC-11")]
 #[implements("FSpec-FR-421-AC-8")]
 #[implements("FR-940-AC-39")]
 fn run_timed(
@@ -979,9 +981,30 @@ fn run_timed(
     // product is decided here, and under a workload only with every delay
     // given. A fairness set and mixed delays are never digital (FR-204
     // "Route").
+    let timed_steps_each = matches!(
+        claim.activation,
+        fsl_semantics::check::ClaimActivation::Each { .. }
+    ) && matches!(
+        &claim.form,
+        ProbForm::Probability {
+            event: Event::Compare {
+                measure: fsl_semantics::check::BoundedMeasure::Steps {
+                    timed_within: Some(_),
+                    ..
+                },
+                ..
+            },
+            ..
+        }
+    );
+    // QSL-3683 F2: a workload over free delays only is decided (the scheduler
+    // picks the delay, FR-204-AC-54); mixed given and free delays stay pending.
     let free_under_workload = matches!(claim.scheduler, ProbScheduler::Workload(_))
-        && !crate::exact_probabilistic::every_delay_given(&system, claim);
-    if window && (region || free_under_workload) {
+        && !crate::exact_probabilistic::every_delay_given(&system, claim)
+        && !crate::exact_probabilistic::every_delay_free(&system, claim);
+    let free_timed_steps =
+        timed_steps_each && !crate::exact_probabilistic::every_delay_given(&system, claim);
+    if window && (region || free_under_workload || free_timed_steps) {
         return not_yet();
     }
     let route = if region {
@@ -1007,6 +1030,7 @@ fn run_timed(
     let (built, monitor) = built;
     let product = match built {
         ProbBuild::Built(product) => product,
+        ProbBuild::ActivationFrontier { .. } => return not_yet(),
         ProbBuild::Partial { .. } => return not_yet(),
         ProbBuild::Undefined(path) => {
             return undefined::run(
@@ -1022,7 +1046,8 @@ fn run_timed(
             );
         }
     };
-    let [(_, _, start)] = product.initial.as_slice() else {
+    let starts: Vec<_> = product.initial.iter().map(|(_, _, state)| *state).collect();
+    let Some(first_start) = starts.first().copied() else {
         return not_yet();
     };
     let mut interval: Option<Interval> = None;
@@ -1042,9 +1067,9 @@ fn run_timed(
                             total_sum,
                         }) => match true_sum.div(total_sum) {
                             Some(value) => value,
-                            // A zero-weight window has no value; the timed
-                            // route has no undefined path yet (QSL-3683).
-                            None => return not_yet(),
+                            // The build settled a zero-weight window as an undefined
+                            // path before this product existed.
+                            None => return broken(),
                         },
                         _ => return broken(),
                     }
@@ -1078,21 +1103,62 @@ fn run_timed(
         Ok(FhResult::PrecisionBudget { lower, upper, .. }) => {
             return precision_budget(lower.rational(), upper.rational(), subject);
         }
+        // A product with an instance that never activates leaves dead ends the
+        // solver cannot value; the per-instance documents price such a claim.
+        Err(error)
+            if timed_steps_each
+                && !matches!(
+                    error,
+                    FhError::Cancelled(_)
+                        | FhError::PolicyIterationLimit
+                        | FhError::MaxWorkingBytes
+                ) =>
+        {
+            return not_yet();
+        }
         Err(error) => return bounded_solve_failure(error, &limits, subject),
     };
-    let Some(value) = values.get(start.index()) else {
+    let each = matches!(
+        claim.activation,
+        fsl_semantics::check::ClaimActivation::Each { .. }
+    );
+    let holds_at = |start: crate::exact_probabilistic::ProbStateId| {
+        let Some(value) = values.get(start.index()) else {
+            return None;
+        };
+        Some(match (&interval, bound) {
+            (Some(interval), Bound::AtMost(threshold)) => interval
+                .upper
+                .get(start.index())
+                .is_some_and(|end| end.rational() <= *threshold),
+            (_, Bound::AtLeast(threshold)) => value >= threshold,
+            (None, Bound::AtMost(threshold)) => value <= threshold,
+        })
+    };
+    let start = if each {
+        starts
+            .iter()
+            .copied()
+            .find(|start| holds_at(*start) == Some(false))
+            .unwrap_or(first_start)
+    } else {
+        first_start
+    };
+    let Some(holds) = holds_at(start) else {
+        // A start with an instance that never activates has no window value on
+        // this route; the per-instance documents price such a claim (QSL-3680).
+        if timed_steps_each {
+            return not_yet();
+        }
         return broken();
     };
-    // An interval that does not straddle the threshold decides the claim: its
-    // lower end meets a `>=` bound, its upper end a `<=` bound.
-    let holds = match (&interval, bound) {
-        (Some(interval), Bound::AtMost(threshold)) => interval
-            .upper
-            .get(start.index())
-            .is_some_and(|end| end.rational() <= *threshold),
-        (_, Bound::AtLeast(threshold)) => value >= threshold,
-        (None, Bound::AtMost(threshold)) => value <= threshold,
-    };
+    // A holding `on each` timed Steps claim would need a Proved certificate
+    // the checker rebuilds per activation; only refutations (replayable
+    // Paths) are supported (QSL-3838 stage 3a), so a holding claim is not yet
+    // decided. A `tamper` hook keeps the build for the checker tests.
+    if timed_steps_each && holds && tamper.is_none() {
+        return not_yet();
+    }
     let values = values
         .into_iter()
         .map(ExtRational::Finite)
@@ -1139,7 +1205,7 @@ fn run_timed(
                 claim,
                 &identity,
                 &product,
-                *start,
+                start,
                 bound,
                 targets,
                 binding.as_ref().map(|binding| &binding.reference),
@@ -1165,7 +1231,7 @@ fn run_timed(
             claim,
             &product,
             &policy,
-            *start,
+            start,
             bound,
             binding.as_ref().map(|binding| &binding.reference),
             &limits,
@@ -1380,6 +1446,163 @@ fn run_timed(
         &system,
         cancel,
     )
+}
+
+/// Build the independently checkable inner timed-window certificate for one
+/// activation root of an `on each` instance. The caller supplies the already
+/// admitted model, the root's timed state, and its instance binding; this
+/// helper does not re-admit the source or choose activation mass.
+#[implements("FR-204-AC-57")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
+pub(super) fn on_each_window_document(
+    system: &ModelSystem<'_>,
+    timed: TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    item: &fsl_package::ObligationIdentity,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    document_limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    start: fsl_eval::simulation::model::TimedState,
+    binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
+) -> Result<(Vec<u8>, ProbabilityProductKey, Rational), ProbabilityDocumentError> {
+    let unit = timed.source().unit_node.clone();
+    let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let built = crate::exact_probabilistic::build_digital_from_timed_roots(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        Some(false),
+        vec![start],
+        binding,
+    )
+    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let ProbBuild::Built(product) = built else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    let [(_, _, initial)] = product.initial.as_slice() else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let window_initial = product.states[initial.index()]
+        .certificate_state
+        .clone()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let bound = match &claim.form {
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let mean = crate::exact_probabilistic::is_window_mean(claim);
+    let solved = if mean {
+        let mut terminal = vec![None; product.states.len()];
+        for (state, verdict) in &product.decided {
+            let value = match verdict {
+                crate::exact_probabilistic::MonitorVerdict::Reject => {
+                    Rational::from_integer(0_i64.into())
+                }
+                crate::exact_probabilistic::MonitorVerdict::Accept => {
+                    match &product.states[state.index()].accumulator {
+                        Some(crate::exact_probabilistic::Accumulator::WeightedFraction {
+                            true_sum,
+                            total_sum,
+                        }) => true_sum
+                            .div(total_sum)
+                            .ok_or(ProbabilityDocumentError::Unsupported)?,
+                        _ => return Err(ProbabilityDocumentError::Malformed),
+                    }
+                }
+            };
+            terminal[state.index()] = Some(value);
+        }
+        crate::exact_probabilistic::decide_terminal_values(
+            &product, &terminal, &bound, limits, cancel,
+        )
+    } else {
+        crate::exact_probabilistic::decide_bounded_event(&product, &bound, limits, cancel)
+    }
+    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let values = match solved {
+        crate::exact_probabilistic::FhResult::Exact { values, .. } => values,
+        crate::exact_probabilistic::FhResult::Bounds { lower, .. } => {
+            lower.into_iter().map(|end| end.rational()).collect()
+        }
+        crate::exact_probabilistic::FhResult::PrecisionBudget { .. } => {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+    };
+    let post_value = values
+        .get(initial.index())
+        .cloned()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let mut targets = if mean {
+        Vec::new()
+    } else {
+        product
+            .decided
+            .iter()
+            .filter(|(_, verdict)| *verdict == crate::exact_probabilistic::MonitorVerdict::Accept)
+            .filter_map(|(state, _)| product.states[state.index()].certificate_state.clone())
+            .collect()
+    };
+    targets.sort();
+    targets.dedup();
+    let mut value_rows = product
+        .states
+        .iter()
+        .zip(&values)
+        .filter_map(|(state, value)| {
+            state
+                .certificate_state
+                .clone()
+                .map(|key| ExactProbabilityValue {
+                    state: key,
+                    value: value.clone(),
+                })
+        })
+        .collect::<Vec<_>>();
+    value_rows.sort_by(|left, right| left.state.cmp(&right.state));
+    if value_rows
+        .windows(2)
+        .any(|pair| pair[0].state == pair[1].state && pair[0].value != pair[1].value)
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    value_rows.dedup_by(|right, left| right.state == left.state);
+    let objective = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: item.clone(),
+        targets,
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: if product.kind == crate::exact_probabilistic::ProductKind::Dtmc {
+            ProbabilityObjective::Workload
+        } else {
+            match bound {
+                Bound::AtLeast(_) => ProbabilityObjective::WorkloadMinimum,
+                Bound::AtMost(_) => ProbabilityObjective::WorkloadMaximum,
+            }
+        },
+        timed: Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Digital,
+            unit,
+            scale,
+            form: TimedProbabilityForm::TimeWindowMeasure,
+            chain: None,
+        }),
+        values: value_rows,
+        ranking: Vec::new(),
+        policy: None,
+    };
+    Ok((
+        write_probability_certificate(&objective, document_limits, cancel)?,
+        window_initial,
+        post_value,
+    ))
 }
 
 /// Whether `product` has a cycle of positive-probability edges.
@@ -1840,6 +2063,7 @@ fn run_timed_mean(
             product,
             lower_product,
         } => (product, Some(lower_product)),
+        ProbBuild::ActivationFrontier { .. } => return not_yet(),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,
@@ -2317,7 +2541,8 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
     "FR-203-AC-30",
     "FR-203-AC-31",
     "FR-203-AC-32",
-    "FR-203-AC-33"
+    "FR-203-AC-33",
+    "FR-875-AC-11"
 )]
 #[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
@@ -2355,6 +2580,46 @@ fn run(
         request.claim.activation,
         fsl_semantics::check::ClaimActivation::Each { .. }
     ) {
+        // A timed Steps claim is first tried on the path-witness route (its
+        // refutations replay as Paths, QSL-3838); when that route does not
+        // settle it (a holding claim), the per-instance window documents of
+        // QSL-3680 do. Every other `on each` form is settled by those
+        // documents alone.
+        let steps = matches!(
+            &request.claim.form,
+            ProbForm::Probability {
+                event: Event::Compare {
+                    measure: fsl_semantics::check::BoundedMeasure::Steps {
+                        timed_within: Some(_),
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        );
+        if steps {
+            if let Some(report) = instancing_stop(&request, cancel) {
+                return report;
+            }
+            let retry = ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: request.subject.simulation.clone(),
+                    proof_bounds: request.subject.proof_bounds.clone(),
+                },
+                claim: request.claim,
+                limits: request.limits.clone(),
+            };
+            let report = run_timed(request, cancel, region, tamper, tamper_witness);
+            let unsettled = matches!(
+                &report,
+                EngineReport::Refused(Refusal::Unsupported(code)) if *code == NOT_YET
+            );
+            if !unsettled || retry.claim.over.is_some() {
+                return report;
+            }
+            return instances::run(retry, cancel, tamper_witness);
+        }
         return instances::run(request, cancel, tamper_witness);
     }
     // FR-125 instancing precedes every form check and `Plan::of`, so a claim
@@ -2382,6 +2647,9 @@ fn run(
         }
     ) {
         return run_timed(request, cancel, region, tamper, tamper_witness);
+    }
+    if crate::exact_probabilistic::is_window_quantile(request.claim) {
+        return measure::run(request, cancel, tamper, tamper_witness);
     }
     // FR-204 "Time-window measures": decided over the digital timed product
     // with the window clock, certified as `time-window-measure`.
@@ -2640,6 +2908,7 @@ fn run(
     }
     let (product, lower_product, monitor) = match built {
         (ProbBuild::Built(product), monitor) => (product, None, monitor),
+        (ProbBuild::ActivationFrontier { .. }, _) => return not_yet(),
         (
             ProbBuild::Partial {
                 product,
@@ -4431,11 +4700,7 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(
-            ProductRefusal::NotStochastic { .. }
-            | ProductRefusal::RegionTie { .. }
-            | ProductRefusal::ZeroWeightWindow { .. },
-        ) => not_yet(),
+        Err(ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => not_yet(),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }
@@ -5088,7 +5353,8 @@ fn replay_fair_refutation(
     "FR-203-AC-19",
     "FR-203-AC-21",
     "FR-203-AC-22",
-    "FR-203-AC-32"
+    "FR-203-AC-32",
+    "FR-204-AC-56"
 )]
 fn replay_produced_witness(
     system: &ModelSystem<'_>,
@@ -5321,13 +5587,16 @@ fn replay_produced_witness(
                             continue;
                         }
                         for (transition, post) in draw.successors {
-                            if system
-                                .state_key(&post, filament_semantic_value::identity_limits::IdentityLimits::default())
+                            let post_model = system
+                                .state_key(
+                                    &post,
+                                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                )
                                 .ok()
-                                .map(|key| key.0)
-                                .as_ref()
-                                == Some(&to.model)
-                            {
+                                .map(|key| key.0);
+                            if post_model.as_ref().is_some_and(|actual| {
+                                replay_model_state_matches(to, actual.as_slice())
+                            }) {
                                 if let Err(issue) = witness_charge(
                                     &mut producer_meter,
                                     &mut producer_storage,
@@ -5437,7 +5706,10 @@ fn replay_produced_witness(
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
-        instance: None,
+        instance: match activation_reference(system, claim, &product.states[initial.index()]) {
+            Ok(instance) => instance,
+            Err(error) => return document_failure(error, subject),
+        },
         initial: first.clone(),
         initial_key,
         scheduler,
@@ -5459,6 +5731,20 @@ fn replay_produced_witness(
         subject,
         cancel,
     )
+}
+
+/// Compare a concrete model successor with the model projection in its timed
+/// digital certificate key, or with the stored model key for an untimed state.
+#[implements("FR-204-AC-56")]
+fn replay_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
+    let Some(certificate_state) = &key.certificate_state else {
+        return key.model == actual;
+    };
+    // The checker's own decoder of the key's model projection (ADR-038 RL-5).
+    let Some(model) = fsl_replay::timed_certificate_model_state(certificate_state) else {
+        return false;
+    };
+    serde_json::from_slice::<serde_json::Value>(actual).is_ok_and(|actual| actual == model)
 }
 
 /// The checker's own subject over the package `simulation` is over
@@ -5639,6 +5925,7 @@ fn canonical_action(
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             fsl_replay::ProductAction::PostState(key_of(target)?)
         }
+        AnalyzerAction::Reset => fsl_replay::ProductAction::Reset,
         AnalyzerAction::TerminalStutter => fsl_replay::ProductAction::TerminalStutter,
         AnalyzerAction::UnitDelay => fsl_replay::ProductAction::UnitDelay,
         AnalyzerAction::EnterIdleDelay => fsl_replay::ProductAction::EnterIdleDelay,
@@ -6034,7 +6321,10 @@ fn replay_timed_paths(
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
-        instance: None,
+        instance: match activation_reference(system, claim, initial_state) {
+            Ok(instance) => instance,
+            Err(error) => return document_failure(error, subject),
+        },
         initial: first.clone(),
         initial_key,
         scheduler,
@@ -6056,6 +6346,28 @@ fn replay_timed_paths(
         subject,
         cancel,
     )
+}
+
+/// Recover the `on each` object named by the product root for its witness.
+#[implements("FR-875-AC-11")]
+fn activation_reference(
+    system: &ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    state: &crate::exact_probabilistic::ProbKey,
+) -> Result<Option<ObjectReference>, ProbabilityDocumentError> {
+    let Some(instance) = state.activation_binding.as_ref() else {
+        return Ok(None);
+    };
+    let fsl_semantics::check::ClaimActivation::Each { value_type, .. } = &claim.activation else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let filament_exact::ValueType::Reference(object) = &**value_type else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    system
+        .written_reference(object.clone(), instance)
+        .map(Some)
+        .map_err(|_| ProbabilityDocumentError::Malformed)
 }
 
 /// The operation the product edge behind a produced step runs, if it runs one.

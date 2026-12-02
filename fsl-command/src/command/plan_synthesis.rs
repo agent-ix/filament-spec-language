@@ -136,11 +136,13 @@ fn objective(checked: &CheckedSynthesis) -> PlanObjective {
     "FR-569-AC-9",
     "FR-480-AC-2"
 )]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run(
     plan: PlanRun<'_, '_>,
     overrides: &super::RequestOverrides<'_>,
     started: std::time::Instant,
+    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     let PlanRun {
         package_name,
@@ -382,6 +384,9 @@ pub(super) fn run(
                 lengths,
                 limits: request.limits,
                 cancel: &cancel,
+                #[cfg(feature = "test-support")]
+                fault: plan_fault,
+                #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
         )

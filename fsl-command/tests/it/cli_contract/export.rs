@@ -155,7 +155,7 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
 /// the build's pending capability without claiming package or proof verification.
 #[test]
 #[trace("FR-1022")]
-#[trace("FR-1022-AC-3")]
+#[trace("FR-1022-AC-3", "FR-1022-AC-8")]
 fn an_assembled_package_reaches_pending_evidence_admission() {
     use fsl_command::command::{export_with_limits_and_overrides, ExportSelection, RunLimits};
 
@@ -167,8 +167,8 @@ fn an_assembled_package_reaches_pending_evidence_admission() {
     let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     input["request"].as_object_mut().unwrap().remove("export");
     input["request"]["export_evidence"] = json!({
-        "package": package, "obligation": "Bounded", "tool": "lean",
-        "artifact": "not-read-until-settlement-is-implemented.lean"
+        "package": package, "obligation": "Bounded", "tool": "tlc", "export": member(),
+        "artifact": "not-read-until-settlement-is-implemented.cfg"
     });
     let path = case.json("evidence.json", &input);
     let result = export_with_limits_and_overrides(

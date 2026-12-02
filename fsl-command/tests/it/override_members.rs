@@ -252,7 +252,7 @@ fn a_route_refuses_a_setting_it_never_reads() {
         ),
         (Setting::S1Tokens, "version", json!({"argv": ["version"]})),
         (
-            Setting::S3Nodes,
+            Setting::ObservationInputBytes,
             "export_evidence",
             from_source("export_evidence", evidence()),
         ),
@@ -350,5 +350,89 @@ fn a_request_clocks_member_on_a_route_that_reads_none_is_refused() {
         assert_eq!(envelope["code"], "invalid-request", "{member}: {envelope}");
         assert_eq!(error.category().exit_code(), 20, "{envelope}");
         assert!(envelope.to_string().contains("clocks"), "{envelope}");
+    }
+}
+
+const EVIDENCE_SETTINGS: [Setting; 4] = [
+    Setting::ExportEvidenceMaxWallTime,
+    Setting::ExportEvidenceMaxMemory,
+    Setting::ExportEvidenceMaxOutput,
+    Setting::ExportEvidenceMaxArtifact,
+];
+
+/// FR-255-AC-59: the evidence route applies each
+/// `export_evidence.*` setting, so a run given one is never refused as an
+/// override its route does not read.
+#[test]
+#[trace("FR-255-AC-59")]
+fn the_evidence_route_applies_each_evidence_setting() {
+    for setting in EVIDENCE_SETTINGS {
+        let limits = BTreeMap::from([(setting, 1)]);
+        let overrides = RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = write(
+            directory.path(),
+            &from_source("export_evidence", evidence()),
+        );
+        if let Err(error) = command::run_with_overrides(&path, &overrides, &Fr290) {
+            let envelope = error.value().expect("a refusal envelope").to_string();
+            assert!(
+                !envelope.contains("override cannot be applied"),
+                "{setting}: {envelope}"
+            );
+        }
+    }
+}
+
+/// FR-255-AC-59, FR-255 Behavior 16: every other route refuses
+/// an `export_evidence.*` setting by name, the ordinary export included.
+#[test]
+#[trace("FR-255-AC-59")]
+fn every_route_but_evidence_refuses_an_evidence_setting() {
+    let mut routes: Vec<(&str, Value)> = run_routes()
+        .into_iter()
+        .filter(|(route, _)| *route != "export_evidence")
+        .collect();
+    routes.push(("export", from_source("export", export())));
+    routes.push(("package export", from_package("export", export())));
+    for setting in EVIDENCE_SETTINGS {
+        let limits = BTreeMap::from([(setting, 1)]);
+        let overrides = RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        };
+        for (route, request) in &routes {
+            assert_unapplied(&run_error(request, &overrides), route, setting.name());
+        }
+    }
+}
+
+/// FR-255-AC-38: the evidence route re-derives its export from source, so it
+/// applies the compile-family settings the export route applies, `s3.nodes`
+/// and `s1.tokens` among them, and never refuses them as unread.
+#[test]
+#[trace("FR-255-AC-38")]
+fn the_evidence_route_applies_the_compile_family_settings() {
+    for setting in [Setting::S3Nodes, Setting::S1Tokens] {
+        let limits = BTreeMap::from([(setting, 1)]);
+        let overrides = RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = write(
+            directory.path(),
+            &from_source("export_evidence", evidence()),
+        );
+        if let Err(error) = command::run_with_overrides(&path, &overrides, &Fr290) {
+            let envelope = error.value().expect("a refusal envelope").to_string();
+            assert!(
+                !envelope.contains("override cannot be applied"),
+                "{setting}: {envelope}"
+            );
+        }
     }
 }

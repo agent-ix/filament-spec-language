@@ -581,7 +581,8 @@ pub struct ItemCause {
     /// (FR-192).
     #[serde(skip_serializing_if = "Option::is_none")]
     refusal: Option<&'static str>,
-    /// A `cross-model-state` refusal's model names (FR-485-AC-20).
+    /// A `cross-model-state` refusal's model names (FSpec FR-485-AC-20): the
+    /// context model's, then each other model's the item reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     models: Option<Vec<String>>,
     /// A `total-above-draw-range` cause's scaled total, as a decimal string
@@ -1106,6 +1107,20 @@ impl ItemCause {
                 item.setting = Some(setting);
                 item.bound = Some(exceeded.bound.to_string());
                 item.message = Some(exceeded.to_string());
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayRefusedAtLimit {
+                code,
+                limit,
+            }) => {
+                item.code = Some(code.as_str().to_owned());
+                item.cause = Some(limit.kind().catalog_cause().to_owned());
+                item.setting = Some(limit.setting().name());
+                item.bound = Some(limit.configured_bound().to_string());
+                item.message = Some(
+                    limit
+                        .render(fsl_foundation::diagnostic::RequestKind::Replay)
+                        .to_string(),
+                );
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::StaleDependency {
                 requested,

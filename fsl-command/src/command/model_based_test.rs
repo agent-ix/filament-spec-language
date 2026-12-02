@@ -13,12 +13,18 @@ use super::{
 
 /// Limits and selection admitted by the direct model-based test member.
 pub(super) struct Request {
-    pub(super) clause: String,
+    pub(super) clause: ClauseSelector,
     pub(super) seed: u64,
     pub(super) max_cases: u64,
     pub(super) max_trace_length: Option<u64>,
     pub(super) max_value_bits: Option<u8>,
     pub(super) initial: Option<String>,
+}
+
+/// A direct request names a local clause or carries its checked node identity.
+pub(super) enum ClauseSelector {
+    Name(String),
+    Identity(filament_exact::NodeKey),
 }
 
 /// A refusal of the `model_based_test` member `member` with its catalog cause.
@@ -52,6 +58,7 @@ fn scalar<'a, T>(
 }
 
 /// Read the closed member and validate its scalar bounds before source intake.
+#[implements("FSpec-FR-190-AC-48")]
 pub(super) fn decode(value: &Value) -> Result<Request> {
     let Value::Object(members) = value else {
         return Err(invalid("model_based_test", "expected an object"));
@@ -64,10 +71,18 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
     }) {
         return Err(refuse(unknown, "unknown-member"));
     }
-    let clause = scalar(members, "clause", |value| {
-        value.as_str().filter(|name| !name.is_empty())
-    })?
-    .to_owned();
+    let clause_value = members
+        .get("clause")
+        .ok_or_else(|| refuse("clause", "missing-member"))?;
+    let clause = match clause_value {
+        Value::String(name) if !name.is_empty() => ClauseSelector::Name(name.clone()),
+        Value::Object(_) => {
+            serde_json::from_value::<wire::model_based_test_result::NodeId>(clause_value.clone())
+                .map(|node| ClauseSelector::Identity(node.0))
+                .map_err(|_| refuse("clause", "invalid-value"))?
+        }
+        _ => return Err(refuse("clause", "invalid-value")),
+    };
     let seed = scalar(members, "seed", Value::as_u64)?;
     let max_cases = scalar(members, "max_cases", |value| {
         value
@@ -107,6 +122,52 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
         max_value_bits,
         initial,
     })
+}
+
+/// Resolve only identities in the checked package's selected dependency
+/// closure. A string remains package-local; it never falls through to an
+/// imported declaration with the same spelling.
+#[implements("FSpec-FR-190-AC-48")]
+fn resolve_clause<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    selection: &ClauseSelector,
+) -> Option<(
+    &'a fsl_package::CheckedPackage,
+    filament_exact::NodeKey,
+    bool,
+)> {
+    match selection {
+        ClauseSelector::Name(name) => {
+            let graph = package.graph();
+            if let Some(clause) = graph.state_clause(name) {
+                Some((package, clause.identity().clone(), true))
+            } else {
+                graph
+                    .callable(name)
+                    .map(|callable| (package, callable.identity, false))
+            }
+        }
+        ClauseSelector::Identity(identity) => std::iter::once(package)
+            .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+            .find_map(|candidate| {
+                let graph = candidate.graph();
+                if let Some(clause) = graph.state_clause_by_identity(identity.clone()) {
+                    return Some((candidate, clause.identity().clone(), true));
+                }
+                if graph.callable_by_identity(identity.clone()).is_some() {
+                    return Some((candidate, identity.clone(), false));
+                }
+                graph
+                    .semantic_graph()
+                    .nodes()
+                    .any(|node| {
+                        node.key() == *identity
+                            && node.node_tag() == fsl_semantics::check::NodeTag::State
+                            && node.semantic_form() == "frame"
+                    })
+                    .then(|| (candidate, identity.clone(), true))
+            }),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -274,6 +335,7 @@ fn contract_counterexample_record(
     }))
 }
 
+#[implements("FSpec-FR-190-AC-30", "FSpec-FR-190-AC-42")]
 fn counterexample_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
 ) -> Result<Option<wire::model_based_test_result::Counterexample>> {
@@ -703,17 +765,22 @@ pub(super) fn prepare(
     .map_err(failure)?
     .into_value();
     let package = checked.package();
-    let graph = package.graph();
-    let state_clause = graph.state_clause(&selection.clause);
-    let callable = graph.callable(&selection.clause);
-    let is_state_clause = state_clause.is_some();
-    let clause_identity = if let Some(clause) = state_clause {
-        clause.identity().clone()
-    } else if let Some(callable) = callable.as_ref() {
-        callable.identity.clone()
-    } else {
-        return Err(refuse("clause", "unknown-member"));
+    let Some((clause_package, clause_identity, is_state_clause)) =
+        resolve_clause(package, &selection.clause)
+    else {
+        let cause = match &selection.clause {
+            ClauseSelector::Name(_) => "unknown-member",
+            ClauseSelector::Identity(_) => "invalid-value",
+        };
+        return Err(refuse("clause", cause));
     };
+    let callable = (!is_state_clause)
+        .then(|| {
+            clause_package
+                .graph()
+                .callable_by_identity(clause_identity.clone())
+        })
+        .flatten();
     if !is_state_clause {
         let callable = callable.expect("callable selected above");
         if callable.result != &filament_exact::ValueType::Boolean {
@@ -1123,9 +1190,13 @@ mod tests {
                     .expect("Step names an operation")
                     .declaring
                     .clone();
-                graph
+                let anchor = graph
                     .operation_anchor_of(declaring, "attemptUpdate")
-                    .expect("the operation anchor")
+                    .expect("the operation anchor");
+                graph
+                    .operation_frame_by_anchor(anchor)
+                    .expect("the operation frame")
+                    .frame()
             },
             &NativeAdmission,
         );

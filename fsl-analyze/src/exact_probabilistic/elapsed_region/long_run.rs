@@ -423,7 +423,8 @@ mod tests {
             monitor: Some(
                 GeneralLongRunControl::Ready { held: true }
                     .to_json()
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
             ),
             accumulator: None,
             pending: None,

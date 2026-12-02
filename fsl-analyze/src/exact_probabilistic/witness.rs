@@ -1162,8 +1162,8 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
             | ProductAction::FreeDelays(_) => true,
             ProductAction::Identity(_)
             | ProductAction::PostState(_)
-            | ProductAction::TerminalStutter
-            | ProductAction::Reset => false,
+            | ProductAction::Reset
+            | ProductAction::TerminalStutter => false,
         },
     }
 }
@@ -1184,6 +1184,7 @@ mod tests {
         ProbProduct {
             states: vec![ProbKey {
                 binding: None,
+                activation_binding: None,
                 model: vec![0],
                 monitor: None,
                 accumulator: None,
