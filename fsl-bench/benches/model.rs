@@ -254,11 +254,9 @@ fn widening_redefinitions(c: &mut Criterion) {
             "{types} package types each contribute one field record"
         );
         let fixture = check::widening_assembly_fixture(types);
-        if types == model::WIDENING_REDEFINITION_TYPES[0] {
-            let assembled = check::assemble_widening_model(fixture.clone())
-                .expect("the widening-redefinition model assembles");
-            check::assert_widening_assembly_shape(&assembled, types);
-        }
+        let assembled = check::assemble_widening_model(fixture.clone())
+            .expect("the widening-redefinition model assembles");
+        check::assert_widening_assembly_shape(&assembled, types);
 
         group.bench_with_input(
             BenchmarkId::new("normalize", types),
