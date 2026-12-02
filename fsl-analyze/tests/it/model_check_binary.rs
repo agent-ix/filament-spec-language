@@ -124,6 +124,7 @@ mod repeat_guard;
 mod schedulability;
 mod schedulability_routing;
 mod simulation_findings;
+mod stack_safe_zone_live;
 mod state_graph;
 mod state_graph_certificate;
 mod state_graph_settle;
