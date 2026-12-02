@@ -32,6 +32,8 @@ mod accounting_tests;
 mod admitted_enum_forms_tests;
 mod canonical;
 #[cfg(test)]
+mod read_depth_tests;
+#[cfg(test)]
 mod read_oracle;
 #[cfg(test)]
 mod read_stack_tests;
