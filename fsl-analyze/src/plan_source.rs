@@ -138,12 +138,14 @@ pub struct SourcePlan<'a> {
     /// transition carries.
     operations: BTreeMap<String, usize>,
     native_operations: std::sync::Arc<[(filament_exact::EffectiveId, String)]>,
+    native_timed_guards: Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>>,
     direction: Direction,
     kind: ObjectiveKind,
     merges: bool,
     goal_reads_final_attributes: bool,
     objective_reads_final_attributes: bool,
     objective_reads_elapsed: bool,
+    objective_reads_probability: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
     /// (FSpec FR-803).
     policies: Vec<&'a TemporalClauseNode>,
@@ -292,6 +294,9 @@ impl<'a> SourcePlan<'a> {
         };
         let goal_reads_final_attributes = attributes(synthesis.satisfies());
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
+        let objective_reads_probability = synthesis
+            .objective()
+            .is_some_and(|body| reads_field(body, &plan_key, "probability"));
         if goal_reads_final_attributes || objective_reads_final_attributes {
             use fsl_eval::simulation::TransitionSystem;
             let unique = system.initial().iter().all(|state| {
@@ -347,6 +352,35 @@ impl<'a> SourcePlan<'a> {
             }
         }
 
+        let timed = match &plan.shape().time_source {
+            Some(source) => Some(
+                fsl_eval::simulation::model::TimedSystem::new(system, &source.model).map_err(
+                    |_| PlanSourceError::UnsupportedForm {
+                        form: "the admitted timed model has no timed plan subject".to_owned(),
+                        location: synthesis.satisfies().root().location().clone(),
+                    },
+                )?,
+            ),
+            None => None,
+        };
+        let native_timed_guards = timed
+            .as_ref()
+            .and_then(fsl_eval::simulation::model::TimedSystem::timed_model)
+            .map(|model| {
+                model
+                    .guards()
+                    .iter()
+                    .map(|guard| {
+                        (
+                            guard.operation().declaring.clone(),
+                            guard.operation().declaration.name().to_owned(),
+                            guard.clause().to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into()
+            });
+
         Ok(Self {
             package,
             synthesis,
@@ -355,26 +389,18 @@ impl<'a> SourcePlan<'a> {
             limits,
             operations,
             native_operations,
+            native_timed_guards,
             direction,
             kind,
             merges,
             goal_reads_final_attributes,
             objective_reads_final_attributes,
             objective_reads_elapsed,
+            objective_reads_probability,
             policies,
             traces: Vec::new(),
             positive_policies,
-            timed: match &plan.shape().time_source {
-                Some(source) => Some(
-                    fsl_eval::simulation::model::TimedSystem::new(system, &source.model).map_err(
-                        |_| PlanSourceError::UnsupportedForm {
-                            form: "the admitted timed model has no timed plan subject".to_owned(),
-                            location: synthesis.satisfies().root().location().clone(),
-                        },
-                    )?,
-                ),
-                None => None,
-            },
+            timed,
             policy_cache: Vec::new(),
             policy_instances: None,
             trace_ids: BTreeMap::new(),
@@ -421,13 +447,20 @@ impl<'a> SourcePlan<'a> {
             .into_iter()
             .find(|state| self.same_state(state.discrete(), first))?;
         for (index, step) in prefix.steps.iter().enumerate() {
+            let (receiver, arguments) = step.native_values()?;
             let delayed = timed.delay(&current, step.delay()).ok()??;
             current = timed
-                .steps(&delayed)
+                .steps_for_candidate(
+                    &delayed,
+                    step.invocation(),
+                    receiver,
+                    arguments,
+                    &prefix.states[index + 1],
+                )
                 .ok()?
                 .into_iter()
-                .find(|(guarded, reached)| {
-                    guarded.transition() == step.invocation()
+                .find(|(candidate, reached)| {
+                    self.same_state(candidate.post(), &prefix.states[index + 1])
                         && self.same_state(reached.discrete(), &prefix.states[index + 1])
                 })?
                 .1;
@@ -453,13 +486,28 @@ impl<'a> SourcePlan<'a> {
         post: &ModelSimState,
     ) -> Option<(Rational, Rational, bool)> {
         let timed = self.timed.as_ref()?;
-        let guards = timed.guarded_steps(current.discrete()).ok()?;
-        let invariants = timed.invariants(current.discrete()).ok()?;
-        let urgent = timed.is_urgent(current.discrete()).ok()?;
+        let (receiver, arguments) = step.native_values()?;
+        let guards = timed
+            .guarded_steps_for_candidate(
+                current.discrete(),
+                step.invocation(),
+                receiver,
+                arguments,
+                post,
+            )
+            .ok()?;
+        let invariants = match timed.invariants(current.discrete()) {
+            Ok(invariants) => invariants,
+            Err(_) => return None,
+        };
+        let urgent = match timed.is_urgent(current.discrete()) {
+            Ok(urgent) => urgent,
+            Err(_) => return None,
+        };
         let scale = delay_grid_scale(timed.model());
         let mut selected: Option<(Rational, Rational, bool)> = None;
         for guarded in guards {
-            if guarded.transition() != step.invocation() || !self.same_state(guarded.post(), post) {
+            if !self.same_state(guarded.post(), post) {
                 continue;
             }
             for part in guarded.parts() {
@@ -471,15 +519,16 @@ impl<'a> SourcePlan<'a> {
                 if urgent && !delay.is_zero() {
                     continue;
                 }
-                let Some(delayed) = timed.delay(current, &delay).ok()? else {
+                let delayed = timed.delay(current, &delay).ok()?;
+                let Some(delayed) = delayed else {
                     continue;
                 };
                 let reached = timed
-                    .steps(&delayed)
+                    .steps_over_candidates(vec![guarded.clone()], &delayed)
                     .ok()?
                     .into_iter()
                     .any(|(candidate, state)| {
-                        candidate.transition() == step.invocation()
+                        self.same_state(candidate.post(), post)
                             && self.same_state(state.discrete(), post)
                     });
                 if reached && selected.as_ref().is_none_or(|(kept, _, _)| delay < *kept) {
@@ -500,7 +549,64 @@ impl<'a> SourcePlan<'a> {
         built
     }
 
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    /// Exact goal probability over a plan prefix's support. Each support
+    /// member evaluates the authored goal against its own terminal state.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    fn goal_probability(&mut self, plan: &PlanView<'_>) -> Result<Rational, RuleStop> {
+        let scenarios = if plan.scenarios.is_empty() {
+            let Some(state) = plan.states.last() else {
+                return Ok(Rational::from_integer(Integer::zero()));
+            };
+            vec![crate::plan_search::PlanScenario {
+                outcomes: vec![crate::plan_search::PlanOutcome {
+                    state: state.clone(),
+                    probability: Rational::from_integer(Integer::one()),
+                    monitors: Vec::new(),
+                }],
+            }]
+        } else {
+            plan.scenarios.to_vec()
+        };
+        let mut worst = None;
+        for scenario in &scenarios {
+            let mut probability = Rational::from_integer(Integer::zero());
+            for outcome in &scenario.outcomes {
+                let mut states = plan.states.to_vec();
+                let Some(last) = states.last_mut() else {
+                    return Ok(probability);
+                };
+                *last = outcome.state.clone();
+                let view = PlanView {
+                    states: &states,
+                    steps: plan.steps,
+                    scenarios: std::slice::from_ref(scenario),
+                    probability: None,
+                };
+                if self.readable(self.goal_reads_final_attributes, &view) {
+                    if let Some(value) = self.plan_value(&view, 0) {
+                        if matches!(
+                            self.evaluate(self.synthesis.satisfies(), value)?,
+                            Evaluated::Value(Value::Boolean(true))
+                        ) {
+                            probability = probability.add(&outcome.probability);
+                        }
+                    }
+                }
+            }
+            worst = Some(worst.map_or(probability.clone(), |kept: Rational| {
+                kept.min(probability.clone())
+            }));
+        }
+        Ok(worst.unwrap_or_else(|| Rational::from_integer(Integer::zero())))
+    }
+
+    #[implements(
+        "FSpec-FR-808-AC-1",
+        "FSpec-FR-808-AC-2",
+        "FSpec-FR-808-AC-3",
+        "FSpec-FR-809-AC-1",
+        "FSpec-FR-809-AC-2"
+    )]
     fn build_plan(&self, view: &PlanView<'_>, first: usize) -> Option<Value> {
         let shape = self.plan.shape();
         let states = view
@@ -541,6 +647,11 @@ impl<'a> SourcePlan<'a> {
                 ),
             )));
         }
+        fields.push(FieldValue::Present(Value::Rational(
+            view.probability
+                .cloned()
+                .unwrap_or_else(|| Rational::from_integer(Integer::one())),
+        )));
         Some(from_admitted_slots(
             shape.plan.clone(),
             fields.into_boxed_slice(),
@@ -564,7 +675,13 @@ impl<'a> SourcePlan<'a> {
             })
     }
 
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements(
+        "FSpec-FR-808-AC-1",
+        "FSpec-FR-808-AC-2",
+        "FSpec-FR-808-AC-3",
+        "FSpec-FR-809-AC-1",
+        "FSpec-FR-809-AC-2"
+    )]
     fn step_value(
         &self,
         step: &PlanStep,
@@ -590,6 +707,9 @@ impl<'a> SourcePlan<'a> {
                     .iter()
                     .position(|(parameter, _)| parameter == name)
                 {
+                    Some(position) if operation.random_parameters.contains(&position) => {
+                        Some(FieldValue::Absent)
+                    }
                     Some(position) => {
                         Some(FieldValue::Present(native_arguments.get(position)?.clone()))
                     }
@@ -930,9 +1050,9 @@ impl<'a> SourcePlan<'a> {
             let mut contexts = Vec::new();
             self.policy_capacity(&mut contexts, instances.len())?;
             contexts.extend(instances.iter().map(|instance| PolicyContext {
-                node: &identity,
+                node: identity,
                 claim: node.claim(),
-                parameter: &parameter,
+                parameter,
                 instance: &instance.key,
             }));
             Some(contexts)
@@ -1138,7 +1258,12 @@ impl<'a> SourcePlan<'a> {
         ) else {
             return Ok(None);
         };
-        let one = PlanView { states, steps };
+        let one = PlanView {
+            states,
+            steps,
+            scenarios: &[],
+            probability: None,
+        };
         if !self.readable(self.objective_reads_final_attributes, &one) {
             return Ok(None);
         }
@@ -1450,11 +1575,13 @@ impl PlanRules for SourcePlan<'_> {
     }
 
     fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop> {
-        let key = self
-            .operations
-            .get(step.operation())
-            .copied()
-            .zip(self.invocation_values(step))
+        let operation = self.operations.get(step.operation()).copied();
+        let values = match step.scheduled_identity() {
+            Some(identity) => Some((&identity.receiver, identity.arguments.as_slice())),
+            None => self.invocation_values(step),
+        };
+        let key = operation
+            .zip(values)
             .and_then(|(operation, (receiver, arguments))| {
                 Some((
                     operation,
@@ -1500,7 +1627,8 @@ impl PlanRules for SourcePlan<'_> {
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
             }
             fsl_semantics::source::TimeSourceKind::Dense => {
-                let Some(current) = self.timed_state_of_prefix(prefix) else {
+                let current = self.timed_state_of_prefix(prefix);
+                let Some(current) = current else {
                     self.fault
                         .get_or_insert_with(|| "a timed plan prefix cannot be replayed".to_owned());
                     return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
@@ -1530,6 +1658,22 @@ impl PlanRules for SourcePlan<'_> {
 
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
         Some(self.native_operations.clone())
+    }
+
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    fn probabilistic(&self) -> bool {
+        self.plan
+            .shape()
+            .operations
+            .iter()
+            .any(|operation| !operation.random_parameters.is_empty())
+    }
+
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    fn native_timed_guards(
+        &self,
+    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>> {
+        self.native_timed_guards.clone()
     }
 
     fn policy_states(&mut self) -> Result<Vec<Vec<u8>>, RuleStop> {
@@ -1670,17 +1814,12 @@ impl PlanRules for SourcePlan<'_> {
     }
 
     fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop> {
-        if !self.readable(self.goal_reads_final_attributes, plan) {
-            return Ok(false);
+        let probability = self.goal_probability(plan)?;
+        if self.objective_reads_probability {
+            Ok(probability > Rational::from_integer(Integer::zero()))
+        } else {
+            Ok(probability == Rational::from_integer(Integer::one()))
         }
-        let Some(value) = self.plan_value(plan, 0) else {
-            return Ok(false);
-        };
-        let body = self.synthesis.satisfies();
-        Ok(matches!(
-            self.evaluate(body, value)?,
-            Evaluated::Value(Value::Boolean(true))
-        ))
     }
 
     fn step_cost(
@@ -1849,7 +1988,10 @@ impl PlanRules for SourcePlan<'_> {
         if !self.readable(self.objective_reads_final_attributes, plan) {
             return Ok(None);
         }
-        let Some(value) = self.plan_value(plan, 0) else {
+        let probability = self.goal_probability(plan)?;
+        let mut plan = *plan;
+        plan.probability = Some(&probability);
+        let Some(value) = self.plan_value(&plan, 0) else {
             return Ok(None);
         };
         Ok(match self.evaluate(body, value)? {

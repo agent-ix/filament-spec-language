@@ -154,6 +154,7 @@ pub(crate) struct SynthesisCheckContext<'a> {
         &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
     pub(crate) package_name: &'a str,
     pub(crate) models: &'a [super::lowering::AdmittedModel],
+    pub(crate) probabilistic: &'a [super::ProbabilisticDeclaration],
     pub(crate) time_sources: &'a [super::temporal_clause::ModelTimeSource],
     pub(crate) dispatch_tables: &'a [super::DispatchTable],
     pub(crate) sealing_meter: &'a mut filament_exact::Meter,
@@ -180,6 +181,7 @@ pub(crate) fn check_forms(
         source_owners,
         package_name,
         models,
+        probabilistic,
         time_sources,
         dispatch_tables,
         sealing_meter,
@@ -196,6 +198,8 @@ pub(crate) fn check_forms(
         // A synthesis reads the populations of the packages its own unit binds
         // its aliases to, as every other form of that unit does (FR-480-AC-21).
         let named = NamedScope::of(models, scope, source_owners.get(&form.name.name));
+        let random_parameters =
+            random_parameter_positions(scope, source_owners.get(&form.name.name), probabilistic);
         let Some(domain) = named_type(scope, source_owners.get(&form.name.name), &form.domain.name)
         else {
             return Err(vec![SemanticCheckRefusal {
@@ -242,13 +246,16 @@ pub(crate) fn check_forms(
                 Some(
                     super::plan_value::declare(
                         scope,
-                        &named,
-                        form,
-                        object,
-                        time_source,
-                        source_owners.get(&form.name.name).unwrap_or(source),
-                        package_name,
-                        &location,
+                        super::plan_value::PlanValueContext {
+                            named: &named,
+                            form,
+                            grammar: object,
+                            random_parameters: &random_parameters,
+                            time_source,
+                            source: source_owners.get(&form.name.name).unwrap_or(source),
+                            package_name,
+                            location: &location,
+                        },
                     )
                     .map_err(|refusal| vec![refusal])?,
                 )
@@ -352,6 +359,57 @@ pub(crate) fn check_forms(
         });
     }
     Ok((checked, nodes_used))
+}
+
+/// Resolve source random declarations to operation parameter positions before
+/// the plan-value schema is declared. The probabilistic checker validates the
+/// same source declarations later in the package pass.
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+fn random_parameter_positions(
+    scope: &Scope,
+    source: Option<&fsl_foundation::source::provenance::RawSourceRef>,
+    declarations: &[super::ProbabilisticDeclaration],
+) -> std::collections::BTreeMap<(filament_exact::EffectiveId, String), Vec<usize>> {
+    let mut positions = std::collections::BTreeMap::new();
+    for declaration in declarations {
+        let super::ProbabilisticDeclaration::Random(random) = declaration else {
+            continue;
+        };
+        let Some((operation_name, owner_segments)) = random.operation.segments.split_last() else {
+            continue;
+        };
+        if owner_segments.is_empty() {
+            continue;
+        }
+        let owner_name = owner_segments.join("::");
+        let Some(owner) = scope.object_type_named(source, &owner_name) else {
+            continue;
+        };
+        let Some(operation) = scope
+            .operations()
+            .declared_by(owner.clone())
+            .iter()
+            .find(|operation| operation.name() == operation_name)
+        else {
+            continue;
+        };
+        let Some(position) = operation
+            .parameters()
+            .iter()
+            .position(|(name, _)| name == &random.parameter.name)
+        else {
+            continue;
+        };
+        positions
+            .entry((owner, operation_name.clone()))
+            .or_insert_with(Vec::new)
+            .push(position);
+    }
+    for positions in positions.values_mut() {
+        positions.sort_unstable();
+        positions.dedup();
+    }
+    positions
 }
 
 /// The type `name` names in `unit`, which reads the package its own `model N`

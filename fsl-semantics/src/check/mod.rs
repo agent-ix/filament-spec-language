@@ -3540,6 +3540,7 @@ impl PackageDeclarations {
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
                 models: &self.models,
+                probabilistic: &self.probabilistic,
                 time_sources: &self.time_sources,
                 dispatch_tables: &dispatch_tables,
                 sealing_meter: &mut contract_meter,
