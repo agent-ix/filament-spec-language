@@ -115,8 +115,8 @@ fn pair(first: Reading, second: Reading) -> Vec<Reading> {
     vec![first, second]
 }
 
-fn not_odd_value(v: i64) -> Option<bool> {
-    (v != 2).then_some(false)
+fn odd_value_reading(v: i64) -> Option<bool> {
+    (v != 2).then_some(true)
 }
 
 fn at_most_one(v: i64) -> Option<bool> {
@@ -493,7 +493,7 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         &world,
         EACH,
         "not holds(odd_value(c.value)) implies once[1,1] holds(c.value = 0)",
-        pair(not_odd_value, is(0)),
+        pair(odd_value_reading, is(0)),
         None,
     );
     let ModelCheckOutcome::Violated { counterexample, .. } = undefined.run(&world) else {
@@ -508,7 +508,7 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         &undefined,
         &object,
         &[0, 1],
-        &[not_odd_value, is(0)],
+        &[odd_value_reading, is(0)],
         None,
     );
     assert_eq!(
