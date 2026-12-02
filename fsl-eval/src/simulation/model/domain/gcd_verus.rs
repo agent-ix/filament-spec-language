@@ -95,6 +95,20 @@ pub proof fn euclidean_gcd_divides_inputs(left: nat, right: nat)
     }
 }
 
+pub proof fn euclidean_gcd_positive_if_input_positive(left: nat, right: nat)
+    requires left > 0 || right > 0,
+    ensures euclidean_gcd(left, right) > 0,
+    decreases right,
+{
+    if right == 0 {
+        assert(left > 0);
+        assert(euclidean_gcd(left, right) == left);
+    } else {
+        euclidean_gcd_positive_if_input_positive(right, left % right);
+        assert(euclidean_gcd(left, right) == euclidean_gcd(right, left % right));
+    }
+}
+
 pub proof fn gcd_remainder_step_preserves_gcd(
     left: u128,
     right: u128,
