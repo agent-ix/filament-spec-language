@@ -12984,17 +12984,29 @@ fn component_operand_requirements(
     Ok(operands)
 }
 
+#[implements("FR-099-AC-7")]
 fn find_in_dependency_closure<'g>(
     package: &'g CheckedPackage,
     key: &NodeKey,
 ) -> Option<(&'g CheckedGraph, &'g SemanticNode)> {
-    for dependency in package.dependencies().values() {
+    // Depth-first pre-order over an explicit stack of the dependency
+    // iterators: each dependency's own graph is tried before its closure and
+    // before the next sibling, so the first match is the one the recursive
+    // walk returned. A package already searched without a match has no match
+    // on a second visit, so a revisit is skipped.
+    let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
+    let mut stack = vec![package.dependencies().values()];
+    while let Some(dependencies) = stack.last_mut() {
+        let Some(dependency) = dependencies.next() else {
+            stack.pop();
+            continue;
+        };
         let graph = dependency.graph();
         if let Some(node) = graph.semantic_graph().node(key.clone()) {
             return Some((graph, node));
         }
-        if let Some(found) = find_in_dependency_closure(dependency, key) {
-            return Some(found);
+        if seen.insert(std::ptr::from_ref(&**dependency)) {
+            stack.push(dependency.dependencies().values());
         }
     }
     None
