@@ -137,6 +137,21 @@ value, ADR-038 RL-7):
    rejects the document;
 8. FR-201's targets, decided states, `Prob0`, `Prob1` and tight actions.
 
+For a mixed expected-elapsed objective, the checker SHALL independently
+enumerate the conditioned given vectors, joint classes, compatible winning
+race corners and all actual operation outcomes. It SHALL validate FR-196's
+priced row shape, plain-LCD corner unit and dimension; test that the corner
+is in the closure of the **selected** semantic region and is reachable from
+the source boundary corner by one common nonnegative delay; derive elapsed
+reward from its race timer; and reconstruct every post corner through its
+own reset/carry semantics. It SHALL preserve strict/tie laws from the
+selected class, not substitute a singleton endpoint kernel. Alternatives
+with different corners SHALL be distinct choices whose complete mass is
+each the same given-vector probability. Omitting a class/corner alternative
+or an outcome SHALL NOT restrict the independently reconstructed product.
+The checker SHALL NOT read a producer-computed class set, corner set,
+elapsed reward, source-progress fact, lock classification or optimum.
+
 For an elapsed-quantile objective:
 
 - the checker SHALL accept a value-free `conditional` document with
@@ -377,6 +392,8 @@ An omitted constant cannot justify a coarser claimed scale.
 | FR-921-AC-31 | FR-196-AC-27's honest scale-2 evidence is accepted after independent static provenance reconstruction. Changing the claimed scale to 1 cannot be accepted; disabled fresh constructors and absent slots do not remove their constants from the LCD. | Test |
 | FR-921-AC-32 | General native key admission uses FR-196's closed control/COMMIT codec and rejects malformed stage, role, reference, clock-place, fraction, corner and pending shapes before numerical rows. A structurally valid key still requires independent original-subject reconstruction; it cannot establish source coverage or lawful race commitment by itself. | Test |
 | FR-921-AC-33 | General evidence is accepted only after independent original-source region/law reconstruction, complete key/edge and all-draw/post coverage, physical lock/idle classification, original activation/fairness and actual-observation progress, proper transient routing and all-action component inequalities. Omitted or invented reachable rows, altered held bits, commitment/Given/tie/current-draw context, forged source effects or limiting realization cannot establish acceptance. Abstract continuation rows are never substituted for concrete region-wide values. Existing work/storage/scalar/state/edge limits and cancellation stop the actual affected phase before acceptance. | Test |
+| FR-921-AC-34 | The checker independently accepts FR-922-AC-15's honest priced extrema and FR-877-AC-20's mixed quantile evidence. Changing the selected corner's unit, dimension, coordinate, source compatibility, reset image or stated elapsed reward cannot establish acceptance; replacing a strict free-winner kernel by the singleton endpoint's tie kernel is rejected. An omitted positive given/outcome branch, omitted corner alternative or repeated full-mass corner cannot establish the certificate's Bellman bound. | Test |
+| FR-921-AC-35 | A mixed elapsed-quantile source jump crossing a private tick is checked without adding an observation, rereading a given draw or emitting a private clock key. A false time-lock inferred from measure absorption, a nonprogressive self-loop valued as a legal infinite stay, or an unattained corner offered as a concrete delay cannot be accepted. Actual checker work/storage/state/scalar limits and cancellation stop before numeric or vacuous acceptance. | Test |
 
 ## Dependencies
 

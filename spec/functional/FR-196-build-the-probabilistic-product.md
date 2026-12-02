@@ -236,8 +236,11 @@ pub enum ProductAction {
 }
 pub struct FreeDelayRow {
     pub given: Vec<(ScheduledIdentity, u64)>, // one drawn given-delay vector, digital units
-    pub free: Vec<(ScheduledIdentity, u64)>,  // the scheduler's delay for every free racing identity after that draw
+    pub free: Vec<(ScheduledIdentity, FreeDelay)>, // the scheduler's free delays after that draw
+    pub corner: Option<Corner>, // priced region expected-elapsed row only, before the operation
 }
+pub enum FreeDelay { Tick(u64), Class(ClassDelta) }
+pub struct ClassDelta { pub steps: u32, pub rank: u32 }
 ```
 
 Canonical semantic action bodies use exactly `["identity",schedule]`,
@@ -281,9 +284,11 @@ Each delay has elapsed reward one digital unit (1/scale in the model unit);
 Observe has elapsed reward zero. All delay guards/invariants still rederive.
 Identity/PostState follow the actual discrete draw/reset relation and emit
 a letter only when the post-state is resolved, never at a pending intermediate.
-WorkloadResolve and FreeDelays are enabled only in a timed product under a
-workload and never in an every-scheduler product. A state whose racing
-identities all have free delays offers UnitDelay and one
+WorkloadResolve is enabled only in a timed product under a workload.
+FreeDelays labels mixed given/free class rows under either every-scheduler
+or workload semantics; its encoding does not override FR-204's route
+admission. Under a workload, a state whose racing identities all have free
+delays offers UnitDelay and one
 `WorkloadResolve{identity, delay: 0}` whose `identity` is the first enabled
 identity and whose mass splits over every enabled identity by the workload's
 weights; a state whose racing identities all have given delays labels each
@@ -318,9 +323,36 @@ given vector is not an intermediate state (ADR-028 SCH-2 is not used for the
 race); FR-204 shows the two representations give equal values. Each built
 row-choice edge counts against `max_transitions`; an action not built adds
 none.
+
+For a region `expected-elapsed` objective, a row SHALL instead have exactly
+three members `[given,free,corner]`, where `corner` is
+`[ticks_per_unit,[coordinate,...]]` using the shared `Corner` geometry type.
+Every count is a canonical unsigned decimal string; `ticks_per_unit` SHALL
+be `"1"`, in the region's plain LCD units. Coordinates SHALL follow the
+pre-operation model-clock order and then the transient race timer `w`,
+reset to 0 at the race state. The selected corner SHALL be a compatible
+closure vertex of the winning augmented race region (FR-922). It is chosen
+after the given vector but before the operation's random outcome, and SHALL
+be one corner for that row's complete outcome support. Its `w` coordinate
+determines the elapsed reward. Dropping `w` and applying the actual reset
+effects SHALL determine each post boundary corner; `w` adds no public key
+or pending control. A corner is not a class name or a replacement for the
+semantic winning region and its strict/tie law.
+
+Rows of other forms SHALL retain exactly `[given,free]` and SHALL NOT carry
+a corner. Missing or unexpected corners, wrong units/dimensions and
+nonvertices SHALL refuse. Two priced row choices that differ only in corner
+SHALL be distinct alternatives within the same given-vector row, ordered
+by their free class deltas and then lexicographically by corner coordinates.
+For every fixed given vector `g`, free joint class `a` and corner `c`, its
+complete row-choice edges SHALL sum to `P(g)`: corners are alternatives,
+never additional probabilistic outcomes. The row-factored operator SHALL be
+`sum_g P(g) opt_(a,c) [elapsed(c) + E[V(post)]]`. The corner is selected
+before the operation draw and SHALL NOT vary by that draw's outcome.
+The unpriced 25/29 action counts of FR-204-AC-9/11 are unchanged.
 TerminalStutter retains its existing untimed profile meaning and is not a
 synonym for IdleObserve. FR-202 owns choice entries/path replay, FR-201 owns
-certificate policy entries, and FR-204 enumerates these actual digital actions.
+certificate policy entries, and FR-204 enumerates these actual timed actions.
 
 ### Activation of an `on each` instance
 
@@ -1491,6 +1523,8 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-29 | The General planner first rejects an empty strict whole-law DBM cell, then takes closure using the existing matrix owner and retains the original immutable Fire label. The impossible simultaneous guard from 0<x<y<1 never becomes feasible by relaxing first. A free proposal strictly below Given1 may close at 1 while retaining the original free-only tie law. Cell reconstruction charges the caller's existing work/storage/scalar budget and cancellation before allocation or numerical admission. | Test |
 | FR-196-AC-30 | On a quiescent Every/free source, every running Free row retains its original idle continuation without resetting COMMIT or rereading P. Tail entry and plan start are zero-time non-observations; an initial COMMIT0 cannot observe, while a legal positive wait permits IdleObserve and samples advanced clock-P. A clock-reading no-op preserves physical clocks/data but can replace the held letter. Unit and region accounting edges preserve the held letter and are never observations. Producer and checker reconstruct the same canonical idle-stage relation independently. | Test |
 | FR-196-AC-31 | A Ready source with multiple conditioned Given racers has exactly one automatic Identity choice, named by the first complete canonical Schedule, and every positive complete Given vector is an outcome of that choice with its exact joint mass. Reordering the same eligible Schedule identities before canonical sorting preserves its bytes. The representative is not fired or observed on the draw, and no policy may select a Given vector through a PostState-to-Ready alias. The following scheduler cell preserves the whole current vector and complete original tied law. | Test |
+| FR-196-AC-32 | At the mixed open-race fixture of FR-922-AC-15, the free class (1,2) has distinct compatible lower/upper priced corner alternatives under the given vector [3]. Each alternative's complete edges sum to 1/2; the given vectors' total mass is 1, never 3/2 from counting both corners as outcomes. Different selected corners remain different semantic row choices even when their post region is equal; each one is fixed before all operation-random branches. | Test |
+| FR-196-AC-33 | An unpriced region row round trips as [given,free], while an expected-elapsed region row round trips as [given,free,["1",coordinates]], preserving every selected corner. A priced row with a missing corner, an unpriced row with a third member, a noncanonical count, wrong corner unit/dimension or an extra member refuses. Neither a new public race-pending state nor a forged model operation is introduced for corner selection. | Test |
 
 ## Dependencies
 

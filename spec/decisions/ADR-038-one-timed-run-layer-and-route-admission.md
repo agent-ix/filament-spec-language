@@ -139,10 +139,19 @@ and a timed-product certificate lets FR-921 independently re-derive it. The
 checker derives the workload product and target nonreachability itself; it
 does not trust a producer refusal or a shared derivation routine. This covers
 `ClosesBeforeFiring` and `ManyFreeEnabled` when the target is unreachable under
-every scheduler-chosen free delay. Other free-delay races whose finite value
-depends on the chosen delay remain unsupported and are not stochastic
-(FR-203-AC-17). For every-scheduler claims, the workload product is an MDP:
-each scheduler chooses free delays and EN-5 computes the minimum and maximum.
+every scheduler-chosen free delay. This is not a digital route-admission
+theorem: FSpec FR-421 puts every mixed claim on regions, including an
+infinite expected elapsed value. A mixed infinity requires the independent
+region construction; while unavailable it stops typed `Incomplete`, never
+a verdict borrowed from a digital workload exemption. Legitimately admitted
+Free/Given digital infinity cases retain their existing route. Other
+free-delay races whose finite value
+depends on the chosen delay require the priced region construction MP below;
+until it is built they stop typed `Incomplete`. FSpec FR-421 admits no
+blanket `unsupported` exception for a finite mixed-discrete subject.
+FR-203-AC-17 remains a digital-state refusal; it does not establish a mixed
+route or excuse a required region verdict. For every-scheduler claims, each
+scheduler chooses free delays and EN-5 computes the minimum and maximum.
 
 **One case this table does not decide.** A workload race in which a
 scheduler-chosen delay competes with another delay turns on the strict
@@ -355,6 +364,102 @@ argument says nothing about which constraints are enabled at instants inside a
 delay, so it covers no claim with a fairness set.
 
 **M (mixed race).** Statement not checked; the RL-4 vectors in "Hand vectors for the oracle" are its falsifiers. The subject is diagonal-free (the admission row requires it), so a region decides every guard and invariant. Premise P: at every state of the product each given identity's delay is drawn afresh, conditioned on its window at that state (FSL FR-204 Behavior; FR-923), so the state keeps no pending timer and no key names a drawn delay. The one exception is the identities tied at the winning instant: a tie decision state carries them in its `pending` member (FR-204-AC-35, FR-923) and they fire at that instant, in the scheduler's order, with the delay already drawn. The race timer: the race at a state has its own clock `w`, reset at the state, whose constants are the support points of the given identities; the region chain is over the model clocks and `w`, and the region unit is the plain LCD of the clock constants and the supports. A given draw `g` is then a region boundary (`w = g`), where without `w` a class could hold delays on both sides of `g` (a live clock with a nonzero fraction, `g` above every clock cap, a fractional `g`). `w` saturates above the largest support point; a class there holds delays after every given identity has fired. Joint class: a free identity's class is its `steps`, the number of region time successors from the state's region (over the model clocks and `w`) to the region its delay reaches, so it is placed against `g`, every integer crossing and every live clock's nonzero fraction; the joint class of a row is one class per free identity together with, among identities of equal `steps`, the weak order of their delays (their `rank`: equal rank is an exact tie). Free identities in different `steps` are ordered by `steps` alone. In a saturated region, which has no fractions, the `rank` of the identities placed there is their weak order (before, equal, after), so two identities have three joint classes there and `k` have the ordered Bell number (13 for three); an equal pair is the exact tie of FR-204-AC-35. Claim: the outcome of a race (which identities fire, and in what order within a tie) and the region it reaches depend only on the drawn given vector `g` and the joint class. Reason: under P nothing after the draw depends on a free delay except through the region reached at the winning instant and the order in which the winners fire at it. A loser leaves no trace under P: the winner's post region is the region at the winning instant, so the fractional order of a loser's delay against other delays and clocks in other `steps` cannot change any outcome; this is why the order against every live fraction (which would give 33 joint classes for AC-11) is coarsened to rank inside one `steps` (29). Two delays in one joint class reach one region and order every comparison alike. The scheduler's choice of free delays is therefore a choice among finitely many joint classes per row. Were a timer to persist across states, P and the argument would fail. The integer-tick rows of the digital MDP are the classes with whole delays and are no basis for a verdict (`Overtake` under a workload, the narrower mixed shape).
+
+**MQ (mixed elapsed transform).** The elapsed clock joins the model clocks
+in M's class chain, with its activation/reset and threshold constants.
+Inside each joint class both completed indicators (`e<=c`, `e<c`) and
+censoring (`e>W`) are constant. The kernel therefore retains the complete
+given and operation support without charging a representative delay as a
+reward. Region traversal is not an observation; an actual winning operation
+may complete at W, while a jump that first passes W censors before its later
+observation. For source continuation remove the objective, retain the
+private unit-rate progress controller, and record a crossed unit even when
+a multi-successor jump lands above it. Resetting that private clock after a
+crossing is unobservable and redraws no race. Every reset accounts for at
+least one actual time unit, so infinitely many imply divergence; a divergent
+run cannot have finitely many crossings while its rate-1 controller keeps
+advancing. Removing private/objective clocks renumbers the surviving model
+fractions. This composes M with L/LC only when each side establishes their
+source and progress premises independently. In particular all component and
+exit computations use the normalized row evaluator, not raw row kernels of
+mass P(g): treating 1-P(g) as an escape would invent a continuation.
+
+Mixed subsystem extraction expands a selected normalized component exit
+into proper internal routing toward that exit, then maps private given-row
+choices back to one whole `FreeDelays` action at each public state. Reverse
+distance routing chooses an internal action with a positive-probability
+successor nearer the selected exit, all its successors remaining in the
+component. On a finite component this reaches the exit almost surely:
+every bounded-length attempt has a fixed positive success probability.
+All positive given vectors remain outcomes, not scheduler alternatives.
+The existing subsystem wire then carries the selected public-state policy
+and exactly its public closure; its checker derives the complete induced
+chain and solves it independently. No private row key, extra tag or field is
+introduced. An omitted action summarizes zero only for an independently
+established inactive divergent stay. Nonmixed LC4 exit recipes retain their
+existing interpretation.
+
+**MP (priced mixed rows).** Proposed conditional argument, not a checked
+theorem. M alone establishes no expected-time reward. The priced route
+requires all premises below; until they are established the affected form
+stops typed Incomplete, without a representative/grid value.
+
+1. The live clocks have rate 1, reset effects and all delay supports have
+   rational constants in one plain LCD, constraints are diagonal-free, the
+   initial scaled valuation is integral, and the finite reachable source
+   control/clock universe is established. No authored fairness is covered
+   by this argument. Given draws are fresh as in M. Their conditioned
+   probabilities and the complete future operation-outcome laws are
+   constant within each selected strict joint class. Corner selection
+   follows the given draw but precedes those future outcomes.
+2. For every source semantic region and boundary corner, every nonempty
+   winning joint-class cell is checked **before** taking its closure.
+   Its affine reset images retain the actual region and strict/tie label.
+   The independent enumerators establish all compatible extreme points and
+   unbounded rays of this feasible common-delay cell; they do not replace
+   its law by an endpoint singleton's law. FR-922's common-delay test and
+   reset/carry images are necessary parts of this premise. Merely listing
+   corners of a target region does not establish cell coverage.
+3. A row alternative is (g,a,c), with selected corner c of the winning
+   model-plus-w region. Its reward is c.w/plain_scale. Every complete
+   alternative has mass P(g), and the full operator is
+   `sum_g P(g) opt_(a,c) [reward(c)+E[V(post)]]`. The existing private
+   row evaluator normalizes each choice once; distinct corners are choices,
+   not repeated full-mass outcomes. Transient w has source value 0 and is
+   removed before the actual operation's post boundary key.
+
+On one fixed labeled cell, interpolate a continuation potential affinely on
+each target region closure and apply the actual affine reset maps. Its
+one-step priced Bellman expression is affine in the feasible source/time
+coordinates: probabilities are constant and elapsed reward is linear.
+Consequently a required Bellman inequality holds throughout that cell if it
+holds at every feasible extreme point and on every recession ray. This
+proves a certificate bound under premise 2; strict faces are approached from
+the original cell and never acquire another cell's tie/outcome law.
+
+For equality with the dense infimum/supremum, a second premise is required:
+every selected proper finite corner policy must lift to legal rational
+interior policies with the same complete kernels and arbitrarily small
+expected cost error. For an absorbing finite policy after source pruning,
+the normalized chain has finite expected visits N. Compatible interior
+approximants with per-visit error at most epsilon/N then give total error
+at most epsilon. Exact ties use equal interior times; strict orders use
+strictly ordered times. Resets map the approached corner by the real effect,
+not by resetting the semantic region to the boundary singleton. This lift
+must be established for the composed cells, not inferred from one edge or
+from passing hand vectors. An excluded endpoint is an unattained bound and
+not a concrete witness.
+
+The finite-visit argument says nothing about an unpruned nonprogressive
+component, an improper policy, target nonreachability or an unbounded delay
+ray. Those are classified on the complete original source by FR-198's
+admissibility, infinity and normalized-exit rules before applying it.
+Saturation cannot turn a legal unbounded wait into a finite cap reward.
+If either full cell/ray coverage or the proper-policy lift is not
+established for the actual construction, the priced route remains unbuilt
+for that shape. No checked general priced-race theorem is claimed here.
+FR-922-AC-15/16 and FR-196-AC-32 are falsifiers for the basic open-cell,
+endpoint-law and row-mass obligations, not substitutes for those premises.
 
 ### Later-activation elapsed quantiles
 

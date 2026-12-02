@@ -367,6 +367,16 @@ literal enabledness assertion about an excluded closure point.
   with its model state key alone, or a region key with the digital key of the
   same integer parts, fails comparison.
 
+For a priced mixed expected-elapsed policy, each `FreeDelays` row SHALL carry
+FR-196's selected augmented race corner. The document SHALL retain
+`route: "region"`, `form: "expected-elapsed"` and boundary-region value keys;
+the semantic region and its selected boundary corner SHALL remain distinct
+key members. The transient race timer SHALL appear only in the row's
+pre-operation corner, never as a public model/claim clock or pending state.
+An unpriced elapsed-quantile policy SHALL carry no priced corner and SHALL
+retain FR-877's signed transform optimization, independently derived from
+the complete objective product.
+
 ### Carriage
 
 - The document SHALL travel in the FR-286 result and the FSpec FR-331
@@ -410,6 +420,7 @@ source transition nor a numerical certificate condition.
 | FR-920-AC-11 | The seven General controls and distinct COMMIT role use one shared native codec with original activation and authenticated clock-place identities. Malformed controls, roles, key references and pending shapes reject without falling back to the ordinary or reset-position family; their legacy round trips retain their bytes. | Test |
 | FR-920-AC-12 | General long-run evidence uses the exact published original identity/objective, values, ranking, policy, components and fixed corner-limit/v1 realization member sets. Its conditional form uses the existing ratio/optimum/vacuous roles without outer components or realization. All five optimization labels and the original liminf/limsup direction round trip through shared typed owners; unknown fields, wrong family/role or recipe payload reject, and the old timed/reset families continue rejecting General-only forms. | Test |
 | FR-920-AC-13 | On TC-709's `Send` (send at 2 ms, reply at 12 ms, costs 1 and 3), every value and ranking key of the FR-204-AC-56 quantile certificate of `steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2`, and every key of the replayed witness refuting `steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5` (which reaches the censored phase), is byte for byte the time-window-measure key the one digital key type writes from its own members: the model member is the digital state key with `["window",H,w]`, the monitor `["measure",null,phase]` and the accumulator `["steps",activated,amount]`, never `["censored"]`. The same document with one key rewritten to carry FR-196's untimed measure key around it, or with the monitor `["measure","0",phase]`, names a key the rebuilt product does not reach and is rejected `malformed` at `values`. | Test (TC-709) |
+| FR-920-AC-14 | The expected-elapsed documents of FR-922-AC-15 retain region boundary keys and every priced row corner through write/read. An unpriced quantile document of FR-877-AC-20 carries no priced-corner member and retains its independently derived workload-minimum/workload-maximum spelling. A corner change changes action identity even when semantic post regions coincide, and no private race/progress clock becomes a public certificate clock. | Test |
 
 ## Dependencies
 
