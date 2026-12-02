@@ -68,7 +68,8 @@ impl PolicyKeyCache {
             if difference.is_none() {
                 budget.work(1)?;
             }
-            self.eventual_difference = Some(difference.unwrap_or(bytes.len().min(other_bytes.len())));
+            self.eventual_difference =
+                Some(difference.unwrap_or(bytes.len().min(other_bytes.len())));
         }
         self.eventual[index] = Some(bytes);
         Ok(())
@@ -734,8 +735,7 @@ impl StepPolicy {
                 .to_le_bytes(),
         )?;
         for ((context, value), cache) in contexts.iter().zip(states).zip(caches.iter_mut()) {
-            let index = PolicyKeyCache::eventual_index(*value)
-                .ok_or(PolicyStateError::Invalid)?;
+            let index = PolicyKeyCache::eventual_index(*value).ok_or(PolicyStateError::Invalid)?;
             if cache.eventual[index].is_none() {
                 let encoded = key(context, *value, self.kind, &budget)?;
                 cache.retain_eventual(*value, encoded, &budget)?;
@@ -883,8 +883,7 @@ impl StepPolicy {
             };
             let body = members.nth(2).ok_or(PolicyStateError::Invalid)?;
             let value = self.read_state(body, &budget)?;
-            let index = PolicyKeyCache::eventual_index(value)
-                .ok_or(PolicyStateError::Invalid)?;
+            let index = PolicyKeyCache::eventual_index(value).ok_or(PolicyStateError::Invalid)?;
             if cache.eventual[index].is_none() {
                 let expected = key(context, value, self.kind, &budget)?;
                 cache.retain_eventual(value, expected, &budget)?;
