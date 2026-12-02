@@ -68,7 +68,7 @@ fn a_foreign_same_named_mapping_cannot_refute_the_native_refinement() {
                 position: 2,
                 transition,
                 cause: StepRejection::Postcondition,
-            }) if transition.operation == operation_identity_text(&key(SPEC, "Counter/inc")).expect("an operation")
+            }) if transition.operation() == operation_identity_text(&key(SPEC, "Counter/inc")).expect("an operation")
         ),
         "the foreign mapping's exact failure: {:?}",
         forged.refinement,
