@@ -339,7 +339,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::Recorded,
         except: &[],
         recorded: lists::B9,
-        type_items: &[],
+        type_items: lists::B9_NATIVE_STATE,
     },
     BaseRow {
         id: "B-10",

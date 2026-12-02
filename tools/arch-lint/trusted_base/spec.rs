@@ -133,24 +133,31 @@ fn class_differences(differences: &mut Vec<String>, text: &str, policy: &Policy)
 
 #[implements("FR-1051-AC-9")]
 fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) {
-    let native_query_types = policy
-        .base
-        .iter()
-        .find(|row| row.id == "B-12")
-        .map(|row| row.type_items)
-        .unwrap_or_default();
-    let native_query_section = section(text, "#### Native query interface data (B-12)");
-    let native_query_rows = native_query_section
-        .lines()
-        .filter(|line| line.starts_with("- "))
-        .collect::<Vec<_>>()
-        .join("\n");
-    compare(
-        differences,
-        "B-12 native query type items",
-        &names(&native_query_rows),
-        &owned(native_query_types),
-    );
+    for (id, heading, subject) in [
+        (
+            "B-9",
+            "#### Native automaton state data (B-9)",
+            "B-9 native automaton type items",
+        ),
+        (
+            "B-12",
+            "#### Native query interface data (B-12)",
+            "B-12 native query type items",
+        ),
+    ] {
+        let types = policy
+            .base
+            .iter()
+            .find(|row| row.id == id)
+            .map(|row| row.type_items)
+            .unwrap_or_default();
+        let rows = section(text, heading)
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        compare(differences, subject, &names(&rows), &owned(types));
+    }
     let mut seen = BTreeSet::new();
     for row in rows(section(text, "### Trusted base")) {
         let [id, _, modules, extent] = row.as_slice() else {

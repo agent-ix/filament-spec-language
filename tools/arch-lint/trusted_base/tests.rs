@@ -218,6 +218,41 @@ use fsl_eval::smt::query::encode_smt_query;
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
+fn native_automaton_state_data_does_not_admit_its_semantic_methods() {
+    const STATE_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-9",
+        modules: &["fsl_eval::automaton"],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval::automaton::Configuration"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod automaton {
+        pub struct Configuration;
+        impl Configuration { pub fn derive_state() {} }
+    }",
+    );
+    fixture.checker(
+        "use fsl_eval::automaton::Configuration;
+pub fn derive() { Configuration::derive_state(); }
+",
+    );
+    let outcome = fixture.run(&Policy {
+        base: STATE_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::automaton::Configuration::derive_state outside the trusted base: fsl-replay/src/certificate.rs:2",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
 fn a_native_query_function_cannot_be_declared_as_type_data() {
     const BAD_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",

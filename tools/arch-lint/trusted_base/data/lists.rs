@@ -15,7 +15,11 @@ pub(super) const B9: &[&str] = &[
     "fsl_eval::automaton::key::StateContext::canonical_bytes",
     "fsl_eval::automaton::letter::Atom",
     "fsl_eval::automaton::letter::Atom::new",
+    "fsl_eval::automaton::letter::Atom::index",
     "fsl_eval::automaton::letter::Letter",
+    "fsl_eval::automaton::letter::Letter::bits",
+    "fsl_eval::automaton::letter::Letter::from_bits",
+    "fsl_eval::automaton::key::AUTOMATON_STATE_KEY_V1",
     "fsl_eval::automaton::state::StateId",
     "fsl_eval::automaton::timed_claim::ClockedEdge",
     "fsl_eval::automaton::timed_claim::position_automaton",
@@ -25,6 +29,23 @@ pub(super) const B9: &[&str] = &[
     "fsl_eval::automaton::timed_window::WindowClaim",
     "fsl_eval::automaton::timed_window::WindowClaim::new",
     "fsl_eval::automaton::timed_window::WindowRefusal",
+];
+pub(super) const B9_NATIVE_STATE: &[&str] = &[
+    "fsl_eval::automaton::letter::Guard",
+    "fsl_eval::automaton::key::SubjectKind",
+    "fsl_eval::automaton::bounded::BoundedKind",
+    "fsl_eval::automaton::bounded::BoundedState",
+    "fsl_eval::automaton::key_buchi::BuchiPhase",
+    "fsl_eval::automaton::key_buchi::BuchiState",
+    "fsl_eval::automaton::key_state::Configuration",
+    "fsl_eval::automaton::key_state::DistanceBucket",
+    "fsl_eval::automaton::key_state::HistoryOperand",
+    "fsl_eval::automaton::key_state::Obligation",
+    "fsl_eval::automaton::key_state::Occurrence",
+    "fsl_eval::automaton::key_state::PastMemory",
+    "fsl_eval::automaton::key_state::PastOperator",
+    "fsl_eval::automaton::key_state::Polarity",
+    "fsl_eval::automaton::key_state::Window",
 ];
 pub(super) const B10: &[&str] = &["fsl_eval::probabilistic::MonitorVerdict"];
 pub(super) const B11: &[&str] = &[
