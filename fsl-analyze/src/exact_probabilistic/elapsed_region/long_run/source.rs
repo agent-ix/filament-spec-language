@@ -630,17 +630,14 @@ where
         &mut self,
         law: &Law,
     ) -> Result<fsl_eval::simulation::model::ScheduledIdentity, Error> {
-        self.reserve(
-            std::mem::size_of::<fsl_eval::simulation::model::ScheduledIdentity>()
-                + law.selected.retained_bytes()
-                + law
-                    .identity
-                    .arguments
-                    .iter()
-                    .map(Value::retained_bytes)
-                    .sum::<usize>(),
-        )?;
-        Ok(law.identity.clone())
+        self.system
+            .clone_scheduled_identity_with_budget(
+                &law.identity,
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.refusal(error)))
     }
 
     #[implements("FR-196-AC-30", "FR-196-AC-31", "FR-204-AC-10", "FR-204-AC-11")]
