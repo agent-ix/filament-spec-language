@@ -143,7 +143,6 @@ fn overtake_workload() -> Row {
     }
 }
 
-#[trace("FSpec-FR-421-AC-8")]
 #[test]
 #[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_overtake_workload_routes() {
@@ -363,7 +362,6 @@ fn row_3496_two_free_identities_hand() {
     assert_vector(&two_free(), None);
 }
 
-#[trace("FR-204-AC-11")]
 #[test]
 #[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
 fn row_3496_two_free_identities_routes() {

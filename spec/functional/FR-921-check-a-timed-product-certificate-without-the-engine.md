@@ -154,7 +154,35 @@ For an elapsed-quantile objective:
   match that product (FR-921-AC-20);
 - the checker SHALL read a `FreeDelays` free entry as a bare integer on a digital
   document and as a class delta `{steps, rank}` on a region document, refusing
-  the other form as `Malformed` (FR-204 "Class rows", FR-196); and
+  the other form as `Malformed` (FR-204 "Class rows", FR-196);
+- on a region document the checker SHALL rebuild each free identity's class
+  set itself, as the regions of the chain over the model clocks and the race
+  timer `w` (reset at the state, the given support points as constants, the
+  unit the plain least common denominator of the clock constants and the
+  supports), from the state's region until the identity's window closes or the
+  region saturates, and SHALL recompute each class's conditioned window from
+  the region reached with `w` reset: an identity with an empty window does not
+  race, and a free delta outside the identity's classes refuses;
+- the checker SHALL check the completeness of a state's action set, not only a
+  witness row: one row per vector of the conditioned given support, every
+  class of every free identity in every row, nothing pruned by dominance, no
+  row repeated, and a row missing a class refuses;
+- the canonical encoding of a class delta is `{steps, rank}` with `rank`
+  numbered densely from 0 (0 in an integer-point region and for the first
+  of the identities placed in an open region, equal delays sharing one rank)
+  and a saturated region's identities numbered by their weak order; the row
+  order is by the given vector (numeric, FR-196), and within a row by the
+  free deltas in `free` identity order, each read as the pair `(steps, rank)`
+  in ascending numeric order, so `{1, 0}` precedes `{1, 1}` precedes `{2, 0}`;
+  a body out of that order, or a rank with a gap, refuses;
+- the `tie` member of a row is present exactly where the row's race ties (two
+  or more identities at the least delay: a given identity at its drawn delay
+  against a free class, or free identities of equal `steps` and equal `rank`),
+  and names a tied identity (FR-923); and
+- in a saturated region the checker SHALL treat the identities placed there as
+  one of the weak orders of them (before, equal, after: 3 for two identities,
+  13 for three), the equal order being the tie decision state of
+  FR-204-AC-35 whose members fire in the scheduler's order.
 - the writer SHALL serialize an elapsed-quantile document as `conditional`
   with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all
   empty (FR-921-AC-21).
