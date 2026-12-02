@@ -299,20 +299,17 @@ pub fn compile_model_unit_with_causes(
                         format!("object {} is declared more than once", object.name),
                     )]);
                 }
-                let mut member_names = std::collections::BTreeSet::new();
-                for (member_name, span) in &object.member_names {
-                    if !member_names.insert(member_name.as_str()) {
-                        return Err(vec![diagnostic(
-                            parsed,
-                            CompleteCode::AmbiguousDeclaration,
-                            CompleteCause::AmbiguousName,
-                            *span,
-                            format!(
-                                "member {member_name:?} is declared more than once on object {:?}",
-                                object.name
-                            ),
-                        )]);
-                    }
+                if let Some((member_name, span)) = duplicate_member_name(&object.member_names) {
+                    return Err(vec![diagnostic(
+                        parsed,
+                        CompleteCode::AmbiguousDeclaration,
+                        CompleteCause::AmbiguousName,
+                        span,
+                        format!(
+                            "member {member_name:?} is declared more than once on object {:?}",
+                            object.name
+                        ),
+                    )]);
                 }
                 references.extend(object.relationship_targets.iter().cloned());
                 push_model_type(
@@ -639,6 +636,18 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {} is declared more than once", process.name),
+                    )]);
+                }
+                if let Some((member_name, span)) = duplicate_member_name(&process.member_names) {
+                    return Err(vec![diagnostic(
+                        parsed,
+                        CompleteCode::AmbiguousDeclaration,
+                        CompleteCause::AmbiguousName,
+                        span,
+                        format!(
+                            "member {member_name:?} is declared more than once on process {:?}",
+                            process.name
+                        ),
                     )]);
                 }
                 push_model_type(
@@ -1116,6 +1125,14 @@ pub fn compile_model_unit_with_causes(
         )]
     })?;
     Ok(CompiledModelUnit { identity, bytes })
+}
+
+#[implements("FR-710-AC-4")]
+fn duplicate_member_name(members: &[(String, Span)]) -> Option<(&str, Span)> {
+    let mut seen = std::collections::BTreeSet::new();
+    members
+        .iter()
+        .find_map(|(name, span)| (!seen.insert(name.as_str())).then_some((name.as_str(), *span)))
 }
 
 #[ix_trace_rs::string_edge]
@@ -2710,6 +2727,7 @@ fn read_state_machine(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-4")]
 fn read_process(
     tokens: &[Token],
     index: usize,
@@ -2727,7 +2745,11 @@ fn read_process(
         }
         let start = tokens[cursor].span.start;
         cursor += 1;
+        let step_name_span = tokens.get(cursor)?.span;
         let step_name = tokens.get(cursor)?.text.clone();
+        process
+            .member_names
+            .push((step_name.clone(), step_name_span));
         cursor += 1;
         if tokens.get(cursor)?.text != ":" {
             return None;
@@ -2772,6 +2794,7 @@ fn read_process(
         }));
         cursor += 1;
     }
+    process.member_names.sort_by_key(|(_, span)| span.start);
     process.wire["kind"]["name"] = json!("process");
     process.wire["identityFields"] = if process.links.supertypes.is_empty() {
         json!(process.wire["fields"]
