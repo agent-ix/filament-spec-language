@@ -8,8 +8,63 @@ use ix_trace_rs::implements;
 
 struct Point {
     region: region::CheckerRegion,
-    state: RegionState,
-    enabled: Vec<ScheduledIdentity>,
+    enabled: Vec<usize>,
+}
+
+impl Point {
+    fn enables(
+        &self,
+        identity: &ScheduledIdentity,
+        actions: &[fsl_eval::simulation::model::Action],
+    ) -> bool {
+        self.enabled
+            .iter()
+            .any(|at| actions[*at].identity == *identity)
+    }
+}
+
+#[implements("FR-921-AC-29")]
+fn region_bytes(coordinates: usize) -> usize {
+    // Each region owns its cap array and one (whole, rank, saturated) cell
+    // per coordinate. ClockPlace also includes the discriminant of its enum.
+    coordinates.saturating_mul(
+        std::mem::size_of::<u64>().saturating_add(std::mem::size_of::<crate::ClockPlace>()),
+    )
+}
+
+#[implements("FR-921-AC-29")]
+#[allow(clippy::too_many_arguments)]
+fn retain_point(
+    out: &mut Vec<Point>,
+    region: region::CheckerRegion,
+    coordinates: usize,
+    action_count: usize,
+    storage: &mut u64,
+    temporary: &mut u64,
+    limits: ProbabilityDocumentLimits,
+    enabled: impl FnOnce(&mut Vec<usize>) -> Result<(), ProbabilityDocumentError>,
+) -> Result<(), ProbabilityDocumentError> {
+    let capacity = if out.len() == out.capacity() {
+        out.capacity().saturating_mul(2).max(1)
+    } else {
+        out.capacity()
+    };
+    let bytes = capacity
+        .saturating_sub(out.capacity())
+        .saturating_mul(std::mem::size_of::<Point>())
+        .saturating_add(region_bytes(coordinates))
+        .saturating_add(action_count.saturating_mul(std::mem::size_of::<usize>()));
+    reserve_temporary(storage, temporary, bytes, limits)?;
+    // Charge spare slots before geometric growth; enabled identities remain
+    // borrowed through indices rather than cloned into every chain point.
+    out.reserve_exact(capacity.saturating_sub(out.len()));
+    let mut indices = Vec::with_capacity(action_count);
+    enabled(&mut indices)?;
+    out.push(Point {
+        region,
+        enabled: indices,
+    });
+    Ok(())
 }
 
 /// The checker's mixed-race expansion. The only shared objects are source
@@ -124,18 +179,31 @@ impl Race<'_, '_> {
         Ok(state)
     }
 
-    #[implements("FR-204-AC-9", "FR-204-AC-11")]
+    #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-29")]
+    #[allow(clippy::too_many_arguments)]
     fn chain(
         &self,
         current: &RegionState,
         timer_cap: u64,
+        actions: &[fsl_eval::simulation::model::Action],
         meter: &mut filament_exact::Meter,
+        storage: &mut u64,
+        temporary: &mut u64,
     ) -> Result<Vec<Point>, ProbabilityDocumentError> {
-        let (mut values, caps) = self.coordinates(current)?;
-        let mut region = region::CheckerRegion::from_valuation(&values, &caps, self.base)
-            .and_then(|region| region.with_race_clock(timer_cap))
-            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let (mut values, mut caps) = self.coordinates(current)?;
+        let coordinates = values.len().saturating_add(1);
+        // One successor region is live while the retained prefix owns the
+        // preceding regions. Admit this scratch region before constructing it.
+        reserve_temporary(
+            storage,
+            temporary,
+            std::mem::size_of::<region::CheckerRegion>().saturating_add(region_bytes(coordinates)),
+            self.run.limits,
+        )?;
         values.push(zero());
+        caps.push(timer_cap);
+        let mut region = region::CheckerRegion::from_valuation(&values, &caps, self.base)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
         let mut out = Vec::new();
         loop {
             charge_work(meter, self.run.cancel, 1)?;
@@ -149,33 +217,52 @@ impl Race<'_, '_> {
             let delay = region
                 .delay_from(&values, self.base)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            if self
+            let Some(delayed) = self
                 .run
                 .timed
                 .delay(&current.timed, &delay)
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?
-                .is_none()
-            {
+            else {
                 break;
-            }
-            let state = self.state_in(current, &region)?;
-            let enabled = digital_enabled_actions(
-                self.run.system,
-                self.run.timed,
-                &state.timed,
-                self.run.claim,
-                self.run.cancel,
-            )?
-            .into_iter()
-            .map(|action| action.identity)
-            .collect();
-            let next = region.successor();
-            let done = next == region;
-            out.push(Point {
+            };
+            retain_point(
+                &mut out,
                 region,
-                state,
-                enabled,
-            });
+                coordinates,
+                actions.len(),
+                storage,
+                temporary,
+                self.run.limits,
+                |indices| {
+                    let enabled = digital_enabled_actions(
+                        self.run.system,
+                        self.run.timed,
+                        &delayed,
+                        self.run.claim,
+                        self.run.cancel,
+                    )?;
+                    for (at, action) in actions.iter().enumerate() {
+                        charge_work(
+                            meter,
+                            self.run.cancel,
+                            u64::try_from(enabled.len()).unwrap_or(u64::MAX).max(1),
+                        )?;
+                        if enabled
+                            .iter()
+                            .any(|candidate| candidate.identity == action.identity)
+                        {
+                            indices.push(at);
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+            let retained = &out
+                .last()
+                .ok_or(ProbabilityDocumentError::Malformed)?
+                .region;
+            let next = retained.successor();
+            let done = next == *retained;
             if done {
                 break;
             }
@@ -259,7 +346,10 @@ impl Race<'_, '_> {
             largest
                 .checked_add(1)
                 .ok_or(ProbabilityDocumentError::Unsupported)?,
+            actions,
             meter,
+            storage,
+            temporary,
         )?;
         if points.is_empty() {
             return Ok((Vec::new(), Vec::new()));
@@ -270,7 +360,7 @@ impl Race<'_, '_> {
                 points
                     .iter()
                     .enumerate()
-                    .filter(|(_, point)| point.enabled.contains(identity))
+                    .filter(|(_, point)| point.enables(identity, actions))
                     .map(|(at, _)| {
                         u32::try_from(at).map_err(|_| ProbabilityDocumentError::Unsupported)
                     })
@@ -289,7 +379,7 @@ impl Race<'_, '_> {
             let mut kept = Vec::new();
             for (delay, weight) in support {
                 if let Some(at) = points.iter().position(|point| {
-                    point.region.race_integer() == Some(delay) && point.enabled.contains(&identity)
+                    point.region.race_integer() == Some(delay) && point.enables(&identity, actions)
                 }) {
                     kept.push((
                         delay,
@@ -420,7 +510,8 @@ impl Race<'_, '_> {
                             .map_err(|_| ProbabilityDocumentError::Malformed)?,
                     )
                     .ok_or(ProbabilityDocumentError::Malformed)?;
-                let branches = self.outcomes(&point.state, &tied, &probability)?;
+                let state = self.state_in(current, &point.region)?;
+                let branches = self.outcomes(&state, &tied, &probability)?;
                 let mut edges: Vec<ProbabilityEdge> = Vec::new();
                 for (share, state) in branches {
                     let key = self.key(&state)?;
@@ -740,7 +831,7 @@ fn row_choices(
     Ok((choices, aliases))
 }
 
-#[implements("FR-196-AC-19")]
+#[implements("FR-921-AC-29")]
 fn reserve_temporary(
     storage: &mut u64,
     temporary: &mut u64,
@@ -869,7 +960,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-196-AC-19")]
+    #[trace("FR-921-AC-29")]
     fn race_class_rows_refuse_before_retained_bytes_exceed_the_document_limit() {
         let limits = ProbabilityDocumentLimits {
             bytes: 1_000_000,
@@ -909,6 +1000,66 @@ mod tests {
         assert!(rows.is_empty());
         assert_eq!(storage, 32);
         assert_eq!(temporary, 32);
+    }
+
+    #[test]
+    #[trace("FR-921-AC-29")]
+    fn race_chain_denies_the_next_region_and_enabled_payload_before_retaining_it() {
+        let coordinates = 2;
+        let actions = 1_024;
+        let bytes = std::mem::size_of::<Point>()
+            + region_bytes(coordinates)
+            + actions * std::mem::size_of::<usize>();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: u64::try_from(2 * bytes).expect("two small points"),
+            states: 1_000_000,
+            edges: 1_000_000,
+            scalar_bits: 128,
+            accounting: crate::AccountingLimits::default().0,
+        };
+        let mut region = region::CheckerRegion::from_places(
+            &[1_000_001, 1_000_001],
+            &[crate::ClockPlace::Integer(0), crate::ClockPlace::Integer(0)],
+        )
+        .expect("a chain with far more regions than its byte allowance");
+        let mut retained = Vec::new();
+        let mut storage = 0;
+        let mut temporary = 0;
+        let mut constructed = 0;
+        let failure = loop {
+            let result = retain_point(
+                &mut retained,
+                region,
+                coordinates,
+                actions,
+                &mut storage,
+                &mut temporary,
+                limits,
+                |enabled| {
+                    constructed += 1;
+                    enabled.extend(0..actions);
+                    Ok(())
+                },
+            );
+            if let Err(error) = result {
+                break error;
+            }
+            region = retained
+                .last()
+                .expect("an admitted point")
+                .region
+                .successor();
+        };
+        assert!(matches!(failure, ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual
+        } if bound == limits.storage_bytes && actual == u64::try_from(3 * bytes + std::mem::size_of::<Point>()).expect("three points and a spare slot")));
+        assert_eq!(retained.len(), 2);
+        assert_eq!(constructed, 2, "denial precedes enabled-list construction");
+        assert_eq!(storage, limits.storage_bytes);
+        assert_eq!(temporary, storage);
+        assert_eq!(retained[0].enabled.len(), actions);
+        assert!(storage > u64::try_from(2 * std::mem::size_of::<Point>()).expect("shallow points"));
     }
 
     #[test]
@@ -1071,7 +1222,7 @@ pub(super) fn residual_choices(graph: &CheckerGraph) -> Result<bool, Probability
 
 /// Check public values on a private normalized graph. No private row state
 /// is accepted from, or returned to, a certificate document.
-#[implements("FR-196-AC-19", "FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-7")]
+#[implements("FR-921-AC-29", "FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-7")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_values(
     graph: &CheckerGraph,
