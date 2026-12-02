@@ -1399,7 +1399,7 @@ impl WireGraph {
     /// # Errors
     ///
     /// Refuses missing rows, invalid slots, graph indices and cycles.
-    #[implements("IR-FR-038-AC-671", "FSpec-FR-322-AC-279")]
+    #[implements("IR-FR-038-AC-671")]
     pub fn with_operand_rows(
         ids: &[CheckedNodeId],
         rows: &[Vec<CheckedOperandEntry>],
@@ -1470,7 +1470,7 @@ impl WireGraph {
     /// what that node's row names: an index segment, or a dependency position.
     /// Local positions are range-checked against this graph, and dependency
     /// positions stay in the shared resolver's index form.
-    #[implements("IR-FR-038-AC-671", "FSpec-FR-322-AC-279")]
+    #[implements("IR-FR-038-AC-671")]
     fn resolved_in_row(
         &self,
         holder: usize,
@@ -1874,7 +1874,7 @@ mod tests {
         WireGraph::with_operand_rows(&ids, &[row, vec![]]).expect("two independent graph nodes")
     }
 
-    #[trace("IR-FR-038-AC-671", "FSpec-FR-322-AC-279")]
+    #[trace("IR-FR-038-AC-671")]
     #[test]
     fn node_index_views_follow_the_holder_table_and_preserve_wire_errors() {
         use CheckedNodePathSegment::{Dependency, Index, Name, Node, Operand};
@@ -1987,7 +1987,7 @@ mod tests {
         );
     }
 
-    #[trace("IR-FR-038-AC-671", "FSpec-FR-322-AC-279")]
+    #[trace("IR-FR-038-AC-671")]
     #[test]
     fn a_dependency_document_view_refuses_its_out_of_range_local_position() {
         let graph = index_holder_graph(vec![CheckedOperandEntry::Dependency(
@@ -2025,7 +2025,7 @@ mod tests {
         );
     }
 
-    #[trace("IR-FR-038-AC-671", "FSpec-FR-322-AC-279")]
+    #[trace("IR-FR-038-AC-671")]
     #[test]
     fn several_holder_faults_are_reported_by_node_then_path_position() {
         let id = |path| CheckedNodeId {
