@@ -1518,7 +1518,9 @@ impl InconclusiveCause {
                 },
                 None => Self::ReplayRefused(refusal.code()),
             },
-            ReplayRefusal::Recompile { refusal: compile, .. } => match &**compile {
+            ReplayRefusal::Recompile {
+                refusal: compile, ..
+            } => match &**compile {
                 crate::spine::CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
                     code: refusal.code(),
                     limit: Box::new(limit.clone()),

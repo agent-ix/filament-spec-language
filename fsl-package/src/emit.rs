@@ -5666,12 +5666,7 @@ fn checked_dispatch_tables(
     clippy::too_many_arguments,
     reason = "one internal combinator of the independently retained producer decision families"
 )]
-#[implements(
-    "FR-383-AC-38",
-    "FR-531-AC-65",
-    "FR-531-AC-68",
-    "FR-940-AC-29"
-)]
+#[implements("FR-383-AC-38", "FR-531-AC-65", "FR-531-AC-68", "FR-940-AC-29")]
 fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -5735,7 +5730,10 @@ fn checked_term_data(
         || !term_data.dispatch_tables.is_empty()
         || !term_data.probabilistic_claims.is_empty()
         || !term_data.body_locations.is_empty()
-        || term_data.use_locations.as_ref().is_some_and(|rows| !rows.is_empty()))
+        || term_data
+            .use_locations
+            .as_ref()
+            .is_some_and(|rows| !rows.is_empty()))
     .then_some(term_data))
 }
 
