@@ -1933,14 +1933,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
     let Some(key_clocks) = crate::digital_key_clocks(system, claim, &witness.product_state) else {
         return Ok(None);
     };
-    let final_state = last.map_or(&evidence.initial, |step| &step.post);
-    let live_clocks = timed
-        .places()
-        .iter()
-        .zip(key_clocks.values())
-        .filter(|(place, _)| timed.live(place, final_state))
-        .map(|(_, clock)| clock.clone())
-        .collect::<Vec<_>>();
+    let live_clocks = key_clocks.values().to_vec();
     if site.locus != crate::UndefinedLocus::FractionValue
         || !matches!(
             witness.evaluation.cause,
