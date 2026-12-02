@@ -5236,47 +5236,49 @@ fn widen_ranges(types: &TypeEnvironment) -> Result<TypeEnvironment, AdmissionFai
 /// order are unchanged: an integer's canonical key does not depend on its
 /// declared range.
 fn widen_value(value: &Value) -> Value {
-    match value {
+    // `Value::fold` visits the value without native recursion (FR-356
+    // Behavior 5); only collections and options are rebuilt, every other
+    // value is kept as it is.
+    value.fold(|node, kids: &[Value]| match node {
         Value::Collection(collection) => {
             let widened = filament_exact::CollectionType::new(
                 collection.collection_type().kind(),
                 widen_range(collection.collection_type().element()),
                 collection.collection_type().bound(),
             );
-            filament_exact::from_admitted(
-                widened,
-                collection.elements().iter().map(widen_value).collect(),
-            )
+            filament_exact::from_admitted(widened, kids.to_vec())
         }
         Value::Option(option) => filament_exact::OptionValue::from_admitted(
             widen_range(option.payload_type()),
-            option.payload().map(widen_value),
+            kids.first().cloned(),
         ),
         other => other.clone(),
-    }
+    })
 }
 
 /// `value_type` with every `Int[lo, hi]` it is, or holds as the element of an
 /// option or a collection at any depth, widened to `Integer`.
 fn widen_range(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
-    match value_type {
+    // `ValueType::fold` visits the type without native recursion; a map's key
+    // is metadata of the map node and stays as it is.
+    value_type.fold(|node, kids: &[filament_exact::ValueType]| match node {
         filament_exact::ValueType::Int(_) => filament_exact::ValueType::Integer,
-        filament_exact::ValueType::Option(payload) => {
-            filament_exact::ValueType::Option(std::sync::Arc::new(widen_range(payload)))
+        filament_exact::ValueType::Option(_) => {
+            filament_exact::ValueType::Option(std::sync::Arc::new(kids[0].clone()))
         }
         filament_exact::ValueType::Collection(collection) => {
             filament_exact::ValueType::collection(filament_exact::CollectionType::new(
                 collection.kind(),
-                widen_range(collection.element()),
+                kids[0].clone(),
                 collection.bound(),
             ))
         }
         filament_exact::ValueType::Map(map) => filament_exact::ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(map.key().clone(), widen_range(map.values()), map.bound())
+            filament_exact::MapType::new(map.key().clone(), kids[0].clone(), map.bound())
                 .expect("a built map key is a leaf"),
         )),
         other => other.clone(),
-    }
+    })
 }
 
 /// FR-106 checks 6 to 8 over one observation (a single document, not a
@@ -6998,5 +7000,211 @@ mod tests {
             population()
         )));
         assert!(!is_population_collection(&population()));
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_widen_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::{CollectionKind, CollectionType, Integer, IntegerInterval, MapType};
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    /// The old recursive `widen_value` and `widen_range`.
+    fn widen_value_recursive(value: &Value) -> Value {
+        match value {
+            Value::Collection(collection) => {
+                let widened = filament_exact::CollectionType::new(
+                    collection.collection_type().kind(),
+                    widen_range_recursive(collection.collection_type().element()),
+                    collection.collection_type().bound(),
+                );
+                filament_exact::from_admitted(
+                    widened,
+                    collection
+                        .elements()
+                        .iter()
+                        .map(widen_value_recursive)
+                        .collect(),
+                )
+            }
+            Value::Option(option) => filament_exact::OptionValue::from_admitted(
+                widen_range_recursive(option.payload_type()),
+                option.payload().map(widen_value_recursive),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// `value_type` with every `Int[lo, hi]` it is, or holds as the element of an
+    /// option or a collection at any depth, widened to `Integer`.
+    fn widen_range_recursive(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
+        match value_type {
+            filament_exact::ValueType::Int(_) => filament_exact::ValueType::Integer,
+            filament_exact::ValueType::Option(payload) => filament_exact::ValueType::Option(
+                std::sync::Arc::new(widen_range_recursive(payload)),
+            ),
+            filament_exact::ValueType::Collection(collection) => {
+                filament_exact::ValueType::collection(filament_exact::CollectionType::new(
+                    collection.kind(),
+                    widen_range_recursive(collection.element()),
+                    collection.bound(),
+                ))
+            }
+            filament_exact::ValueType::Map(map) => {
+                filament_exact::ValueType::Map(std::sync::Arc::new(
+                    filament_exact::MapType::new(
+                        map.key().clone(),
+                        widen_range_recursive(map.values()),
+                        map.bound(),
+                    )
+                    .expect("a built map key is a leaf"),
+                ))
+            }
+            other => other.clone(),
+        }
+    }
+
+    fn int() -> filament_exact::ValueType {
+        filament_exact::ValueType::Int(
+            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
+                .expect("ordered bounds"),
+        )
+    }
+
+    /// Every type of up to four option, collection and map levels over `Int`,
+    /// `Integer` and `Boolean`.
+    fn types() -> Vec<filament_exact::ValueType> {
+        use filament_exact::ValueType;
+        let mut all = vec![int(), ValueType::Integer, ValueType::Boolean];
+        let mut level = all.clone();
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for inner in &level {
+                next.push(ValueType::option(inner.clone()));
+                next.push(ValueType::collection(CollectionType::new(
+                    CollectionKind::Sequence,
+                    inner.clone(),
+                    None,
+                )));
+                next.push(ValueType::Map(Arc::new(
+                    MapType::new(ValueType::String, inner.clone(), None).expect("a String key"),
+                )));
+            }
+            all.extend(next.iter().cloned());
+            level = next;
+        }
+        all
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_range_matches_recursive() {
+        let mut changed = 0;
+        for value_type in types() {
+            let new = widen_range(&value_type);
+            assert_eq!(new, widen_range_recursive(&value_type), "{value_type:?}");
+            changed += usize::from(new != value_type);
+        }
+        assert!(changed > 100, "{changed}");
+    }
+
+    /// A 100,000-deep chain of options, collections and maps over an `Int`
+    /// widens to the same chain over `Integer`, on 512 KiB.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_range_deep() {
+        on_small_stack(|| {
+            use filament_exact::ValueType;
+            let deep = (0..100_000).fold(int(), |inner, level| match level % 3 {
+                0 => ValueType::option(inner),
+                1 => ValueType::collection(CollectionType::new(CollectionKind::Set, inner, None)),
+                _ => ValueType::Map(Arc::new(
+                    MapType::new(ValueType::String, inner, None).expect("a String key"),
+                )),
+            });
+            let widened = widen_range(&deep);
+            let (nodes, ints) = widened.fold(|node, kids: &[(usize, bool)]| {
+                (
+                    1 + kids.iter().map(|kid| kid.0).sum::<usize>(),
+                    matches!(node, ValueType::Int(_)) || kids.iter().any(|kid| kid.1),
+                )
+            });
+            assert_eq!(nodes, 100_001);
+            assert!(!ints, "an Int range survived");
+        });
+    }
+
+    /// Every value of up to three option and collection levels over an `Int`
+    /// and a `Boolean`, present and absent.
+    fn values() -> Vec<filament_exact::Value> {
+        use filament_exact::{from_admitted, OptionValue, Value, ValueType};
+        let mut all: Vec<(Value, ValueType)> = vec![
+            (Value::Integer(Integer::from(4_i64)), int()),
+            (Value::Boolean(true), ValueType::Boolean),
+        ];
+        let mut level = all.clone();
+        for _ in 0..3 {
+            let mut next = Vec::new();
+            for (value, value_type) in &level {
+                next.push((
+                    OptionValue::from_admitted(value_type.clone(), Some(value.clone())),
+                    ValueType::option(value_type.clone()),
+                ));
+                next.push((
+                    OptionValue::from_admitted(value_type.clone(), None),
+                    ValueType::option(value_type.clone()),
+                ));
+                let collection =
+                    CollectionType::new(CollectionKind::Sequence, value_type.clone(), None);
+                next.push((
+                    from_admitted(collection.clone(), vec![value.clone(), value.clone()]),
+                    ValueType::collection(collection),
+                ));
+            }
+            all.extend(next.iter().cloned());
+            level = next;
+        }
+        all.into_iter().map(|(value, _)| value).collect()
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_value_matches_recursive() {
+        let mut changed = 0;
+        for value in values() {
+            let new = widen_value(&value);
+            assert_eq!(
+                format!("{new:?}"),
+                format!("{:?}", widen_value_recursive(&value)),
+                "{value:?}"
+            );
+            changed += usize::from(format!("{new:?}") != format!("{value:?}"));
+        }
+        assert!(changed > 20, "{changed}");
+    }
+
+    /// A 4,000-deep option value widens on 512 KiB (the old recursive body
+    /// overflows that stack at this depth). The depth is below
+    /// 100,000 because each level widens and keeps its own payload type, as
+    /// deep as the levels below it: the result is quadratic in the depth (20,000
+    /// levels ran the test host out of 14 GiB), a cost of
+    /// the per-level declared type the value carries.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_value_deep() {
+        on_small_stack(|| {
+            use filament_exact::{OptionValue, Value, ValueType};
+            let mut value = Value::Integer(Integer::from(4_i64));
+            let mut value_type = int();
+            for _ in 0..4_000 {
+                value = OptionValue::from_admitted(value_type.clone(), Some(value));
+                value_type = ValueType::option(value_type);
+            }
+            let widened = widen_value(&value);
+            let nodes = widened.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
+            assert_eq!(nodes, 4_001);
+        });
     }
 }
