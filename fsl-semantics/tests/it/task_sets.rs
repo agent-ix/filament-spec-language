@@ -348,7 +348,7 @@ fn each_defect_refuses_with_its_code_naming_its_task() {
 /// FR-246's unit rule (FR-246-AC-3's unit halves): the task set's unit is the
 /// unit of the first time quantity of the first task in canonical task-name
 /// order, every value and the `response` bound converted exactly into it.
-#[trace("TC-701")]
+#[trace("TC-701", "FR-246-AC-3")]
 #[test]
 fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     let graph = checked(&format!(
@@ -382,7 +382,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
 }
 
 /// FR-246's several-defect order (FR-246-AC-3's refusal halves).
-#[trace("TC-701")]
+#[trace("TC-701", "FR-246-AC-3")]
 #[test]
 fn every_defect_is_reported_in_the_stated_order() {
     let tasks = "taskset Ctl {\n\
