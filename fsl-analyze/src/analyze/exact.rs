@@ -2953,6 +2953,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 )]
 #[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+#[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn run(
     mut request: ProductRequest<'_>,
@@ -4345,9 +4346,6 @@ fn run(
         Vec::new()
     };
     let checked = (|| {
-        if expected_reward && !positive_infinity_values.is_empty() {
-            return Err(ProbabilityDocumentError::MixedInfiniteCoverage);
-        }
         let claims = source_probabilistic.claims();
         let document = match qualified.as_ref() {
             Some(monitor) => proof_document::bounded_proof_document(
@@ -4362,11 +4360,12 @@ fn run(
                 cancel,
                 Some(&work),
             )?,
-            None => proof_document::probability_proof_document(
+            None => proof_document::probability_proof_document_with_infinite_values(
                 &system,
                 claim,
                 &item,
                 &certificate,
+                &positive_infinity_values,
                 document_limits,
                 cancel,
                 Some(&work),

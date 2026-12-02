@@ -62,6 +62,7 @@ pub(super) fn construct(
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
+    positive_infinity_values: &[ProbabilityProductKey],
     cx: &mut Cx<'_>,
     fair: bool,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
@@ -79,7 +80,14 @@ pub(super) fn construct(
     } else {
         certificate
     };
-    let values = rows(&found.graph, certificate, mode, false, cx)?;
+    let infinite = positive_infinity_values
+        .iter()
+        .map(|key| key.as_bytes().to_vec())
+        .collect::<BTreeSet<_>>();
+    if !mode.reward && !infinite.is_empty() {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    let values = rows(&found.graph, certificate, mode, false, &infinite, cx)?;
     let zero = if fair && found.optimization == ProbabilityObjective::Minimum {
         Some(fair_zero_states(
             system,
@@ -100,6 +108,7 @@ pub(super) fn construct(
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?,
             found.optimization,
+            &infinite,
             cx,
         )?
     } else {
@@ -200,7 +209,7 @@ pub(super) fn partial_lower(
     {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
-    let values = rows(&found.graph, certificate, mode, true, cx)?;
+    let values = rows(&found.graph, certificate, mode, true, &BTreeSet::new(), cx)?;
     let ranks = if mode.reward || mode.fair && found.optimization == ProbabilityObjective::Minimum {
         BTreeMap::new()
     } else {
@@ -403,6 +412,7 @@ fn rows(
     certificate: &ExactProbabilityCertificate,
     mode: Mode,
     partial: bool,
+    positive_infinity_values: &BTreeSet<Vec<u8>>,
     cx: &mut Cx<'_>,
 ) -> Result<Values, ProbabilityDocumentError> {
     let mut values = BTreeMap::new();
@@ -419,7 +429,10 @@ fn rows(
             return Err(ProbabilityDocumentError::Malformed);
         }
         let label = row.state.as_bytes();
-        if previous.is_some_and(|previous| previous >= label) || !graph.states.contains_key(label) {
+        if previous.is_some_and(|previous| previous >= label)
+            || !graph.states.contains_key(label)
+            || positive_infinity_values.contains(label)
+        {
             return Err(ProbabilityDocumentError::MalformedMember("values"));
         }
         previous = Some(label);
@@ -439,7 +452,11 @@ fn rows(
                 row.insert(zero);
             }
         }
-    } else if values.len() != graph.states.len() {
+    } else if values.len().saturating_add(positive_infinity_values.len()) != graph.states.len()
+        || positive_infinity_values
+            .iter()
+            .any(|key| !graph.states.contains_key(key))
+    {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
     Ok(values)
@@ -649,6 +666,7 @@ fn reward_ranks(
     values: &Values,
     costs: &BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
     optimization: ProbabilityObjective,
+    infinite: &BTreeSet<Vec<u8>>,
     cx: &mut Cx<'_>,
 ) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     if !matches!(
@@ -660,7 +678,7 @@ fn reward_ranks(
     let mut ranks = BTreeMap::new();
     for (label, node) in &graph.states {
         cx.tick()?;
-        if node.terminal == Some(true) {
+        if node.terminal == Some(true) || infinite.contains(label) {
             cx.charge(std::mem::size_of::<(Vec<u8>, u64)>().saturating_add(label.len()))?;
             ranks.insert(label.clone(), 0);
         }
@@ -678,14 +696,19 @@ fn reward_ranks(
                 .get(label)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             let mut candidate: Option<u64> = None;
-            let mut selected: Option<Rational> = None;
+            let mut selected: Option<Option<Rational>> = None;
             let mut all = !node.choices.is_empty();
             for (choice_index, choice) in node.choices.iter().enumerate() {
                 let mut sum = rational(0);
+                let mut infinite_sum = false;
                 let mut lower: Option<u64> = None;
                 for (edge_index, edge) in choice.iter().enumerate() {
                     cx.tick()?;
                     if edge.probability <= rational(0) {
+                        continue;
+                    }
+                    if infinite.contains(&edge.target) {
+                        infinite_sum = true;
                         continue;
                     }
                     let continuation = values
@@ -703,18 +726,39 @@ fn reward_ranks(
                         ),
                         cx,
                     )?;
-                    if let Some(rank) = ranks.get(&edge.target) {
-                        lower = Some(lower.map_or(*rank, |previous| previous.min(*rank)));
+                    if !infinite.contains(&edge.target) {
+                        if let Some(rank) = ranks.get(&edge.target) {
+                            lower = Some(lower.map_or(*rank, |previous| previous.min(*rank)));
+                        }
                     }
                 }
-                selected = Some(match selected {
-                    None => sum.clone(),
-                    Some(previous) => match optimization {
-                        ProbabilityObjective::Minimum => previous.min(sum.clone()),
-                        ProbabilityObjective::Maximum => previous.max(sum.clone()),
-                        _ => return Err(ProbabilityDocumentError::Unsupported),
-                    },
-                });
+                let action_value = (!infinite_sum).then_some(sum);
+                let replace = match selected.as_ref() {
+                    None => true,
+                    Some(previous) => {
+                        let ordering = extended_reward_cmp(&action_value, previous);
+                        match optimization {
+                            ProbabilityObjective::Minimum => ordering.is_lt(),
+                            ProbabilityObjective::Maximum => ordering.is_gt(),
+                            _ => return Err(ProbabilityDocumentError::Unsupported),
+                        }
+                    }
+                };
+                let equal = selected
+                    .as_ref()
+                    .is_some_and(|previous| action_value == *previous);
+                if replace {
+                    selected = Some(action_value);
+                    if !universal {
+                        candidate = lower;
+                    }
+                } else if equal {
+                    if !universal {
+                        if let Some(rank) = lower {
+                            candidate = Some(candidate.map_or(rank, |previous| previous.min(rank)));
+                        }
+                    }
+                }
                 if universal {
                     match lower {
                         Some(rank) => {
@@ -722,13 +766,9 @@ fn reward_ranks(
                         }
                         None => all = false,
                     }
-                } else if &sum == value {
-                    if let Some(rank) = lower {
-                        candidate = Some(candidate.map_or(rank, |previous| previous.min(rank)));
-                    }
                 }
             }
-            if selected.as_ref() != Some(value) {
+            if selected.as_ref() != Some(&Some(value.clone())) {
                 return Err(ProbabilityDocumentError::MalformedMember("values"));
             }
             if let Some(previous_rank) = candidate.filter(|_| !universal || all) {
@@ -746,6 +786,15 @@ fn reward_ranks(
         }
     }
     Ok(ranks)
+}
+
+fn extended_reward_cmp(left: &Option<Rational>, right: &Option<Rational>) -> std::cmp::Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => left.cmp(right),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
 }
 
 /// One state of the fair action graph: each enabled action's identity
