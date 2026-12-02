@@ -116,7 +116,7 @@ pub(crate) fn actions_at(
     let mut actions: Vec<Action> = Vec::new();
     let mut undecided = None;
     let mut denied = None;
-    let mut incomplete = None;
+    let mut family_incomplete = None;
     system
         .visit_plan_candidates(state, &operations, Some(cancel), &mut |event| match event {
             Event::Begin(_) | Event::Disabled(_) => Control::Continue,
@@ -167,7 +167,7 @@ pub(crate) fn actions_at(
                     Control::Stop
                 }
                 ClauseOutcome::FamilyIncomplete(cause) => {
-                    incomplete = Some(cause.clone());
+                    family_incomplete = Some(cause.clone());
                     Control::Stop
                 }
                 ClauseOutcome::KernelRefused(_)
@@ -186,11 +186,11 @@ pub(crate) fn actions_at(
             },
         })
         .map_err(AdvanceError::Expansion)?;
+    if let Some(cause) = family_incomplete {
+        return Err(AdvanceError::FamilyIncomplete(cause));
+    }
     if let Some(stop) = denied {
         return Err(AdvanceError::Expansion(stop));
-    }
-    if let Some(cause) = incomplete {
-        return Err(AdvanceError::FamilyIncomplete(cause));
     }
     if let Some((state, clause)) = undecided {
         return Err(AdvanceError::Undecided { state, clause });

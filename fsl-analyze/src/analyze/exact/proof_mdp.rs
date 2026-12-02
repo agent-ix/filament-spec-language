@@ -56,6 +56,7 @@ struct Mode {
     "FR-203-AC-38",
     "FR-203-AC-39"
 )]
+#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 pub(super) fn construct(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -79,15 +80,6 @@ pub(super) fn construct(
         certificate
     };
     let values = rows(&found.graph, certificate, mode, false, cx)?;
-    let sums = sums(
-        &found.graph,
-        &values,
-        mode.reward.then_some(&found.costs),
-        cx,
-    )?;
-    if !equations_hold(&found.graph, &values, &sums, found.optimization, mode, cx)? {
-        return Err(ProbabilityDocumentError::MalformedMember("values"));
-    }
     let zero = if fair && found.optimization == ProbabilityObjective::Minimum {
         Some(fair_zero_states(
             system,
@@ -99,15 +91,23 @@ pub(super) fn construct(
     } else {
         None
     };
-    let ranks = ranks(
-        &found.graph,
-        &values,
-        &sums,
-        found.optimization,
-        zero.as_ref(),
-        mode,
-        cx,
-    )?;
+    let ranks = if mode.reward {
+        BTreeMap::new()
+    } else {
+        let sums = sums(&found.graph, &values, None, cx)?;
+        if !equations_hold(&found.graph, &values, &sums, found.optimization, mode, cx)? {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+        ranks(
+            &found.graph,
+            &values,
+            &sums,
+            found.optimization,
+            zero.as_ref(),
+            mode,
+            cx,
+        )?
+    };
     let (targets, values, ranking) = members(&found.graph, values, ranks, cx)?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -245,7 +245,6 @@ struct Found {
     graph: Graph,
     optimization: ProbabilityObjective,
     reward: Option<fsl_replay::ProbabilityRewardObjective>,
-    costs: BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
     event: bool,
     models: BTreeMap<Vec<u8>, ModelSimState>,
 }
@@ -259,8 +258,6 @@ fn subject(
     expand: Option<&BTreeSet<Vec<u8>>>,
 ) -> Result<Found, ProbabilityDocumentError> {
     poll(cx.cancel)?;
-    let binding = super::claim_subject::claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|bound| &bound.reference);
     if let ProbForm::ExpectedReward { bound, .. } = &claim.form {
         if !matches!(claim.scheduler, ProbScheduler::Every)
             || !claim.fairness.is_empty()
@@ -287,19 +284,19 @@ fn subject(
             graph: found.graph,
             optimization: claim_optimization(&claim.scheduler, bound),
             reward: Some(objective),
-            costs: found.costs,
             event: false,
             models: BTreeMap::new(),
         });
     }
+    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let reference = binding.as_ref().map(|bound| &bound.reference);
     if state_event(claim).is_some() {
         let workload = super::claim_subject::claim_workload(system, claim)?;
-        let found = state_classes(system, claim, reference, workload, true, cx)?;
+        let found = state_classes(system, claim, reference, &[], workload, true, cx)?;
         return Ok(Found {
             graph: found.graph,
             optimization: found.optimization,
             reward: None,
-            costs: BTreeMap::new(),
             event: true,
             models: BTreeMap::new(),
         });
@@ -329,6 +326,7 @@ fn subject(
         Ask {
             target: None,
             binding: reference,
+            additional_bindings: &[],
             workload: None,
             stop_at_target: false,
             full: expand.is_some(),
@@ -363,6 +361,7 @@ fn subject(
         Ask {
             target: Some(predicate),
             binding: reference,
+            additional_bindings: &[],
             workload: None,
             stop_at_target: true,
             full: true,
@@ -378,7 +377,6 @@ fn subject(
         graph,
         optimization: claim_optimization(&claim.scheduler, bound),
         reward: None,
-        costs: BTreeMap::new(),
         event: false,
         models,
     })

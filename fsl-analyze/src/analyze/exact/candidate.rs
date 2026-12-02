@@ -3,9 +3,10 @@
 
 use super::*;
 use crate::exact_probabilistic::{action_steps, policy_action};
+use filament_exact::Integer;
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) fn rational_bytes(value: &Rational) -> usize {
     usize::try_from(
@@ -96,7 +97,7 @@ impl<'a> CandidateBudget<'a> {
 #[implements("FR-203-AC-29")]
 pub(super) fn values(
     product: &ProbProduct,
-    binding: Option<&ObjectReference>,
+    bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
@@ -108,16 +109,69 @@ pub(super) fn values(
             .len()
             .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
     )?;
-    let mut rows = Vec::with_capacity(values.len());
-    for (state, value) in product.states.iter().zip(values) {
-        let ExtRational::Finite(value) = value else {
-            return Err(ProbabilityDocumentError::Unsupported);
-        };
-        budget.reserve(rational_bytes(value))?;
-        rows.push(ExactProbabilityValue {
-            state: budget.key(binding, &state.model)?,
-            value: value.clone(),
-        });
+    let mut rows = Vec::with_capacity(values.len().saturating_mul(bindings.len().max(1)));
+    if bindings.is_empty() {
+        for (state, value) in product.states.iter().zip(values) {
+            let ExtRational::Finite(value) = value else {
+                rows.push(ExactProbabilityValue {
+                    state: budget.key(None, &state.model)?,
+                    value: Rational::from_integer(Integer::from(0_i64)),
+                });
+                continue;
+            };
+            budget.reserve(rational_bytes(value))?;
+            rows.push(ExactProbabilityValue {
+                state: budget.key(None, &state.model)?,
+                value: value.clone(),
+            });
+        }
+    } else {
+        let mut root_positions = BTreeMap::<u32, usize>::new();
+        let mut roots_by_binding = vec![Vec::new(); bindings.len()];
+        for (ordinal, _, initial) in &product.initial {
+            // `explore` emits roots in initial-state then binding order. The
+            // ordinal is retained in `product.initial` independently of the
+            // ModelInstance representation used by the evaluator/checker.
+            let position = root_positions.entry(*ordinal).or_default();
+            let binding_index = *position;
+            *position += 1;
+            if binding_index < roots_by_binding.len() {
+                roots_by_binding[binding_index].push(*initial);
+            }
+        }
+        for (binding_index, binding) in bindings.iter().enumerate() {
+            let mut reached = BTreeSet::new();
+            let mut pending = VecDeque::new();
+            for initial in &roots_by_binding[binding_index] {
+                if reached.insert(initial.index()) {
+                    pending.push_back(*initial);
+                }
+            }
+            while let Some(state) = pending.pop_front() {
+                for edge in product.outgoing(state) {
+                    if reached.insert(edge.to.index()) {
+                        pending.push_back(edge.to);
+                    }
+                }
+            }
+            for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
+                if !reached.contains(&index) {
+                    continue;
+                }
+                let ExtRational::Finite(value) = value else {
+                    rows.push(ExactProbabilityValue {
+                        state: budget.key(Some(&binding.reference), &state.model)?,
+                        value: Rational::from_integer(Integer::from(0_i64)),
+                    });
+                    continue;
+                };
+                budget.reserve(rational_bytes(value))?;
+                rows.push(ExactProbabilityValue {
+                    state: budget.key(Some(&binding.reference), &state.model)?,
+                    value: value.clone(),
+                });
+            }
+        }
     }
     sort(
         &mut rows,
@@ -125,10 +179,99 @@ pub(super) fn values(
         &mut budget.meter,
         budget.cancel,
     )?;
-    if rows.windows(2).any(|pair| pair[0].state == pair[1].state) {
+    let mut unique = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(previous) = unique.last() {
+            let previous: &ExactProbabilityValue = previous;
+            if previous.state == row.state {
+                if previous.value != row.value {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+                continue;
+            }
+        }
+        unique.push(row);
+    }
+    Ok(ExactProbabilityCertificate { values: unique })
+}
+
+/// Build the complete keys for all product states whose exact value is
+/// positive infinity, preserving each admitted binding's reachable graph.
+pub(super) fn positive_infinity_values(
+    product: &ProbProduct,
+    bindings: &[fsl_replay::ClaimBinding],
+    values: &[ExtRational],
+    budget: &mut CandidateBudget<'_>,
+) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
+    if product.states.len() != values.len() {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    Ok(ExactProbabilityCertificate { values: rows })
+    let mut keys = Vec::new();
+    if bindings.is_empty() {
+        for (state, value) in product.states.iter().zip(values) {
+            if matches!(value, ExtRational::PlusInfinity) {
+                keys.push(budget.key(None, &state.model)?);
+            }
+        }
+    } else {
+        let mut root_positions = BTreeMap::<u32, usize>::new();
+        let mut roots_by_binding = vec![Vec::new(); bindings.len()];
+        for (ordinal, _, initial) in &product.initial {
+            let position = root_positions.entry(*ordinal).or_default();
+            let binding_index = *position;
+            *position += 1;
+            if binding_index < roots_by_binding.len() {
+                roots_by_binding[binding_index].push(*initial);
+            }
+        }
+        for (binding_index, binding) in bindings.iter().enumerate() {
+            let mut reached = BTreeSet::new();
+            let mut pending = VecDeque::new();
+            for initial in &roots_by_binding[binding_index] {
+                if reached.insert(initial.index()) {
+                    pending.push_back(*initial);
+                }
+            }
+            while let Some(state) = pending.pop_front() {
+                for edge in product.outgoing(state) {
+                    if reached.insert(edge.to.index()) {
+                        pending.push_back(edge.to);
+                    }
+                }
+            }
+            for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
+                if reached.contains(&index) && matches!(value, ExtRational::PlusInfinity) {
+                    keys.push(budget.key(Some(&binding.reference), &state.model)?);
+                }
+            }
+        }
+    }
+    sort(&mut keys, |key| key, &mut budget.meter, budget.cancel)?;
+    keys.dedup();
+    Ok(keys)
+}
+
+pub(super) fn values_for_reference(
+    product: &ProbProduct,
+    binding: Option<&ObjectReference>,
+    solved: &[ExtRational],
+    budget: &mut CandidateBudget<'_>,
+) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
+    let bindings = match binding {
+        None => Vec::new(),
+        Some(reference) => {
+            let instance = product
+                .initial
+                .iter()
+                .find_map(|(_, instance, _)| instance.clone())
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            vec![fsl_replay::ClaimBinding {
+                instance,
+                reference: reference.clone(),
+            }]
+        }
+    };
+    values(product, &bindings, solved, budget)
 }
 
 // Heapsort keeps comparison work logarithmic per item without temporary rows.

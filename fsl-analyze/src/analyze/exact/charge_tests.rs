@@ -25,7 +25,7 @@ pub(super) fn edge(target: &str) -> Edge {
 /// initial and a row's successors form its one choice.
 pub(super) fn graph(rows: &[(&str, Option<bool>, &[&str])]) -> Graph {
     Graph {
-        initial: rows[0].0.as_bytes().to_vec(),
+        initials: vec![rows[0].0.as_bytes().to_vec()],
         states: rows
             .iter()
             .map(|(label, terminal, successors)| {

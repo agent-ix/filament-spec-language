@@ -831,14 +831,14 @@ fn check_probabilistic_successors<R: PlanRules>(
                 },
             });
         }
+        Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
+            return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+        }
         Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
             if let Some(clause) = clause {
                 return Err(PlanStopCause::ContractUndefined { clause, state });
             }
             return Ok(false);
-        }
-        Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
-            return Err(PlanStopCause::FamilySemanticIncomplete(cause));
         }
         Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
     };
@@ -880,14 +880,14 @@ fn check_probabilistic_successors<R: PlanRules>(
                     }
                 });
             }
+            Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
+                return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+            }
             Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
                 if let Some(clause) = clause {
                     return Err(PlanStopCause::ContractUndefined { clause, state });
                 }
                 return Ok(false);
-            }
-            Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
-                return Err(PlanStopCause::FamilySemanticIncomplete(cause));
             }
             Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
         };
