@@ -1104,7 +1104,7 @@ fn validate_fixed_point_candidate(
         let Some(value) = subject.get("assumptions") else {
             return Ok(BTreeSet::new());
         };
-        Ok(value
+        value
             .as_array()
             .ok_or_else(|| Fault::invalid(pointer.clone()))?
             .iter()
@@ -1113,7 +1113,7 @@ fn validate_fixed_point_candidate(
                     .as_u64()
                     .ok_or_else(|| Fault::invalid(pointer.clone()))
             })
-            .collect())
+            .collect()
     };
     let authorized = assumptions(&base_subject)?;
     let actual = assumptions(&candidate_subject)?;
