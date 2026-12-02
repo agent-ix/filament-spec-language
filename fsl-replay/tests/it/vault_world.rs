@@ -2200,8 +2200,9 @@ mod tp4 {
 
     /// A TP-4 liveness clause whose reached automaton states carry several
     /// distinct keys: the past operand's retained history differs between
-    /// the first position and the later ones.
-    const BODY: &str = "always eventually (holds(v.l = 0) and once[1,1] holds(v.l = 0))";
+    /// the first position and the later ones. Its atom is true in every
+    /// model state, matching the independent all-true replay below.
+    const BODY: &str = "always eventually (holds(v.l = v.l) and once[1,1] holds(v.l = v.l))";
 
     pub struct Case {
         world: World,
