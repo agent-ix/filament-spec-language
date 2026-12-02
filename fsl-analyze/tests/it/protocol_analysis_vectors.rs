@@ -111,6 +111,23 @@ fn execute(case: &Value) -> Value {
         .protocol_analysis
         .as_ref()
         .expect("a served protocol result");
+    if std::env::var_os("QSL2053_CAPTURE").is_some() {
+        let nodes: Vec<_> = fixture
+            .admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| [0, 1, 10, 11, 13].contains(index))
+            .map(|(index, node)| json!({"index": index, "node": node}))
+            .collect();
+        println!(
+            "SOURCE_CONTEXT {}",
+            json!({"id": case["id"], "nodes": nodes,
+                "counterexample": artifact.counterexample().map(|found|
+                    found.to_wire().expect("complete counterexample spells"))})
+        );
+    }
     let record = artifact.record().expect("the artifact has a native result");
     let bytes = record.to_bytes().expect("the native result writes");
     let NativeRunResult::ProtocolAnalysis(read) =
