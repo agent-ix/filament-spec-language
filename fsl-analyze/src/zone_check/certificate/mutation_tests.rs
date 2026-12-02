@@ -9,8 +9,9 @@ use fsl_certificate_mutation::{
 };
 use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{
-    check_zone_certificate, CertificateCheckLimits, CertifiedItem, StateGraphCertificateForm,
-    StateGraphPart, ZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
+    check_zone_certificate, CertificateCheckLimits, CertificateRule, CertifiedItem,
+    StateGraphCertificateForm, StateGraphPart, ZoneCertificate, ZoneCertificateRequest,
+    ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::check::StateGraphForm;
@@ -81,12 +82,31 @@ fn state_graph_zone_certificate_read_back_from_its_wire_is_accepted() {
     }
 }
 
+/// A state-graph zone certificate of each form, written with one edge naming
+/// another operation of the fixture by its node URI and read back without its
+/// package, still decodes, and the checker rejects it because that edge
+/// covers no successor: the wire spelling names the operation.
+#[trace("TC-471", "FR-120-AC-40")]
+#[test]
+fn state_graph_zone_certificate_read_back_naming_another_operation_is_rejected() {
+    for (claim_name, route) in [
+        ("ReplyPossible", "possible"),
+        ("BackToIdle", "R-27 always possible"),
+        ("OneReply", "R-28 unique path"),
+    ] {
+        check_fixture(claim_name, route, Run::OtherOperation);
+    }
+}
+
 /// What [`check_fixture`] runs over the fixture's certificate.
 enum Run {
     /// The FR-1051 single-mutation registration.
     Mutations,
     /// The unmutated certificate's wire round trip and check.
     ReadBack,
+    /// The wire round trip with one edge's operation replaced by another
+    /// operation's node URI, and check.
+    OtherOperation,
 }
 
 fn check_fixture(claim_name: &str, route: &str, run: Run) {
@@ -226,11 +246,8 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             },
         })
     };
-    let check = |mutated: &AdapterCertificate| {
-        if mutated.malformed {
-            return Verdict::Rejected;
-        }
-        match check_zone_certificate(
+    let verdict_of = |certificate: &ZoneCertificate<ItemObligation<()>>| {
+        check_zone_certificate(
             ZoneCertificateRequest {
                 simulation: world.request(),
                 model: "M",
@@ -242,15 +259,56 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             },
             &obligation,
             crate::zone_check::certificate_item,
-            &mutated.certificate,
+            certificate,
             CertificateCheckLimits::default(),
             &Cancel::new(),
-        ) {
+        )
+    };
+    let check = |mutated: &AdapterCertificate| {
+        if mutated.malformed {
+            return Verdict::Rejected;
+        }
+        match verdict_of(&mutated.certificate) {
             Ok(ZoneCertificateVerdict::Accepted) => Verdict::Accepted,
             _ => Verdict::Rejected,
         }
     };
 
+    if let Run::OtherOperation = run {
+        let mut document = to_document(&fixture).expect("the certificate is written");
+        let edges = document["edges"].as_array_mut().expect("edge rows");
+        let operation = |edge: &Value| edge["transition"]["operation"].as_str().map(str::to_owned);
+        let (index, own) = edges
+            .iter()
+            .enumerate()
+            .find_map(|(index, edge)| Some((index, operation(edge)?)))
+            .expect("an edge takes an operation");
+        let other = edges
+            .iter()
+            .filter_map(operation)
+            .find(|other| *other != own)
+            .expect("another edge takes another operation");
+        assert!(
+            other.starts_with("ix://"),
+            "{claim_name}: an operation is written as its node URI, not {other}"
+        );
+        edges[index]["transition"]["operation"] = Value::String(other);
+        let read = from_document(&document).expect("the adapter reads");
+        assert!(
+            !read.malformed,
+            "{claim_name}: the edge naming another operation still decodes"
+        );
+        let verdict = verdict_of(&read.certificate);
+        assert!(
+            matches!(
+                &verdict,
+                Ok(ZoneCertificateVerdict::Rejected(rejection))
+                    if rejection.rule == CertificateRule::SuccessorMissing
+            ),
+            "{claim_name}: edge {index} naming another operation covers no successor: {verdict:?}"
+        );
+        return;
+    }
     if let Run::ReadBack = run {
         let read = to_document(&fixture)
             .and_then(|document| from_document(&document))
