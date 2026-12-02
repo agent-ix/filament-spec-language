@@ -130,7 +130,7 @@ fn limits_for(levels: usize, text: &str) -> fsl_cst::Limits {
 /// FR-356-AC-9, FR-356-AC-11 (E40): a `reply` whose postcondition writes
 /// `ts` through a 1,000-deep nest of keep-all filters steps on a 512 KiB
 /// stack, and every slot clock moves with its element.
-#[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+#[trace("TC-902")]
 #[test]
 fn stack_safe_collection_write_deep() {
     let timer =

@@ -5831,7 +5831,7 @@ mod stack_safe {
 
     /// A mismatch at the bottom of a 100,000-level chain names every level's
     /// component, and the text is built once.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_mismatch_deep() {
         on_small_stack(|| {
@@ -5864,7 +5864,7 @@ mod stack_safe {
         }
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_lift_deep() {
         on_small_stack(|| {
@@ -5893,7 +5893,7 @@ mod stack_safe {
         assert!(unmapped > 0 && unmapped < all.len());
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_references_mapped_deep() {
         on_small_stack(|| {
@@ -5922,7 +5922,7 @@ mod stack_safe {
         assert!(pairing > 100 && pairing < all.len());
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_requires_composite_pairing_deep() {
         on_small_stack(|| {
@@ -5976,7 +5976,7 @@ mod stack_safe {
         all
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_relaxed_conforms_deep() {
         on_small_stack(|| {

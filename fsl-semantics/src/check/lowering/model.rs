@@ -5082,7 +5082,7 @@ mod stack_safe {
         references
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_places_below_matches_recursive() {
         let package = shallow_package();
@@ -5092,7 +5092,7 @@ mod stack_safe {
         assert_eq!(model.clock_places(), &oracle[..]);
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_rendered_matches_recursive() {
         let package = shallow_package();
@@ -5106,7 +5106,7 @@ mod stack_safe {
         assert!(rendered > 10);
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_type_bears_clock_matches_recursive() {
         let package = shallow_package();
@@ -5161,7 +5161,7 @@ mod stack_safe {
 
     /// A clock `10,000` records below a field is one place, found without a
     /// native frame per record.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_places_below_deep() {
         const DEPTH: usize = 10_000;
@@ -5177,7 +5177,7 @@ mod stack_safe {
     }
 
     /// The record type `10,000` records above a clock bears it.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_type_bears_clock_deep() {
         const DEPTH: usize = 10_000;
@@ -5194,7 +5194,7 @@ mod stack_safe {
 
     /// A package map type `100,000` maps deep renders as the nested text,
     /// written once.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_rendered_deep() {
         const DEPTH: usize = 100_000;

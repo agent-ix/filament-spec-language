@@ -12,8 +12,11 @@
 //! the names of `n` nested controls take `n^2` bytes: at 20,000 levels the
 //! run exceeded 14 GiB. The cost lies in the control lookup
 //! and in the checker's path names, not in the converted walks, so the depth
-//! is 5,000. Not yet shown to overflow on the parent commit (the old
-//! recursive bodies); see the PR.
+//! is 5,000.
+//!
+//! Measured on a 512 KiB stack: run alone at 46788649ac (the parent of the
+//! change that made these walks iterative) the test overflows its stack and
+//! aborts (SIGABRT); at b43bda9f30 (the parent of this Block) it passes.
 
 use fsl_analyze::protocol_analysis::recording::{assess_recording, RecordingVerdict};
 use ix_trace_rs::trace;
