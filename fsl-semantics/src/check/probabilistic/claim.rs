@@ -234,6 +234,20 @@ enum PredicateBody {
 }
 
 impl CheckedPredicate {
+    /// A predicate over the source-checked Boolean `body`, for tests of the
+    /// lowering of a claim predicate: no claim checker is run, so it has no
+    /// slot names and no normal form.
+    #[cfg(test)]
+    pub(crate) fn of_source_body(body: CheckedBody, slots: usize) -> Self {
+        Self {
+            body: PredicateBody::Source(body),
+            slots,
+            slot_names: Vec::new(),
+            normal_form: None,
+            clock: None,
+        }
+    }
+
     /// Retain an already typed package predicate and its owning claim.
     /// No source body or source normal form is reconstructed.
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
