@@ -48,22 +48,6 @@ temporal Shared using t over (c: M::Consumer) clock \"model-steps\" on origin {
  always holds(c.received_count >= 0)
 }
 ";
-const MULTI_PRODUCER_CLAUSES: &str = "
-temporal A1 using t over (p: M::Producer) clock \"model-steps\" on origin { always eventually holds(p.sent) }
-temporal A2 using t over (p: M::Producer) clock \"model-steps\" on origin { always eventually holds(p.sent) }
-";
-const MULTI_CONSUMER_CLAUSES: &str = "
-temporal B1 using t over (c: M::Consumer) clock \"model-steps\" on origin { always eventually holds(c.done) }
-temporal B2 using t over (c: M::Consumer) clock \"model-steps\" on origin { always eventually holds(c.done) }
-temporal Tail using t over (c: M::Consumer) clock \"model-steps\" on origin { always eventually holds(c.done) }
-";
-const PREFIX_PRODUCER_CLAUSES: &str = "
-temporal Tail using t over (p: M::Producer) clock \"model-steps\" on origin { always eventually holds(p.sent) }
-temporal A1 using t over (p: M::Producer) clock \"model-steps\" on origin { always eventually holds(p.sent) }
-";
-const PREFIX_CONSUMER_CLAUSES: &str = "
-temporal B1 using t over (c: M::Consumer) clock \"model-steps\" on origin { always eventually holds(c.done) }
-";
 
 /// Which actual authored dependency graph to compile.
 #[derive(Clone, Copy)]
@@ -72,12 +56,6 @@ pub(super) enum CompositionCase {
     Acyclic,
     /// A mutual dependency between two distinct declared components.
     Cyclic,
-    /// A mutual dependency selected under the guarantee-powerset profile.
-    CyclicSelected,
-    /// Two dependent cyclic SCCs followed by an acyclic selected-profile slot.
-    CyclicMultiSelected,
-    /// An acyclic selected-profile slot ordered before a later cyclic SCC.
-    AcyclicPrefixSelected,
     /// An actual interface-rule cycle, refused as non-local before cycle refusal.
     InterfaceCyclic,
     /// A genuine supplied operation with no clause fairness on that operation.
@@ -263,11 +241,7 @@ impl AdmittedCompositionFixture {
     pub fn new(case: CompositionCase) -> Self {
         let document = serde_json::to_vec(&model_fixture::document()).unwrap();
         let documents = intake::package_input([document.as_slice()]).unwrap();
-        let producer_source = if matches!(case, CompositionCase::AcyclicPrefixSelected) {
-            PREFIX_PRODUCER_CLAUSES.to_owned()
-        } else if matches!(case, CompositionCase::CyclicMultiSelected) {
-            MULTI_PRODUCER_CLAUSES.to_owned()
-        } else if matches!(case, CompositionCase::StepBounded) {
+        let producer_source = if matches!(case, CompositionCase::StepBounded) {
             PRODUCER_CLAUSES.replace(
                 "always holds(p.sent_count >= 0)",
                 "always[0,1] holds(p.sent_count >= 0)",
@@ -276,25 +250,16 @@ impl AdmittedCompositionFixture {
             PRODUCER_CLAUSES.to_owned()
         };
         let producer = dependency(PRODUCER, &producer_source, &documents);
-        let consumer_source = if matches!(case, CompositionCase::AcyclicPrefixSelected) {
-            PREFIX_CONSUMER_CLAUSES
-        } else if matches!(case, CompositionCase::CyclicMultiSelected) {
-            MULTI_CONSUMER_CLAUSES
-        } else {
-            CONSUMER_CLAUSES
-        };
-        let consumer = dependency(CONSUMER, consumer_source, &documents);
+        let consumer = dependency(CONSUMER, CONSUMER_CLAUSES, &documents);
         let reverse = match case {
             CompositionCase::Acyclic
             | CompositionCase::UnusedSupply
             | CompositionCase::StepBounded
             | CompositionCase::MissingInterface
             | CompositionCase::MissingSupply => "",
-            CompositionCase::Cyclic
-            | CompositionCase::CyclicSelected
-            | CompositionCase::CyclicMultiSelected
-            | CompositionCase::AcyclicPrefixSelected
-            | CompositionCase::InterfaceCyclic => "depends Producer::Sends on Consumer::Done;",
+            CompositionCase::Cyclic | CompositionCase::InterfaceCyclic => {
+                "depends Producer::Sends on Consumer::Done;"
+            }
         };
         let unused_supply = if matches!(case, CompositionCase::UnusedSupply) {
             "supplies fair strong whole M::Consumer::receive;"
@@ -316,104 +281,25 @@ impl AdmittedCompositionFixture {
         } else {
             "assume-guarantee"
         };
-        let selected_profile = if matches!(
-            case,
-            CompositionCase::CyclicSelected
-                | CompositionCase::CyclicMultiSelected
-                | CompositionCase::AcyclicPrefixSelected
-        ) {
-            "profile powerset = \"filament.composition.guarantee-powerset/v1\";"
-        } else {
-            ""
-        };
-        let profile_alias = if matches!(
-            case,
-            CompositionCase::CyclicSelected
-                | CompositionCase::CyclicMultiSelected
-                | CompositionCase::AcyclicPrefixSelected
-        ) {
-            " using powerset"
-        } else {
-            ""
-        };
-        let unrelated_guarantees = if matches!(
-            case,
-            CompositionCase::CyclicSelected
-                | CompositionCase::CyclicMultiSelected
-                | CompositionCase::AcyclicPrefixSelected
-        ) {
-            ""
-        } else {
-            "guarantee Consumer::Shared; guarantee Producer::Shared;"
-        };
-        let unrelated_rely = if matches!(case, CompositionCase::CyclicSelected) {
-            ""
-        } else {
-            "rely Consumer::Done on Producer::Shared;"
-        };
-        let source_text = if matches!(case, CompositionCase::AcyclicPrefixSelected) {
-            format!(
-                "language \"ix:native\" edition \"1-draft\";
+        let source_text = format!(
+            "language \"ix:native\" edition \"1-draft\";
 profile v = \"filament.model.complete/v1\";
 profile q = \"filament.value.complete/v1\";
-{selected_profile}
 import \"test/producer\" as P;
 import \"test/consumer\" as Q;
 function marker using q(): Boolean pure {{ true }}
-compose Sys rule assume-guarantee{profile_alias} {{
+compose Sys rule {rule} {{
  component Producer from P using M; component Consumer from Q using M;
- guarantee Producer::Tail; guarantee Producer::A1; guarantee Consumer::B1;
- depends Consumer::B1 on Producer::Tail;
- depends Consumer::B1 on Producer::A1;
- depends Producer::A1 on Consumer::B1;
-}}
-"
-            )
-        } else if matches!(case, CompositionCase::CyclicMultiSelected) {
-            format!(
-                "language \"ix:native\" edition \"1-draft\";
-profile v = \"filament.model.complete/v1\";
-profile q = \"filament.value.complete/v1\";
-{selected_profile}
-import \"test/producer\" as P;
-import \"test/consumer\" as Q;
-function marker using q(): Boolean pure {{ true }}
-compose Sys rule assume-guarantee{profile_alias} {{
- component Producer from P using M; component Consumer from Q using M;
- guarantee Producer::A1; guarantee Producer::A2;
- guarantee Consumer::B1; guarantee Consumer::B2; guarantee Consumer::Tail;
- depends Producer::A1 on Consumer::B1;
- depends Consumer::B1 on Producer::A1;
- depends Producer::A2 on Consumer::B2;
- depends Consumer::B2 on Producer::A2;
- depends Producer::A2 on Consumer::B1;
- depends Consumer::B2 on Producer::A1;
- depends Consumer::Tail on Producer::A2;
-}}
-"
-            )
-        } else {
-            format!(
-                "language \"ix:native\" edition \"1-draft\";
-profile v = \"filament.model.complete/v1\";
-profile q = \"filament.value.complete/v1\";
-{selected_profile}
-import \"test/producer\" as P;
-import \"test/consumer\" as Q;
-function marker using q(): Boolean pure {{ true }}
-compose Sys rule {rule}{profile_alias} {{
- component Producer from P using M; component Consumer from Q using M;
- {unrelated_guarantees}
+ guarantee Consumer::Shared; guarantee Producer::Shared;
  guarantee Consumer::Done; {sends_guarantee}
- {unrelated_rely}
+ rely Consumer::Done on Producer::Shared;
  depends Consumer::Done on Producer::Sends;
  {send_supply}
  {unused_supply}
  {reverse}
 }}
 "
-            )
-        };
+        );
         let source = compile(ROOT, &source_text, &documents, &[&producer, &consumer]);
         let emission = emit_checked(&source, EmitLimits::fixture()).expect("the actual root emits");
         let identity = LibraryName::new(ROOT).unwrap();

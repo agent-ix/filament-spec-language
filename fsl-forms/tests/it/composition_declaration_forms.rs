@@ -124,25 +124,3 @@ fn every_rule_spelling_builds() {
         assert!(form.members.is_empty());
     }
 }
-
-#[trace("FR-530-AC-11", "FSpec-TC-985", "FSpec-FR-491-AC-1")]
-#[test]
-fn a_composition_retains_its_optional_profile_alias_and_span() {
-    let declaration = "compose Sys rule assume-guarantee using powerset {
-        component Producer from P using M;
-        component Consumer from Q using M;
-    }";
-    let (text, unit) = build(declaration);
-    let form = sole_composition(&unit);
-    let using = form.using.as_ref().expect("profile alias");
-    assert_eq!(using.name, "powerset");
-    assert_eq!(slice(&text, using.span), "powerset");
-
-    let (_, unselected) = build(
-        "compose Sys rule assume-guarantee {
-            component Producer from P using M;
-            component Consumer from Q using M;
-        }",
-    );
-    assert!(sole_composition(&unselected).using.is_none());
-}

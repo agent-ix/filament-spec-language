@@ -10,8 +10,6 @@
 use std::collections::BTreeSet;
 
 use filament_exact::NodeKey;
-use filament_semantic_value::selection::DefinitionRef;
-use ix_trace_rs::implements;
 
 use super::{EnvironmentEntry, NodeKeyRefusal, NodeRef, SuppliesEntry};
 
@@ -59,7 +57,6 @@ impl CompositionRule {
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct CompositionTerm {
     rule: CompositionRule,
-    composition_profile: Option<DefinitionRef>,
     components: Vec<ComponentEntry>,
     guarantees: Vec<ClauseEntry>,
     relies: Vec<PremiseEntry>,
@@ -68,7 +65,7 @@ pub struct CompositionTerm {
     environment: Vec<EnvironmentEntry>,
 }
 
-fsl_foundation::debug_with_struct!(CompositionTerm, "CompositionTerm" { rule: plain, composition_profile: plain, components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
+fsl_foundation::debug_with_struct!(CompositionTerm, "CompositionTerm" { rule: plain, components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
 
 /// One component: `{name, package, subject}`.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -232,10 +229,8 @@ impl CompositionTerm {
     /// `liveness_dependencies` by their first `component` name then `clause`
     /// node id, then the second member's, `supplies` by `context` then
     /// `operation`, and `environment` by `name`.
-    #[implements("FR-530-AC-11")]
     pub fn new(
         rule: CompositionRule,
-        composition_profile: Option<DefinitionRef>,
         mut components: Vec<ComponentEntry>,
         mut guarantees: Vec<ClauseEntry>,
         mut relies: Vec<PremiseEntry>,
@@ -251,7 +246,6 @@ impl CompositionTerm {
         environment.sort_by(|left, right| left.name().cmp(right.name()));
         Self::from_wire(
             rule,
-            composition_profile,
             components,
             guarantees,
             relies,
@@ -264,10 +258,8 @@ impl CompositionTerm {
     /// The body holding these entries in exactly the order given, as a
     /// reader found them: [`Self::is_canonical`] says whether the order is
     /// FR-491's.
-    #[implements("FR-530-AC-11")]
     pub fn from_wire(
         rule: CompositionRule,
-        composition_profile: Option<DefinitionRef>,
         components: Vec<ComponentEntry>,
         guarantees: Vec<ClauseEntry>,
         relies: Vec<PremiseEntry>,
@@ -277,7 +269,6 @@ impl CompositionTerm {
     ) -> Self {
         Self {
             rule,
-            composition_profile,
             components,
             guarantees,
             relies,
@@ -290,12 +281,6 @@ impl CompositionTerm {
     /// The selected rule.
     pub fn rule(&self) -> CompositionRule {
         self.rule
-    }
-
-    /// The exact source-selected composition profile, if any.
-    #[implements("FR-530-AC-11")]
-    pub fn composition_profile(&self) -> Option<&DefinitionRef> {
-        self.composition_profile.as_ref()
     }
 
     /// The `components` entries.
@@ -401,7 +386,6 @@ impl CompositionTerm {
     }
 
     /// Remap every node reference.
-    #[implements("FR-530-AC-11")]
     pub(crate) fn map_refs(&self, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> Self {
         fn clause(entry: &ClauseEntry, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> ClauseEntry {
             ClauseEntry {
@@ -475,7 +459,6 @@ impl CompositionTerm {
             .collect();
         Self {
             rule: self.rule,
-            composition_profile: self.composition_profile.clone(),
             components,
             guarantees,
             relies,
