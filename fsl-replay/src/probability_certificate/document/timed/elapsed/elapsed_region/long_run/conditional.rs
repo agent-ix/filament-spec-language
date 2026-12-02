@@ -646,9 +646,7 @@ pub(in super::super) fn has_competing_waiting_end(
     _scale: u64,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
-    if !matches!(original.scheduler, ProbScheduler::Workload(_))
-        || !matches!(original.activation, ClaimActivation::Each { .. })
-    {
+    if !matches!(original.activation, ClaimActivation::Each { .. }) {
         return Ok(false);
     }
     // Source facts concern the original physical continuation relation.
@@ -684,12 +682,13 @@ pub(in super::super) fn has_competing_waiting_end(
         },
         budget,
     )?;
-    visit_waiting_positions(
+    let competing = visit_waiting_positions(
         graph,
         &graph.source_locks,
         |key, _| Ok(can_activate.contains(key)),
         budget,
-    )
+    )?;
+    Ok(matches!(original.scheduler, ProbScheduler::Workload(_)) && competing)
 }
 
 /// Divergent never-activation components retain their existing eligibility.
@@ -713,15 +712,7 @@ fn resettable_waiting(
     for component in waiting.accepting_components(timed, original, scale, budget)? {
         resettable.extend(component.keys);
     }
-    match &original.scheduler {
-        ProbScheduler::Every => {
-            let locks = graph.physical_lock_keys(timed, scale, budget)?;
-            add_actual_waiting_ends(graph, &locks, &mut resettable, budget)?;
-        }
-        ProbScheduler::Workload(_) => {
-            add_actual_waiting_ends(graph, &graph.source_locks, &mut resettable, budget)?;
-        }
-    }
+    add_actual_waiting_ends(graph, &graph.source_locks, &mut resettable, budget)?;
     Ok(resettable)
 }
 

@@ -437,3 +437,32 @@ fn general_workload_without_a_waiting_physical_lock_keeps_the_original_chain() {
         );
     }
 }
+
+#[trace("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[test]
+fn general_each_given_numerical_zero_does_not_create_a_physical_end() {
+    for bounded in [true, false] {
+        let world = timed_world::general_given_waiting_lock_world(
+            bounded,
+            ">= rational(3,4)",
+            "<= rational(3,4)",
+        );
+        let lower = general_refutation(&world, "Lower");
+        assert_eq!(lower["conditional"]["mode"], "optimum");
+        assert_eq!(
+            lower["values"][0]["value"],
+            json!({"numerator":"1","denominator":"2"})
+        );
+        let upper = if bounded {
+            general_refutation(&world, "Upper")
+        } else {
+            general_proof(&world, "Upper", &ratio(1, 2))
+        };
+        assert_eq!(upper["conditional"]["mode"], "optimum");
+        let expected = if bounded { "1" } else { "2" };
+        assert_eq!(
+            upper["values"][0]["value"],
+            json!({"numerator":"1","denominator":expected})
+        );
+    }
+}

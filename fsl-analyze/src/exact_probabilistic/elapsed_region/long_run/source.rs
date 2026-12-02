@@ -32,6 +32,7 @@ use fsl_semantics::check::{
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
 };
+use super::super::super::Builder as DigitalBuilder;
 use super::{grid::Grid, Geometry};
 
 #[path = "source/key.rs"]
@@ -467,6 +468,53 @@ where
     }
 
     #[implements("FR-204-AC-45")]
+    fn capacity_request(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        bytes: Option<usize>,
+    ) -> Result<(), ModelKeyError> {
+        let bytes = bytes.ok_or(ModelKeyError::SizeOverflow)?;
+        let units = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
+        admission.work(units).map_err(|_| ModelKeyError::Denied)?;
+        admission.reserve(bytes).map_err(|_| ModelKeyError::Denied)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn reserve_capacity<T>(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        values: &mut Vec<T>,
+        additional: usize,
+    ) -> Result<(), Error> {
+        admission
+            .work(1)
+            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+        let mut reserve = |bytes| Self::capacity_request(admission, bytes);
+        let result = DigitalBuilder::reserve_source_capacity_with(
+            values,
+            additional,
+            &mut Some((&mut reserve, &mut |error| error)),
+        );
+        result.map_err(|error| Error::Document(admission.refusal(error)))
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn reserve_queue_capacity<T>(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        values: &mut VecDeque<T>,
+        additional: usize,
+    ) -> Result<(), Error> {
+        admission
+            .work(1)
+            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+        let mut reserve = |bytes| Self::capacity_request(admission, bytes);
+        let result = DigitalBuilder::reserve_source_queue_capacity_with(
+            values,
+            additional,
+            &mut Some((&mut reserve, &mut |error| error)),
+        );
+        result.map_err(|error| Error::Document(admission.refusal(error)))
+    }
+
+    #[implements("FR-204-AC-45")]
     fn ceiling(&self, limit: ProbabilityDocumentLimit, bound: usize, actual: usize) -> Error {
         ProbabilityDocumentError::Limit {
             limit,
@@ -491,13 +539,17 @@ where
                 id.saturating_add(1),
             ));
         }
-        self.reserve(
-            std::mem::size_of::<Position>()
-                + std::mem::size_of::<ProbKey>()
-                + std::mem::size_of::<Option<Rc<Vec<planner::Window>>>>()
-                + key.as_bytes().len().saturating_mul(3),
-        )?;
-        let held = position.control.held();
+        // Key-copy admission stays separate from requested container capacity.
+        self.reserve(key.as_bytes().len().saturating_mul(3))?;
+        Self::reserve_capacity(&mut self.admission, &mut self.source.product.states, 1)?;
+        Self::reserve_capacity(&mut self.admission, &mut self.source.product.labels, 1)?;
+        Self::reserve_capacity(&mut self.admission, &mut self.source.positions, 1)?;
+        Self::reserve_capacity(&mut self.admission, &mut self.source.enabled, 1)?;
+        Self::reserve_capacity(&mut self.admission, &mut self.windows, 1)?;
+        Self::reserve_queue_capacity(&mut self.admission, &mut self.pending, 1)?;
+        let mut held = Vec::new();
+        Self::reserve_capacity(&mut self.admission, &mut held, 1)?;
+        held.push(position.control.held());
         self.known.insert(key.as_bytes().to_vec(), id);
         self.source.product.states.push(ProbKey {
             binding: self.instance.clone(),
@@ -508,7 +560,7 @@ where
             certificate_state: Some(key),
             activation_binding: None,
         });
-        self.source.product.labels.push(vec![held]);
+        self.source.product.labels.push(held);
         self.source.positions.push(position);
         self.source.enabled.push(Vec::new());
         self.windows.push(None);
@@ -527,7 +579,7 @@ where
         if next > self.limits.edges {
             return Err(self.ceiling(ProbabilityDocumentLimit::Edges, self.limits.edges, next));
         }
-        self.reserve(std::mem::size_of::<ProbEdge>())?;
+        Self::reserve_capacity(&mut self.admission, &mut self.source.product.edges, 1)?;
         let to = self.intern(target)?;
         let index = self.source.product.edges.len();
         if actual {
@@ -1864,6 +1916,11 @@ where
             pending: None,
         };
         let at = builder.intern(position)?;
+        Builder::<K>::reserve_capacity(
+            &mut builder.admission,
+            &mut builder.source.product.initial,
+            1,
+        )?;
         builder.source.product.initial.push((
             u32::try_from(ordinal).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
             builder.instance.clone(),
@@ -1885,15 +1942,21 @@ where
         }
         if builder.source.product.edges.len() == start {
             if builder.physical_lock(at)? {
-                builder.reserve(std::mem::size_of::<(
-                    ProbStateId,
-                    fsl_eval::probabilistic::MonitorVerdict,
-                )>())?;
+                Builder::<K>::reserve_capacity(
+                    &mut builder.admission,
+                    &mut builder.source.product.decided,
+                    1,
+                )?;
                 builder.source.product.decided.push((
                     ProbStateId(at),
                     fsl_eval::probabilistic::MonitorVerdict::Reject,
                 ));
             } else {
+                Builder::<K>::reserve_capacity(
+                    &mut builder.admission,
+                    &mut builder.source.dead,
+                    1,
+                )?;
                 builder.source.dead.push(ProbStateId(at));
             }
         }
@@ -1932,6 +1995,177 @@ pub(crate) fn every_free_native<'b, 's, 'm, 'a>(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    type CapacityKey = fn(
+        &Position,
+        &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_builder_capacity_owner_preserves_vector_and_queue_order_and_first_error() {
+        let work = filament_exact::WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+        let mut rows = Vec::new();
+        let mut pending = VecDeque::new();
+        let mut labels = Vec::new();
+        for value in 0..17_u64 {
+            Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut rows, 1).unwrap();
+            Builder::<CapacityKey>::reserve_queue_capacity(&mut admission, &mut pending, 1)
+                .unwrap();
+            Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut labels, 1).unwrap();
+            rows.push(value);
+            pending.push_back(value);
+            labels.push(value % 2 == 0);
+        }
+        assert_eq!(rows, (0..17_u64).collect::<Vec<_>>());
+        assert_eq!(pending.iter().copied().collect::<Vec<_>>(), rows);
+        assert_eq!(labels.iter().filter(|held| **held).count(), 9);
+        drop(admission);
+        assert!(storage > 23 && work.consumed_work() > 0);
+
+        let mut untouched = VecDeque::<usize>::new();
+        let mut requests = 0;
+        let error = DigitalBuilder::reserve_source_queue_capacity_with(
+            &mut untouched,
+            1,
+            &mut Some((
+                &mut |_| {
+                    requests += 1;
+                    Err(71_u8)
+                },
+                &mut |_| 83_u8,
+            )),
+        );
+        assert_eq!(error, Err(71), "the first original callback error survives");
+        assert_eq!(requests, 1);
+        assert_eq!((untouched.len(), untouched.capacity()), (0, 0));
+        DigitalBuilder::reserve_source_queue_capacity_with::<_, std::convert::Infallible>(
+            &mut untouched,
+            1,
+            &mut None,
+        )
+        .unwrap();
+        assert_eq!(
+            untouched.capacity(),
+            0,
+            "legacy None keeps caller-owned growth"
+        );
+        untouched.push_back(5);
+        assert_eq!(untouched.pop_front(), Some(5));
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_builder_capacity_denies_spent_storage_work_and_cancellation_before_growth() {
+        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+        for case in 0..3 {
+            let mut scalar = crate::timed_world::METER;
+            if case == 1 {
+                scalar.work_units = 3;
+            }
+            let work = WorkScope::new(scalar);
+            let cancel = Cancel::new();
+            if case == 1 {
+                work.meter()
+                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
+                    .unwrap();
+            }
+            if case == 2 {
+                cancel.cancel(CancelCause::Deadline);
+            }
+            let mut meter = work.meter();
+            let mut storage = 23;
+            let bound = if case == 0 { 23 } else { 1 << 20 };
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+            let mut rows = Vec::<u64>::new();
+            let mut pending = VecDeque::<usize>::new();
+            for error in [
+                Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut rows, 1).unwrap_err(),
+                Builder::<CapacityKey>::reserve_queue_capacity(&mut admission, &mut pending, 1)
+                    .unwrap_err(),
+            ] {
+                match (case, error) {
+                    (
+                        0,
+                        Error::Document(ProbabilityDocumentError::Limit {
+                            limit: ProbabilityDocumentLimit::StorageBytes,
+                            bound: 23,
+                            ..
+                        }),
+                    ) => (),
+                    (1, Error::Document(ProbabilityDocumentError::Accounting(record))) => {
+                        assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+                    }
+                    (
+                        2,
+                        Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
+                    ) => (),
+                    (_, error) => panic!("the original capacity refusal survives: {error:?}"),
+                }
+            }
+            assert_eq!((rows.len(), rows.capacity()), (0, 0));
+            assert_eq!((pending.len(), pending.capacity()), (0, 0));
+            drop(admission);
+            assert_eq!(storage, 23);
+            if case == 1 {
+                assert_eq!(work.consumed_work(), 3);
+            }
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_builder_capacity_growth_reserves_the_new_full_request_without_refund() {
+        let work = filament_exact::WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let mut rows = Vec::<u64>::new();
+        let mut pending = VecDeque::<u64>::new();
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+            Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut rows, 1).unwrap();
+            Builder::<CapacityKey>::reserve_queue_capacity(&mut admission, &mut pending, 1)
+                .unwrap();
+        }
+        rows.resize(rows.capacity(), 7);
+        pending.resize(pending.capacity(), 9);
+        assert!(!rows.is_empty() && !pending.is_empty());
+        let before = storage;
+        let old_rows = rows.capacity();
+        let old_pending = pending.capacity();
+        // One further entry fits this allowance; a complete new requested
+        // backing buffer does not. Earlier allocations remain consumed.
+        let bound = before + u64::try_from(std::mem::size_of::<u64>()).unwrap();
+        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+        for error in [
+            Builder::<CapacityKey>::reserve_capacity(&mut admission, &mut rows, 1).unwrap_err(),
+            Builder::<CapacityKey>::reserve_queue_capacity(&mut admission, &mut pending, 1)
+                .unwrap_err(),
+        ] {
+            assert!(matches!(
+                error,
+                Error::Document(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::StorageBytes,
+                    bound: actual_bound,
+                    ..
+                }) if actual_bound == bound
+            ));
+        }
+        assert_eq!(rows.capacity(), old_rows);
+        assert_eq!(pending.capacity(), old_pending);
+        assert!(rows.iter().all(|value| *value == 7));
+        assert!(pending.iter().all(|value| *value == 9));
+        drop(admission);
+        assert_eq!(storage, before);
+    }
 
     /// Both source states and metadata use their original native owners;
     /// a clock-reading no-op and idle observation update the held letter.

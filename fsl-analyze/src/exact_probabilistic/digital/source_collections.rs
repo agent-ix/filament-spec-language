@@ -266,43 +266,68 @@ impl Builder<'_, '_, '_> {
         let Some(admission) = admission else {
             return Ok(());
         };
-        let mut admission = admission.borrow_mut();
-        admission
-            .work(1)
-            .map_err(|_| Self::admission_denied(&mut admission))?;
-        let needed = values
-            .len()
-            .checked_add(additional)
-            .ok_or_else(|| Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        {
+            let mut admission = admission.borrow_mut();
+            admission
+                .work(1)
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+        }
+        let mut reserve = |bytes: Option<usize>| -> Step<()> {
+            let mut admission = admission.borrow_mut();
+            let bytes = bytes
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or_else(|| {
+                    Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow))
+                })?;
+            admission
+                .work(bytes)
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            admission
+                .reserve_storage(bytes)
+                .map_err(|_| Self::admission_denied(&mut admission))
+        };
+        Self::reserve_source_queue_capacity_with(
+            values,
+            additional,
+            &mut Some((&mut reserve, &mut |error| {
+                Self::admission_error(admission.borrow_mut().refusal(error))
+            })),
+        )
+    }
+
+    /// The same queue growth operation with borrowed original admission.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn reserve_source_queue_capacity_with<T, E>(
+        values: &mut VecDeque<T>,
+        additional: usize,
+        capacity: &mut SourceCapacity<'_, E>,
+    ) -> Result<(), E> {
+        let Some((reserve, failure)) = capacity.as_mut() else {
+            return Ok(());
+        };
+        let Some(needed) = values.len().checked_add(additional) else {
+            reserve(None)?;
+            return Err(failure(ModelKeyError::SizeOverflow));
+        };
         if needed > values.capacity() {
             let target = values
                 .capacity()
                 .checked_mul(2)
                 .map_or(needed, |n| n.max(needed));
-            let bytes = target
-                .checked_mul(std::mem::size_of::<T>())
-                .ok_or_else(|| {
-                    Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow))
-                })?;
-            let requested = u64::try_from(bytes).map_err(|_| {
-                Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow))
-            })?;
-            admission
-                .work(requested)
-                .map_err(|_| Self::admission_denied(&mut admission))?;
-            admission
-                .reserve_storage(requested)
-                .map_err(|_| Self::admission_denied(&mut admission))?;
+            let bytes = target.checked_mul(std::mem::size_of::<T>());
+            reserve(bytes)?;
+            let bytes = bytes.ok_or_else(|| failure(ModelKeyError::SizeOverflow))?;
             values
                 .try_reserve_exact(target - values.len())
                 .map_err(|_| {
-                    Self::admission_error(admission.refusal(ModelKeyError::Encoding(
+                    failure(ModelKeyError::Encoding(
                         fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
-                    )))
+                    ))
                 })?;
         }
         Ok(())
     }
+
     #[implements("FR-204-AC-45")]
     pub(super) fn source_sort_usizes(
         admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,

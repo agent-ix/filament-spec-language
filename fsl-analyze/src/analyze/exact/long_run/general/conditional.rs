@@ -419,7 +419,7 @@ fn prepare(
                 return Err(Failure::Unavailable);
             }
             source.mark_ready_persistent_locks(timed, &mut candidate.admission())?;
-            if matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+            {
                 candidate.reserve(source.product.states.len())?;
                 let active = source
                     .product
@@ -440,7 +440,9 @@ fn prepare(
                         continue;
                     }
                     if source.waiting_physical_end(state, &mut candidate.admission())? {
-                        source.residual_choice = true;
+                        if matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+                            source.residual_choice = true;
+                        }
                     } else if source.product.decided.iter().any(|(old, _)| *old == state) {
                         let mut admission = candidate.admission();
                         let model = source

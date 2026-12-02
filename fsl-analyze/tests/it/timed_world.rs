@@ -1190,7 +1190,7 @@ pub(crate) fn family_world(
 /// Ending the latter before activation excludes that attempt, not its lawful
 /// continuing activation. This is the Every conditional optimum, not a chain.
 pub(crate) fn general_waiting_lock_world(lower: &str, upper: &str) -> World {
-    waiting_lock_world(false, 0, true, lower, upper)
+    waiting_lock_world(false, 0, true, None, lower, upper)
 }
 
 /// TC374 DG19, including its original initial-position and physical-lock controls.
@@ -1200,13 +1200,30 @@ pub(crate) fn general_workload_waiting_lock_world(
     lower: &str,
     upper: &str,
 ) -> World {
-    waiting_lock_world(true, initial_phase, waiting_bound, lower, upper)
+    waiting_lock_world(true, initial_phase, waiting_bound, None, lower, upper)
+}
+
+/// The same Given source under Every, keeping physical end independent of zero-time payoff.
+pub(crate) fn general_given_waiting_lock_world(
+    waiting_bound: bool,
+    lower: &str,
+    upper: &str,
+) -> World {
+    waiting_lock_world(
+        true,
+        0,
+        waiting_bound,
+        Some("every scheduler"),
+        lower,
+        upper,
+    )
 }
 
 fn waiting_lock_world(
     workload: bool,
     initial_phase: u8,
     waiting_bound: bool,
+    scheduler_override: Option<&str>,
     lower: &str,
     upper: &str,
 ) -> World {
@@ -1248,6 +1265,7 @@ fn waiting_lock_world(
             "",
         )
     };
+    let scheduler = scheduler_override.unwrap_or(scheduler);
     let body = format!(
         "{DENSE}\n\
          pre BranchReady using v on M::Call::branch {{ {branch_guard} }}\n\
