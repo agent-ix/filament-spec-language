@@ -374,9 +374,9 @@ place(s) required by its declared bounds.
   `Reference<M::T>`, where `T` is the explicitly selected owner, or, for
   a bare time member, the one object type the model's populations cover,
   and exactly one population of the model covers `T`
-  (the predicate's **context population**). Where the populations cover no
-  object type, the checker SHALL refuse the declaration
-  `missing_declaration`/`missing-name` at its span; where one type is
+  (the predicate's **context population**). Where no population covers that
+  state-object type, the checker SHALL refuse the declaration
+  `missing_declaration`/`missing-name` at its span; where that type is
   covered by two or more populations, it SHALL refuse
   `ambiguous_declaration`/`ambiguous-name` at its span. Populations that
   cover several object types give an unqualified alias several candidate model nodes,
@@ -423,13 +423,17 @@ place(s) required by its declared bounds.
   typed `Population<U>[N]`, and as the domain of a quantifier or of a
   population form (`count`, `sum`, `exists`, `all`, `only`), read as
   `Set<Reference<U>>[0,N]`; any other use is governed as FR-391 governs it in
-  a unit-level invariant. Under the state-object
-  rule the model has one population, so the population `R` names is the
-  context population and adds no second domain (FR-391 "Requirements"); it
-  is already a root of the model subject (FR-120 "Bounds"), and a context
-  population with no universe is FR-120's unbounded `Population(None)` root
-  that the timed engines refuse `RequiresBound` before exploring a state
-  (FR-239, FR-126 "Pre-check"). A name `M::Q` whose `Q` the domain package
+  a unit-level invariant. For the bare singleton form, `R` names the
+  context population and adds no second domain (FR-391 "Requirements").
+  With an explicit owner, the context population is still the one that
+  covers the selected state-object type, but `P` MAY also read another
+  population of that same authenticated model world; it SHALL NOT be
+  hidden or rebound to the owner's population. Every population read
+  remains a root of the model subject under FR-120 "Bounds". A population
+  whose universe is required but absent remains FR-120's unbounded
+  `Population(None)` root that the timed engines refuse `RequiresBound`
+  before exploring a state (FR-239, FR-126 "Pre-check"). The existing
+  bounds and cross-model rules are unchanged. A name `M::Q` whose `Q` the domain package
   does not declare as a population SHALL refuse as FR-391 refuses it, and a
   population read in a value position SHALL refuse
   `ill_typed`/`operator-ineligible` at the name (FR-391-AC-3).

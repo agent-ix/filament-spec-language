@@ -23,9 +23,9 @@ relationships:
 ## Description
 
 Verify that the data predicate of a `time invariant when` and of an
-`urgent when` is a population position (FR-230, FR-391): it names the timed
-model's one population, checks, evaluates at each discrete state over that
-state's population, and emits the shared population reference, while the
+`urgent when` is a population position (FR-230, FR-391): it names an admitted
+population of the timed model, checks, evaluates at each discrete state over
+that state's population, and emits the shared population reference, while the
 time invariant body and the state-object rule stay as FR-230 states them.
 
 ## Test Procedure
