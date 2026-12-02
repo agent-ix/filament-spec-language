@@ -231,10 +231,10 @@ No other method is admitted by these type items: context derivation, key
 derivation, translation and monitor construction, step and terminal rules
 remain checker-owned.
 
-#### Native query interface data (B-12)
+#### Native interface data (B-12)
 
-B-12 additionally admits only these exact native type items, so query
-producers and checkers retain one interface data definition:
+B-12 additionally admits only these exact native type items, so query and
+bounded-measure producers and checkers retain one interface data definition:
 
 - `fsl_eval::smt::kind::SmtQueryKind`
 - `fsl_eval::smt::limits::SmtEncodingLimits`
@@ -246,9 +246,24 @@ producers and checkers retain one interface data definition:
 - `fsl_eval::smt::refusal::Measure`
 - `fsl_eval::smt::refusal::Refusal`
 - `fsl_eval::smt::refusal::SmtEncodingRefusal`
+- `fsl_eval::probabilistic::MeasurePlan`
+- `fsl_eval::probabilistic::MeasurePayoff`
+- `fsl_eval::probabilistic::MeasureComparison`
+- `fsl_eval::probabilistic::MeasureError`
+- `fsl_eval::probabilistic::MonitorState`
+- `fsl_eval::probabilistic::FormulaState`
+- `fsl_eval::probabilistic::DeadlinePhase`
+- `fsl_eval::probabilistic::MeasurePhase`
+- `fsl_eval::probabilistic::Accumulator`
+- `fsl_eval::probabilistic::Amount`
+- `fsl_eval::probabilistic::key::MeasureProductKey`
+- `fsl_eval::probabilistic::key::RewardKey`
 
-This is a type-only extent. It admits no other SMT type, including `Term`,
-and no method, encoder, normalizer, monitor or query derivation. A stored-member
+This is a type-only extent. It admits no other SMT or probabilistic type,
+including `Term`, and no method or trait implementation, encoder, normalizer,
+monitor, query derivation, measure transition, payoff, key validation or key
+restoration. The native measure-key `Encode` implementation is not admitted.
+A stored-member
 accessor is shared only when separately recorded under its actual codec class.
 The checker constructs any semantic request fields from its own checked owner;
 the shared storage does not grant a caller's readers or systems authority.
