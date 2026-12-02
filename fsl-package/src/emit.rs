@@ -5310,7 +5310,7 @@ fn checked_term_data(
         || !term_data.dispatch_tables.is_empty()
         || !term_data.probabilistic_claims.is_empty()
         || !term_data.body_locations.is_empty()
-        || term_data.use_locations.is_some())
+        || term_data.use_locations.as_ref().is_some_and(|rows| !rows.is_empty()))
     .then_some(term_data))
 }
 
