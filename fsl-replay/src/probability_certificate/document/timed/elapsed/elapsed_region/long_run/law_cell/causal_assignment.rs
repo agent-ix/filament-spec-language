@@ -2,7 +2,7 @@
 //! Causal rational specialization of an ORIGINAL lawful source DBM.
 //! Intended child of law_cell; all closure/witness work stays in Zone.
 
-use super::{zone_error, Budget, Error, LawCell};
+use super::{Budget, Error, LawCell};
 use crate::certificate::zone::Zone;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
@@ -16,18 +16,12 @@ use num_integer::Integer as _;
 fn anchored(cell: &LawCell, budget: &mut Budget<'_>) -> Result<Zone, Error> {
     let old = cell.relation.dim();
     let dim = old.checked_add(1).ok_or(Error::KeySizeOverflow)?;
-    budget.matrix(dim)?;
-    let mut bounds = vec![None; dim.checked_mul(dim).ok_or(Error::KeySizeOverflow)?];
-    for bound in bounds.iter_mut().take(dim) {
-        *bound = Some((Integer::from(0_u64), false));
-    }
-    bounds[1] = Some((Integer::from(cell.shift).neg(), false));
+    let mut relation = budget.universe(dim)?;
+    budget.constrain(&mut relation, 0, 1, &Integer::from(cell.shift).neg(), false)?;
     for left in 0..old {
         for right in 0..old {
             budget.work(1)?;
-            if let Some((mut value, strict)) =
-                cell.relation.bound(left, right).map_err(zone_error)?
-            {
+            if let Some((mut value, strict)) = budget.bound(&cell.relation, left, right)? {
                 if left == 0 && right != 0 {
                     value = value.add(&Integer::from(cell.shift));
                 }
@@ -35,11 +29,11 @@ fn anchored(cell: &LawCell, budget: &mut Budget<'_>) -> Result<Zone, Error> {
                     value = value.sub(&Integer::from(cell.shift));
                 }
                 budget.integer(&value)?;
-                bounds[(left + 1) * dim + right + 1] = Some((value, strict));
+                budget.constrain(&mut relation, left + 1, right + 1, &value, strict)?;
             }
         }
     }
-    Zone::from_matrix(dim, bounds).map_err(zone_error)
+    Ok(relation)
 }
 
 /// Fix only source information already observed, then select the ENTIRE
@@ -83,7 +77,7 @@ pub(super) fn assignment(
     for left in 0..dim {
         for right in 0..dim {
             budget.work(1)?;
-            if let Some((bound, _)) = original.bound(left, right).map_err(zone_error)? {
+            if let Some((bound, _)) = budget.bound(&original, left, right)? {
                 let value = arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&endpoint[left], &endpoint[right]),
                     budget,
@@ -133,23 +127,17 @@ pub(super) fn assignment(
     }
     let lcd = Integer::from_big(lcd);
     let denominator = Rational::from_integer(lcd.clone());
-    budget.matrix(dim)?;
-    let mut bounds = Vec::with_capacity(dim.saturating_mul(dim));
+    let mut fiber = budget.universe(dim)?;
     for left in 0..dim {
         for right in 0..dim {
             budget.work(1)?;
-            let bound = match original.bound(left, right).map_err(zone_error)? {
-                Some((bound, strict)) => {
-                    let value = bound.mul(&lcd);
-                    budget.integer(&value)?;
-                    Some((value, strict))
-                }
-                None => None,
-            };
-            bounds.push(bound);
+            if let Some((bound, strict)) = budget.bound(&original, left, right)? {
+                let value = bound.mul(&lcd);
+                budget.integer(&value)?;
+                budget.constrain(&mut fiber, left, right, &value, strict)?;
+            }
         }
     }
-    let mut fiber = Zone::from_matrix(dim, bounds).map_err(zone_error)?;
     for (left, right, value, strict) in constraints {
         let value = arithmetic(
             filament_exact::RationalArithmetic::Multiply(&value, &denominator),
@@ -158,15 +146,18 @@ pub(super) fn assignment(
         if value.denominator() != &Integer::from(1_u64) {
             return Err(super::unavailable());
         }
-        budget.matrix(dim)?;
-        fiber
-            .constrain(left, right, value.numerator(), strict)
-            .map_err(zone_error)?;
+        budget.constrain(&mut fiber, left, right, value.numerator(), strict)?;
     }
     if fiber.is_empty() {
         return Ok(None);
     }
-    budget.matrix(dim)?;
+    // strict_witness first builds an encoded cell buffer, then coordinates.
+    let cells = dim.checked_mul(dim).ok_or(Error::KeySizeOverflow)?;
+    budget.retain(
+        cells
+            .checked_mul(std::mem::size_of::<Option<Integer>>())
+            .ok_or(Error::KeySizeOverflow)?,
+    )?;
     budget.retain(dim.saturating_mul(std::mem::size_of::<Rational>()))?;
     let limits = budget.limits;
     let cancel = budget.cancel;
@@ -196,7 +187,7 @@ pub(super) fn assignment(
     for left in 0..dim {
         for right in 0..dim {
             budget.work(1)?;
-            if let Some((bound, strict)) = original.bound(left, right).map_err(zone_error)? {
+            if let Some((bound, strict)) = budget.bound(&original, left, right)? {
                 let value = arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&result[left], &result[right]),
                     budget,
