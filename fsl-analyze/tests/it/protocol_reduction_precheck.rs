@@ -4,10 +4,7 @@
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{
-    analyze, label, litmus_request, package_selection_with_read_work_units, Workspace,
-};
-use crate::litmus::{sb_unit, NO_BOTH_ZERO};
+use crate::analyze_cli_support::{analyze, label, package_selection, request_over, Workspace};
 
 /// Preserving safety/liveness and deadlock requests name the unoffered
 /// reduction; intervals are refused by the preservation table first.
@@ -79,25 +76,36 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         ),
     ] {
         let ws = Workspace::new(&format!("protocol-precheck-{name}"));
-        let clause = format!("temporal Selection using t0 over (k: M::Core) clock \"model-steps\" on origin {{ {formula} }}\n");
-        let body = sb_unit("sequence Main { }").replace(NO_BOTH_ZERO, &clause);
-        let binding = json!({"type": "model-binding", "selection": "test/litmus"});
+        let clause = format!("temporal Selection using t0 over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }}\n");
+        let protocol = "protocol SelectionProtocol using pp over (c: M::Counter) on origin { role r on M::Counter; run sequence Main { } finish Done as (d: Boolean) { true }; }\n";
+        let body = format!("{protocol}{clause}");
+        let unit = crate::counter::unit_text_with_profiles(
+            crate::counter::PACKAGE,
+            "profile pp = \"filament.protocol.finite-global/v1\";\n",
+            &body,
+        );
+        let mut documents = crate::counter::Documents::new(crate::counter::document(false));
+        documents.start("protocol-precheck", &[("a", 0)]);
+        let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
+        let binding = json!({"type": "model-binding", "selection": "test/counter"});
         let mut item = json!({"claim": "Selection", "reductions": {"partial_order": true}});
         if name.ends_with("-constraint") {
             item["reductions"]["constraint"] = json!("Absent");
         }
         if deadlock {
-            item["claim"] = json!("SB");
+            item["claim"] = json!("SelectionProtocol");
             item["temporal"] = json!({"item_kind": "deadlock-freedom"});
         }
-        let path = litmus_request(
+        let path = request_over(
             &ws,
-            &body,
+            &unit,
+            &crate::counter::document(false),
+            &snapshots,
             json!({
                 "subject": {"protocol": {
-                    "protocol": "SB",
-                    "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
-                    "roles": {"w": binding, "c": binding},
+                    "protocol": "SelectionProtocol",
+                    "over": {"reference": {"population": "ix://test/counter/counters", "key": "a"}},
+                    "roles": {"r": binding},
                 }},
                 "items": [item],
             }),
@@ -117,13 +125,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         let source = analyze(&path);
         let request: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
-        let (members, _) = package_selection_with_read_work_units(
-            &ws,
-            &request["request"],
-            "analyze-unit",
-            filament_semantic_value::checking::CheckMode::Linked,
-            Some(2_000_000),
-        );
+        let (members, _) = package_selection(&ws, &request["request"]);
         let package_path = ws.write(
             "analyze-package.json",
             json!({
