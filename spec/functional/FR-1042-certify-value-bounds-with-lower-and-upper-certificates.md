@@ -164,7 +164,10 @@ accepts both, so the reported interval is certified at both ends.
 `Q_a(x, s)` is FR-201's one-step value of action `a`; under a workload, the
 single resolved distribution. "Progress" at `s` means a positive-probability
 successor of strictly smaller rank whose value is positive (FSpec FR-412
-`lower`), or, for the fair-minimum upper, whose value is below 1.
+`lower`), or, for the fair-minimum upper, of any value (FSpec FR-412 "Fair
+minimum"): it is required at every state outside `U` whose value is below
+1, and `U`, the targets and the states with `y = 1` need none, so a cycle
+that leads back to a positive state is ranked through its exit.
 
 | Base optimization | `lower` (`x` at most the value) | `upper` (`y` at least the value) |
 | --- | --- | --- |
