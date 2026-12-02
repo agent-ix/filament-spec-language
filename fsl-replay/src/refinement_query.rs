@@ -145,6 +145,7 @@ impl RefinementQuerySubject<'_> {
     /// the one builder path from the facade into the checker.
     pub(crate) fn checked<'p>(&'p self, package: &'p CheckedPackage) -> CheckedSubject<'p> {
         CheckedSubject {
+            reference_budget: None,
             package: SubjectPackage::Source {
                 package,
                 read: None,

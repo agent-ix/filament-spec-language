@@ -29,7 +29,7 @@ use fsl_semantics::check::{Capability, TemporalClauseNode};
 use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
-use super::derived_item::{derived_target, NoLetters, DEADLOCK_TRANSCRIPT};
+use super::derived_item::{derived_target, DEADLOCK_TRANSCRIPT};
 use super::items::{
     admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
     INVALID_VALUE, NOT_YET,
@@ -154,6 +154,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         return EngineReport::Refused(Refusal::Failed(BROKEN));
     };
     let inputs = ReplayInputs {
+        reference_budget: super::clause_item::replay_budget(system.input()),
         backend: en6::BACKEND_ID,
         package,
         binding,
@@ -210,7 +211,6 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,
-                &letters,
             )
         }),
     };
@@ -408,6 +408,7 @@ pub(super) fn zone_derived_item<'a>(
                     Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
                 };
                 let inputs = ReplayInputs {
+                    reference_budget: super::clause_item::replay_budget(system.input()),
                     backend: en6::BACKEND_ID,
                     package,
                     binding: &binding,
@@ -475,7 +476,6 @@ pub(super) fn zone_derived_item<'a>(
                                     transcript: DEADLOCK_TRANSCRIPT,
                                 },
                                 payload,
-                                &NoLetters,
                             )
                         }),
                         package.graph().terminal_keys(),

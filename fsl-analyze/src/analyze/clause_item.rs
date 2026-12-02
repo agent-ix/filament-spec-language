@@ -23,6 +23,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
+    ReferenceBudget,
 };
 use fsl_eval::simulation::protocol::{PackageProtocolProgram, ProtocolTransition};
 use fsl_eval::simulation::Limits;
@@ -303,7 +304,7 @@ impl<'a> ClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: Box::new(|payload| subject.replay(payload, &letters)),
+                        replay: Box::new(|payload| subject.replay(payload)),
                     },
                     cancel,
                 );
@@ -342,19 +343,7 @@ impl<'a> ClauseSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        let broken = || ReplayRefusal::Fault(InternalFault::new("analyze", "clause-letters"));
-        let system = ModelSystem::new(self.simulation())
-            .map_err(ReplayRefusal::Admission)?
-            .with_proof_bounds(&self.proof_bounds);
-        let letters = system.clause_letters(self.node).map_err(|_| broken())?;
-        let original = self.replay(payload, &letters);
-        match letters.take_use_failure() {
-            Some(failure) => Err(ReplayRefusal::ConsumingUse {
-                failure: Box::new(failure),
-                original: original.map(Box::new).map_err(Box::new),
-            }),
-            None => original,
-        }
+        self.replay(payload)
     }
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
@@ -385,13 +374,13 @@ impl<'a> ClauseSubject<'a> {
     fn replay(
         &self,
         payload: &TemporalCounterexample,
-        letters: &dyn fsl_eval::model_subject::ModelLetters,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let name = clause_name(self.node).map_err(|_| fault("clause-name"))?;
         let identity = self.node.identity();
         let inputs = ReplayInputs {
+            reference_budget: replay_budget(&self.input),
             backend: en1::BACKEND_ID,
             package: self.package,
             binding: &self.binding,
@@ -418,23 +407,11 @@ impl<'a> ClauseSubject<'a> {
             None if clause_has_reference_literal(self.package.graph(), self.node) => {
                 replay_wire(&inputs, shape, payload)?.1
             }
-            None => return replay_over(&inputs, shape, payload, letters),
+            None => return replay_over(&inputs, shape, payload),
         };
-        let system = ModelSystem::new(self.simulation())
-            .map_err(ReplayRefusal::Admission)?
-            .with_proof_bounds(&self.proof_bounds);
-        let letters = system
-            .clause_letters(self.node)
-            .map_err(|_| fault("clause-letters"))?;
-        fsl_replay::replay_checked_source_model_trace(
-            self.package,
-            &system,
-            self.node,
-            &envelope,
-            &letters,
-            self.limits.accounting,
-            inputs.stutter_closure,
-        )
+        let subject = fsl_replay::checked_subject(&self.simulation(), self.proof_bounds.clone())
+            .ok_or_else(|| fault("checked-source-subject"))?;
+        fsl_replay::replay_checked_source_model_trace(&subject, &envelope, inputs.stutter_closure)
     }
 }
 
@@ -493,6 +470,7 @@ fn clause_has_reference_literal(
 /// package, the subject binding, the shared limits, the source bytes and the
 /// expansion ceiling.
 pub(super) struct ReplayInputs<'r, 'a> {
+    pub(super) reference_budget: Option<ReferenceBudget>,
     pub(super) package: &'a CheckedPackage,
     pub(super) binding: &'r SubjectBinding<'a>,
     pub(super) limits: &'r AnalyzeLimits,
@@ -506,6 +484,13 @@ pub(super) struct ReplayInputs<'r, 'a> {
     /// The engine whose run the counterexample came from, which the replay
     /// request and envelope name.
     pub(super) backend: &'static str,
+}
+
+/// Retain the caller's original resource handle without copying its ledger.
+pub(crate) fn replay_budget(input: &ModelCheckInput<'_>) -> Option<ReferenceBudget> {
+    input
+        .reference_budget()
+        .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity))
 }
 
 /// How a counterexample names its item (FR-128 Inputs): the replay target,
@@ -524,7 +509,6 @@ pub(super) fn replay_over(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample,
-    letters: &dyn fsl_eval::model_subject::ModelLetters,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let (wire, envelope) = replay_wire(inputs, shape, payload)?;
     replay_model_trace_with_temporal_selections(
@@ -539,7 +523,7 @@ pub(super) fn replay_over(
             stutter_closure: inputs.stutter_closure,
         },
         &envelope,
-        letters,
+        inputs.reference_budget.clone(),
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
     )
@@ -778,6 +762,7 @@ pub(super) fn clause_name(node: &TemporalClauseNode) -> Result<QualifiedName, Cl
 /// checked package, the subject binding, the shared limits, the source bytes,
 /// and the protocol subject the counterexample was found over.
 pub(crate) struct ProtocolReplayInputs<'r, 'a> {
+    pub(crate) reference_budget: Option<ReferenceBudget>,
     pub(crate) package: &'a CheckedPackage,
     pub(crate) binding: &'r SubjectBinding<'a>,
     pub(crate) limits: &'r AnalyzeLimits,
@@ -794,7 +779,6 @@ pub(crate) fn replay_protocol_over(
     inputs: &ProtocolReplayInputs<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
-    letters: &dyn fsl_eval::model_subject::ModelLetters,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let ReplayShape {
@@ -851,7 +835,7 @@ pub(crate) fn replay_protocol_over(
         wire,
         &inputs.subject,
         &envelope,
-        letters,
+        inputs.reference_budget.clone(),
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
     )
@@ -1064,7 +1048,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: Box::new(|payload| subject.replay(payload, &letters)),
+                        replay: Box::new(|payload| subject.replay(payload)),
                     },
                     cancel,
                 );
@@ -1133,21 +1117,7 @@ impl<'a> PackageClauseSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        let broken = || ReplayRefusal::Fault(InternalFault::new("analyze", "clause-letters"));
-        let system = ModelSystem::new(self.simulation())
-            .map_err(ReplayRefusal::Admission)?
-            .with_proof_bounds(&self.proof_bounds);
-        let letters = system
-            .package_clause_letters_for_use(&self.source_clause, &self.occurrence)
-            .map_err(|_| broken())?;
-        let original = self.replay(payload, &letters);
-        match letters.take_use_failure() {
-            Some(failure) => Err(ReplayRefusal::ConsumingUse {
-                failure: Box::new(failure),
-                original: original.map(Box::new).map_err(Box::new),
-            }),
-            None => original,
-        }
+        self.replay(payload)
     }
 
     /// FR-128's replay of `payload` over the package bytes and the handoff
@@ -1156,7 +1126,6 @@ impl<'a> PackageClauseSubject<'a> {
     fn replay(
         &self,
         payload: &TemporalCounterexample,
-        letters: &dyn fsl_eval::model_subject::ModelLetters,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
@@ -1193,7 +1162,7 @@ impl<'a> PackageClauseSubject<'a> {
                 stutter_closure: selects_stutter_closure(self.temporal.as_ref()),
             },
             &envelope,
-            letters,
+            replay_budget(&self.input),
             self.limits.replay,
         )
     }
@@ -1518,7 +1487,7 @@ impl<'a> PackageProtocolWork<'a> {
                 };
                 let constraint = self.form.reductions.constraint.clone();
                 let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>| {
-                    self.replay(&trace, letters, payload)
+                    self.replay(&trace, payload)
                 });
                 let report = settle_protocol_item(
                     ProtocolItem {
@@ -1560,7 +1529,6 @@ impl<'a> PackageProtocolWork<'a> {
     fn replay(
         &self,
         trace: &ProtocolTraceSubject,
-        letters: &dyn ModelLetters,
         payload: &TemporalCounterexample<ProtocolTransition>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
@@ -1610,7 +1578,7 @@ impl<'a> PackageProtocolWork<'a> {
             self.supply,
             trace,
             &envelope,
-            letters,
+            replay_budget(&self.input),
             self.limits.replay,
         )
     }
@@ -1712,6 +1680,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         };
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let inputs = ReplayInputs {
+            reference_budget: None,
             package,
             binding: &binding,
             limits: &limits,

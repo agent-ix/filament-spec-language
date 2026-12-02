@@ -5634,6 +5634,7 @@ fn closure_path_reemits_in(library: &str) {
     let claim = crate::model_check::identity::node_occurrence(node);
     let request = |selections| CertificateRequest {
         subject: CheckedSubject {
+            reference_budget: None,
             package: SubjectPackage::Source {
                 package,
                 read: None,

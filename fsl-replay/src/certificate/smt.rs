@@ -294,6 +294,7 @@ impl<'a> RefinementSmtRequest<'a> {
                     binding: binding.clone(),
                     limits,
                     proof_bounds: Vec::new(),
+                    reference_budget: None,
                 }
                 .model_subject()
             };

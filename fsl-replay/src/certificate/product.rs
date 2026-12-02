@@ -258,6 +258,7 @@ impl<'a> ProductClosureRequest<'a> {
                     binding: binding.clone(),
                     limits: self.limits,
                     proof_bounds: Vec::new(),
+                    reference_budget: None,
                 }
                 .model_subject()
             })

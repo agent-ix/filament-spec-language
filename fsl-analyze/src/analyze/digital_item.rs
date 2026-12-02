@@ -106,6 +106,7 @@ pub(super) fn digital_clause_item<'a>(
                     Err(refusal) => return EngineReport::Refused(digital_refusal(&refusal)),
                 };
                 let inputs = ReplayInputs {
+                    reference_budget: super::clause_item::replay_budget(system.input()),
                     backend: en1::BACKEND_ID,
                     package,
                     binding: &binding,
@@ -153,7 +154,6 @@ pub(super) fn digital_clause_item<'a>(
                                 transcript: CLAUSE_TRANSCRIPT,
                             },
                             payload,
-                            &letters,
                         )
                     },
                 );

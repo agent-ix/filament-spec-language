@@ -123,6 +123,7 @@ pub fn deadlock_model_item<'a>(
     form: &TemporalItem,
 ) -> Option<ModelItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
+    let reference_budget = super::clause_item::replay_budget(input);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
@@ -168,6 +169,7 @@ pub fn deadlock_model_item<'a>(
         Box::new(move |payload: &TemporalCounterexample| {
             replay_derived(
                 &ReplayInputs {
+                    reference_budget: reference_budget.clone(),
                     backend: en1::BACKEND_ID,
                     package,
                     binding: &replay_binding,
@@ -209,7 +211,6 @@ fn replay_derived(
             transcript: DEADLOCK_TRANSCRIPT,
         },
         payload,
-        &NoLetters,
     )
 }
 
@@ -288,6 +289,7 @@ impl<'a> PackageDeadlockSubject<'a> {
                 binding: self.binding.clone(),
                 limits: super::subject_run_limits(&self.simulation()),
                 proof_bounds: self.form.proof_bounds.clone(),
+                reference_budget: None,
             },
             item: fsl_replay::CheckItem::DeadlockFreedom,
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
@@ -378,7 +380,7 @@ impl<'a> PackageDeadlockSubject<'a> {
                 stutter_closure: false,
             },
             &envelope,
-            &NoLetters,
+            super::clause_item::replay_budget(&self.owner.input()),
             self.limits.replay,
         )
     }

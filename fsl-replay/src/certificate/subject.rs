@@ -18,7 +18,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject, ProtocolSubjectData};
 use fsl_eval::simulation::model::{
     ClauseLetters, ExpansionLimits, LettersRefusal, ModelCheckInput, ModelSimulationRequest,
-    ModelSystem, PackageModelInput, PopulationUniverse,
+    ModelSystem, PackageModelInput, PopulationUniverse, ReferenceBudget,
 };
 use fsl_foundation::bound::ProofBound;
 use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
@@ -113,13 +113,20 @@ pub struct CheckedSubject<'a> {
     pub limits: SubjectRunLimits,
     /// The proof bounds the item is qualified by.
     pub proof_bounds: Vec<ProofBound>,
+    /// The original invocation's resource ledger, when one is in use.
+    /// It grants no declaration or evaluator authority.
+    pub reference_budget: Option<ReferenceBudget>,
 }
 
 impl<'a> CheckedSubject<'a> {
     /// FR-120's simulation request over the checker's own model input.
     pub(crate) fn simulation(&self) -> ModelSimulationRequest<'a> {
+        let mut input = self.package.input();
+        if let Some((budget, identity)) = &self.reference_budget {
+            input = input.with_reference_budget(std::sync::Arc::clone(budget), *identity);
+        }
         ModelSimulationRequest {
-            input: self.package.input(),
+            input,
             packages: self.binding.packages,
             normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,

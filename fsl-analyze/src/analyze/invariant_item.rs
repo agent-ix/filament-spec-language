@@ -23,7 +23,6 @@ use fsl_semantics::check::DeclarationFamily;
 use ix_trace_rs::implements;
 
 use super::clause_item::{replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
-use super::derived_item::NoLetters;
 use super::items::{run_model_item, CounterexampleReplayFn, ModelItem};
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
@@ -50,6 +49,7 @@ pub(super) fn invariant_item<'a>(
     })?;
     let name =
         QualifiedName::new(vec![filament_exact::Identifier::new(clause.name()).ok()?]).ok()?;
+    let reference_budget = super::clause_item::replay_budget(input);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
@@ -101,6 +101,7 @@ pub(super) fn invariant_item<'a>(
         Box::new(move |payload: &TemporalCounterexample| {
             replay_over(
                 &ReplayInputs {
+                    reference_budget: reference_budget.clone(),
                     backend: en1::BACKEND_ID,
                     package,
                     binding: &replay_binding,
@@ -118,7 +119,6 @@ pub(super) fn invariant_item<'a>(
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,
-                &NoLetters,
             )
         });
     Some(
@@ -249,6 +249,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 binding: self.binding.clone(),
                 limits: super::subject_run_limits(&self.simulation()),
                 proof_bounds: self.form.proof_bounds.clone(),
+                reference_budget: None,
             },
             item: fsl_replay::CheckItem::Invariant {
                 node: &self.clause.identity,
@@ -317,7 +318,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 stutter_closure: false,
             },
             &envelope,
-            &NoLetters,
+            super::clause_item::replay_budget(&self.owner.input()),
             self.limits.replay,
         )
     }

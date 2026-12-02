@@ -50,7 +50,7 @@ use fsl_eval::model_subject::{
 use fsl_eval::simulation::model::{
     ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState,
     ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ProtocolDefinition,
-    TerminalClass,
+    ReferenceBudget, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
@@ -87,6 +87,7 @@ mod qsl_2204_tc1070;
 pub(super) use self::timed::timed_prefix;
 
 use crate::bounds::ReplayLimits;
+use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
 use crate::model_check::counterexample::{
     undefined_finding, ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
@@ -856,9 +857,8 @@ fn no_value() -> ModelTraceSettlement {
 /// FR-128: replay `envelope`'s model counterexample over `subject`, with
 /// FR-098's request `wire` supplying the package reference, the byte
 /// provision (domain packages by package identity and initial-state snapshots by
-/// document labels) and the limits. `letters` reads the `holds` atoms of an authored
-/// clause at a replayed state (FR-125), as the engine that found the
-/// counterexample read them.
+/// document labels) and the limits. Replay reads the authored clause's atoms
+/// from its own recompiled package and admitted model (FR-125).
 ///
 /// Refuses, with no partial result, when the request does not decode, by
 /// FR-098's recompile rules, for a counterexample
@@ -877,14 +877,14 @@ pub fn replay_model_trace(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
-    letters: &dyn ModelLetters,
+    reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_model_trace_with_temporal_selections(
         wire,
         subject,
         envelope,
-        letters,
+        reference_budget,
         &[],
         replay_limits,
     )
@@ -1311,7 +1311,7 @@ pub fn replay_model_trace_from_package(
     supply: HandoffSupply<'_>,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
-    letters: &dyn ModelLetters,
+    reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
@@ -1368,9 +1368,12 @@ pub fn replay_model_trace_from_package(
         &bare,
         envelope.occurrence_key(),
     )?)?;
-    let input =
+    let mut input =
         fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.spine.model)
             .map_err(|_| fault("package-route-input"))?;
+    if let Some((budget, identity)) = reference_budget {
+        input = input.with_reference_budget(budget, identity);
+    }
     if subject.timed.is_some() {
         return Err(fault("package-route-replays-no-timed-reading-yet"));
     }
@@ -1489,21 +1492,23 @@ pub fn replay_model_trace_from_package(
             recompiled: clause.fairness().to_vec(),
         }));
     }
-    let (settlement, hints) = settle(
+    let letters = own_clause_letters(&system, &clause, envelope.occurrence_key())?;
+    let original = settle(
         &system,
         payload,
         Some(FormulaReplay {
             clause: &clause,
-            letters,
+            letters: &letters,
             meter,
         }),
         subject.stutter_closure,
-    )?;
-    Ok(ModelTraceReplayResult {
+    )
+    .map(|(settlement, hints)| ModelTraceReplayResult {
         settlement,
         hints,
         terminals: input.input().terminal_keys(),
-    })
+    });
+    finish_own_letters(Some(&letters), original)
 }
 
 /// Replay a model trace while recompiling with explicit temporal clock selections.
@@ -1511,12 +1516,13 @@ pub fn replay_model_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
-    letters: &dyn ModelLetters,
+    reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_on(
         wire,
+        reference_budget,
         temporal_selections,
         replay_limits,
         |package, simulation, meter| {
@@ -1527,8 +1533,13 @@ pub fn replay_model_trace_with_temporal_selections(
             if let Some(clause) = resolve_invariant(envelope, package.0)? {
                 let system =
                     ModelSystem::new(simulation(subject)).map_err(ReplayRefusal::Admission)?;
-                return invariant(&system, envelope.family_payload(), clause.name())
-                    .map(|settlement| (settlement, Vec::new()));
+                return invariant(&system, envelope.family_payload(), clause.name()).map(
+                    |settlement| ModelTraceReplayResult {
+                        settlement,
+                        hints: Vec::new(),
+                        terminals: package.0.graph().terminal_keys(),
+                    },
+                );
             }
             let clause = resolve_item(envelope, package.0, DerivedAnchors::Model, |clause| {
                 let payload = envelope.family_payload();
@@ -1547,12 +1558,20 @@ pub fn replay_model_trace_with_temporal_selections(
             }
             .map_err(ReplayRefusal::Admission)?;
             let evaluator_clause = clause.map(|clause| clause.evaluator_view());
-            let formula = evaluator_clause.as_ref().map(|clause| FormulaReplay {
-                clause,
-                letters,
-                meter,
-            });
-            match &subject.timed {
+            let letters = evaluator_clause
+                .as_ref()
+                .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
+                .transpose()?;
+            let formula =
+                evaluator_clause
+                    .as_ref()
+                    .zip(letters.as_ref())
+                    .map(|(clause, letters)| FormulaReplay {
+                        clause,
+                        letters,
+                        meter,
+                    });
+            let original = match &subject.timed {
                 Some(reading) => timed::settle(
                     &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
                     envelope.family_payload(),
@@ -1566,6 +1585,12 @@ pub fn replay_model_trace_with_temporal_selections(
                     subject.stutter_closure,
                 ),
             }
+            .map(|(settlement, hints)| ModelTraceReplayResult {
+                settlement,
+                hints,
+                terminals: package.0.graph().terminal_keys(),
+            });
+            finish_own_letters(letters.as_ref(), original)
         },
     )
 }
@@ -1588,14 +1613,35 @@ pub fn replay_model_trace_with_temporal_selections(
 /// differs, or witness re-execution refuses.
 #[implements("FR-621-AC-31", "FR-128-AC-18")]
 pub fn replay_checked_source_model_trace(
-    package: &CheckedPackage,
-    system: &ModelSystem<'_>,
-    node: &fsl_semantics::check::TemporalClauseNode,
+    subject: &CheckedSubject<'_>,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
-    letters: &dyn ModelLetters,
-    meter: ScalarLimits,
     stutter_closure: bool,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let SubjectPackage::Source { package, .. } = subject.package else {
+        return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
+            clause_node: envelope.clause_node().clone(),
+        }));
+    };
+    let node = package
+        .graph()
+        .temporal_clauses()
+        .iter()
+        .find(|node| {
+            node.identity() == *envelope.clause_node()
+                && node.claim() == envelope.occurrence_key().origin()
+        })
+        .or_else(|| {
+            package
+                .graph()
+                .temporal_clauses()
+                .iter()
+                .find(|node| node.identity() == *envelope.clause_node())
+        })
+        .ok_or_else(|| {
+            refused(ModelTraceRefusal::UnknownTemporalClause {
+                clause_node: envelope.clause_node().clone(),
+            })
+        })?;
     let expected_key = OccurrenceKey::new(node.identity(), node.claim().clone());
     if envelope.clause_node() != &node.identity() || envelope.occurrence_key() != &expected_key {
         return Err(refused(ModelTraceRefusal::ItemIdentity {
@@ -1614,17 +1660,23 @@ pub fn replay_checked_source_model_trace(
             recompiled: clause.fairness().to_vec(),
         }));
     }
+    let system = ModelSystem::new(subject.simulation())
+        .map_err(ReplayRefusal::Admission)?
+        .with_proof_bounds(&subject.proof_bounds);
+    let letters = own_clause_letters(&system, &evaluator_clause, envelope.occurrence_key())?;
     let formula = Some(FormulaReplay {
         clause: &evaluator_clause,
-        letters,
-        meter,
+        letters: &letters,
+        meter: subject.limits.meter,
     });
-    let (settlement, hints) = settle(system, payload, formula, stutter_closure)?;
-    Ok(ModelTraceReplayResult {
-        settlement,
-        hints,
-        terminals: package.graph().terminal_keys(),
-    })
+    let original = settle(&system, payload, formula, stutter_closure).map(|(settlement, hints)| {
+        ModelTraceReplayResult {
+            settlement,
+            hints,
+            terminals: package.graph().terminal_keys(),
+        }
+    });
+    finish_own_letters(Some(&letters), original)
 }
 
 /// FR-237: the replay of a counterexample over the timed subject `timed`,
@@ -1690,14 +1742,14 @@ pub fn replay_protocol_trace(
     wire: ReplayRequestWire,
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
-    letters: &dyn ModelLetters,
+    reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_protocol_trace_with_temporal_selections(
         wire,
         subject,
         envelope,
-        letters,
+        reference_budget,
         &[],
         replay_limits,
     )
@@ -1708,12 +1760,13 @@ pub fn replay_protocol_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
-    letters: &dyn ModelLetters,
+    reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_on(
         wire,
+        reference_budget,
         temporal_selections,
         replay_limits,
         |package, simulation, meter| {
@@ -1745,7 +1798,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
             let replayed = ProtocolReplay {
                 payload,
                 clause: evaluator_clause.as_ref(),
-                letters,
+                claim: envelope.occurrence_key(),
                 meter,
             };
             let loop_proof_target = match &payload.kind {
@@ -1799,7 +1852,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
                     .with_max_live_instances(live_instances),
                 )?,
             };
-            Ok((settlement, Vec::new()))
+            Ok(settlement)
         },
     )
 }
@@ -1815,7 +1868,7 @@ pub fn replay_protocol_trace_from_package(
     supply: HandoffSupply<'_>,
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
-    letters: &dyn ModelLetters,
+    reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
@@ -1868,9 +1921,12 @@ pub fn replay_protocol_trace_from_package(
                 .map_err(fsl_package::DependencyJoinRefusal::from)
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
-    let input =
+    let mut input =
         fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.spine.model)
             .map_err(|_| fault("package-route-input"))?;
+    if let Some((budget, identity)) = reference_budget {
+        input = input.with_reference_budget(budget, identity);
+    }
     if subject.model.timed.is_some() {
         return Err(fault("package-route-replays-no-timed-reading-yet"));
     }
@@ -2010,7 +2066,7 @@ pub fn replay_protocol_trace_from_package(
     let replayed = ProtocolReplay {
         payload,
         clause: clause.as_ref(),
-        letters,
+        claim: envelope.occurrence_key(),
         meter,
     };
     let live_instances = live_instance_bound(subject.max_live_instances);
@@ -2051,18 +2107,14 @@ pub fn replay_protocol_trace_from_package(
             .with_max_live_instances(live_instances),
         )?,
     };
-    Ok(ModelTraceReplayResult {
-        settlement,
-        hints: Vec::new(),
-        terminals: input.input().terminal_keys(),
-    })
+    Ok(settlement)
 }
 
 /// What a protocol replay settles over its rebuilt system.
 struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     clause: Option<&'r CheckedTemporalClause>,
-    letters: &'r dyn ModelLetters,
+    claim: &'r OccurrenceKey,
     meter: ScalarLimits,
 }
 
@@ -2090,8 +2142,13 @@ impl ProtocolReplay<'_> {
     fn settle<M: MemoryModel>(
         &self,
         system: &ProtocolSystem<'_, M>,
-    ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.payload;
+        let result_of = |settlement| ModelTraceReplayResult {
+            settlement,
+            hints: Vec::new(),
+            terminals: system.model().input().terminal_keys(),
+        };
         refuse_closure_alphabet(payload)?;
         if let Some(clause) = self.clause {
             admitted_over(system.model(), clause, payload.over_binding.as_ref())?;
@@ -2136,95 +2193,102 @@ impl ProtocolReplay<'_> {
             }));
         }
         let Some((positions, steps)) = replayed else {
-            return Ok(no_value());
+            return Ok(result_of(no_value()));
         };
         if let Some(lasso) = payload.lasso.as_ref() {
             close_loop(system, &positions, lasso.clone())?;
         }
-        Ok(match (&payload.kind, self.clause) {
-            (CounterexampleKind::Deadlock, _) => deadlock(system, payload, &positions, &steps)?,
-            (CounterexampleKind::TimeLock, _) => {
-                return Err(refused(ModelTraceRefusal::TimeLockUntimed))
-            }
-            (CounterexampleKind::Race(race), _) => {
-                if reproduces(
-                    &steps,
-                    race,
-                    system
-                        .memory()
-                        .models()
-                        .contains(&filament_semantic_value::memory::MemoryModelName::Tso),
-                ) {
-                    ModelTraceSettlement::Reproduced {
-                        value: ModelTraceValue::Truth(false),
-                        trace_position: payload.trace_position(),
-                    }
-                } else {
-                    disagrees(Category::Success)
+        let letters = self
+            .clause
+            .map(|clause| own_clause_letters(system.model(), clause, self.claim))
+            .transpose()?;
+        let formula = self
+            .clause
+            .zip(letters.as_ref())
+            .map(|(clause, letters)| FormulaReplay {
+                clause,
+                letters,
+                meter: self.meter,
+            });
+        let original = (|| {
+            Ok(match (&payload.kind, formula.as_ref()) {
+                (CounterexampleKind::Deadlock, _) => deadlock(system, payload, &positions, &steps)?,
+                (CounterexampleKind::TimeLock, _) => {
+                    return Err(refused(ModelTraceRefusal::TimeLockUntimed))
                 }
-            }
-            (CounterexampleKind::UndefinedEvaluation(claimed), clause) => {
-                let reads = match clause {
-                    Some(clause) => {
-                        let formula = FormulaReplay {
-                            clause,
-                            letters: self.letters,
-                            meter: self.meter,
-                        };
-                        match undefined_letter(system, payload, &positions, &formula)? {
-                            LetterRead::NoValue => return Ok(no_value()),
-                            LetterRead::Read(first) => ItemReads::Authored(first),
+                (CounterexampleKind::Race(race), _) => {
+                    if reproduces(
+                        &steps,
+                        race,
+                        system
+                            .memory()
+                            .models()
+                            .contains(&filament_semantic_value::memory::MemoryModelName::Tso),
+                    ) {
+                        ModelTraceSettlement::Reproduced {
+                            value: ModelTraceValue::Truth(false),
+                            trace_position: payload.trace_position(),
                         }
+                    } else {
+                        disagrees(Category::Success)
                     }
-                    None => ItemReads::Deadlock,
-                };
-                undefined(system, &NoConstraints, payload, &positions, claimed, &reads)?
-            }
-            (CounterexampleKind::Formula, Some(clause)) => {
-                let formula = FormulaReplay {
-                    clause,
-                    letters: self.letters,
-                    meter: self.meter,
-                };
-                check_formula(system, payload, &positions, &formula, |lasso| {
-                    let Some(states) = loop_states_of(system, payload, &positions, lasso.clone())?
-                    else {
-                        return Ok(Err(no_value()));
-                    };
-                    if let Some(constraint) = unfair_member(system, &states, lasso, &fairness)? {
-                        return Err(refused(ModelTraceRefusal::UnfairProtocolLasso {
-                            constraint: Box::new(constraint),
-                        }));
-                    }
-                    Ok(Ok(states))
-                })?
-                .0
-            }
-            (CounterexampleKind::Formula, None) => {
-                return Err(fault("formula-counterexample-names-a-clause"))
-            }
-            (CounterexampleKind::LoopProof(claimed), _) => {
-                let Some(position) = positions.last() else {
-                    return Err(fault("loop-proof-prefix-has-final-position"));
-                };
-                let reproduced =
-                    system
-                        .loop_proof_violation(&position.state)
-                        .is_some_and(|violation| {
-                            violation.repeat.0 == claimed.repeat
-                                && loop_proof_failure(violation.failure.clone())
-                                    == Some(claimed.failure)
-                        });
-                if reproduced {
-                    ModelTraceSettlement::Reproduced {
-                        value: ModelTraceValue::Truth(false),
-                        trace_position: payload.trace_position(),
-                    }
-                } else {
-                    disagrees(Category::Success)
                 }
-            }
-        })
+                (CounterexampleKind::UndefinedEvaluation(claimed), formula) => {
+                    let reads = match formula {
+                        Some(formula) => {
+                            match undefined_letter(system, payload, &positions, formula)? {
+                                LetterRead::NoValue => return Ok(no_value()),
+                                LetterRead::Read(first) => ItemReads::Authored(first),
+                            }
+                        }
+                        None => ItemReads::Deadlock,
+                    };
+                    undefined(system, &NoConstraints, payload, &positions, claimed, &reads)?
+                }
+                (CounterexampleKind::Formula, Some(formula)) => {
+                    check_formula(system, payload, &positions, formula, |lasso| {
+                        let Some(states) =
+                            loop_states_of(system, payload, &positions, lasso.clone())?
+                        else {
+                            return Ok(Err(no_value()));
+                        };
+                        if let Some(constraint) = unfair_member(system, &states, lasso, &fairness)?
+                        {
+                            return Err(refused(ModelTraceRefusal::UnfairProtocolLasso {
+                                constraint: Box::new(constraint),
+                            }));
+                        }
+                        Ok(Ok(states))
+                    })?
+                    .0
+                }
+                (CounterexampleKind::Formula, None) => {
+                    return Err(fault("formula-counterexample-names-a-clause"))
+                }
+                (CounterexampleKind::LoopProof(claimed), _) => {
+                    let Some(position) = positions.last() else {
+                        return Err(fault("loop-proof-prefix-has-final-position"));
+                    };
+                    let reproduced =
+                        system
+                            .loop_proof_violation(&position.state)
+                            .is_some_and(|violation| {
+                                violation.repeat.0 == claimed.repeat
+                                    && loop_proof_failure(violation.failure.clone())
+                                        == Some(claimed.failure)
+                            });
+                    if reproduced {
+                        ModelTraceSettlement::Reproduced {
+                            value: ModelTraceValue::Truth(false),
+                            trace_position: payload.trace_position(),
+                        }
+                    } else {
+                        disagrees(Category::Success)
+                    }
+                }
+            })
+        })();
+        finish_own_letters(letters.as_ref(), original.map(result_of))
     }
 }
 
@@ -2251,16 +2315,14 @@ type PackageWithLibrary<'p> = (&'p CheckedPackage, LibraryName);
 /// and the request's evaluation meter.
 fn replay_on(
     wire: ReplayRequestWire,
+    reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
     replay: impl for<'p> FnOnce(
         PackageWithLibrary<'p>,
         &dyn Fn(&ModelTraceSubject) -> ModelSimulationRequest<'p>,
         ScalarLimits,
-    ) -> Result<
-        (ModelTraceSettlement, Vec<StrongFairnessHint>),
-        ReplayRefusal,
-    >,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let request = ReplayRequest::decode(wire, replay_limits)?;
     let limits = request_limits(
@@ -2272,24 +2334,25 @@ fn replay_on(
     let documents = request.byte_provision().snapshots();
     let meter = request.accounting_limits();
     let package = compiled.checked.package();
-    let simulation = |subject: &ModelTraceSubject| ModelSimulationRequest {
-        input: fsl_eval::simulation::model::ModelCheckInput::source(package),
-        packages: &compiled.packages,
-        normalization: limits.spine.model,
-        snapshots: &documents,
-        initial: subject.initial.clone(),
-        universes: subject.universes.clone(),
-        observation: limits.observation,
-        expansion: subject.expansion,
-        meter,
-        emit: limits.spine.package.emit(),
+    let simulation = |subject: &ModelTraceSubject| {
+        let mut input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+        if let Some((budget, identity)) = &reference_budget {
+            input = input.with_reference_budget(std::sync::Arc::clone(budget), *identity);
+        }
+        ModelSimulationRequest {
+            input,
+            packages: &compiled.packages,
+            normalization: limits.spine.model,
+            snapshots: &documents,
+            initial: subject.initial.clone(),
+            universes: subject.universes.clone(),
+            observation: limits.observation,
+            expansion: subject.expansion,
+            meter,
+            emit: limits.spine.package.emit(),
+        }
     };
-    let (settlement, hints) = replay((package, compiled.package.clone()), &simulation, meter)?;
-    Ok(ModelTraceReplayResult {
-        settlement,
-        hints,
-        terminals: package.graph().terminal_keys(),
-    })
+    replay((package, compiled.package.clone()), &simulation, meter)
 }
 
 pub(super) fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
@@ -2736,6 +2799,44 @@ struct FormulaReplay<'a> {
     clause: &'a CheckedTemporalClause,
     letters: &'a dyn ModelLetters,
     meter: ScalarLimits,
+}
+
+/// Prepare atom and activation reads from the replay's own admitted package.
+fn own_clause_letters<'s, 'p>(
+    system: &'s ModelSystem<'p>,
+    clause: &'s CheckedTemporalClause,
+    claim: &'s OccurrenceKey,
+) -> Result<ClauseLetters<'s, 'p>, ReplayRefusal> {
+    let letters = match system.source_package() {
+        Some(package) => {
+            let node = package
+                .graph()
+                .temporal_clauses()
+                .iter()
+                .find(|node| node.identity() == *claim.node() && node.claim() == claim.origin())
+                .ok_or_else(|| {
+                    refused(ModelTraceRefusal::UnknownTemporalClause {
+                        clause_node: claim.node().clone(),
+                    })
+                })?;
+            system.clause_letters(node)
+        }
+        None => system.package_clause_letters(clause, claim.node()),
+    };
+    letters.map_err(|_| fault("the-replayed-checked-clause-has-letters"))
+}
+
+fn finish_own_letters(
+    letters: Option<&ClauseLetters<'_, '_>>,
+    original: Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    match letters.and_then(ClauseLetters::take_use_failure) {
+        Some(failure) => Err(ReplayRefusal::ConsumingUse {
+            failure: Box::new(failure),
+            original: original.map(Box::new).map_err(Box::new),
+        }),
+        None => original,
+    }
 }
 
 /// The refusal of a model step that is not enabled.

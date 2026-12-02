@@ -9,9 +9,7 @@
 
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::model_subject::{
-    ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
-};
+use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
     live_instance_bound, over_reference, Capacities, MemoryModel, ProtocolFairness,
@@ -41,7 +39,7 @@ use fsl_replay::shared_wire::{protocol_send_record_wire, protocol_transition_wir
 
 use super::manifest::BACKEND_ID;
 use crate::analyze::{
-    derived_target, replay_protocol_over, AnalyzeItem, AnalyzeLimits, EngineReport, NoLetters,
+    derived_target, replay_protocol_over, AnalyzeItem, AnalyzeLimits, EngineReport,
     ProtocolReplayInputs, Refusal, ReplayShape, SourceProvision, SubjectBinding,
 };
 
@@ -959,10 +957,6 @@ impl Run<'_, '_> {
             ),
             None => None,
         };
-        let letters: &dyn ModelLetters = match &clause_letters {
-            Some(letters) => letters,
-            None => &NoLetters,
-        };
         let item = match (&clause_letters, clause) {
             (Some(letters), Some(node)) => ModelCheckItem::Clause {
                 clause: node.clause(),
@@ -1016,6 +1010,7 @@ impl Run<'_, '_> {
             }
         };
         let inputs = ProtocolReplayInputs {
+            reference_budget: crate::analyze::clause_item::replay_budget(model.input()),
             package: self.package,
             binding: self.binding,
             limits: self.limits,
@@ -1033,7 +1028,7 @@ impl Run<'_, '_> {
             &ModelCheckLimits::default(),
             &certificate,
             cancel,
-            |payload| allocation.capture(replay_protocol_over(&inputs, shape, payload, letters)),
+            |payload| allocation.capture(replay_protocol_over(&inputs, shape, payload)),
         );
         if let Some(record) = allocation.take() {
             return Err(ReplayFault::Admission(Box::new(
