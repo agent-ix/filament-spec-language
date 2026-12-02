@@ -5248,7 +5248,7 @@ fn checked_dispatch_tables(
     clippy::too_many_arguments,
     reason = "one internal combinator of the independently retained producer decision families"
 )]
-#[implements("FR-531-AC-65", "FR-531-AC-68")]
+#[implements("FR-383-AC-38", "FR-531-AC-65", "FR-531-AC-68")]
 fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
