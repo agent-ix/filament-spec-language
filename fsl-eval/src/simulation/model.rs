@@ -542,7 +542,7 @@ pub enum ClauseOutcome {
 impl ClauseOutcome {
     /// Snapshot a family-owned incomplete cause into the shared clause result.
     #[implements("FR-090-AC-27")]
-    pub fn from_incomplete_cause(
+    pub(crate) fn from_incomplete_cause(
         cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
     ) -> Self {
         Self::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
