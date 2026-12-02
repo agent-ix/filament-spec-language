@@ -88,7 +88,7 @@ repositories, schemas, CLI/wire adoption and broader integration.
 | FR-030-AC-3 | Foreign context, missing/duplicate selected clauses and unavailable extraction refuse without a package; each foreign context field retains its distinct typed preflight cause before extraction. | Test (TC-108) |
 | FR-030-AC-4 | Verified original/body coordinates remain exact at body EOF and with trailing layout; invalid body identity and out-of-range mapping requests refuse. | Test (TC-108) |
 | FR-030-AC-5 | Original byte/line and spine limits return incomplete, with successful fresh retry; a build without `fsl-replay`'s `quire-extraction` calls no Quire extraction. | Test (TC-108) |
-| FR-030-AC-6 | Exact lowercase `filament` fences are selected and retain the original bytes, identity and verified source map. An artifact containing only an obsolete `quire` clause fence, or one containing both `filament` and obsolete `quire` clause fences, refuses through the actual Quire extractor with its diagnostics retained; neither returns a successful empty or partial fence selection. A text-only artifact still yields an empty fence selection. | Test |
+| FR-030-AC-6 | Exact lowercase `filament` fences are selected and retain the original bytes, identity and verified source map. Under `Invariants`, an invalid clause tag (`quire`, `fsl`, `Filament`, `QUIRE`, empty, unknown or malformed namespaced), alone or beside a valid `filament` fence, refuses through the actual Quire extractor with its diagnostics retained; neither returns a successful empty or partial fence selection. A nonsemantic Notes fence still yields an empty selection, as do valid carried `ocl`, `sysml`, `fretish` and namespaced clauses. | Test |
 
 ## Dependencies
 

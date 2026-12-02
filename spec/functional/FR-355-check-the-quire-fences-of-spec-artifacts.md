@@ -92,10 +92,11 @@ limit, and `StageFailure::Cancelled` when the run is cancelled.
 - When an artifact holds a `filament` fence and declares no object type the
   package admits, `check_fences` SHALL report the fence with
   `missing_declaration`/`missing-name` naming the artifact's id.
-- A fence in another admitted language SHALL get no `FenceResult`. An obsolete
-  `quire` clause language is invalid and SHALL refuse the whole inventory through
-  Quire extraction, including when it is the only clause fence; it SHALL NOT be
-  interpreted as an unchecked language or a successful empty selection.
+- A semantic clause fence in another admitted language SHALL get no `FenceResult`.
+  An invalid language under `Invariants` SHALL refuse the whole inventory through
+  Quire extraction, including when it is the only clause fence; it SHALL NOT become
+  an unchecked language or a successful empty selection. Quire owns semantic
+  clause scoping; a nonsemantic Notes fence is not a clause declaration.
 - Generated fallback extraction identities SHALL end in `#filament`, and generated
   synthetic invariant identities SHALL end in `#filament-N` for the existing
   one-based fence index. Caller-supplied identities and clause-id identities,
@@ -114,12 +115,12 @@ limit, and `StageFailure::Cancelled` when the run is cancelled.
 | FR-355-AC-2 | The AC-1 artifact with four more clauses, `present(self.verified)`, `self.account_id`, `self.nickname` and `self.suspended and`, gives six `FenceResult`s: the first two have no diagnostic; `present(self.verified)` has `ill_typed`/`type-mismatch`, since `verified` is not optional; `self.account_id` has `ill_typed`/`non-boolean-root`, since an `Integer` stands where the clause needs a `Boolean` (FR-104-AC-3); `self.nickname` has `ill_typed`/`type-mismatch` for an absent direct field under Value Complete (FR-361-AC-13, FR-110); `self.suspended and` has `invalid_syntax`/`unexpected-token` at the generated invariant boundary. Each refusal names the artifact's path and the line inside its fence where the error is. | Test (TC-901) |
 | FR-355-AC-3 | The AC-1 inventory with an `enumeration` artifact `tier` declaring the values `Standard` and `Gold`, and a clause of `account` that names it, `self.verified implies Accounts::tier::Gold = Accounts::tier::Gold` under the alias `Accounts`, gives that clause a successful `FenceResult` with no diagnostic. A separate clause `let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold] in size(filter(x in tiers: true)) = 1` also succeeds. A clause `deref(self).verified` gives `unsupported_construct`/`expression-form`, because Value Complete omits dereference (FR-361 item 17, FR-361-AC-13; FR-110). AC-1's two `FenceResult`s remain without diagnostics. | Test (TC-901) |
 | FR-355-AC-4 | A fence body written on its second line, after an indented first line, reports its refusal at the artifact line and column of the offending token, computed through the fence's source map, for an artifact with CRLF line endings and for the same artifact with LF line endings. | Test (TC-901) |
-| FR-355-AC-5 | An artifact whose only fence is labelled `text` gives no `FenceResult`; an artifact with a `filament` fence whose frontmatter names an object type no supplied manifest declares gives one `FenceResult` with `missing_declaration`/`missing-name` naming the artifact's id. | Test (TC-901) |
+| FR-355-AC-5 | An artifact whose only fence is labelled `text` under nonsemantic `Notes` gives no `FenceResult`; an artifact with a `filament` fence whose frontmatter names an object type no supplied manifest declares gives one `FenceResult` with `missing_declaration`/`missing-name` naming the artifact's id. | Test (TC-901) |
 | FR-355-AC-6 | The AC-2 inventory checked twice gives equal reports; checked with a cancelled `Cancel` it returns `StageFailure::Cancelled` and no report. | Test (TC-901) |
 | FR-355-AC-7 | An inventory refused by FR-056, an unavailable fence extraction, and a reached check limit each return the corresponding typed whole-inventory `StageFailure`, with no `FenceReport` or partial `FenceResult`s. | Test (TC-901) |
 | FR-355-AC-8 | For every extracted `filament` fence body, the operation calls `SourceMap::verify` before translating any offset from that body; if verification does not succeed, no offset from that body is translated. | Test (TC-901) |
 | FR-355-AC-9 | `check_fences` and its callees read no filesystem path, process environment, clock, or search location beyond the operation's explicit inputs. | Inspection |
-| FR-355-AC-10 | An inventory with an obsolete `quire` clause fence, alone or following a valid `filament` fence, returns a typed whole-inventory refusal and no `FenceReport`. Accepted Filament fences keep the original clause id, source identity and mapped span; generated synthetic identities use `#filament-N`, never `#quire-N`. | Test |
+| FR-355-AC-10 | An inventory with an invalid clause tag (`quire`, `fsl`, `Filament`, `QUIRE`, empty, unknown or malformed namespaced) under `Invariants`, alone or beside a valid `filament` fence, returns a typed whole-inventory refusal and no `FenceReport`. Accepted Filament fences keep the original clause id, source identity and mapped span; generated synthetic identities use `#filament-N`, never `#quire-N`. Nonsemantic Notes fences and valid carried-language clauses do not become Filament results. | Test |
 
 ## Dependencies
 
