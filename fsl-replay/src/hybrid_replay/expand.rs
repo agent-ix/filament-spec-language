@@ -258,41 +258,93 @@ impl Exp {
     /// `self` with each variable, activation variable and capture read
     /// replaced by `replace`'s expression, where it gives one.
     pub(crate) fn map_reads(&self, replace: &impl Fn(&Self) -> Option<Self>) -> Self {
-        let map = |e: &Self| Box::new(e.map_reads(replace));
-        match self {
-            Self::Variable(_) | Self::Activation(_) | Self::Capture(_) => {
-                replace(self).unwrap_or_else(|| self.clone())
+        use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+        use std::convert::Infallible;
+
+        struct MapReads<'e, F>(F, std::marker::PhantomData<&'e Exp>);
+
+        impl<'e, F: Fn(&Exp) -> Option<Exp>> Fold for MapReads<'e, F> {
+            type Node = &'e Exp;
+            type Frame = &'e Exp;
+            type Out = Exp;
+            type Err = Infallible;
+
+            fn enter(
+                &mut self,
+                node: Self::Node,
+                kids: &mut Kids<'_, '_, Self::Node>,
+            ) -> Result<Entered<Self::Frame, Exp>, Infallible> {
+                match node {
+                    Exp::Negate(a) | Exp::Not(a) | Exp::Ranged { value: a, .. } => kids.push(a),
+                    Exp::Arithmetic(_, a, b, _) | Exp::Compare(_, a, b) | Exp::Logic(_, a, b) => {
+                        kids.extend([a.as_ref(), b.as_ref()]);
+                    }
+                    Exp::Conditional(a, b, c, _) => {
+                        kids.extend([a.as_ref(), b.as_ref(), c.as_ref()]);
+                    }
+                    Exp::Recursive(call) => kids.extend(call.arguments.iter()),
+                    Exp::Variable(_) | Exp::Activation(_) | Exp::Capture(_) => {
+                        return Ok(Entered::Done(
+                            (self.0)(node).unwrap_or_else(|| node.clone()),
+                        ));
+                    }
+                    Exp::Parameter(_) | Exp::Number(_) | Exp::Boolean(_) => {
+                        return Ok(Entered::Done(node.clone()));
+                    }
+                }
+                Ok(Entered::Open(node))
             }
-            Self::Parameter(_) | Self::Number(_) | Self::Boolean(_) => self.clone(),
-            Self::Negate(a) => Self::Negate(map(a)),
-            Self::Not(a) => Self::Not(map(a)),
-            Self::Arithmetic(op, a, b, locus) => {
-                Self::Arithmetic(*op, map(a), map(b), locus.clone())
+
+            fn exit(&mut self, node: Self::Frame, kids: &mut [Exp]) -> Result<Exp, Infallible> {
+                let mut children = kids.iter_mut();
+                let mut next = || {
+                    Box::new(std::mem::replace(
+                        children.next().expect("each named child has a result"),
+                        Exp::Boolean(false),
+                    ))
+                };
+                Ok(match node {
+                    Exp::Negate(_) => Exp::Negate(next()),
+                    Exp::Not(_) => Exp::Not(next()),
+                    Exp::Arithmetic(op, _, _, locus) => {
+                        Exp::Arithmetic(*op, next(), next(), locus.clone())
+                    }
+                    Exp::Compare(op, _, _) => Exp::Compare(*op, next(), next()),
+                    Exp::Logic(op, _, _) => Exp::Logic(*op, next(), next()),
+                    Exp::Conditional(_, _, _, locus) => {
+                        Exp::Conditional(next(), next(), next(), locus.clone())
+                    }
+                    Exp::Ranged {
+                        range, role, locus, ..
+                    } => Exp::Ranged {
+                        value: next(),
+                        range: range.clone(),
+                        role: *role,
+                        locus: locus.clone(),
+                    },
+                    Exp::Recursive(call) => Exp::Recursive(RecursiveCall {
+                        function: call.function,
+                        arguments: kids
+                            .iter_mut()
+                            .map(|child| std::mem::replace(child, Exp::Boolean(false)))
+                            .collect(),
+                        measured: call.measured.clone(),
+                        result: call.result.clone(),
+                        locus: call.locus.clone(),
+                    }),
+                    Exp::Variable(_)
+                    | Exp::Activation(_)
+                    | Exp::Capture(_)
+                    | Exp::Parameter(_)
+                    | Exp::Number(_)
+                    | Exp::Boolean(_) => unreachable!("leaves finish on entry"),
+                })
             }
-            Self::Compare(op, a, b) => Self::Compare(*op, map(a), map(b)),
-            Self::Logic(op, a, b) => Self::Logic(*op, map(a), map(b)),
-            Self::Conditional(a, b, c, locus) => {
-                Self::Conditional(map(a), map(b), map(c), locus.clone())
-            }
-            Self::Ranged {
-                value,
-                range,
-                role,
-                locus,
-            } => Self::Ranged {
-                value: map(value),
-                range: range.clone(),
-                role: *role,
-                locus: locus.clone(),
-            },
-            Self::Recursive(call) => Self::Recursive(RecursiveCall {
-                arguments: call
-                    .arguments
-                    .iter()
-                    .map(|argument| argument.map_reads(replace))
-                    .collect(),
-                ..call.clone()
-            }),
+        }
+
+        match fold(&mut MapReads(replace, std::marker::PhantomData), self) {
+            Ok(mapped) => mapped,
+            Err(never) => match never {},
         }
     }
 
@@ -336,6 +388,168 @@ impl Exp {
                 ..call.clone()
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod map_reads_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::cell::RefCell;
+
+    // The former recursive mapping body is an oracle only for shallow trees.
+    fn recursive_map(exp: &Exp, replace: &impl Fn(&Exp) -> Option<Exp>) -> Exp {
+        let map = |child: &Exp| Box::new(recursive_map(child, replace));
+        match exp {
+            Exp::Variable(_) | Exp::Activation(_) | Exp::Capture(_) => {
+                replace(exp).unwrap_or_else(|| exp.clone())
+            }
+            Exp::Parameter(_) | Exp::Number(_) | Exp::Boolean(_) => exp.clone(),
+            Exp::Negate(a) => Exp::Negate(map(a)),
+            Exp::Not(a) => Exp::Not(map(a)),
+            Exp::Arithmetic(op, a, b, locus) => Exp::Arithmetic(*op, map(a), map(b), locus.clone()),
+            Exp::Compare(op, a, b) => Exp::Compare(*op, map(a), map(b)),
+            Exp::Logic(op, a, b) => Exp::Logic(*op, map(a), map(b)),
+            Exp::Conditional(a, b, c, locus) => {
+                Exp::Conditional(map(a), map(b), map(c), locus.clone())
+            }
+            Exp::Ranged {
+                value,
+                range,
+                role,
+                locus,
+            } => Exp::Ranged {
+                value: map(value),
+                range: range.clone(),
+                role: *role,
+                locus: locus.clone(),
+            },
+            Exp::Recursive(call) => Exp::Recursive(RecursiveCall {
+                arguments: call
+                    .arguments
+                    .iter()
+                    .map(|arg| recursive_map(arg, replace))
+                    .collect(),
+                ..call.clone()
+            }),
+        }
+    }
+
+    fn call(arguments: Vec<Exp>) -> Exp {
+        Exp::Recursive(RecursiveCall {
+            function: CheckedFunctionRef::new(7),
+            arguments,
+            measured: vec![true, false],
+            result: ResultKind::Number(ValueRange {
+                lower: Some(Rational::from_integer(3_i64.into())),
+                upper: None,
+            }),
+            locus: TermLocus {
+                term: vec![2, 1],
+                body: vec![(CheckedFunctionRef::new(4), 9)],
+            },
+        })
+    }
+
+    #[test]
+    #[trace("FR-356-AC-5")]
+    fn map_reads_preserves_recursive_results_callback_order_and_replacement_leaves() {
+        let locus = TermLocus {
+            term: vec![1, 0],
+            body: vec![],
+        };
+        let condition = Exp::Logic(
+            LogicOp::Implies,
+            Box::new(Exp::Not(Box::new(Exp::Activation(1)))),
+            Box::new(Exp::Boolean(false)),
+        );
+        let then_value = Exp::Arithmetic(
+            ArithmeticOp::Sub,
+            Box::new(Exp::Negate(Box::new(Exp::Variable(2)))),
+            Box::new(Exp::Number(Rational::from_integer(5_i64.into()))),
+            locus.clone(),
+        );
+        let else_value = Exp::Compare(
+            CompareOp::Lt,
+            Box::new(Exp::Capture(3)),
+            Box::new(Exp::Parameter(4)),
+        );
+        let input = call(vec![
+            Exp::Conditional(
+                Box::new(condition),
+                Box::new(then_value),
+                Box::new(else_value),
+                locus.clone(),
+            ),
+            Exp::Ranged {
+                value: Box::new(Exp::Variable(5)),
+                range: ValueRange {
+                    lower: None,
+                    upper: Some(Rational::from_integer(8_i64.into())),
+                },
+                role: RangeRole::Parameter {
+                    function: CheckedFunctionRef::new(7),
+                    parameter: 1,
+                },
+                locus,
+            },
+            call(vec![]),
+        ]);
+        let map = |seen: &RefCell<Vec<String>>, read: &Exp| {
+            seen.borrow_mut().push(format!("{read:?}"));
+            match read {
+                Exp::Activation(_) => Some(Exp::Variable(91)),
+                Exp::Variable(2) => Some(Exp::Not(Box::new(Exp::Capture(92)))),
+                Exp::Capture(_) => Some(Exp::Boolean(true)),
+                _ => None,
+            }
+        };
+        let oracle_reads = RefCell::new(Vec::new());
+        let expected = recursive_map(&input, &|read| map(&oracle_reads, read));
+        let actual_reads = RefCell::new(Vec::new());
+        let actual = input.map_reads(&|read| map(&actual_reads, read));
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+        assert_eq!(*actual_reads.borrow(), *oracle_reads.borrow());
+        assert_eq!(
+            *actual_reads.borrow(),
+            ["Activation(1)", "Variable(2)", "Capture(3)", "Variable(5)"]
+        );
+    }
+
+    #[test]
+    #[trace("FR-356-AC-5")]
+    fn map_reads_rebuilds_deep_recursive_arguments_on_small_stack() {
+        use super::super::deep::{on_small_stack, DEPTH};
+
+        on_small_stack(|| {
+            let mut argument = Exp::Activation(17);
+            for _ in 0..DEPTH {
+                argument = Exp::Not(Box::new(argument));
+            }
+            let input = call(vec![argument]);
+            let visits = RefCell::new(Vec::new());
+            let mapped = input.map_reads(&|read| {
+                if let Exp::Activation(i) = read {
+                    visits.borrow_mut().push(*i);
+                    Some(Exp::Variable(*i + 1))
+                } else {
+                    None
+                }
+            });
+            let Exp::Recursive(mapped_call) = &mapped else {
+                panic!("the recursive call is retained")
+            };
+            assert_eq!(mapped_call.function, CheckedFunctionRef::new(7));
+            let mut leaf = &mapped_call.arguments[0];
+            let mut depth = 0;
+            while let Exp::Not(child) = leaf {
+                depth += 1;
+                leaf = child;
+            }
+            assert_eq!(depth, DEPTH);
+            assert!(matches!(leaf, Exp::Variable(18)));
+            assert_eq!(*visits.borrow(), [17]);
+        });
     }
 }
 
