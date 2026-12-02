@@ -981,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1397", "NFR-017-AC-4")]
+    #[trace("TC-1397", "NFR-017-AC-4", "NFR-017-M-3")]
     fn passing_clean_clone_run_cleans_tmpdir() {
         let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");

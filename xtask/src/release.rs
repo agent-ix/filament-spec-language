@@ -478,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1399", "NFR-018-AC-3")]
+    #[trace("TC-1399", "NFR-018-AC-3", "NFR-018-M-2")]
     fn failed_clean_clone_gate_does_not_create_a_release_tag() {
         let root = clean_clone::test_tempdir();
         let outside = root.path().join("outside");
