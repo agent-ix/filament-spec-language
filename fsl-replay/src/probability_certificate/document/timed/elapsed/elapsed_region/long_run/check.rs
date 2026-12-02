@@ -232,7 +232,11 @@ mod tests {
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
-        let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        // Exercise the independently sufficient narrow endpoint route before
+        // deriving any whole-source exact-zero suffix facts.
+        let mut graph =
+            enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
         let locks = graph
             .physical_lock_keys(&timed, grid.scale, &mut budget)
             .unwrap();

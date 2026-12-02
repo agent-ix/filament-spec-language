@@ -119,6 +119,14 @@ fn phase_graph(
             ready_plans.insert(key.clone(), plans.clone());
         }
     }
+    let mut zero_time_locks = BTreeSet::new();
+    for key in &graph.zero_time_locks {
+        budget.work(1)?;
+        if nodes.contains_key(key) {
+            budget.retain(key.as_bytes().len().saturating_add(128))?;
+            zero_time_locks.insert(key.clone());
+        }
+    }
     Ok(SourceGraph {
         nodes,
         roots: Vec::new(),
@@ -126,6 +134,7 @@ fn phase_graph(
         pending_nodes: VecDeque::new(),
         law_cells,
         ready_plans,
+        zero_time_locks,
         #[cfg(test)]
         key_attempts: 0,
         #[cfg(test)]
@@ -736,7 +745,7 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    fn fixture(budget: &mut Budget<'_>) -> SourceGraph {
+    fn fixture_world() -> crate::timed_world::World {
         let document =
             crate::timed_world::document(&["x"], &[("raise", &["late"]), ("lower", &["late"])]);
         let body = format!(
@@ -750,7 +759,10 @@ mod tests {
             weighted by delay >= rational(1, 2) }}\n",
             crate::timed_world::DENSE
         );
-        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body)
+    }
+
+    fn fixture(world: &crate::timed_world::World, budget: &mut Budget<'_>) -> SourceGraph {
         let system = world.system();
         let claim = world
             .package
@@ -767,11 +779,14 @@ mod tests {
     #[trace("FR-196-AC-16", "FR-921-AC-33")]
     #[test]
     fn general_reset_numerics_require_proper_policy_and_every_action_bound() {
+        let world = fixture_world();
+        let source = world.system();
         let cancel = filament_exact::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
+        limits.accounting = source.meter_limits();
         let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
@@ -780,7 +795,7 @@ mod tests {
             meter: &mut meter,
             storage: &mut storage,
         };
-        let mut graph = fixture(&mut budget);
+        let mut graph = fixture(&world, &mut budget);
         let waiting = graph
             .nodes
             .iter()
@@ -897,11 +912,14 @@ mod tests {
     )]
     #[test]
     fn general_reset_convergence_keeps_original_root_and_vacuous_roots_have_no_value() {
+        let world = fixture_world();
+        let source = world.system();
         let cancel = filament_exact::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
+        limits.accounting = source.meter_limits();
         let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
@@ -910,7 +928,7 @@ mod tests {
             meter: &mut meter,
             storage: &mut storage,
         };
-        let mut graph = fixture(&mut budget);
+        let mut graph = fixture(&world, &mut budget);
         let keys = graph
             .nodes
             .iter()

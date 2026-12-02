@@ -1610,3 +1610,112 @@ fn general_each_limits_stop_at_the_original_paid_source_prefix_without_numeric_e
         assert!(terminal.exact_certificate_document().is_none());
     }
 }
+fn zero_given(activation: &str, predicate: &str) -> World {
+    let package = timed_world::document(&["x"], &[("tick", &["phase", "x"])]);
+    let claim = |name, comparison| {
+        format!(
+            "probabilistic {name} using inf on M over (c: M::Call) under every scheduler \
+        {activation} {{ long_run_fraction holds({predicate}) weighted by delay {comparison} }}\n"
+        )
+    };
+    let claims = claim("Upper", "<= rational(1, 10)") + &claim("Lower", ">= rational(1, 10)");
+    let body = format!(
+        "{}\
+        pre Tick using v on M::Call::tick {{ true }}\n\
+        post Ticked using v on M::Call::tick {{ self.phase = 1 and self.x = 0 ms }}\n\
+        delay M::Call::tick ~ discrete {{ 0 ms: 1 }};\n\
+        {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+#[trace(
+    "FR-204-AC-44",
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FR-924-AC-10",
+    "FSpec-FR-725-AC-16"
+)]
+#[test]
+fn general_exact_zero_given_source_is_a_lock_without_a_fabricated_idle_escape() {
+    let world = zero_given("on origin", "c.x >= 0 ms");
+    let proof = general_proof(&world, "Upper", &ratio(0, 1));
+    assert_eq!(proof["components"], json!([]));
+    assert_eq!(proof["policy"], json!([]));
+    general_refutation(&world, "Lower");
+    rejects_changed_bound(&world, "Upper", &proof);
+}
+
+#[trace(
+    "FR-204-AC-44",
+    "FR-196-AC-15",
+    "FR-196-AC-16",
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15"
+)]
+#[test]
+fn general_each_zero_given_activation_keeps_original_history_and_lock_payoff() {
+    let world = zero_given("on each (q: M::Call) when (q.phase = 1)", "q.x >= 0 ms");
+    let record = settle(&world, "Upper");
+    assert_eq!(proved_value(&record), ratio(0, 1));
+    let proof = document(&record);
+    assert_eq!(proof["conditional"]["mode"], "optimum");
+    assert!(general_accepted(&world, "Upper", &proof));
+    assert!(!proof["conditional"]["reset"]["policy"].as_array().unwrap().is_empty(), "the waiting source must properly reach the original activation even when every active payoff is zero");
+    let record = settle(&world, "Lower");
+    assert!(is_refuted(&record), "{record:#?}");
+    let witness = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap()
+        .found
+        .evidence();
+    assert!(witness.instance.is_some());
+    assert!(matches!(
+        world.checker().replay_witness(
+            &witness.item,
+            witness,
+            &ExactProbLimits::default(),
+            &Cancel::new()
+        ),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+}
+
+#[trace(
+    "FR-204-AC-44",
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FR-924-AC-10",
+    "FSpec-FR-725-AC-16"
+)]
+#[test]
+fn general_zero_time_retry_preserves_its_positive_support_idle_exit() {
+    let claim = every_claim("Lower", "c.x >= 0 ms", "", ">= rational(9, 10)");
+    let world = retx(
+        "",
+        true,
+        "delay M::Call::send ~ discrete { 0 ms: 1 };\n",
+        &claim,
+    );
+    general_proof(&world, "Lower", &ratio(1, 1));
+}
+
+#[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+#[test]
+fn general_probability_zero_divergent_retry_is_not_itself_a_source_lock() {
+    let claims = every_claim("Upper", "c.x >= 0 ms", "", "<= rational(1, 10)")
+        + &every_claim("Lower", "c.x >= 0 ms", "", ">= rational(1, 10)");
+    let world = retx(
+        " and self.x = 1 ms",
+        true,
+        "delay M::Call::send ~ discrete { 1 ms: 1 };\n\
+        time invariant FinalBound when { self.late } { self.x <= 1 ms }\n",
+        &claims,
+    );
+    let proof = general_proof(&world, "Upper", &ratio(0, 1));
+    let (_, initial) = general_refutation_with_initial_key(&world, "Lower");
+    assert!(proof["policy"].as_array().unwrap().iter().any(|row| row["state"] == json!(URL_SAFE_NO_PAD.encode(initial.as_bytes()))), "the initial positive-support divergent retry needs proper routing to the finite lock; it is not a physical lock");
+}

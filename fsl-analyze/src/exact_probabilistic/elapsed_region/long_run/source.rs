@@ -50,6 +50,9 @@ mod given;
 mod free;
 pub(crate) use free::support_predecessors;
 
+#[path = "source/locks.rs"]
+mod locks;
+
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
@@ -1468,6 +1471,7 @@ where
         }
     }
     builder.qualify_free_prefixes()?;
+    builder.mark_zero_time_locks()?;
     Ok(builder.source)
 }
 

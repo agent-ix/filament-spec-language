@@ -11,6 +11,7 @@ mod grid;
 mod law_cell;
 mod plans;
 mod realization;
+mod zero_source;
 pub(in crate::probability_certificate) use check::{check, replay};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -620,6 +621,9 @@ pub(super) struct SourceGraph {
     law_cells: BTreeMap<ProbabilityProductKey, law_cell::LawCell>,
     /// Immutable complete Fire inventory for each authenticated original Ready.
     ready_plans: BTreeMap<ProbabilityProductKey, Vec<ProbabilityProductKey>>,
+    /// Proven exact-zero suffixes of the complete ORIGINAL causal source.
+    /// Phase views may carry these facts but never recompute them.
+    zero_time_locks: BTreeSet<ProbabilityProductKey>,
     #[cfg(test)]
     key_attempts: usize,
     #[cfg(test)]
@@ -655,6 +659,11 @@ impl SourceGraph {
         budget: &mut Budget<'_>,
     ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
         let mut locks = BTreeSet::new();
+        for key in &self.zero_time_locks {
+            budget.work(1)?;
+            budget.retain(key.as_bytes().len().saturating_add(128))?;
+            locks.insert(key.clone());
+        }
         for (key, node) in &self.nodes {
             budget.work(1)?;
             if !node.actions.is_empty() {
@@ -1430,6 +1439,7 @@ fn enumerate_every(
 ) -> Result<SourceGraph, Error> {
     let mut graph = enumerate_stages(timed_system, claim, scale, caps, budget)?;
     free::qualify(&mut graph, timed_system, scale, budget)?;
+    graph.zero_time_locks = zero_source::derive(&graph, timed_system, scale, budget)?;
     Ok(graph)
 }
 
@@ -1510,6 +1520,7 @@ fn enumerate_stages(
         pending_nodes: VecDeque::new(),
         law_cells: BTreeMap::new(),
         ready_plans: BTreeMap::new(),
+        zero_time_locks: BTreeSet::new(),
         #[cfg(test)]
         key_attempts: 0,
         #[cfg(test)]

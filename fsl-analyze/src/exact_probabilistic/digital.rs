@@ -2885,6 +2885,11 @@ impl<'c> Builder<'_, '_, 'c> {
             .into());
         }
         let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
+        if self.caller_admission.is_some() {
+            self.reserve_working_bytes(
+                u64::try_from(certificate_state.as_bytes().len()).unwrap_or(u64::MAX),
+            )?;
+        }
         // A window fraction keeps its exact sums in the product key, read as
         // its terminal value `t/T` (FR-920).
         let accumulator = match &state.window {
@@ -3211,6 +3216,9 @@ impl<'c> Builder<'_, '_, 'c> {
         clocks: &[u64],
         binding: usize,
     ) -> Step<Result<Vec<bool>, Hit>> {
+        if self.caller_admission.is_some() && self.source_mode && self.form.reads().is_empty() {
+            return Ok(Ok(Vec::new()));
+        }
         let model = self.model_key(state)?;
         let state_key = StateKey::from_canonical_bytes(model.clone());
         let valuation = self.valuation(clocks)?;

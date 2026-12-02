@@ -301,6 +301,19 @@ fn project_admitted(
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
+    match choices_with(product, &mut |_, _, _| {
+        Ok::<(), std::convert::Infallible>(())
+    }) {
+        Ok(choices) => choices,
+        Err(never) => match never {},
+    }
+}
+
+#[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+fn choices_with<E>(
+    product: &ProbProduct,
+    admission: &mut impl FnMut(&ProductAction, &Rational, usize) -> Result<(), E>,
+) -> Result<Vec<Vec<Choice>>, E> {
     product
         .ids()
         .map(|state| {
@@ -309,6 +322,7 @@ fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
                 if edge.probability.is_zero() {
                     continue;
                 }
+                admission(&edge.choice, &edge.probability, groups.len())?;
                 if let Some(group) = groups
                     .iter_mut()
                     .find(|choice| super::same_action(&choice.action, &edge.choice))
@@ -323,9 +337,42 @@ fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
                     });
                 }
             }
-            groups
+            Ok(groups)
         })
         .collect()
+}
+
+/// This source has neither an objective binding nor an accumulator/pending
+/// control. Its PostState actions own both complete key buffers; an identity
+/// uses the existing retained-identity owner also used by witness extraction.
+#[implements("FR-877-AC-10", "FR-204-AC-45")]
+fn source_action_copy_bytes(action: &ProductAction) -> Option<usize> {
+    match action {
+        ProductAction::Identity(identity) => Some(solve::identity_storage(identity)),
+        ProductAction::PostState(key) => {
+            if key.binding.is_some() || key.accumulator.is_some() || key.pending.is_some() {
+                return None;
+            }
+            Some(
+                std::mem::size_of::<ProbKey>()
+                    .saturating_add(key.model.len())
+                    .saturating_add(
+                        key.certificate_state
+                            .as_ref()
+                            .map_or(0, |key| key.as_bytes().len()),
+                    ),
+            )
+        }
+        ProductAction::TerminalStutter
+        | ProductAction::UnitDelay
+        | ProductAction::EnterIdleDelay
+        | ProductAction::EnterIdleTail
+        | ProductAction::IdleDelay
+        | ProductAction::IdleObserve => Some(0),
+        ProductAction::Reset
+        | ProductAction::WorkloadResolve { .. }
+        | ProductAction::FreeDelays(_) => None,
+    }
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-16")]
@@ -471,8 +518,10 @@ fn backwards(
 }
 
 impl SourceGraph {
-    /// Build the existing model-only private-tick source for an Every/free
-    /// subject, sharing the caller's original work, storage and cancellation.
+    /// Build the existing model-only private-tick source for an Every subject
+    /// with no owned Given delay, sharing original work, storage and cancellation.
+    /// Clock carries, changing live-clock families and duplicate legacy clock
+    /// identities retain the symbolic source owner's form-shape refusal.
     /// The source derives its own model-only grid. General region keys require
     /// a separately established projection into that grid before querying it.
     #[allow(
@@ -516,7 +565,13 @@ impl SourceGraph {
                     admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
                 )
             })?;
-        if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every) {
+        if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
+            || system.input().probabilistic.delays().iter().any(|delay| {
+                claim
+                    .subject
+                    .owns_operation(delay.operation().model(), delay.operation().key())
+            })
+        {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.span,
                 claim: claim.occurrence().cloned(),
@@ -537,6 +592,13 @@ impl SourceGraph {
             })?;
         let timed = TimedSystem::for_subject(&scoped, &claim.subject)
             .map_err(|_| fault("elapsed-source-timed-system"))?;
+        if timed.carries_clocks() {
+            return Err(ProductRefusal::TimedFormShape {
+                span: claim.span,
+                claim: claim.occurrence().cloned(),
+                member: claim.timed_form_member_path(),
+            });
+        }
         let form = Form::Labels(Vec::new());
         let (base_scale, model_subdivisions) =
             super::scale_of_in(&scoped, &timed, &form, true, Some(&mut admission))?;
@@ -697,6 +759,28 @@ impl SourceGraph {
                         .map_err(|error| Builder::admission_error(admission.refusal(error)))?,
                 );
             }
+            // The ordinary source identity has no collection-slot component.
+            // Keep its original distinct-identity premise; do not silently use
+            // the General clock-place identity as a replacement.
+            for (at, identity) in source_clock_identities.iter().enumerate() {
+                for earlier in &source_clock_identities[..at] {
+                    admission
+                        .work(
+                            u64::try_from(identity.len().min(earlier.len()))
+                                .unwrap_or(u64::MAX)
+                                .saturating_add(1),
+                        )
+                        .map_err(|_| Builder::admission_denied(&mut admission))?;
+                    if identity == earlier {
+                        return Err(ProductRefusal::TimedFormShape {
+                            span: claim.span,
+                            claim: claim.occurrence().cloned(),
+                            member: claim.timed_form_member_path(),
+                        }
+                        .into());
+                    }
+                }
+            }
             admission
                 .reserve_storage(
                     u64::try_from(std::mem::size_of::<(
@@ -820,7 +904,29 @@ impl SourceGraph {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         };
-        let choices = choices(&product);
+        let choices = if let Some(admission) = &source.caller_admission {
+            choices_with(&product, &mut |action, probability, previous| {
+                let bytes = source_action_copy_bytes(action)
+                    .ok_or_else(|| fault("admitted-source-action-has-no-unqualified-control"))?
+                    .saturating_add(solve::rational_bound_bytes(probability.max_part_bits()));
+                let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+                let mut admission = admission.borrow_mut();
+                // Admit the copied variable payload for every edge, including
+                // its worst-case search through the already grouped actions.
+                admission
+                    .work(
+                        bytes.saturating_add(1).saturating_mul(
+                            u64::try_from(previous)
+                                .unwrap_or(u64::MAX)
+                                .saturating_add(1),
+                        ),
+                    )
+                    .and_then(|()| admission.reserve_storage(bytes))
+                    .map_err(|_| Builder::admission_denied(&mut admission))
+            })?
+        } else {
+            choices(&product)
+        };
         let adjacency: Vec<Vec<usize>> = choices
             .iter()
             .map(|actions| {
@@ -1039,13 +1145,17 @@ mod source_admission_tests {
     use ix_trace_rs::trace;
 
     fn world() -> crate::timed_world::World {
+        world_with_given("")
+    }
+
+    fn world_with_given(given: &str) -> crate::timed_world::World {
         crate::timed_world::world(
             &crate::timed_world::document(&["x"], &[("pulse", &["x"])]),
             "profile ev = \"filament.temporal.timed/v1\";\n",
             &format!("{}\n\
                 pre Pulse using v on M::Call::pulse {{ self.x >= 1 ms }}\n\
                 post Pulsed using v on M::Call::pulse {{ self.x = 0 ms }}\n\
-                time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n\
+                time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n{given}\n\
                 probabilistic Q using ev on M over (c: M::Call) under every scheduler on origin {{\
                 quantile rational(1,2) of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) >= 1 ms }}\n",
                 crate::timed_world::DENSE),
@@ -1217,6 +1327,62 @@ mod source_admission_tests {
             product_construction_counts(),
             ProductConstructionCounts::default()
         );
+    }
+
+    #[trace("FR-877-AC-7", "FR-877-AC-10", "FR-204-AC-45")]
+    #[test]
+    fn source_constructor_refuses_unqualified_given_carry_and_clock_identity_shapes() {
+        let given = world_with_given("delay M::Call::pulse ~ discrete { 1 ms: 1 };");
+        let timer = |n: &str| {
+            json!({"record": {"type": crate::timed_world::ident("Timer"),
+            "fields": {"n": {"integer": n}}}})
+        };
+        let collection = |written| {
+            crate::timed_world::world_holding(
+            &crate::timed_world::timers_document(2, &[("drop", if written { &["ts"][..] } else { &[][..] })]),
+            "profile ev = \"filament.temporal.timed/v1\";\n",
+            &format!("{}\npre DropGuard using v on M::Call::drop {{ true }}\n{}\n\
+                probabilistic Q using ev on M over (c: M::Call) under every scheduler on origin {{\
+                quantile rational(1,2) of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) >= 1 ms }}\n",
+                crate::timed_world::DENSE,
+                if written { "post DropFilter using v on M::Call::drop { self.ts = filter(e in pre(self.ts): e.n = 2) }" } else { "" }),
+            &json!({"ts": {"sequence": [timer("1"), timer("2")]}}),
+        )
+        };
+        for (world, carries) in [
+            (given, false),
+            (collection(true), true),
+            (collection(false), false),
+        ] {
+            let system = world.system();
+            let claim = world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claim("Q")
+                .unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            assert_eq!(timed.carries_clocks(), carries);
+            let work = WorkScope::new(system.meter_limits());
+            let cancel = Cancel::new();
+            let limits = limits();
+            let mut storage = 0;
+            reset_product_construction_counts();
+            let result = SourceGraph::build_admitted(
+                &system,
+                claim,
+                &limits,
+                &work,
+                &mut storage,
+                limits.document.storage_bytes,
+                &cancel,
+            );
+            assert!(matches!(result, Err(ProductRefusal::TimedFormShape { .. })));
+            assert_eq!(
+                product_construction_counts(),
+                ProductConstructionCounts::default()
+            );
+        }
     }
 
     #[trace("FR-196-AC-6", "FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]

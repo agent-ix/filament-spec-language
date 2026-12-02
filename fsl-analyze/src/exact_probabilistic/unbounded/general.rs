@@ -7,7 +7,7 @@ use super::*;
 /// route through the existing disjoint maximal-MEC quotient. The caller has
 /// independently established each supplied component's original fairness,
 /// actual-observation and elapsed cover. No source lock is inferred here.
-#[implements("FR-924-AC-10", "FR-204-AC-45")]
+#[implements("FR-924-AC-10", "FR-204-AC-44", "FR-204-AC-45")]
 pub(crate) fn decide_general_delay_long_run_mdp(
     product: &ProbProduct,
     predicate: &[bool],
@@ -20,7 +20,7 @@ pub(crate) fn decide_general_delay_long_run_mdp(
     if predicate.len() != product.states.len() || product.kind != ProductKind::Mdp {
         return Err(UnboundedError::InvalidState);
     }
-    let graph = Graph::new(product)?;
+    let graph = Graph::with_absorbing_decisions(product)?;
     let parents = maximal_end_components_from_with_work(
         &graph,
         (0..product.states.len()).collect(),

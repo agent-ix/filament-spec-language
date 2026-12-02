@@ -1473,7 +1473,16 @@ pub(crate) struct Graph<'a> {
 
 impl<'a> Graph<'a> {
     pub(crate) fn new(product: &'a ProbProduct) -> Result<Self, UnboundedError> {
-        Self::with_terminals(product, &[])
+        Self::build(product, &[], false)
+    }
+
+    /// A numerical view of independently decided physical outcomes. Original
+    /// source actions remain in the product for law and continuation checks.
+    #[implements("FR-204-AC-44", "FR-924-AC-10")]
+    pub(crate) fn with_absorbing_decisions(
+        product: &'a ProbProduct,
+    ) -> Result<Self, UnboundedError> {
+        Self::build(product, &[], true)
     }
 
     /// The graph of `product` in which every state with a `terminal` value is
@@ -1482,9 +1491,20 @@ impl<'a> Graph<'a> {
         product: &'a ProbProduct,
         terminal: &[Option<Rational>],
     ) -> Result<Self, UnboundedError> {
+        Self::build(product, terminal, false)
+    }
+
+    #[implements("FR-204-AC-44", "FR-196-AC-16")]
+    fn build(
+        product: &'a ProbProduct,
+        terminal: &[Option<Rational>],
+        absorb_decided: bool,
+    ) -> Result<Self, UnboundedError> {
         let mut choices = Vec::with_capacity(product.states.len());
         for state in product.ids() {
-            if terminal.get(state.index()).is_some_and(Option::is_some) {
+            if terminal.get(state.index()).is_some_and(Option::is_some)
+                || (absorb_decided && product.decided.iter().any(|(id, _)| *id == state))
+            {
                 choices.push(Vec::new());
                 continue;
             }
@@ -4057,6 +4077,41 @@ mod tests {
             certificate_state: None,
         }));
         edge
+    }
+
+    #[trace("FR-204-AC-44", "FR-924-AC-10")]
+    #[test]
+    fn general_proven_zero_time_lock_is_absorbing_only_in_the_numerical_view() {
+        let mut product = graph(
+            ProductKind::Mdp,
+            vec![choice_edge(0, 1, one(), 0), choice_edge(1, 1, one(), 1)],
+        );
+        product
+            .decided
+            .push((ProbStateId(1), super::super::MonitorVerdict::Reject));
+        for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
+            let cancel = Cancel::new();
+            let result = decide_general_delay_long_run_mdp(
+                &product,
+                &[true, true],
+                &[],
+                objective,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut default_refinement_meter(&cancel),
+            )
+            .expect("independently proven zero-time source lock is a terminal outcome");
+            assert_eq!(result.values, vec![ExtRational::Finite(zero()); 2]);
+            assert!(result.components.is_empty());
+            assert_eq!(result.policy.as_ref().unwrap()[0], Some(0));
+            assert_eq!(result.policy.as_ref().unwrap()[1], None);
+        }
+        assert_eq!(
+            product.outgoing(ProbStateId(1)).len(),
+            1,
+            "the original complete source law is retained for independent reconstruction"
+        );
+        assert_eq!(Graph::new(&product).unwrap().choices[1].len(), 1);
     }
 
     #[trace("FR-924-AC-10")]

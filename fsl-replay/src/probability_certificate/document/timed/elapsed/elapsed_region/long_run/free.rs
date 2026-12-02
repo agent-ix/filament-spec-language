@@ -219,3 +219,132 @@ pub(super) fn qualify(
     graph.edges = edges;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-196-AC-29", "FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn free_prefix_qualification_preserves_no_racer_and_post_race_idle() {
+        for mandatory in [false, true] {
+            let source = crate::timed_world::document(&["x"], &[("tick", &["phase", "x"])]);
+            let guard = if mandatory {
+                "self.phase = 0 and self.x = 1 ms"
+            } else {
+                "false"
+            };
+            let invariant = if mandatory {
+                "time invariant Bound when { self.phase = 0 } { self.x <= 2 ms }"
+            } else {
+                ""
+            };
+            let body = format!("{}\
+                pre TickReady using v on M::Call::tick {{ {guard} }}\n\
+                post Ticked using v on M::Call::tick {{ self.phase = 1 and self.x = 0 ms }}\n\
+                {invariant}\n\
+                probabilistic Upper using inf on M over (c: M::Call) under every scheduler on origin \
+                {{ long_run_fraction holds(true) weighted by delay <= rational(1, 2) }}\n",
+                crate::timed_world::DENSE);
+            let world =
+                crate::timed_world::world(&source, crate::timed_hand_models::PROFILES, &body);
+            let system = world.system();
+            let original = world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claims()
+                .iter()
+                .find(|claim| claim.name == "Upper")
+                .unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.states = 16384;
+            limits.edges = 65536;
+            limits.storage_bytes = 512_000_000;
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+            let mut graph =
+                enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+            let actual = graph
+                .nodes
+                .iter()
+                .filter(|(_, node)| ready(node).is_none())
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            let inventories = graph.ready_plans.clone();
+            let laws = graph.law_cells.keys().cloned().collect::<Vec<_>>();
+            let roots = graph.roots.clone();
+            let dead = graph
+                .nodes
+                .iter()
+                .filter(|(_, node)| ready(node).is_some() && node.actions.is_empty())
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                inventories.values().any(|plans| !plans.is_empty()),
+                mandatory
+            );
+            assert_eq!(
+                !dead.is_empty(),
+                mandatory,
+                "only the mandatory race has an expired accounting corner beyond its x=1 window"
+            );
+            qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
+            assert_eq!(graph.roots, roots);
+            assert!(actual.iter().all(|key| graph.nodes.contains_key(key)));
+            assert_eq!(
+                graph.ready_plans, inventories,
+                "qualification preserves every original race law"
+            );
+            assert_eq!(graph.law_cells.keys().cloned().collect::<Vec<_>>(), laws);
+            assert!(
+                dead.iter().all(|key| !graph.nodes.contains_key(key)),
+                "expired accounting corners do not survive as physical locks"
+            );
+            assert!(
+                graph
+                    .nodes
+                    .values()
+                    .any(|node| node.tail == DigitalTail::Running
+                        && ready(node).is_some()
+                        && node
+                            .actions
+                            .iter()
+                            .any(|action| action.choice == ProductAction::EnterIdleTail)),
+                "running Free retains its same-Ready lawful idle continuation"
+            );
+            assert!(
+                graph
+                    .nodes
+                    .values()
+                    .any(|node| node.actions.iter().any(|action| action.choice
+                        == ProductAction::IdleObserve
+                        && action.observed)),
+                "the source retains qualified actual idle observations"
+            );
+            assert!(graph
+                .physical_lock_keys(&timed, grid.scale, &mut budget)
+                .unwrap()
+                .is_empty());
+            let continuation = continuation::classify(&graph, &mut budget).unwrap();
+            assert!(
+                graph
+                    .nodes
+                    .keys()
+                    .all(|key| continuation.can_reach_divergent_observations.contains(key)),
+                "both source cases retain an original divergent actual-observation continuation"
+            );
+        }
+    }
+}
