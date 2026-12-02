@@ -13,6 +13,7 @@
 use filament_exact::{Identifier, Rational, ValueType};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
 use super::profile::TemporalProfile;
@@ -254,7 +255,7 @@ pub enum LogicOp {
 
 /// A checked expression of a hybrid declaration or claim, over the reals and
 /// Booleans. S3 folds no constant and expands no call.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub enum HybridTerm {
     /// A continuous variable at the current position; in a reset, its
     /// pre-jump value.
@@ -286,6 +287,7 @@ pub enum HybridTerm {
 }
 
 impl Drop for HybridTerm {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         fsl_foundation::walk::drop_children(self, Self::take_children);
     }
@@ -404,7 +406,7 @@ pub enum HybridHorizon {
 }
 
 /// A hybrid claim's formula.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub enum HybridFormula {
     /// `holds(e)`, and `true` and `false`.
     Holds(HybridTerm),
@@ -447,6 +449,7 @@ pub enum HybridFormula {
 }
 
 impl Drop for HybridFormula {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         fsl_foundation::walk::drop_children(self, Self::take_children);
     }
@@ -481,6 +484,265 @@ impl HybridFormula {
             }
         }
     }
+}
+
+impl Clone for HybridTerm {
+    /// Cloned from a heap stack, so a term nested any deep costs no native
+    /// stack.
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut CopyTerm(core::marker::PhantomData), self);
+        copy
+    }
+}
+
+/// [`HybridTerm::clone`]'s walk: a leaf copies, an operator rebuilds from its
+/// copied operands, which `exit` takes in the order `enter` named them.
+struct CopyTerm<'a>(core::marker::PhantomData<&'a ()>);
+
+impl HybridTerm {
+    /// The terms nested directly under `self`, in order.
+    fn operands(&self) -> Vec<&Self> {
+        match self {
+            Self::Variable(_)
+            | Self::ActivationVariable(_)
+            | Self::Capture(_)
+            | Self::Constant(_)
+            | Self::Boolean(_) => Vec::new(),
+            Self::Negate(a) | Self::Not(a) => vec![&**a],
+            Self::Arithmetic(_, a, b) | Self::Compare(_, a, b) | Self::Logic(_, a, b) => {
+                vec![&**a, &**b]
+            }
+            Self::Conditional(a, b, c) => vec![&**a, &**b, &**c],
+            Self::Call(_, arguments) => arguments.iter().collect(),
+        }
+    }
+}
+
+impl<'a> Fold for CopyTerm<'a> {
+    type Node = &'a HybridTerm;
+    type Frame = &'a HybridTerm;
+    type Out = HybridTerm;
+    type Err = core::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'a HybridTerm,
+        kids: &mut Kids<'_, '_, &'a HybridTerm>,
+    ) -> Result<Entered<&'a HybridTerm, HybridTerm>, Self::Err> {
+        Ok(match node {
+            HybridTerm::Variable(index) => Entered::Done(HybridTerm::Variable(*index)),
+            HybridTerm::ActivationVariable(index) => {
+                Entered::Done(HybridTerm::ActivationVariable(*index))
+            }
+            HybridTerm::Capture(index) => Entered::Done(HybridTerm::Capture(*index)),
+            HybridTerm::Constant(value) => Entered::Done(HybridTerm::Constant(value.clone())),
+            HybridTerm::Boolean(value) => Entered::Done(HybridTerm::Boolean(*value)),
+            _ => {
+                kids.extend(node.operands());
+                Entered::Open(node)
+            }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        node: &'a HybridTerm,
+        kids: &mut [HybridTerm],
+    ) -> Result<HybridTerm, Self::Err> {
+        let mut next = kids
+            .iter_mut()
+            .map(|kid| core::mem::replace(kid, HybridTerm::Boolean(false)));
+        let mut operand = || Box::new(next.next().expect("an operator copies each operand"));
+        Ok(match node {
+            HybridTerm::Negate(_) => HybridTerm::Negate(operand()),
+            HybridTerm::Not(_) => HybridTerm::Not(operand()),
+            HybridTerm::Arithmetic(op, ..) => HybridTerm::Arithmetic(*op, operand(), operand()),
+            HybridTerm::Compare(op, ..) => HybridTerm::Compare(*op, operand(), operand()),
+            HybridTerm::Logic(op, ..) => HybridTerm::Logic(*op, operand(), operand()),
+            HybridTerm::Conditional(..) => HybridTerm::Conditional(operand(), operand(), operand()),
+            HybridTerm::Call(function, _) => {
+                let mut arguments = Vec::new();
+                while let Some(argument) = next.next() {
+                    arguments.push(argument);
+                }
+                HybridTerm::Call(function.clone(), arguments)
+            }
+            HybridTerm::Variable(_)
+            | HybridTerm::ActivationVariable(_)
+            | HybridTerm::Capture(_)
+            | HybridTerm::Constant(_)
+            | HybridTerm::Boolean(_) => unreachable!("a leaf is copied in `enter`"),
+        })
+    }
+}
+
+/// A node of the derived-form walks of a hybrid term or formula.
+#[derive(Clone, Copy)]
+enum Shown<'a> {
+    Term(&'a HybridTerm),
+    Formula(&'a HybridFormula),
+}
+
+impl core::fmt::Debug for HybridTerm {
+    /// The derived form, written from a heap stack.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        debug_tree(f, Shown::Term(self), describe)
+    }
+}
+
+impl core::fmt::Debug for HybridFormula {
+    /// The derived form, written from a heap stack.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        debug_tree(f, Shown::Formula(self), describe)
+    }
+}
+
+/// One node of a hybrid term or formula as its derived `Debug` writes it.
+fn describe(node: Shown<'_>) -> DebugNode<'_, Shown<'_>> {
+    use DebugField::{Nodes, Value};
+    match node {
+        Shown::Term(term_node) => match term_node {
+            HybridTerm::Variable(index) => DebugNode::tuple("Variable", [Value(index)]),
+            HybridTerm::ActivationVariable(index) => {
+                DebugNode::tuple("ActivationVariable", [Value(index)])
+            }
+            HybridTerm::Capture(index) => DebugNode::tuple("Capture", [Value(index)]),
+            HybridTerm::Constant(value) => DebugNode::tuple("Constant", [Value(value)]),
+            HybridTerm::Boolean(value) => DebugNode::tuple("Boolean", [Value(value)]),
+            HybridTerm::Negate(a) => DebugNode::tuple("Negate", [term(a)]),
+            HybridTerm::Arithmetic(op, a, b) => {
+                DebugNode::tuple("Arithmetic", [Value(op), term(a), term(b)])
+            }
+            HybridTerm::Compare(op, a, b) => {
+                DebugNode::tuple("Compare", [Value(op), term(a), term(b)])
+            }
+            HybridTerm::Not(a) => DebugNode::tuple("Not", [term(a)]),
+            HybridTerm::Logic(op, a, b) => DebugNode::tuple("Logic", [Value(op), term(a), term(b)]),
+            HybridTerm::Conditional(a, b, c) => {
+                DebugNode::tuple("Conditional", [term(a), term(b), term(c)])
+            }
+            HybridTerm::Call(function, arguments) => DebugNode::tuple(
+                "Call",
+                [
+                    Value(function),
+                    Nodes(arguments.iter().map(Shown::Term).collect()),
+                ],
+            ),
+        },
+        Shown::Formula(formula_node) => match formula_node {
+            HybridFormula::Holds(term_node) => DebugNode::tuple("Holds", [term(term_node)]),
+            HybridFormula::Not(a) => DebugNode::tuple("Not", [formula(a)]),
+            HybridFormula::Logic(op, a, b) => {
+                DebugNode::tuple("Logic", [Value(op), formula(a), formula(b)])
+            }
+            HybridFormula::Always(i, a) => DebugNode::tuple("Always", [interval(i), formula(a)]),
+            HybridFormula::Eventually(i, a) => {
+                DebugNode::tuple("Eventually", [interval(i), formula(a)])
+            }
+            HybridFormula::Until(i, a, b) => {
+                DebugNode::tuple("Until", [interval(i), formula(a), formula(b)])
+            }
+            HybridFormula::Release(i, a, b) => {
+                DebugNode::tuple("Release", [interval(i), formula(a), formula(b)])
+            }
+            HybridFormula::Historically(i, a) => {
+                DebugNode::tuple("Historically", [interval(i), formula(a)])
+            }
+            HybridFormula::Once(i, a) => DebugNode::tuple("Once", [interval(i), formula(a)]),
+            HybridFormula::Since(i, a, b) => {
+                DebugNode::tuple("Since", [interval(i), formula(a), formula(b)])
+            }
+            HybridFormula::Triggered(i, a, b) => {
+                DebugNode::tuple("Triggered", [interval(i), formula(a), formula(b)])
+            }
+        },
+    }
+}
+
+impl Clone for HybridFormula {
+    /// Cloned from a heap stack, so a formula nested any deep costs no
+    /// native stack. A term under `Holds` clones through its own walk.
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut CopyFormula(core::marker::PhantomData), self);
+        copy
+    }
+}
+
+/// [`HybridFormula::clone`]'s walk.
+struct CopyFormula<'a>(core::marker::PhantomData<&'a ()>);
+
+impl<'a> Fold for CopyFormula<'a> {
+    type Node = &'a HybridFormula;
+    type Frame = &'a HybridFormula;
+    type Out = HybridFormula;
+    type Err = core::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'a HybridFormula,
+        kids: &mut Kids<'_, '_, &'a HybridFormula>,
+    ) -> Result<Entered<&'a HybridFormula, HybridFormula>, Self::Err> {
+        Ok(match node {
+            HybridFormula::Holds(term) => Entered::Done(HybridFormula::Holds(term.clone())),
+            HybridFormula::Not(a)
+            | HybridFormula::Always(_, a)
+            | HybridFormula::Eventually(_, a)
+            | HybridFormula::Historically(_, a)
+            | HybridFormula::Once(_, a) => {
+                kids.push(&**a);
+                Entered::Open(node)
+            }
+            HybridFormula::Logic(_, a, b)
+            | HybridFormula::Until(_, a, b)
+            | HybridFormula::Release(_, a, b)
+            | HybridFormula::Since(_, a, b)
+            | HybridFormula::Triggered(_, a, b) => {
+                kids.push(&**a);
+                kids.push(&**b);
+                Entered::Open(node)
+            }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        node: &'a HybridFormula,
+        kids: &mut [HybridFormula],
+    ) -> Result<HybridFormula, Self::Err> {
+        let mut next = kids
+            .iter_mut()
+            .map(|kid| core::mem::replace(kid, HybridFormula::Holds(HybridTerm::Boolean(false))));
+        let mut operand = || Box::new(next.next().expect("an operator copies each operand"));
+        Ok(match node {
+            HybridFormula::Not(_) => HybridFormula::Not(operand()),
+            HybridFormula::Logic(op, ..) => HybridFormula::Logic(*op, operand(), operand()),
+            HybridFormula::Always(i, _) => HybridFormula::Always(i.clone(), operand()),
+            HybridFormula::Eventually(i, _) => HybridFormula::Eventually(i.clone(), operand()),
+            HybridFormula::Until(i, ..) => HybridFormula::Until(i.clone(), operand(), operand()),
+            HybridFormula::Release(i, ..) => {
+                HybridFormula::Release(i.clone(), operand(), operand())
+            }
+            HybridFormula::Historically(i, _) => HybridFormula::Historically(i.clone(), operand()),
+            HybridFormula::Once(i, _) => HybridFormula::Once(i.clone(), operand()),
+            HybridFormula::Since(i, ..) => HybridFormula::Since(i.clone(), operand(), operand()),
+            HybridFormula::Triggered(i, ..) => {
+                HybridFormula::Triggered(i.clone(), operand(), operand())
+            }
+            HybridFormula::Holds(_) => unreachable!("a `Holds` is copied in `enter`"),
+        })
+    }
+}
+
+fn term<'a>(child: &'a HybridTerm) -> DebugField<'a, Shown<'a>> {
+    DebugField::Node(Shown::Term(child))
+}
+
+fn formula<'a>(child: &'a HybridFormula) -> DebugField<'a, Shown<'a>> {
+    DebugField::Node(Shown::Formula(child))
+}
+
+fn interval(interval: &Option<HybridInterval>) -> DebugField<'_, Shown<'_>> {
+    DebugField::Value(interval)
 }
 
 /// An operator's interval: seconds under `model-time`, positions under

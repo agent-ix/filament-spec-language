@@ -432,7 +432,7 @@ fn causes(declarations: &str) -> Vec<TemporalCause> {
         .expect_err("S3 refuses")
         .into_iter()
         .map(|refusal| match *refusal.cause {
-            CheckCause::Temporal(cause) => *cause,
+            CheckCause::Temporal(cause) => cause.into_inner(),
             other => panic!("a temporal refusal: {other:?}"),
         })
         .collect()

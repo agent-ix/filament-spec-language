@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{Integer, NodeKey, Rational};
 use fsl_forms::{DimensionForm, ExactNumberForm, ExactNumberKind, TermOperator, UnitForm};
 use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::{Setting, Span};
 
 use super::{AssemblyCause, AssemblyError, AssemblyLimits, TopologyFault, TopologyRetained};
@@ -420,37 +421,93 @@ pub(crate) fn package_dimension(
     dimension: &PackageDimensionRecord,
     visiting: &mut Vec<DeclarationKey>,
 ) -> Option<(NodeKey, BTreeMap<NodeKey, Integer>, DimensionPreimage)> {
-    if visiting.contains(&dimension.key) {
-        return None;
-    }
-    visiting.push(dimension.key.clone());
-    let owner = NodeOwner::Model(ModelSubject {
-        identity: model.selection().identity.clone(),
-        node: dimension.key.node.clone(),
-    });
-    let mut map: BTreeMap<NodeKey, Integer> = BTreeMap::new();
-    for (term, exponent) in &dimension.terms {
-        let named = model.dimensions.iter().find(|d| &d.key == term)?;
-        let (_, term_map, _) = package_dimension(model, named, visiting)?;
-        for (base, power) in term_map {
-            let entry = map.entry(base).or_insert_with(Integer::zero);
-            *entry = entry.add(&power.mul(exponent));
+    fold(
+        &mut DimensionWalk { model, visiting },
+        DimensionNode::Declared(dimension),
+    )
+    .ok()
+}
+
+/// A dimension the walk of [`package_dimension`] enters: the one asked for,
+/// or a term's declaration key, found among the package's dimensions when
+/// the walk enters it.
+#[derive(Clone, Copy)]
+enum DimensionNode<'a> {
+    Declared(&'a PackageDimensionRecord),
+    Term(&'a DeclarationKey),
+}
+
+/// What [`package_dimension`] computes, on the heap stack of [`fold`]: a
+/// term naming no dimension, or a cycle, ends the walk (`None`), with
+/// `visiting` left as the recursive body left it.
+struct DimensionWalk<'a> {
+    model: &'a AdmittedModel,
+    visiting: &'a mut Vec<DeclarationKey>,
+}
+
+impl<'a> Fold for DimensionWalk<'a> {
+    type Node = DimensionNode<'a>;
+    /// The dimension the node is, kept to combine its terms at its exit.
+    type Frame = &'a PackageDimensionRecord;
+    type Out = (NodeKey, BTreeMap<NodeKey, Integer>, DimensionPreimage);
+    type Err = ();
+
+    fn enter(
+        &mut self,
+        node: DimensionNode<'a>,
+        kids: &mut Kids<'_, '_, DimensionNode<'a>>,
+    ) -> Result<Entered<&'a PackageDimensionRecord, Self::Out>, ()> {
+        let dimension = match node {
+            DimensionNode::Declared(dimension) => dimension,
+            DimensionNode::Term(term) => {
+                let model = self.model;
+                model.dimensions.iter().find(|d| &d.key == term).ok_or(())?
+            }
+        };
+        if self.visiting.contains(&dimension.key) {
+            return Err(());
         }
+        self.visiting.push(dimension.key.clone());
+        kids.extend(
+            dimension
+                .terms
+                .iter()
+                .map(|(term, _)| DimensionNode::Term(term)),
+        );
+        Ok(Entered::Open(dimension))
     }
-    visiting.pop();
-    map.retain(|_, exponent| !exponent.is_zero());
-    let terms: Vec<(NodeKey, Integer)> = map.clone().into_iter().collect();
-    let preimage = if dimension.base {
-        DimensionPreimage::new(owner, vec![dimension.name.clone()], terms)
-    } else {
-        DimensionPreimage::new_derived(owner, vec![dimension.name.clone()], terms)
+
+    fn exit(
+        &mut self,
+        dimension: &'a PackageDimensionRecord,
+        kids: &mut [Self::Out],
+    ) -> Result<Self::Out, ()> {
+        let owner = NodeOwner::Model(ModelSubject {
+            identity: self.model.selection().identity.clone(),
+            node: dimension.key.node.clone(),
+        });
+        let mut map: BTreeMap<NodeKey, Integer> = BTreeMap::new();
+        for ((_, exponent), (_, term_map, _)) in dimension.terms.iter().zip(kids.iter_mut()) {
+            for (base, power) in std::mem::take(term_map) {
+                let entry = map.entry(base).or_insert_with(Integer::zero);
+                *entry = entry.add(&power.mul(exponent));
+            }
+        }
+        self.visiting.pop();
+        map.retain(|_, exponent| !exponent.is_zero());
+        let terms: Vec<(NodeKey, Integer)> = map.clone().into_iter().collect();
+        let preimage = if dimension.base {
+            DimensionPreimage::new(owner, vec![dimension.name.clone()], terms)
+        } else {
+            DimensionPreimage::new_derived(owner, vec![dimension.name.clone()], terms)
+        }
+        .map_err(|_| ())?;
+        let key = preimage.key().map_err(|_| ())?;
+        if dimension.base {
+            map.insert(key.clone(), Integer::one());
+        }
+        Ok((key, map, preimage))
     }
-    .ok()?;
-    let key = preimage.key().ok()?;
-    if dimension.base {
-        map.insert(key.clone(), Integer::one());
-    }
-    Some((key, map, preimage))
 }
 
 /// What `dimensions` and `units` fix before the topology is decided.
@@ -1581,4 +1638,157 @@ pub(super) fn assemble(
         dimensions: named_dimensions,
         units: named_units,
     })
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::*;
+    use crate::check::lowering::AdmittedModel;
+    use crate::model::accounting::ModelNormalizationLimits;
+    use crate::model::domain_package::DomainPackage;
+    use crate::model::normalize::{normalize, NormalizeOutcome};
+    use crate::small_stack::on_small_stack;
+    use filament_checked::model::domain_package::DomainPackageRef;
+    use ix_trace_rs::trace;
+
+    /// The admitted model of an empty package, with `dimensions` as its
+    /// package dimensions.
+    fn model_with(dimensions: Vec<PackageDimensionRecord>) -> AdmittedModel {
+        let package = DomainPackage::new(
+            DomainPackageRef {
+                identity: "test/orders".to_owned(),
+            },
+            vec![],
+        );
+        let NormalizeOutcome::Completed(view) =
+            normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        else {
+            panic!("the empty package normalizes");
+        };
+        let mut model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+        model.dimensions = dimensions;
+        model
+    }
+
+    fn key(index: usize) -> DeclarationKey {
+        DeclarationKey::fixture(format!("dimension/D{index}"))
+    }
+
+    fn record(index: usize, terms: &[(usize, i64)]) -> PackageDimensionRecord {
+        PackageDimensionRecord {
+            key: key(index),
+            name: format!("D{index}"),
+            base: terms.is_empty(),
+            terms: terms
+                .iter()
+                .map(|&(term, exponent)| (key(term), Integer::from(exponent)))
+                .collect(),
+        }
+    }
+
+    fn package_dimension_recursive(
+        model: &AdmittedModel,
+        dimension: &PackageDimensionRecord,
+        visiting: &mut Vec<DeclarationKey>,
+    ) -> Option<(NodeKey, BTreeMap<NodeKey, Integer>, DimensionPreimage)> {
+        if visiting.contains(&dimension.key) {
+            return None;
+        }
+        visiting.push(dimension.key.clone());
+        let owner = NodeOwner::Model(ModelSubject {
+            identity: model.selection().identity.clone(),
+            node: dimension.key.node.clone(),
+        });
+        let mut map: BTreeMap<NodeKey, Integer> = BTreeMap::new();
+        for (term, exponent) in &dimension.terms {
+            let named = model.dimensions.iter().find(|d| &d.key == term)?;
+            let (_, term_map, _) = package_dimension_recursive(model, named, visiting)?;
+            for (base, power) in term_map {
+                let entry = map.entry(base).or_insert_with(Integer::zero);
+                *entry = entry.add(&power.mul(exponent));
+            }
+        }
+        visiting.pop();
+        map.retain(|_, exponent| !exponent.is_zero());
+        let terms: Vec<(NodeKey, Integer)> = map.clone().into_iter().collect();
+        let preimage = if dimension.base {
+            DimensionPreimage::new(owner, vec![dimension.name.clone()], terms)
+        } else {
+            DimensionPreimage::new_derived(owner, vec![dimension.name.clone()], terms)
+        }
+        .ok()?;
+        let key = preimage.key().ok()?;
+        if dimension.base {
+            map.insert(key.clone(), Integer::one());
+        }
+        Some((key, map, preimage))
+    }
+
+    /// Every choice of terms for one dimension among `D0..D2` and one name
+    /// no dimension declares (`D3`): a base, one term with either exponent,
+    /// two terms.
+    fn term_choices() -> Vec<Vec<(usize, i64)>> {
+        let mut choices = vec![vec![]];
+        for term in 0..4 {
+            for exponent in [1, -1] {
+                choices.push(vec![(term, exponent)]);
+            }
+            for other in 0..4 {
+                choices.push(vec![(term, 1), (other, 2)]);
+            }
+        }
+        choices
+    }
+
+    /// FR-356-AC-11: the walk of `package_dimension` returns what the
+    /// recursive body returned, and leaves `visiting` as it left it, on
+    /// every dimension graph of three dimensions over the term choices,
+    /// including a cycle and a term naming no dimension.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_package_dimension_matches_recursive() {
+        let choices = term_choices();
+        let mut compared = 0_usize;
+        let mut absent = 0_usize;
+        for a in &choices {
+            for b in &choices {
+                for c in &choices {
+                    let model = model_with(vec![record(0, a), record(1, b), record(2, c)]);
+                    for dimension in &model.dimensions {
+                        let (mut left, mut right) = (vec![], vec![]);
+                        let walked = package_dimension(&model, dimension, &mut left);
+                        let recursed = package_dimension_recursive(&model, dimension, &mut right);
+                        assert_eq!(walked, recursed, "{a:?} {b:?} {c:?} at {}", dimension.name);
+                        assert_eq!(left, right, "{a:?} {b:?} {c:?} at {}", dimension.name);
+                        compared += 1;
+                        absent += usize::from(walked.is_none());
+                    }
+                }
+            }
+        }
+        assert!(compared > 40_000 && absent > 0 && absent < compared);
+    }
+
+    /// FR-356-AC-11: a dimension chain 10,000 terms long (each a derived
+    /// dimension of the next, the last a base) is read on a 512 KiB stack.
+    /// The depth is 10,000, not 100,000: each level scans the package's
+    /// dimensions for its term and `visiting` for a cycle, so the cost is
+    /// quadratic in the chain, which the walk keeps (no memo: the visiting
+    /// path is part of the answer).
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_package_dimension_deep() {
+        const DEPTH: usize = 10_000;
+        on_small_stack(|| {
+            let mut records: Vec<_> = (0..DEPTH).map(|i| record(i, &[(i + 1, 1)])).collect();
+            records.push(record(DEPTH, &[]));
+            let model = model_with(records);
+            let mut visiting = Vec::new();
+            let (_, map, _) = package_dimension(&model, &model.dimensions[0], &mut visiting)
+                .expect("the chain reaches its base");
+            assert_eq!(map.len(), 1);
+            assert!(map.values().all(|exponent| *exponent == Integer::one()));
+            assert!(visiting.is_empty());
+        });
+    }
 }

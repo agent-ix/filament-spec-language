@@ -4,6 +4,7 @@
 //! emitted package.
 
 use fsl_package::EmitLimits;
+use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -4782,7 +4783,7 @@ fn type_invariant_check_refusal(cause: fsl_semantics::check::CheckCause) -> Comp
             location: filament_semantic_value::location::ExpressionLocation::root(
                 filament_semantic_value::location::ExpressionOwner::Expression,
             ),
-            cause: Box::new(CheckCause::TypeInvariant(Box::new(TypeInvariantRefusal {
+            cause: Box::new(CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
                 clause: filament_checked::key::DeclarationKey {
                     package: "acme/orders".to_owned(),
                     node: "ix://acme/orders/Widget/Stable".to_owned(),
