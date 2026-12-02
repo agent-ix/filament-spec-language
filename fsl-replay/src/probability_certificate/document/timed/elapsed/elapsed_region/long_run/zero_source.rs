@@ -199,6 +199,13 @@ pub(super) fn derive(
         {
             let original = graph.nodes.get(ready).ok_or_else(unavailable)?;
             let bound = node.frame.commit.ok_or_else(unavailable)?;
+            budget.retain(
+                node.frame
+                    .live_slots
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<ClockPlace>()),
+            )?;
             let places = node.frame.region.places();
             if !matches!(original.control, GeneralLongRunControl::Ready { .. })
                 || !same_context(node, original)
@@ -219,8 +226,8 @@ pub(super) fn derive(
                 return Err(unavailable());
             }
             if places.last() != Some(&ClockPlace::Integer(0)) {
-                budget.retain(key.as_bytes().len().saturating_add(128))?;
-                bad.insert(key.clone());
+                budget.retain(128)?;
+                bad.insert(key);
             }
         }
         match &node.control {
@@ -295,11 +302,12 @@ pub(super) fn derive(
             {
                 return Err(unavailable());
             }
-            budget.retain(key.as_bytes().len().saturating_add(128))?;
-            bad.insert(key.clone());
+            budget.retain(128)?;
+            bad.insert(key);
         }
     }
-    let positive_suffix = continuation::predecessors_where(graph, bad, |_, _| true, budget)?;
+    let positive_suffix =
+        continuation::predecessors_borrowed_where(graph, bad, |_, _| true, budget)?;
     let mut locks = BTreeSet::new();
     for key in graph.nodes.keys() {
         budget.work(1)?;
@@ -469,30 +477,48 @@ mod tests {
             pre Given using v on M::Call::given { true }\n\
             post GivenDone using v on M::Call::given { self.x = 0 ms }\n\
             delay M::Call::given ~ discrete { 1 ms: 1 };";
-        check_source(&package, extra, "true", "on origin", |graph, _, _, _| {
-            let open = graph
-                .nodes
-                .iter()
-                .filter(|(_, node)| {
-                    matches!(node.control, GeneralLongRunControl::Fire { .. })
-                        && matches!(
-                            node.frame.region.places().last(),
-                            Some(ClockPlace::Open { integer: 0, .. })
-                        )
-                        && node.frame.corner.last() == Some(&0)
-                })
-                .map(|(key, _)| key)
-                .collect::<Vec<_>>();
-            assert!(
-                !open.is_empty(),
-                "the actual Open COMMIT can close at numeric corner zero"
-            );
-            assert!(open.iter().all(|key| !graph.zero_time_locks.contains(*key)));
-            assert!(graph
-                .roots
-                .iter()
-                .all(|(_, key, _)| !graph.zero_time_locks.contains(key)));
-        });
+        check_source(
+            &package,
+            extra,
+            "true",
+            "on origin",
+            |graph, timed, _, budget| {
+                let open = graph
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        matches!(node.control, GeneralLongRunControl::Fire { .. })
+                            && matches!(
+                                node.frame.region.places().last(),
+                                Some(ClockPlace::Open { integer: 0, .. })
+                            )
+                            && node.frame.corner.last() == Some(&0)
+                    })
+                    .map(|(key, _)| key)
+                    .collect::<Vec<_>>();
+                assert!(
+                    !open.is_empty(),
+                    "the actual Open COMMIT can close at numeric corner zero"
+                );
+                assert!(open.iter().all(|key| !graph.zero_time_locks.contains(*key)));
+                assert!(graph
+                    .roots
+                    .iter()
+                    .all(|(_, key, _)| !graph.zero_time_locks.contains(key)));
+                let before = *budget.storage;
+                assert!(derive(graph, timed, 1, budget).unwrap().is_empty());
+                let retained = (*budget.storage).saturating_sub(before);
+                let reference_storage = graph
+                    .nodes
+                    .len()
+                    .saturating_add(graph.edges)
+                    .saturating_add(graph.law_cells.len())
+                    .saturating_add(1)
+                    .saturating_mul(384);
+                assert!(retained <= u64::try_from(reference_storage).unwrap(),
+                "a wholly positive source needs reference membership, not copies of historical key octets: retained={retained}, bound={reference_storage}");
+            },
+        );
     }
 
     #[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]

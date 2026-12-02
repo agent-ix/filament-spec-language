@@ -1328,6 +1328,20 @@ fn general_each_keeps_over_binding_distinct_from_the_activation_instance() {
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
+    let mut swapped = witness.clone();
+    swapped.instance = swapped.binding.clone();
+    assert!(
+        !matches!(
+            world.checker().replay_witness(
+                &swapped.item,
+                &swapped,
+                &ExactProbLimits::default(),
+                &Cancel::new(),
+            ),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "the over binding cannot replace the original activating instance"
+    );
     let proof: Value =
         serde_json::from_slice(witness.subsystem.as_ref().unwrap().as_bytes()).unwrap();
     let values = proof["values"].as_array().unwrap();
@@ -1657,7 +1671,7 @@ fn general_exact_zero_given_source_is_a_lock_without_a_fabricated_idle_escape() 
 )]
 #[test]
 fn general_each_zero_given_activation_keeps_original_history_and_lock_payoff() {
-    let world = zero_given("on each (q: M::Call) when (q.phase = 1)", "q.x >= 0 ms");
+    let world = zero_given("on each (q: M::Call) when (q.phase = 1)", "c.x >= 0 ms");
     let record = settle(&world, "Upper");
     assert_eq!(proved_value(&record), ratio(0, 1));
     let proof = document(&record);

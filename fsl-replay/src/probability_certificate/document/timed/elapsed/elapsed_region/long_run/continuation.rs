@@ -27,6 +27,32 @@ pub(super) fn predecessors_where(
     keep: impl Fn(&ProbabilityProductKey, &ProbabilityProductKey) -> bool,
     budget: &mut Budget<'_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
+    let mut borrowed = BTreeSet::new();
+    for target in &targets {
+        budget.work(1)?;
+        let (key, _) = graph.nodes.get_key_value(target).ok_or_else(unavailable)?;
+        budget.retain(128)?;
+        borrowed.insert(key);
+    }
+    drop(targets);
+    let reached = predecessors_borrowed_where(graph, borrowed, keep, budget)?;
+    let mut owned = BTreeSet::new();
+    for key in reached {
+        budget.retain(key.as_bytes().len().saturating_add(128))?;
+        owned.insert(key.clone());
+    }
+    Ok(owned)
+}
+
+/// The same positive-support traversal over borrowed original keys. Callers
+/// needing only membership do not copy complete historical key octets.
+#[implements("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+pub(super) fn predecessors_borrowed_where<'a>(
+    graph: &'a SourceGraph,
+    targets: BTreeSet<&'a ProbabilityProductKey>,
+    keep: impl Fn(&ProbabilityProductKey, &ProbabilityProductKey) -> bool,
+    budget: &mut Budget<'_>,
+) -> Result<BTreeSet<&'a ProbabilityProductKey>, Error> {
     let mut reverse = BTreeMap::<&ProbabilityProductKey, Vec<&ProbabilityProductKey>>::new();
     let zero = Rational::from_integer(Integer::from(0_u64));
     for (source, node) in &graph.nodes {
@@ -34,7 +60,10 @@ pub(super) fn predecessors_where(
             for (target, probability) in &action.successors {
                 budget.work(1)?;
                 if probability > &zero && keep(source, target) {
-                    budget.retain(32)?;
+                    if !reverse.contains_key(target) {
+                        budget.retain(128)?;
+                    }
+                    budget.retain(std::mem::size_of::<&ProbabilityProductKey>())?;
                     reverse.entry(target).or_default().push(source);
                 }
             }
@@ -43,26 +72,21 @@ pub(super) fn predecessors_where(
     let mut reached = targets;
     budget.retain(
         reached
-            .iter()
-            .map(|key| key.as_bytes().len().saturating_add(128))
-            .sum(),
+            .len()
+            .saturating_mul(std::mem::size_of::<&ProbabilityProductKey>()),
     )?;
-    let mut pending = reached.iter().cloned().collect::<VecDeque<_>>();
+    let mut pending = reached.iter().copied().collect::<VecDeque<_>>();
     while let Some(target) = pending.pop_front() {
         budget.work(1)?;
-        if let Some(sources) = reverse.get(&target) {
+        if let Some(sources) = reverse.get(target) {
             for source in sources {
                 budget.work(1)?;
-                if !reached.contains(*source) {
+                if !reached.contains(source) {
                     budget.retain(
-                        source
-                            .as_bytes()
-                            .len()
-                            .saturating_mul(2)
-                            .saturating_add(256),
+                        128_usize.saturating_add(std::mem::size_of::<&ProbabilityProductKey>()),
                     )?;
-                    reached.insert((*source).clone());
-                    pending.push_back((*source).clone());
+                    reached.insert(*source);
+                    pending.push_back(*source);
                 }
             }
         }

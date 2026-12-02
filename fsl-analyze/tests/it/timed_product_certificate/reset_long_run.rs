@@ -639,7 +639,10 @@ fn on_each_delay_ratio_is_certified_by_original_general_conditioning() {
         assert_eq!(proved_value(&record), ratio(1, 2));
         let proof = document(&record);
         assert_eq!(proof["conditional"]["mode"], "optimum");
-        assert!(accepted(&world, "Each", &proof));
+        assert!(matches!(
+            super::general_source_oracles::general_check(&world, "Each", &proof),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ));
     }
 }
 
