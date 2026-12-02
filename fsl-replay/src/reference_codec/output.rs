@@ -145,19 +145,18 @@ pub fn with_model_output_context<T>(
             .lock()
             .map_err(|_| ReferenceOutputError::BudgetUnavailable)?;
         let model = system.reference_model();
-        match system.input().reference_source_owner() {
-            Some(source) => {
-                fsl_package::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
-            }
-            None => {
-                let package = system.input().admitted_package().ok_or_else(|| {
-                    ReferenceCodecError::Refused {
+        if let Some(source) = system.input().reference_source_owner() {
+            fsl_package::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
+        } else {
+            let owner =
+                system
+                    .input()
+                    .package_owner()
+                    .ok_or_else(|| ReferenceCodecError::Refused {
                         reason: ReferenceFailure::ForeignCatalog,
                         pointer: String::new(),
-                    }
-                })?;
-                fsl_package::ReferenceCatalog::from_admitted_model(package, model, &mut budget)?
-            }
+                    })?;
+            fsl_package::ReferenceCatalog::from_bare_model(owner.package(), model, &mut budget)?
         }
     };
     let codec = super::ReferenceCodec::new(&catalog, system)?;

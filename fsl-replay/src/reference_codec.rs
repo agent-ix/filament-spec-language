@@ -3801,6 +3801,297 @@ mod tests {
         });
     }
 
+    #[trace("FR-940-AC-61", "FR-628-AC-4", "FSpec-FR-181-AC-21")]
+    #[test]
+    fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
+        use super::ReferenceCodec;
+        use fsl_eval::simulation::model::{
+            ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
+            PackageModelInput, PopulationUniverse,
+        };
+        use fsl_package::{
+            BarePackage, BareSupply, EmitLimits, ReadEqualityRows, ReadIdentityRows,
+            ReferenceCatalog, ReferenceCatalogError, V2ReadLimits,
+        };
+        use fsl_semantics::model::accounting::{
+            ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
+        };
+        use fsl_semantics::model::domain_package::DomainPackageRecord;
+        use fsl_semantics::model::observation::{
+            DocumentProvision, DocumentRef, ObservationLimits,
+        };
+        use serde_json::json;
+
+        let packages =
+            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nobject Base { population bases; }\nobject Derived extends Base {}\nfunction keep using v(x: Derived): Derived pure { x }\n";
+        let compile = |text: &str| {
+            crate::spine::compose(
+                fsl_foundation::SourceIdentity::new("test", "source-catalog"),
+                "source.native",
+                text.as_bytes(),
+                &packages,
+                &crate::spine::DependencyInput::default(),
+                crate::spine::SpineLimits::default(),
+            )
+            .unwrap()
+        };
+        let compiled = compile(text);
+        let checked = &compiled.package;
+        let source = &checked.graph().source_packages()[0];
+        let population = source
+            .records
+            .iter()
+            .find_map(|record| match record {
+                DomainPackageRecord::Population(population) => Some(population.key.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let derived = source
+            .records
+            .iter()
+            .find_map(|record| match record {
+                DomainPackageRecord::ObjectType(object)
+                    if object.key.node.ends_with("/Derived") =>
+                {
+                    Some(object.key.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let selected = DocumentRef {
+            authority: "test".into(),
+            identity: "source-current".into(),
+        };
+        let snapshot = json!({"format": "filament.state.snapshot/v1",
+            "identity": {"authority": selected.authority, "identity": selected.identity},
+            "model": {"identity": source.model_selection.identity}, "observation": "current",
+            "anchor": {"kind": "initialization", "name": "start"},
+            "populations": [{"population": "bases", "complete": true,
+                "objects": [{"key": "c", "type": "Derived", "fields": {}}]}]});
+        let provisions = std::collections::BTreeMap::from([(
+            selected.clone(),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )]);
+        fn request<'a>(
+            input: ModelCheckInput<'a>,
+            packages: &'a fsl_semantics::model::intake::PackageInput,
+            snapshots: &'a DocumentProvision,
+            initial: DocumentRef,
+            population: filament_checked::key::DeclarationKey,
+        ) -> ModelSimulationRequest<'a> {
+            ModelSimulationRequest {
+                input,
+                packages,
+                normalization: ModelNormalizationLimits::default(),
+                snapshots,
+                initial: vec![initial],
+                universes: vec![PopulationUniverse {
+                    population,
+                    keys: vec!["c".into()],
+                }],
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 10000,
+                },
+                meter: crate::spine::default_accounting(1_000_000),
+                emit: EmitLimits::new(16_777_216),
+            }
+        }
+        let system = ModelSystem::new(request(
+            ModelCheckInput::source(checked),
+            &packages,
+            &provisions,
+            selected.clone(),
+            population.clone(),
+        ))
+        .unwrap();
+        let owner = system
+            .reference_normalized_models()
+            .iter()
+            .find(|owner| {
+                owner.view().model_selection().identity == source.model_selection.identity
+            })
+            .unwrap();
+        let before = owner.consumed(NormalizationLimitKind::WorkUnits);
+        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
+        let catalog =
+            ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut joins)
+                .unwrap();
+        assert!(owner.consumed(NormalizationLimitKind::WorkUnits) > before);
+        let declaration = catalog
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.key() == &derived)
+            .unwrap();
+        let original = owner
+            .exact_declaration_rows()
+            .iter()
+            .find(|row| row.original_identity.as_ref() == derived.node)
+            .unwrap();
+        assert!(
+            std::ptr::eq(declaration.node(), &original.structural_node),
+            "borrow the original producer row"
+        );
+        assert!(std::ptr::eq(
+            declaration.normalization_owner().unwrap(),
+            owner
+        ));
+        let native = system.object_reference(&derived, "c").unwrap();
+        let cancel = Cancel::new();
+        let observation = system.observe(system.initial_states()[0].state()).unwrap();
+        let codec = ReferenceCodec::new(&catalog, &system)
+            .unwrap()
+            .with_observation(&observation)
+            .unwrap();
+        let mut budget = Budget::new(16_000_000, 16_000_000);
+        let wire = codec
+            .encode_reference(&native, &mut budget, &cancel, 64)
+            .unwrap();
+        assert_eq!(
+            wire["object_type"],
+            json!({"original": {"package": derived.package, "node": derived.node}, "owner_effective_type": null})
+        );
+        assert_eq!(
+            codec
+                .restore_reference(&wire, &mut budget, &cancel, 64)
+                .unwrap(),
+            native
+        );
+
+        let foreign = compile(&text.replace("Derived", "Other"));
+        let foreign_catalog = ReferenceCatalog::from_checked_model(
+            &foreign.package,
+            system.reference_model(),
+            &mut joins,
+        )
+        .unwrap();
+        assert!(
+            foreign_catalog
+                .declarations()
+                .iter()
+                .all(|declaration| declaration.key() != &derived),
+            "an unrelated checked source grants no Derived declaration"
+        );
+        assert!(matches!(
+            ReferenceCodec::new(&foreign_catalog, &system),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::ForeignCatalog,
+                ..
+            })
+        ));
+        let mut denied = fsl_package::NativeJoinBudget::new(10_000_000, 0);
+        assert!(matches!(
+            ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut denied),
+            Err(ReferenceCatalogError::Denied(_))
+        ));
+
+        let emission = fsl_package::emit_checked(checked, EmitLimits::new(16_777_216)).unwrap();
+        let read = fsl_package::read_evaluation_emission(
+            checked,
+            &emission,
+            fsl_semantics::library::LibraryName::new(checked.graph().package_name().to_owned())
+                .unwrap(),
+            &packages,
+            V2ReadLimits::bounded(16_777_216),
+            EmitLimits::new(16_777_216),
+            fsl_package::SourceWitnessSupplier::new(&emission),
+        )
+        .unwrap();
+        let identities = emission.identity_rows(read.admitted(), &mut joins).unwrap();
+        let equality = emission
+            .equality_witness(read.admitted(), &mut joins)
+            .unwrap();
+        let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
+        let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
+        let identities =
+            ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut joins).unwrap();
+        let equality = ReadEqualityRows::read(&equality_bytes, read.admitted()).unwrap();
+        let bare = BarePackage::new(read.admitted())
+            .with_canonical_bytes(read.canonical_bytes())
+            .with_supply(
+                BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut joins,
+            )
+            .unwrap();
+        let input =
+            PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default()).unwrap();
+        let admitted = ModelSystem::new(request(
+            input.input(),
+            &packages,
+            &provisions,
+            selected,
+            population,
+        ))
+        .unwrap();
+        let admitted_catalog =
+            ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &mut joins)
+                .unwrap();
+        let admitted_owner = admitted
+            .reference_normalized_models()
+            .iter()
+            .find(|owner| {
+                owner.view().model_selection().identity == source.model_selection.identity
+            })
+            .unwrap();
+        let declaration = admitted_catalog
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.key() == &derived)
+            .unwrap();
+        assert!(std::ptr::eq(
+            declaration.normalization_owner().unwrap(),
+            admitted_owner
+        ));
+        let original = admitted_owner
+            .exact_declaration_rows()
+            .iter()
+            .find(|row| row.original_identity.as_ref() == derived.node)
+            .unwrap();
+        assert!(std::ptr::eq(declaration.node(), &original.structural_node));
+        let observation = admitted
+            .observe(admitted.initial_states()[0].state())
+            .unwrap();
+        let admitted_codec = ReferenceCodec::new(&admitted_catalog, &admitted)
+            .unwrap()
+            .with_observation(&observation)
+            .unwrap();
+        assert_eq!(
+            admitted_codec
+                .encode_reference(&native, &mut budget, &cancel, 64)
+                .unwrap(),
+            wire
+        );
+        assert_eq!(
+            admitted_codec
+                .restore_reference(&wire, &mut budget, &cancel, 64)
+                .unwrap(),
+            native
+        );
+        let mut denied = fsl_package::NativeJoinBudget::new(10_000_000, 0);
+        assert!(matches!(
+            ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &mut denied),
+            Err(ReferenceCatalogError::Denied(_))
+        ));
+        let limit = owner.view().effective_limits().work_units;
+        let remaining = limit - owner.consumed(NormalizationLimitKind::WorkUnits);
+        owner
+            .charge_reference_work(NormalizationChargePoint::ReferenceCatalog, remaining)
+            .unwrap();
+        assert!(matches!(
+            ReferenceCatalog::from_checked_model(checked, system.reference_model(), &mut joins),
+            Err(ReferenceCatalogError::Normalization(_))
+        ));
+        assert_eq!(
+            owner.consumed(NormalizationLimitKind::WorkUnits),
+            limit,
+            "denial never resets or replaces the original meter"
+        );
+    }
+
     /// Every reference form a direct call restores against a complete
     /// population: a held object and a well-formed identity the population
     /// does not hold both restore, so the call's own admission refuses the
