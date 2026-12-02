@@ -14,6 +14,7 @@ use filament_exact::{CollectionKind, EffectiveId, Rational};
 use fsl_forms::{BinderQuery, ExprId, ExprNode};
 use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::{self_path, ClockId, Clocks, Located, RecordWrite, ResetCut};
 use crate::check::lowering::PlaceStep;
@@ -107,6 +108,7 @@ impl Written {
 }
 
 impl Drop for Written {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // A write nests as deep as the written expression does: drop it from
         // an explicit stack, not one native frame per level.

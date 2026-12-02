@@ -33,6 +33,7 @@ use fsl_foundation::walk::{
     drop_children, fold as walk_fold, Entered as Opened, Flow, Fold, Kids,
 };
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::{
     timed, ClockConstraint, ClockId, ClockOp, Clocks, DataLiteral, Dnf, Located, PartBudget,
@@ -753,6 +754,7 @@ enum Known {
 }
 
 impl Drop for Known {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // A union value nests as deep as the expression it was folded from:
         // drop it from an explicit stack, not one native frame per level.

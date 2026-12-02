@@ -552,6 +552,7 @@ impl ConvexPart {
 }
 
 impl Drop for ConvexPart {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // Quantifier families nest as deep as the guard does: drop the parts
         // from an explicit stack, not one native frame per level.
@@ -2292,6 +2293,7 @@ struct PartDraft {
 }
 
 impl Drop for PartDraft {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // Quantifier families nest as deep as the guard does: drop the parts
         // from an explicit stack, not one native frame per level.
