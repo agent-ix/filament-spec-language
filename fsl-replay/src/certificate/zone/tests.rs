@@ -764,3 +764,60 @@ fn checker_zone_universe_preserves_original_work_and_integer_denials() {
         );
     }
 }
+
+/// A strict large bound needs a real native Exact output allocation. The
+/// caller's cell-buffer prefix remains consumed when that next request fails.
+#[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+#[test]
+fn checker_zone_closed_hull_preserves_native_denial_and_cancellation() {
+    use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
+    let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
+    let mut zone = Zone::universe(2);
+    zone.constrain(0, 1, &large.neg(), true).unwrap();
+    let original = zone.clone();
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+        .with_cancel(cancel.clone());
+    let mut storage = 31;
+    let buffer = u64::try_from(zone.cells.len() * std::mem::size_of::<Option<Integer>>()).unwrap();
+    let bound = storage + buffer;
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+    let error = zone
+        .nonempty_closed_hull(&mut admission, &cancel)
+        .unwrap_err();
+    assert!(
+        matches!(admission.refusal(error), ProbabilityDocumentError::Limit {
+        limit: ProbabilityDocumentLimit::StorageBytes, bound: actual, actual: requested
+    } if actual == bound && requested > bound)
+    );
+    drop(admission);
+    assert_eq!(
+        storage, bound,
+        "the cell buffer is retained before native limb denial"
+    );
+    assert_eq!(zone, original);
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 8_000_000, &cancel);
+    let hull = zone
+        .nonempty_closed_hull(&mut admission, &cancel)
+        .unwrap()
+        .unwrap();
+    drop(admission);
+    assert!(
+        storage > bound + buffer,
+        "the strict bound reserves its native result limbs"
+    );
+    assert_eq!(hull.bound(0, 1).unwrap(), Some((large.neg(), false)));
+    let spent = storage;
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
+    let error = zone
+        .nonempty_closed_hull(&mut admission, &cancel)
+        .unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+    ));
+    drop(admission);
+    assert_eq!(storage, spent);
+    assert_eq!(zone, original);
+}

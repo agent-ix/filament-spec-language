@@ -181,7 +181,7 @@ impl<'a> ModelKeyScope<'a> {
     /// Native Exact allocations use the same original reservation. Callers
     /// poll after the operation so cancellation retains its original cause.
     #[implements("FR-204-AC-45")]
-    pub(crate) fn exact_reservation(&self) -> impl filament_exact::Reservation + '_ {
+    pub(crate) fn exact_reservation(&self) -> impl filament_exact::Reservation + '_ + use<'_, 'a> {
         ModelKeyReserve(self)
     }
 
