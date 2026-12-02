@@ -74,30 +74,33 @@ pub(super) struct Header<'f> {
 /// Whether `declared` has a finite domain a history literal can name
 /// (FR-138 "S3": a bounded value type).
 fn bounded(declared: &ValueType) -> bool {
-    match declared {
-        ValueType::Boolean
-        | ValueType::Int(_)
-        | ValueType::Text(_)
-        | ValueType::Rational(_)
-        | ValueType::Enum(_)
-        | ValueType::Decimal(_) => true,
-        ValueType::Option(payload) => bounded(payload),
-        ValueType::Integer
-        | ValueType::Float(_)
-        | ValueType::Quantity(_)
-        | ValueType::BoundedQuantity(_)
-        | ValueType::CarriedQuantity(_)
-        | ValueType::String
-        | ValueType::Uuid
-        | ValueType::Timestamp
-        | ValueType::Bytes
-        | ValueType::JsonObject
-        | ValueType::Composite(_)
-        | ValueType::Collection(_)
-        | ValueType::Map(_)
-        | ValueType::Reference(_)
-        | ValueType::ClockReference
-        | ValueType::Population(_) => false,
+    let mut current = declared;
+    loop {
+        match current {
+            ValueType::Boolean
+            | ValueType::Int(_)
+            | ValueType::Text(_)
+            | ValueType::Rational(_)
+            | ValueType::Enum(_)
+            | ValueType::Decimal(_) => return true,
+            ValueType::Option(payload) => current = payload,
+            ValueType::Integer
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::String
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::Bytes
+            | ValueType::JsonObject
+            | ValueType::Composite(_)
+            | ValueType::Collection(_)
+            | ValueType::Map(_)
+            | ValueType::Reference(_)
+            | ValueType::ClockReference
+            | ValueType::Population(_) => return false,
+        }
     }
 }
 
@@ -219,67 +222,81 @@ impl<'c, 'a> Checker<'c, 'a> {
         declared: &ValueType,
         written: Option<&TypeForm>,
     ) -> Result<Value, RefinementCause> {
-        match (literal, declared) {
-            (HistoryLiteralForm::Exact(number), ValueType::Decimal(_))
-                if number.kind == ExactNumberKind::Decimal =>
-            {
-                let scale = number
-                    .second
-                    .to_u64()
-                    .and_then(|scale| u32::try_from(scale).ok())
-                    .ok_or_else(mismatch)?;
-                Ok(Value::Decimal(Decimal::new(number.first.clone(), scale)))
-            }
-            (HistoryLiteralForm::EnumMember(name), ValueType::Enum(shape)) => {
-                let (case, owner) = name.segments.split_last().ok_or_else(mismatch)?;
-                let named = written
-                    .and_then(enum_name)
-                    .and_then(|written| written.segments.last());
-                if owner.last() != named {
-                    return Err(mismatch());
+        // Each `Option` level descends into its payload (FR-356 Behavior 5:
+        // no native recursion per level), and the present values are built on
+        // the way back up, innermost first.
+        let mut payloads: Vec<&ValueType> = Vec::new();
+        let mut declared = declared;
+        let mut written = written;
+        let base = loop {
+            let step = match (literal, declared) {
+                (HistoryLiteralForm::Exact(number), ValueType::Decimal(_))
+                    if number.kind == ExactNumberKind::Decimal =>
+                {
+                    let scale = number
+                        .second
+                        .to_u64()
+                        .and_then(|scale| u32::try_from(scale).ok())
+                        .ok_or_else(mismatch)?;
+                    Ok(Value::Decimal(Decimal::new(number.first.clone(), scale)))
                 }
-                let variant = shape
-                    .variants()
-                    .find(|variant| variant.case() == case)
-                    .ok_or_else(mismatch)?;
-                let rank = shape.rank(variant).ok_or_else(mismatch)?;
-                Ok(Value::Enum(EnumMember::new(variant.clone(), rank)))
-            }
-            (HistoryLiteralForm::Integer(integer), ValueType::Int(_)) => {
-                Ok(Value::Integer(integer.clone()))
-            }
-            (HistoryLiteralForm::Boolean(value), ValueType::Boolean) => Ok(Value::Boolean(*value)),
-            (HistoryLiteralForm::None, ValueType::Option(payload)) => {
-                Ok(OptionValue::none((**payload).clone()))
-            }
-            (HistoryLiteralForm::Text(text), ValueType::Text(text_type)) => {
-                let payload = TextPayload::from_source_literal(text.text(), text.spelling());
-                match admit_text(
-                    &payload,
-                    text_type,
-                    &mut Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS),
-                ) {
-                    Outcome::Completed(text) => Ok(Value::Text(text)),
-                    _ => Err(mismatch()),
+                (HistoryLiteralForm::EnumMember(name), ValueType::Enum(shape)) => {
+                    let (case, owner) = name.segments.split_last().ok_or_else(mismatch)?;
+                    let named = written
+                        .and_then(enum_name)
+                        .and_then(|written| written.segments.last());
+                    if owner.last() != named {
+                        return Err(mismatch());
+                    }
+                    let variant = shape
+                        .variants()
+                        .find(|variant| variant.case() == case)
+                        .ok_or_else(mismatch)?;
+                    let rank = shape.rank(variant).ok_or_else(mismatch)?;
+                    Ok(Value::Enum(EnumMember::new(variant.clone(), rank)))
                 }
-            }
-            (HistoryLiteralForm::Exact(number), ValueType::Rational(_))
-                if number.kind == ExactNumberKind::Rational =>
-            {
-                Rational::new(number.first.clone(), number.second.clone())
-                    .map(Value::Rational)
-                    .map_err(|_| mismatch())
-            }
-            (literal, ValueType::Option(payload)) => {
-                let inner = Self::literal(
-                    literal,
-                    payload,
-                    written.and_then(|written| written.arguments.first()),
-                )?;
-                OptionValue::present((**payload).clone(), inner).map_err(|_| mismatch())
-            }
-            _ => Err(mismatch()),
+                (HistoryLiteralForm::Integer(integer), ValueType::Int(_)) => {
+                    Ok(Value::Integer(integer.clone()))
+                }
+                (HistoryLiteralForm::Boolean(value), ValueType::Boolean) => {
+                    Ok(Value::Boolean(*value))
+                }
+                (HistoryLiteralForm::None, ValueType::Option(payload)) => {
+                    Ok(OptionValue::none((**payload).clone()))
+                }
+                (HistoryLiteralForm::Text(text), ValueType::Text(text_type)) => {
+                    let payload = TextPayload::from_source_literal(text.text(), text.spelling());
+                    match admit_text(
+                        &payload,
+                        text_type,
+                        &mut Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS),
+                    ) {
+                        Outcome::Completed(text) => Ok(Value::Text(text)),
+                        _ => Err(mismatch()),
+                    }
+                }
+                (HistoryLiteralForm::Exact(number), ValueType::Rational(_))
+                    if number.kind == ExactNumberKind::Rational =>
+                {
+                    Rational::new(number.first.clone(), number.second.clone())
+                        .map(Value::Rational)
+                        .map_err(|_| mismatch())
+                }
+                (_, ValueType::Option(payload)) => {
+                    payloads.push(payload);
+                    declared = payload;
+                    written = written.and_then(|written| written.arguments.first());
+                    continue;
+                }
+                _ => Err(mismatch()),
+            };
+            break step;
+        };
+        let mut value = base?;
+        for payload in payloads.into_iter().rev() {
+            value = OptionValue::present(payload.clone(), value).map_err(|_| mismatch())?;
         }
+        Ok(value)
     }
 
     /// The history rows of `headers`, each with its updates checked.
@@ -409,5 +426,198 @@ mod tests {
             assert_ne!(raw, escaped);
             assert_eq!(raw, provenance("\"\u{e9}\"", text_type));
         }
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_history_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::Integer;
+    use ix_trace_rs::trace;
+
+    /// The old recursive `bounded`.
+    fn bounded_recursive(declared: &ValueType) -> bool {
+        match declared {
+            ValueType::Boolean
+            | ValueType::Int(_)
+            | ValueType::Text(_)
+            | ValueType::Rational(_)
+            | ValueType::Enum(_)
+            | ValueType::Decimal(_) => true,
+            ValueType::Option(payload) => bounded_recursive(payload),
+            ValueType::Integer
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::String
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::Bytes
+            | ValueType::JsonObject
+            | ValueType::Composite(_)
+            | ValueType::Collection(_)
+            | ValueType::Map(_)
+            | ValueType::Reference(_)
+            | ValueType::ClockReference
+            | ValueType::Population(_) => false,
+        }
+    }
+
+    /// The old recursive `Checker::literal`.
+    fn literal_recursive(
+        literal: &HistoryLiteralForm,
+        declared: &ValueType,
+        written: Option<&TypeForm>,
+    ) -> Result<Value, RefinementCause> {
+        match (literal, declared) {
+            (HistoryLiteralForm::Exact(number), ValueType::Decimal(_))
+                if number.kind == ExactNumberKind::Decimal =>
+            {
+                let scale = number
+                    .second
+                    .to_u64()
+                    .and_then(|scale| u32::try_from(scale).ok())
+                    .ok_or_else(mismatch)?;
+                Ok(Value::Decimal(Decimal::new(number.first.clone(), scale)))
+            }
+            (HistoryLiteralForm::EnumMember(name), ValueType::Enum(shape)) => {
+                let (case, owner) = name.segments.split_last().ok_or_else(mismatch)?;
+                let named = written
+                    .and_then(enum_name)
+                    .and_then(|written| written.segments.last());
+                if owner.last() != named {
+                    return Err(mismatch());
+                }
+                let variant = shape
+                    .variants()
+                    .find(|variant| variant.case() == case)
+                    .ok_or_else(mismatch)?;
+                let rank = shape.rank(variant).ok_or_else(mismatch)?;
+                Ok(Value::Enum(EnumMember::new(variant.clone(), rank)))
+            }
+            (HistoryLiteralForm::Integer(integer), ValueType::Int(_)) => {
+                Ok(Value::Integer(integer.clone()))
+            }
+            (HistoryLiteralForm::Boolean(value), ValueType::Boolean) => Ok(Value::Boolean(*value)),
+            (HistoryLiteralForm::None, ValueType::Option(payload)) => {
+                Ok(OptionValue::none((**payload).clone()))
+            }
+            (HistoryLiteralForm::Text(text), ValueType::Text(text_type)) => {
+                let payload = TextPayload::from_source_literal(text.text(), text.spelling());
+                match admit_text(
+                    &payload,
+                    text_type,
+                    &mut Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS),
+                ) {
+                    Outcome::Completed(text) => Ok(Value::Text(text)),
+                    _ => Err(mismatch()),
+                }
+            }
+            (HistoryLiteralForm::Exact(number), ValueType::Rational(_))
+                if number.kind == ExactNumberKind::Rational =>
+            {
+                Rational::new(number.first.clone(), number.second.clone())
+                    .map(Value::Rational)
+                    .map_err(|_| mismatch())
+            }
+            (literal, ValueType::Option(payload)) => {
+                let inner = literal_recursive(
+                    literal,
+                    payload,
+                    written.and_then(|written| written.arguments.first()),
+                )?;
+                OptionValue::present((**payload).clone(), inner).map_err(|_| mismatch())
+            }
+            _ => Err(mismatch()),
+        }
+    }
+
+    fn int() -> ValueType {
+        ValueType::Int(
+            filament_exact::IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
+                .expect("ordered bounds"),
+        )
+    }
+
+    fn options(leaf: ValueType, layers: usize) -> ValueType {
+        (0..layers).fold(leaf, |inner, _| ValueType::option(inner))
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_history_bounded_matches_recursive() {
+        let mut bounded_count = 0;
+        for leaf in [
+            ValueType::Boolean,
+            int(),
+            ValueType::Integer,
+            ValueType::String,
+            ValueType::Uuid,
+        ] {
+            for layers in 0..8 {
+                let declared = options(leaf.clone(), layers);
+                assert_eq!(
+                    bounded(&declared),
+                    bounded_recursive(&declared),
+                    "{declared:?}"
+                );
+                bounded_count += usize::from(bounded(&declared));
+            }
+        }
+        assert_eq!(bounded_count, 16);
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_history_bounded_deep() {
+        on_small_stack(|| {
+            assert!(bounded(&options(int(), 100_000)));
+            assert!(!bounded(&options(ValueType::Integer, 100_000)));
+        });
+    }
+
+    /// The new `literal` equals the old recursive body, refusals included.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_history_literal_matches_recursive() {
+        let literals = [
+            HistoryLiteralForm::Boolean(true),
+            HistoryLiteralForm::Integer(Integer::from(5_i64)),
+            HistoryLiteralForm::None,
+        ];
+        let (mut accepted, mut refused) = (0, 0);
+        for literal in &literals {
+            for leaf in [ValueType::Boolean, int(), ValueType::String] {
+                for layers in 0..8 {
+                    let declared = options(leaf.clone(), layers);
+                    let new = format!("{:?}", Checker::literal(literal, &declared, None));
+                    let old = format!("{:?}", literal_recursive(literal, &declared, None));
+                    assert_eq!(new, old, "{literal:?} {declared:?}");
+                    if new.starts_with("Ok") {
+                        accepted += 1;
+                    } else {
+                        refused += 1;
+                    }
+                }
+            }
+        }
+        assert!(accepted > 8 && refused > 8, "{accepted} {refused}");
+    }
+
+    /// A 20,000-deep `Option` row literal on 512 KiB. The depth is below
+    /// 100,000 because `OptionValue::present` compares the remaining chain at
+    /// each layer (quadratic, in `filament-exact`, outside this walk).
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_history_literal_deep() {
+        on_small_stack(|| {
+            let declared = options(ValueType::Boolean, 20_000);
+            let value = Checker::literal(&HistoryLiteralForm::Boolean(true), &declared, None)
+                .expect("the literal is a value of the deep option");
+            let nodes = value.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
+            assert_eq!(nodes, 20_001);
+        });
     }
 }

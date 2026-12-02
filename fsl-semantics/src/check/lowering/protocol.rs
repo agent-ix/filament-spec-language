@@ -663,14 +663,6 @@ impl Lowering<'_> {
     /// declaration node becomes the clause's `owner_model` (FSpec FR-464 and
     /// FR-727). A non-object `over` type reaches no object and has no edge.
     fn owner_model_object(&self, protocol: &ProtocolInput<'_>) -> Option<EffectiveId> {
-        fn object_type(value_type: &ValueType) -> Option<&EffectiveId> {
-            match value_type {
-                ValueType::Reference(context) => Some(context),
-                ValueType::Option(payload) => object_type(payload),
-                ValueType::Collection(collection) => object_type(collection.element()),
-                _ => None,
-            }
-        }
         let context = object_type(&protocol.checked.slots.binders.first()?.value_type)?;
         self.models
             .iter()
@@ -2139,6 +2131,21 @@ fn resolve_temporal_requirement_keys<'n>(
     Ok((!any_refused).then_some(keys))
 }
 
+/// The object type a protocol's `over` input reaches, through `Option` and
+/// collection element types. Followed down the chain in a loop, so the native
+/// stack does not grow with the nesting (FR-356 Behavior 5).
+fn object_type(value_type: &ValueType) -> Option<&EffectiveId> {
+    let mut current = value_type;
+    loop {
+        match current {
+            ValueType::Reference(context) => return Some(context),
+            ValueType::Option(payload) => current = payload,
+            ValueType::Collection(collection) => current = collection.element(),
+            _ => return None,
+        }
+    }
+}
+
 impl Lowering<'_> {
     /// FSpec FR-375's class catalog of a refinement, lowered to node keys:
     /// an operation class names its owner's model node, a protocol class
@@ -2419,5 +2426,68 @@ mod requirement_key_tests {
         assert!(matches!(resolved, Ok(None)), "{resolved:?}");
         let resolved = resolve_temporal_requirement_keys([(1, "A")], &keys, &refused, &location());
         assert!(matches!(resolved, Ok(Some(found)) if found == [one.clone()]));
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_protocol_object_type_tests {
+    use super::object_type;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::{
+        CollectionKind, CollectionType, EffectiveId, OriginalDeclarationKey, ValueType,
+    };
+    use ix_trace_rs::trace;
+
+    /// The old recursive `object_type`.
+    fn object_type_recursive(value_type: &ValueType) -> Option<&EffectiveId> {
+        match value_type {
+            ValueType::Reference(context) => Some(context),
+            ValueType::Option(payload) => object_type_recursive(payload),
+            ValueType::Collection(collection) => object_type_recursive(collection.element()),
+            _ => None,
+        }
+    }
+
+    fn object() -> EffectiveId {
+        EffectiveId::new(None, OriginalDeclarationKey::new("p", "ix://p/Object"))
+    }
+
+    fn wrap(value_type: ValueType, collection: bool) -> ValueType {
+        if collection {
+            ValueType::collection(CollectionType::new(
+                CollectionKind::Sequence,
+                value_type,
+                None,
+            ))
+        } else {
+            ValueType::option(value_type)
+        }
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_protocol_object_type_matches_recursive() {
+        let mut found = 0;
+        for shape in 0..(1_u32 << 6) {
+            for leaf in [ValueType::Reference(object()), ValueType::Integer] {
+                let value_type =
+                    (0..6).fold(leaf, |inner, level| wrap(inner, shape >> level & 1 == 1));
+                let new = object_type(&value_type);
+                assert_eq!(new, object_type_recursive(&value_type), "{value_type:?}");
+                found += usize::from(new.is_some());
+            }
+        }
+        assert_eq!(found, 64);
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_protocol_object_type_deep() {
+        on_small_stack(|| {
+            let value_type = (0..100_000).fold(ValueType::Reference(object()), |inner, level| {
+                wrap(inner, level % 2 == 0)
+            });
+            assert_eq!(object_type(&value_type), Some(&object()));
+        });
     }
 }
