@@ -386,6 +386,7 @@ impl Writing<'_, '_, '_> {
             (id, Rc::new(BTreeSet::new())),
         )
     }
+    }
 
     /// The receiver's clock collection field node `id` names, `self.g`.
     fn collection(&self, id: ExprId) -> Option<String> {
@@ -455,6 +456,7 @@ impl<'f> Fold for WrittenWalk<'_, '_, 'f, '_> {
                 Some(field) => Ok(Entered::Done(Written::Field { field, pre: true })),
                 None => Err(refused()),
             },
+            Some(ExprNode::Map { .. }) => Err(refused()),
             Some(ExprNode::Record { .. }) => {
                 let mut components = Vec::new();
                 self.writing

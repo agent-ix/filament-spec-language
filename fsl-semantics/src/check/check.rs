@@ -83,6 +83,7 @@ use filament_exact::EffectiveId;
 use filament_exact::EnumMember;
 use filament_exact::EnumShape;
 use filament_exact::IllTypedCause;
+use filament_exact::MapType;
 use filament_exact::Presence;
 use filament_exact::Rational;
 use filament_exact::{ArithmeticOperator, OrderingOperator};
@@ -1838,6 +1839,11 @@ impl Scope {
                 TypeFormHead::Collection(_) | TypeFormHead::Builtin(BuiltinType::Option) => {
                     pending.extend(&form.arguments);
                 }
+                TypeFormHead::Builtin(BuiltinType::Map) => {
+                    if let Some(values) = form.arguments.get(1) {
+                        pending.push(values);
+                    }
+                }
                 _ => {}
             }
         }
@@ -3449,6 +3455,7 @@ fn contextual(mut expression: ExprRef<'_>) -> bool {
         | ExprNode::Rational(..)
         | ExprNode::DecimalValue { .. }
         | ExprNode::Collection { .. }
+        | ExprNode::Map { .. }
         | ExprNode::Absent => true,
         ExprNode::Call { name, .. } if is_text_constructor(&name.name) => true,
         ExprNode::Negate(operand) => matches!(
@@ -6668,6 +6675,21 @@ impl<'a> Typer<'a> {
             Some(ValueType::Collection(collection_type)) if collection_type.kind() == kind => {
                 Ok((**collection_type).clone())
             }
+            Some(_) => Err(mismatch(location)),
+        }
+    }
+
+    /// The map type a literal takes: its unique expected map type.
+    fn map_type(
+        hint: Option<&ValueType>,
+        location: &Location,
+    ) -> Result<MapType, SemanticCheckRefusal> {
+        match hint {
+            None => Err(SemanticCheckRefusal::ill_typed(
+                location,
+                IllTypedCause::AmbiguousLiteral,
+            )),
+            Some(ValueType::Map(map_type)) => Ok((**map_type).clone()),
             Some(_) => Err(mismatch(location)),
         }
     }

@@ -3338,7 +3338,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 return Ok(());
             }
-            NodeKind::Map { .. } => return Err(unsupported_construct("map construction")),
+            NodeKind::Map { entries, .. } => {
+                self.tasks.push(Task::Apply(node));
+                for (key, value) in entries.iter().rev() {
+                    self.tasks.push(Task::Eval(node.at(*value)));
+                    self.tasks.push(Task::Eval(node.at(*key)));
+                    self.tasks.push(Task::ChargeElement(node));
+                }
+                return Ok(());
+            }
             NodeKind::Query { source, .. } => {
                 self.tasks.push(Task::Apply(node));
                 self.tasks.push(Task::Eval(node.at(*source)));
@@ -4459,6 +4467,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             } => {
                 let occurrences = self.pop_many(elements.len())?;
                 let value = outcome_into_stop(form(collection_type, occurrences, self.meter))?;
+                self.note_built(node, &value);
+                value
+            }
+            NodeKind::Map { map_type, entries } => {
+                let operands = self.pop_many(entries.len() * 2)?;
+                let values = operands
+                    .chunks_exact(2)
+                    .map(|pair| (pair[0].clone(), pair[1].clone()))
+                    .collect();
+                let value = filament_exact::from_admitted_map(map_type.clone(), values)
+                    .map_err(invariant)?;
                 self.note_built(node, &value);
                 value
             }

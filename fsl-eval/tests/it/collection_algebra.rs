@@ -1183,6 +1183,7 @@ mod map_source {
     use ix_trace_rs::trace;
 
     const FUNCTIONS: &str = "\
+        function literal using v(): Map<Int[0, 3], Integer>[0, 4] pure { map[1 -> 10, 2 -> 20] }\n\
         function look using v(m: Map<Int[0, 3], Integer>[0, 4], k: Int[0, 3]): Integer pure \
         { if contains(m, k) then m[k] else 0 }\n\
         function has using v(m: Map<Int[0, 3], Integer>[0, 4], k: Int[0, 3]): Boolean pure \
@@ -1318,6 +1319,16 @@ mod map_source {
         assert!(!truth(call(&linked, "has", vec![held(), integer(0)])));
         assert_eq!(whole(call(&linked, "entries", vec![held()])), 2);
         assert_eq!(whole(call(&linked, "entries", vec![map(&[])])), 0);
+    }
+
+    #[trace("FSpec-FR-144-AC-35")]
+    #[test]
+    fn a_source_map_literal_evaluates_to_its_entries() {
+        let linked = package(CheckMode::Linked, FUNCTIONS);
+        assert_eq!(
+            call(&linked, "literal", vec![]),
+            Outcome::Completed(map(&[(1, 10), (2, 20)]))
+        );
     }
 
     /// Direct kernel evaluation runs no linking proof, so an index with no

@@ -852,6 +852,7 @@ enum Shape {
     /// Field names in source order, each with whether its value is `null`.
     Record(NameForm, Vec<(String, bool)>),
     Collection(CollectionKind),
+    Map,
     Convert(TypeForm),
     AllInstances(TypeForm),
     Lookup(TypeForm, AbsenceMode),
@@ -1110,6 +1111,18 @@ impl Shape {
                 kind,
                 elements: operands.rest(),
             },
+            Self::Map => {
+                let values = operands.rest();
+                if values.len() % 2 != 0 {
+                    return None;
+                }
+                ExprNode::Map {
+                    entries: values
+                        .chunks_exact(2)
+                        .map(|pair| (pair[0], pair[1]))
+                        .collect(),
+                }
+            }
             Self::Record(name, names) => {
                 arity(names.iter().filter(|(_, null)| !null).count())?;
                 let mut fields = Vec::with_capacity(names.len());
@@ -1311,6 +1324,7 @@ struct Mapping<'c> {
 /// An expression CST node (`Expression` or any production under it) as its
 /// `Expression` arena and the spans of every node (FR-091 "Expression
 /// mapping", "Every expression node carries its span").
+#[implements("FSpec-FR-144-AC-35")]
 pub(crate) fn expression(
     cst: &LosslessCst,
     root: &CstNode,
@@ -1472,6 +1486,8 @@ impl<'c> Mapping<'c> {
             | Production::HexDigit
             | Production::EnumValue
             | Production::CollectionValue
+            | Production::MapValue
+            | Production::MapEntry
             | Production::RecordValue
             | Production::FieldValue
             | Production::TupleValue
@@ -2287,6 +2303,17 @@ impl<'c> Mapping<'c> {
                 let elements = nodes_of(&items, Production::Expression);
                 self.with_children(Shape::Collection(kind), &task, elements)
             }
+            Production::MapValue => {
+                let mut values = Vec::new();
+                for entry in nodes_of(&items, Production::MapEntry) {
+                    let parts = self::items(self.cst, entry);
+                    let [key, value] = nodes_of(&parts, Production::Expression)[..] else {
+                        return Err(unexpected(entry));
+                    };
+                    values.extend([key, value]);
+                }
+                self.with_children(Shape::Map, &task, values)
+            }
             Production::RecordValue => {
                 let name = name_form(self.cst, only(&items, Production::QualifiedName, child)?)?;
                 let mut fields = Vec::new();
@@ -2557,6 +2584,7 @@ impl<'c> Mapping<'c> {
             | Production::PortDeclaration
             | Production::ConnectionDeclaration
             | Production::AllocationDeclaration
+            | Production::MapEntry
             | Production::ExtensionDeclaration => Err(unexpected(child)),
         }
     }

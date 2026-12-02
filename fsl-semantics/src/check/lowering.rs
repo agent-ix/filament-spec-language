@@ -1540,7 +1540,7 @@ enum Operands<'n> {
     Two(&'n NodeId, &'n NodeId),
     Three(&'n NodeId, &'n NodeId, &'n NodeId),
     Each(&'n [NodeId]),
-    /// A map's source-ordered key/value operands.
+    /// A map's source-ordered key/value operands, flattened key then value.
     Map(&'n [(NodeId, NodeId)]),
     FirstThenEach(&'n NodeId, &'n [NodeId]),
     /// A dispatch call's receiver, then its arguments.
@@ -1599,6 +1599,8 @@ enum Keyed {
     },
     /// A present option's payload binding, typed at its option node.
     OptionValue(NodeRef),
+    /// A map literal whose body is one ordered key/value pair group per entry.
+    MapValue(NodeRef),
 }
 
 /// A node over its operands' terms.
@@ -5176,7 +5178,7 @@ impl<'a> Lowering<'a> {
     /// operand in its place; any other node builds its own type and member
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[implements("FR-093-AC-78", "FR-093-AC-79", "FR-531-AC-65")]
+    #[implements("FR-093-AC-78", "FR-093-AC-79", "FR-531-AC-65", "FSpec-FR-322-AC-659")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,
@@ -6027,6 +6029,10 @@ impl<'a> Lowering<'a> {
                     Keyed::Value("tuple_value", semantic_type),
                     Operands::Each(arguments),
                 )
+            }
+            NodeKind::Map { entries, .. } => {
+                let semantic_type = self.value_type_node(node, binders)?;
+                (Keyed::MapValue(semantic_type), Operands::Map(entries))
             }
             NodeKind::Record { declaration, slots } => {
                 let semantic_type =
@@ -6942,6 +6948,29 @@ impl<'a> Lowering<'a> {
                     child.edge.into_iter().collect(),
                 )
             }
+            Keyed::MapValue(semantic_type) => {
+                let mut terms = terms.into_iter();
+                let mut entries = Vec::new();
+                let mut children = Vec::new();
+                while let Some(key) = terms.next() {
+                    let value = terms
+                        .next()
+                        .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?;
+                    children.extend(key.edge);
+                    children.extend(value.edge);
+                    entries.push(MemberTerm::Group(GroupTerm::new(vec![
+                        GroupMember::Leaf(key.term),
+                        GroupMember::Leaf(value.term),
+                    ])));
+                }
+                self.captured_value_node(
+                    node,
+                    "map_value",
+                    semantic_type,
+                    BodyTerm::aggregate(entries),
+                    children,
+                )
+            }
         }
         .map(LowerStep::Lowered)
     }
@@ -7297,6 +7326,7 @@ impl<'a> Lowering<'a> {
     /// Hand the lowered `term` to `frame`, which descends into its next
     /// operand or keys its own node.
     #[implements("FR-531-AC-65")]
+    #[implements("FSpec-FR-322-AC-659")]
     fn accept_term<'n>(
         &mut self,
         frame: LowerFrame<'n>,
@@ -7956,8 +7986,10 @@ impl<'a> Lowering<'a> {
             | Value::Reference(_)
             | Value::ClockReference(_)
             | Value::Population(_)
-            | Value::UnavailableSequenceOccurrence
-            | Value::Union(_) => return Err(fault(location, KeyFault::UnbuiltLiteral)),
+            | Value::Union(_)
+            | Value::UnavailableSequenceOccurrence => {
+                return Err(fault(location, KeyFault::UnbuiltLiteral));
+            }
             Value::Map(_) => return Err(Self::unbuilt_map_literal(location)),
             Value::Uuid(value) => LiteralValue::Uuid(*value),
             Value::Timestamp(value) => LiteralValue::Timestamp(*value),

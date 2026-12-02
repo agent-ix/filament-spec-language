@@ -1647,43 +1647,42 @@ fn a_child_alias_position_holds_its_own_and_its_parents_bounds() {
     }
 }
 
-/// FSpec FR-154-AC-31 item 1, map values: the source has no map literal, so
-/// `map[1 -> 2 ms]` is refused at parse (`InvalidSyntax`/`UnexpectedToken`) at
-/// the `[` after `map`, while the control `sequence[1 ms]` parses with no
-/// diagnostic. Becomes live when the form is added (QSL-3668).
-#[trace("TC-234", "FSpec-FR-154-AC-31")]
+/// FSpec FR-154-AC-31: a map literal checks values against the expected map
+/// value type and refuses a value outside that alias's bound at the literal.
+#[trace("TC-234", "FSpec-FR-144-AC-35", "FSpec-FR-154-AC-31")]
 #[test]
-fn a_map_literal_is_refused_by_the_source_today() {
-    let document = bounded_document(vec![bound("D", "max", "3", &node("D"))], Vec::new());
-    let parse = |written: &str| {
-        let body = format!(
-            "{UNITS}function f using v(): Config::D pure {{ let m = {written} in 1 ms }}\n"
-        );
-        let (unit, _) = config_unit_with_profiles(&document, "", &body);
-        let context = fsl_cst::ParserContext::new();
-        let parsed = fsl_cst::parse(
-            &context,
-            fsl_foundation::SourceIdentity::new("test", "tc-234"),
-            "unit.native",
-            unit.as_bytes(),
-            fsl_cst::Limits::default(),
-        )
-        .expect("the parser returns its diagnostics");
-        (unit, parsed)
-    };
-    let (_, control) = parse("sequence[1 ms]");
-    assert_eq!(control.diagnostics(), [], "a sequence literal parses");
-    let (unit, parsed) = parse("map[1 -> 2 ms]");
-    let diagnostic = parsed.diagnostics().first().expect("a map literal refuses");
-    assert_eq!(diagnostic.code, fsl_cst::CompleteCode::InvalidSyntax);
-    assert_eq!(diagnostic.cause, fsl_cst::CompleteCause::UnexpectedToken);
-    let region = diagnostic.region.as_ref().expect("a region");
-    let map = unit.find("map[").expect("the literal");
-    assert_eq!(
-        (region.start() as usize, region.end() as usize),
-        (map + 3, map + 4),
-        "the refusal lands at the `[` after `map`"
+fn a_map_literal_checks_alias_bounds_on_its_values() {
+    let valid = "function f using v(): Config::D pure { let m: Map<Integer, Config::D> = map[1 -> 2 ms] in 1 ms }";
+    assert!(
+        check_against_alias_bound(valid).is_none(),
+        "an in-bound map value checks"
     );
+
+    let invalid = "function f using v(): Config::D pure { let m: Map<Integer, Config::D> = map[1 -> 4 ms] in 1 ms }";
+    let (refusal, at) = check_against_alias_bound(invalid).expect("out-of-bound value refuses");
+    assert_eq!(at, "4 ms");
+    assert_eq!(refusal.cause.code(), Code::IllTyped);
+    let named = format!("{:?}", refusal.cause);
+    for expected in [
+        "ix://example/config-version/D/max",
+        "keyword: \"max\"",
+        "bound: \"3\"",
+        "expected: \"Quantity<ms>[*, 3 ms]\"",
+    ] {
+        assert!(named.contains(expected), "{expected}: {named}");
+    }
+}
+
+/// FSpec FR-144-AC-35: a duplicate map literal key refuses at the repeated key.
+#[trace("TC-189", "FSpec-FR-144-AC-35")]
+#[test]
+fn a_map_literal_duplicate_key_refuses_at_the_second_key() {
+    let function = "function f using v(): Map<Integer, Integer> pure { map[1 -> 2, 1 -> 3] }";
+    let (refusal, at) = check_against_alias_bound(function)
+        .expect("the repeated key refuses before a map value is built");
+    assert_eq!(refusal.cause.code(), Code::IllTyped);
+    assert_eq!(refusal.cause.cause(), Some("duplicate-member"));
+    assert_eq!(at, "1", "the refusal is located at the repeated key");
 }
 
 /// FSpec FR-154-AC-31 item 9, a call argument to a model operation parameter

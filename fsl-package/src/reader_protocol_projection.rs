@@ -2813,6 +2813,36 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     None,
                 )
             }
+            CheckedTerm::Aggregate { members, .. }
+                if has_form(node, WireTag::Value, WireForm::MapValue) =>
+            {
+                let value_type = self.value_type(id)?;
+                let ValueType::Map(map_type) = &value_type else {
+                    return Err(fault("reader-map-value-has-map-type").into());
+                };
+                let mut entries = Vec::with_capacity(members.len());
+                let mut children = Vec::with_capacity(members.len().saturating_mul(2));
+                for member in members {
+                    let CheckedTerm::Aggregate { members: pair, .. } = member else {
+                        return Err(fault("reader-map-entry-has-pair-aggregate").into());
+                    };
+                    let [key, value] = pair.as_slice() else {
+                        return Err(fault("reader-map-entry-has-two-values").into());
+                    };
+                    let key = self.project_argument(id, key, context, locals)?;
+                    let value = self.project_argument(id, value, context, locals)?;
+                    entries.push((key, value));
+                    children.extend([key, value]);
+                }
+                (
+                    NodeKind::Map {
+                        map_type: (**map_type).clone(),
+                        entries,
+                    },
+                    children,
+                    None,
+                )
+            }
             CheckedTerm::Aggregate { members, .. } => {
                 let (kind, children) = self.record_value(id, members, context, locals)?;
                 (kind, children, None)

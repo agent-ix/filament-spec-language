@@ -2035,6 +2035,7 @@ mod tests {
             ExprNode::Call { .. } => "Call",
             ExprNode::Record { .. } => "Record",
             ExprNode::Collection { .. } => "Collection",
+            ExprNode::Map { .. } => "Map",
             ExprNode::Convert { .. } => "Convert",
             ExprNode::Query { .. } => "Query",
             ExprNode::Flatten(_) => "Flatten",
