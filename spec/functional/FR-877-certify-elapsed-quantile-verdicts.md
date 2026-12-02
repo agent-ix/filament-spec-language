@@ -136,10 +136,13 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
   of `W` as evidence that the source has no time-divergent continuation.
 - A mixed race jump in that source graph SHALL retain crossings of its
   private unit-rate progress clock even when it skips the exact unit
-  endpoint. The private clock SHALL reset only after a crossing and SHALL
-  produce neither an observation nor a new race draw. Infinitely many
-  recorded crossings SHALL imply unbounded elapsed time, and every
-  time-divergent continuation SHALL record infinitely many crossings.
+  endpoint. A reset recorded as progress SHALL follow an actual unit
+  crossing. A private zero-time reset below the unit boundary may seed a
+  fresh controller phase but SHALL NOT count as a crossing. Neither reset
+  SHALL produce an observation or a new race draw. Infinitely many recorded
+  crossings SHALL imply unbounded elapsed time, and every time-divergent
+  source continuation SHALL admit a controller reading with infinitely many
+  such crossings, without premature phase-seeding resets.
   Removing objective/private clocks SHALL renumber surviving model
   fractions densely. No private progress clock SHALL enter certificate keys.
 - Source continuation, signed Bellman solving and component/normalized-exit

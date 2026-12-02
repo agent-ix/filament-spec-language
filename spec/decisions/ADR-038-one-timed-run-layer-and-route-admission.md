@@ -375,10 +375,14 @@ may complete at W, while a jump that first passes W censors before its later
 observation. For source continuation remove the objective, retain the
 private unit-rate progress controller, and record a crossed unit even when
 a multi-successor jump lands above it. Resetting that private clock after a
-crossing is unobservable and redraws no race. Every reset accounts for at
-least one actual time unit, so infinitely many imply divergence; a divergent
-run cannot have finitely many crossings while its rate-1 controller keeps
-advancing. Removing private/objective clocks renumbers the surviving model
+crossing is unobservable and redraws no race. Each reset counted as progress
+accounts for at least one actual time unit, so infinitely many imply
+divergence. A zero-time reset below the boundary may seed a fresh private
+controller phase but is not progress; repeatedly taking such seeds cannot
+establish a divergent stay. Every divergent physical source run has a
+controller reading without premature resets, where finitely many crossings
+are impossible while its rate-1 clock keeps advancing. Removing
+private/objective clocks renumbers the surviving model
 fractions. This composes M with L/LC only when each side establishes their
 source and progress premises independently. In particular all component and
 exit computations use the normalized row evaluator, not raw row kernels of
