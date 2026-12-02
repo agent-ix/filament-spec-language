@@ -7,6 +7,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSystem, TimedState, TimedSystem};
 
 mod source_domains;
+mod workload;
 
 fn every_claim(name: &str, predicate: &str, fairness: &str, comparison: &str) -> String {
     format!(
@@ -454,7 +455,17 @@ fn assert_general_metadata(proof: &Value) {
         proof["objective"]["timed"]["projection"],
         "region-corner-envelope/v1"
     );
-    assert_eq!(proof["realization"], json!({"kind":"corner-limit/v1"}));
+    if proof["kind"] == "conditional" {
+        assert!(proof.get("realization").is_none());
+        match proof["conditional"]["mode"].as_str() {
+            Some("ratio") => assert_general_metadata(&proof["conditional"]["numerator"]),
+            Some("optimum") => assert_general_metadata(&proof["conditional"]["post"]),
+            Some("vacuous") => {}
+            mode => panic!("the original General conditional role: {mode:?}"),
+        }
+    } else {
+        assert_eq!(proof["realization"], json!({"kind":"corner-limit/v1"}));
+    }
 }
 
 fn general_refutation(world: &World, name: &str) -> Value {

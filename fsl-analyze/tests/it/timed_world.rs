@@ -266,7 +266,10 @@ pub(crate) fn general_free_share_world(open: bool, lower: &str, upper: &str) -> 
 fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper: &str) -> World {
     let mut package: Json = serde_json::from_slice(&document(
         &["x"],
-        &[("a", &["late", "retried"]), ("b", &["phase", "inflight"])],
+        &[
+            ("a", &["late", "retried"]),
+            ("b", &["phase", "inflight", "x"]),
+        ],
     ))
     .expect("the native fixture package");
     let parameter = |operation: &str, name: &str| {
@@ -289,14 +292,14 @@ fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper
     };
     let body = format!(
         "{}\
-         pre A using v on M::Call::a {{ self.phase = 0 and {guard} }}\n\
+         pre A using v on M::Call::a {{ {guard} }}\n\
          post TookA using v on M::Call::a {{ \
          self.late = (pre(self.late) or not which) and \
          self.retried = (pre(self.retried) or which) }}\n\
          pre B using v on M::Call::b {{ self.phase = 0 and {guard} }}\n\
          post TookB using v on M::Call::b {{ \
          (if hit then self.phase = 1 else self.phase = 2) and \
-         self.inflight = (self.late and self.retried) }}\n\
+         self.inflight = (self.late and self.retried) and self.x = 2 ms }}\n\
          random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
          {delays}\
          workload Shares on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\

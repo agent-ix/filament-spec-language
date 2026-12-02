@@ -918,34 +918,6 @@ where
             .map_err(|error| Error::Product(ProductRefusal::UndecidedSuccessor(Box::new(error))))?;
         let mut laws = Vec::new();
         for action in actions {
-            if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
-                if let Some(draw) = action
-                    .draws
-                    .iter()
-                    .find(|draw| draw.probability > zero() && draw.successors.len() != 1)
-                {
-                    let raw = self
-                        .system
-                        .state_key_bytes_with_budget(
-                            physical.discrete(),
-                            IdentityLimits::default(),
-                            &mut self.admission,
-                            self.cancel,
-                        )
-                        .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                    return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
-                        fsl_eval::simulation::model::NotMarkov {
-                            state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
-                            transition: action.identity.clone(),
-                            drawn_transition: draw.transition.clone(),
-                            random: draw.random.clone(),
-                            post_states: u64::try_from(draw.successors.len())
-                                .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-                            post_state_examples: Vec::new(),
-                        },
-                    ))));
-                }
-            }
             let mut selected = BTreeSet::new();
             for step in &expansion.steps {
                 self.work(1)?;
@@ -986,6 +958,7 @@ where
                     let full = selected_draw(self.system, &draw.transition, &selected)?;
                     let mut posts = Vec::new();
                     let mut distinct = BTreeSet::new();
+                    let mut first_physical = None;
                     for step in expansion
                         .steps
                         .iter()
@@ -1019,6 +992,31 @@ where
                         let post = self.representative_of(step.post(), &geometry)?;
                         if self.timed.broken_invariant(&post)?.is_some() {
                             continue;
+                        }
+                        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+                            if let Some(first) = first_physical {
+                                match self.workload_same_post(geometry, first, step)? {
+                                    Some(true) => {}
+                                    Some(false) => {
+                                        let raw = self.system.state_key_bytes_with_budget(
+                                            physical.discrete(), IdentityLimits::default(),
+                                            &mut self.admission, self.cancel,
+                                        ).map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                                        return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
+                                            fsl_eval::simulation::model::NotMarkov {
+                                                state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
+                                                transition: action.identity.clone(), drawn_transition: draw.transition.clone(),
+                                                random: draw.random.clone(), post_states: 2, post_state_examples: Vec::new(),
+                                            }
+                                        ))));
+                                    }
+                                    None => return Err(Error::Kernel(
+                                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage,
+                                    )),
+                                }
+                            } else {
+                                first_physical = Some(step);
+                            }
                         }
                         let (phase, held) = self.observe(&post, phase)?;
                         let position = Position {

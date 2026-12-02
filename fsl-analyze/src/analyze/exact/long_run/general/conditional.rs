@@ -2,6 +2,9 @@
 //! Original Each history, active envelopes and proper root-specific conditioning.
 
 use super::*;
+
+#[path = "conditional/ratio.rs"]
+mod ratio;
 use crate::analyze::exact::candidate::{ranks, sort, CandidateBudget};
 use crate::exact_probabilistic::{
     policy_action, ExactProbLimits, ProbEdge, ProbKey, ProbStateId, UnboundedError,
@@ -14,7 +17,7 @@ use fsl_replay::{
 use fsl_semantics::check::CheckedProbabilisticClaim;
 
 #[derive(Debug)]
-enum Failure {
+pub(super) enum Failure {
     Unavailable,
     Document(ProbabilityDocumentError),
     Source(kernel::SourceError),
@@ -384,11 +387,11 @@ fn prepare(
         } => UnboundedObjective::Max,
         _ => return Err(Failure::Unavailable),
     };
-    let mut parts = Vec::new();
+    let mut originals = Vec::new();
     for (instance, reference) in bindings {
         for activation in &activations {
             tick(candidate)?;
-            let mut source = kernel::every_free_native(
+            let source = kernel::every_free_native(
                 kernel::SourceSubject {
                     timed,
                     claim,
@@ -404,189 +407,212 @@ fn prepare(
             if source.product.initial.is_empty() {
                 return Err(Failure::Unavailable);
             }
-            if !source.dead.is_empty() {
-                candidate.reserve(source.product.states.len())?;
-                let mut needed = vec![false; source.product.states.len()];
-                for state in &source.dead {
-                    needed[state.index()] = true;
-                }
-                super::refine_source_locks(
-                    &mut source,
-                    timed,
-                    claim,
-                    grid,
-                    &needed,
-                    limits,
-                    document_limits.storage_bytes,
-                    candidate,
-                    cancel,
-                )?;
-                if !source.dead.is_empty() {
-                    return Err(Failure::Unavailable);
-                }
+            candidate.reserve(std::mem::size_of::<(
+                kernel::Source,
+                Option<ObjectReference>,
+                ObjectReference,
+            )>())?;
+            originals.push((source, reference.clone(), activation.clone()));
+        }
+    }
+    if matches!(claim.scheduler, ProbScheduler::Workload(_))
+        && originals
+            .iter()
+            .all(|(source, _, _)| !source.residual_choice)
+    {
+        return ratio::prepare(
+            originals,
+            system,
+            timed,
+            claim,
+            grid,
+            limits,
+            document_limits,
+            cancel,
+            candidate,
+        );
+    }
+    let mut parts = Vec::new();
+    for (mut source, reference, activation) in originals {
+        if !source.dead.is_empty() {
+            candidate.reserve(source.product.states.len())?;
+            let mut needed = vec![false; source.product.states.len()];
+            for state in &source.dead {
+                needed[state.index()] = true;
             }
-            let components = source
-                .accepting_components(&mut candidate.meter, cancel)
-                .map_err(|error| match error {
-                    crate::exact_probabilistic::FairProductError::Product(error) => {
-                        Failure::Numerical(error)
-                    }
-                    _ => Failure::Unavailable,
-                })?;
-            candidate.reserve(
+            super::refine_source_locks(
+                &mut source,
+                timed,
+                claim,
+                grid,
+                &needed,
+                limits,
+                document_limits.storage_bytes,
+                candidate,
+                cancel,
+            )?;
+            if !source.dead.is_empty() {
+                return Err(Failure::Unavailable);
+            }
+        }
+        let components = source
+            .accepting_components(&mut candidate.meter, cancel)
+            .map_err(|error| match error {
+                crate::exact_probabilistic::FairProductError::Product(error) => {
+                    Failure::Numerical(error)
+                }
+                _ => Failure::Unavailable,
+            })?;
+        candidate.reserve(
+            source
+                .product
+                .states
+                .len()
+                .saturating_mul(4 * std::mem::size_of::<bool>()),
+        )?;
+        let mut targets = vec![false; source.product.states.len()];
+        let mut resettable = vec![false; source.product.states.len()];
+        for component in &components {
+            let active = component.iter().all(|index| {
                 source
                     .product
-                    .states
-                    .len()
-                    .saturating_mul(4 * std::mem::size_of::<bool>()),
-            )?;
-            let mut targets = vec![false; source.product.states.len()];
-            let mut resettable = vec![false; source.product.states.len()];
-            for component in &components {
-                let active = component.iter().all(|index| {
-                    source
-                        .product
-                        .ids()
-                        .nth(*index)
-                        .is_some_and(|state| source.active(state))
-                });
-                for state in component {
-                    if active {
-                        targets[*state] = true;
-                    } else {
-                        resettable[*state] = true;
+                    .ids()
+                    .nth(*index)
+                    .is_some_and(|state| source.active(state))
+            });
+            for state in component {
+                if active {
+                    targets[*state] = true;
+                } else {
+                    resettable[*state] = true;
+                }
+            }
+        }
+        for (state, _) in &source.product.decided {
+            if source.active(*state) {
+                targets[state.index()] = true;
+            }
+        }
+        let mask = source
+            .product
+            .ids()
+            .map(|state| source.active(state))
+            .collect::<Vec<_>>();
+        let (mut post, original, mapped) = project(&source.product, &mask, candidate)?;
+        let accepting = components
+            .iter()
+            .filter(|component| component.iter().all(|state| mask[*state]))
+            .map(|component| {
+                component
+                    .iter()
+                    .map(|state| mapped[*state].ok_or(ProbabilityDocumentError::Malformed))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut target = vec![false; post.states.len()];
+        for component in &accepting {
+            for state in component {
+                target[*state] = true;
+            }
+        }
+        for (state, _) in &post.decided {
+            target[state.index()] = true;
+        }
+        // Establish the active continuation domain before using its
+        // targets to decide whether any original root can activate.
+        // Missing lock facts must not make an actual activation vacuous.
+        let covered = {
+            let graph = Graph::new(&post)?;
+            graph.almost_sure_reach_with_work(&target, &mut || {
+                crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
+            })?
+        };
+        if covered.iter().any(|covered| !*covered) {
+            candidate.reserve(source.product.states.len())?;
+            let mut needed = vec![false; source.product.states.len()];
+            for (index, covered) in covered.iter().enumerate() {
+                if !covered {
+                    needed[original[index]] = true;
+                }
+            }
+            if !super::refine_source_locks(
+                &mut source,
+                timed,
+                claim,
+                grid,
+                &needed,
+                limits,
+                document_limits.storage_bytes,
+                candidate,
+                cancel,
+            )? {
+                return Err(Failure::Unavailable);
+            }
+            for (state, value) in &source.product.decided {
+                tick(candidate)?;
+                if let Some(index) = mapped[state.index()] {
+                    targets[state.index()] = true;
+                    target[index] = true;
+                    let projected = self::state(&post, index)?;
+                    if !post.decided.iter().any(|(old, _)| *old == projected) {
+                        candidate.reserve(std::mem::size_of::<(
+                            ProbStateId,
+                            fsl_eval::probabilistic::MonitorVerdict,
+                        )>())?;
+                        post.decided.push((projected, *value));
                     }
                 }
             }
-            for (state, _) in &source.product.decided {
-                if source.active(*state) {
-                    targets[state.index()] = true;
-                }
-            }
-            let mask = source
-                .product
-                .ids()
-                .map(|state| source.active(state))
-                .collect::<Vec<_>>();
-            let (mut post, original, mapped) = project(&source.product, &mask, candidate)?;
-            let accepting = components
-                .iter()
-                .filter(|component| component.iter().all(|state| mask[*state]))
-                .map(|component| {
-                    component
-                        .iter()
-                        .map(|state| mapped[*state].ok_or(ProbabilityDocumentError::Malformed))
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut target = vec![false; post.states.len()];
-            for component in &accepting {
-                for state in component {
-                    target[*state] = true;
-                }
-            }
-            for (state, _) in &post.decided {
-                target[state.index()] = true;
-            }
-            // Establish the active continuation domain before using its
-            // targets to decide whether any original root can activate.
-            // Missing lock facts must not make an actual activation vacuous.
-            let covered = {
-                let graph = Graph::new(&post)?;
-                graph.almost_sure_reach_with_work(&target, &mut || {
+            // New facts came from the complete original source; this
+            // active view copies their indices and never reauthors origin.
+            let graph = Graph::new(&post)?;
+            if graph
+                .almost_sure_reach_with_work(&target, &mut || {
                     crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
                 })?
-            };
-            if covered.iter().any(|covered| !*covered) {
-                candidate.reserve(source.product.states.len())?;
-                let mut needed = vec![false; source.product.states.len()];
-                for (index, covered) in covered.iter().enumerate() {
-                    if !covered {
-                        needed[original[index]] = true;
-                    }
-                }
-                if !super::refine_source_locks(
-                    &mut source,
-                    timed,
-                    claim,
-                    grid,
-                    &needed,
-                    limits,
-                    document_limits.storage_bytes,
-                    candidate,
-                    cancel,
-                )? {
-                    return Err(Failure::Unavailable);
-                }
-                for (state, value) in &source.product.decided {
-                    tick(candidate)?;
-                    if let Some(index) = mapped[state.index()] {
-                        targets[state.index()] = true;
-                        target[index] = true;
-                        let projected = self::state(&post, index)?;
-                        if !post.decided.iter().any(|(old, _)| *old == projected) {
-                            candidate.reserve(std::mem::size_of::<(
-                                ProbStateId,
-                                fsl_eval::probabilistic::MonitorVerdict,
-                            )>())?;
-                            post.decided.push((projected, *value));
-                        }
-                    }
-                }
-                // New facts came from the complete original source; this
-                // active view copies their indices and never reauthors origin.
-                let graph = Graph::new(&post)?;
-                if graph
-                    .almost_sure_reach_with_work(&target, &mut || {
-                        crate::exact_probabilistic::charge_refinement_work(
-                            &mut candidate.meter,
-                            cancel,
-                        )
-                    })?
-                    .iter()
-                    .any(|covered| !*covered)
-                {
-                    return Err(Failure::Unavailable);
-                }
-            }
-            let can_activate = predecessors(&source.product, targets, candidate)?;
-            let solution = if source
-                .product
-                .initial
                 .iter()
-                .any(|(_, _, root)| can_activate[root.index()])
+                .any(|covered| !*covered)
             {
-                let predicate = post
-                    .labels
-                    .iter()
-                    .map(|labels| labels[0])
-                    .collect::<Vec<_>>();
-                Some(decide_general_delay_long_run_mdp(
-                    &post,
-                    &predicate,
-                    &accepting,
-                    objective,
-                    limits,
-                    cancel,
-                    &mut candidate.meter,
-                )?)
-            } else {
-                None
-            };
-            candidate.reserve(std::mem::size_of::<ConditionalPart>() + 256)?;
-            parts.push(ConditionalPart {
-                source,
-                reference: reference.clone(),
-                activation: activation.clone(),
-                post,
-                original,
-                mapped,
-                solution,
-                roots: Vec::new(),
-                can_activate,
-                resettable,
-            });
+                return Err(Failure::Unavailable);
+            }
         }
+        let can_activate = predecessors(&source.product, targets, candidate)?;
+        let solution = if source
+            .product
+            .initial
+            .iter()
+            .any(|(_, _, root)| can_activate[root.index()])
+        {
+            let predicate = post
+                .labels
+                .iter()
+                .map(|labels| labels[0])
+                .collect::<Vec<_>>();
+            Some(decide_general_delay_long_run_mdp(
+                &post,
+                &predicate,
+                &accepting,
+                objective,
+                limits,
+                cancel,
+                &mut candidate.meter,
+            )?)
+        } else {
+            None
+        };
+        candidate.reserve(std::mem::size_of::<ConditionalPart>() + 256)?;
+        parts.push(ConditionalPart {
+            source,
+            reference,
+            activation,
+            post,
+            original,
+            mapped,
+            solution,
+            roots: Vec::new(),
+            can_activate,
+            resettable,
+        });
     }
     let fairness = fairness_records::fair_records(
         system,
@@ -810,12 +836,10 @@ pub(super) fn run_in_scope(
             subject,
         )
     };
-    if !matches!(claim.scheduler, ProbScheduler::Every)
-        || !matches!(
-            TemporalProfile::from_identity(claim.profile.identity()),
-            Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
-        )
-    {
+    if !matches!(
+        TemporalProfile::from_identity(claim.profile.identity()),
+        Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
+    ) {
         return unavailable();
     }
     let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {

@@ -395,7 +395,6 @@ pub(super) fn outside_stage(
     // This lane reads actual timed positions and the full constructor grid.
     // The legacy undefined-only product is not its admission prerequisite.
     let native_origin = matches!(claim.activation, ClaimActivation::Origin)
-        && matches!(claim.scheduler, ProbScheduler::Every)
         && simulation.input.time_sources.iter().any(|source| {
             claim
                 .subject

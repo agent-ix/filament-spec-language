@@ -180,7 +180,7 @@ pub(super) fn dispatch(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
-    mut choices: Vec<PhysicalChoice>,
+    choices: Vec<PhysicalChoice>,
     workload_name: &str,
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,

@@ -11,6 +11,147 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    /// Compare exact physical post functions over the whole actual source cell.
+    /// Distinct unsaturated ages have the region's strict order; saturated
+    /// sources do not establish equality and retain an unavailable premise.
+    #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+    pub(super) fn workload_same_post(
+        &mut self,
+        geometry: &Geometry,
+        left: &fsl_eval::simulation::model::GuardedStep,
+        right: &fsl_eval::simulation::model::GuardedStep,
+    ) -> Result<Option<bool>, Error> {
+        if !left.task_releases().is_empty() || !right.task_releases().is_empty() {
+            return Ok(None);
+        }
+        let left_key = self
+            .system
+            .state_key_bytes_with_budget(
+                left.post(),
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+        let right_key = self
+            .system
+            .state_key_bytes_with_budget(
+                right.post(),
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+        self.work(
+            u64::try_from(left_key.len().saturating_add(right_key.len())).unwrap_or(u64::MAX),
+        )?;
+        if left_key != right_key {
+            return Ok(Some(false));
+        }
+        self.reserve(
+            geometry
+                .region
+                .caps()
+                .len()
+                .saturating_mul(std::mem::size_of::<fsl_replay::ClockPlace>()),
+        )?;
+        let places = geometry.region.places();
+        let timed = self.timed;
+        for (slot, place) in timed.places().iter().enumerate() {
+            self.work(
+                u64::try_from(
+                    left.resets()
+                        .len()
+                        .saturating_add(right.resets().len())
+                        .saturating_add(left.carries().len())
+                        .saturating_add(right.carries().len())
+                        .saturating_add(geometry.live.len())
+                        .saturating_add(1),
+                )
+                .unwrap_or(u64::MAX),
+            )?;
+            let live = self.timed.live(place, left.post());
+            if live != self.timed.live(place, right.post()) {
+                return Ok(Some(false));
+            }
+            if !live {
+                continue;
+            }
+            let l = left
+                .resets()
+                .iter()
+                .rev()
+                .find(|(to, _)| *to == slot)
+                .map(|(_, value)| value);
+            let r = right
+                .resets()
+                .iter()
+                .rev()
+                .find(|(to, _)| *to == slot)
+                .map(|(_, value)| value);
+            let origin = |step: &fsl_eval::simulation::model::GuardedStep| {
+                step.carries()
+                    .iter()
+                    .rev()
+                    .find(|(to, _)| *to == slot)
+                    .map_or(slot, |(_, from)| *from)
+            };
+            let coordinate = |from: usize| {
+                geometry
+                    .live
+                    .iter()
+                    .position(|known| *known == from)
+                    .and_then(|at| places.get(at))
+            };
+            let equal = match (l, r) {
+                (Some(l), Some(r)) => l == r,
+                (None, None) if origin(left) == origin(right) => true,
+                (None, None) => match (coordinate(origin(left)), coordinate(origin(right))) {
+                    (
+                        Some(fsl_replay::ClockPlace::Integer(l)),
+                        Some(fsl_replay::ClockPlace::Integer(r)),
+                    ) => l == r,
+                    (
+                        Some(fsl_replay::ClockPlace::Open {
+                            integer: l,
+                            class: lc,
+                        }),
+                        Some(fsl_replay::ClockPlace::Open {
+                            integer: r,
+                            class: rc,
+                        }),
+                    ) => l == r && lc == rc,
+                    (Some(fsl_replay::ClockPlace::Saturated), _)
+                    | (_, Some(fsl_replay::ClockPlace::Saturated))
+                    | (None, _)
+                    | (_, None) => return Ok(None),
+                    _ => false,
+                },
+                (Some(value), None) | (None, Some(value)) => {
+                    let from = if l.is_none() {
+                        origin(left)
+                    } else {
+                        origin(right)
+                    };
+                    match coordinate(from) {
+                        Some(fsl_replay::ClockPlace::Integer(ticks)) => {
+                            let factor = Rational::from_integer(Integer::from(self.scale));
+                            let scaled =
+                                self.arithmetic(RationalArithmetic::Multiply(value, &factor))?;
+                            scaled == Rational::from_integer(Integer::from(*ticks))
+                        }
+                        Some(fsl_replay::ClockPlace::Open { .. }) => false,
+                        Some(fsl_replay::ClockPlace::Saturated) | None => return Ok(None),
+                    }
+                }
+            };
+            if !equal {
+                return Ok(Some(false));
+            }
+        }
+        Ok(Some(true))
+    }
+
     /// Independent legal proposal times must coincide at the same Ready
     /// valuation. Region/corner multiplicity alone establishes no choice.
     #[implements("FR-204-AC-10", "FR-204-AC-11", "FR-204-AC-45", "FSpec-FR-725-AC-20")]

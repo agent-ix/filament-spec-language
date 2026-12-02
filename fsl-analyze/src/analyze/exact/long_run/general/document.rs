@@ -31,7 +31,7 @@ fn key(
         .ok_or(ProbabilityDocumentError::Malformed)
 }
 
-fn value_row(
+pub(super) fn value_row(
     product: &ProbProduct,
     state: ProbStateId,
     value: &Rational,

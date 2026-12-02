@@ -19,6 +19,10 @@ mod conditional;
 #[path = "general/document.rs"]
 mod document;
 
+#[path = "general/solve.rs"]
+mod solve;
+use conditional::Failure;
+
 struct Part {
     source: kernel::Source,
     solution: LongRunResult,
@@ -93,7 +97,6 @@ pub(in crate::analyze::exact) fn run_in_scope(
         )
     };
     if !matches!(claim.activation, ClaimActivation::Origin)
-        || !matches!(claim.scheduler, ProbScheduler::Every)
         || !matches!(
             TemporalProfile::from_identity(claim.profile.identity()),
             Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
@@ -179,143 +182,36 @@ pub(in crate::analyze::exact) fn run_in_scope(
         if source.product.initial.is_empty() {
             return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
         }
-        if !source.dead.is_empty() {
-            if let Err(error) = candidate.reserve(source.product.states.len()) {
-                return document_failure(error, subject);
-            }
-            let mut needed = vec![false; source.product.states.len()];
-            for state in &source.dead {
-                needed[state.index()] = true;
-            }
-            if let Err(error) = refine_source_locks(
-                &mut source,
-                &timed,
-                claim,
-                &grid,
-                &needed,
-                &limits,
-                document_limits.storage_bytes,
-                &mut candidate,
-                cancel,
-            ) {
-                return match error {
-                    kernel::SourceError::Document(error) => document_failure(error, subject),
-                    kernel::SourceError::Product(error) => build_refusal(error, subject),
-                    kernel::SourceError::Kernel(error) => {
-                        reset_long_run::build_error(error, subject)
-                    }
-                    kernel::SourceError::Timed(error) => reset_long_run::build_error(
-                        crate::exact_probabilistic::reset_long_run::timed_error(error),
-                        subject,
-                    ),
-                };
-            }
-            // Only an actual Ready position can gain a separately proved
-            // source-lock payoff; unknown accounting dead ends remain unknown.
-            if !source.dead.is_empty() {
-                return unavailable();
-            }
-        }
-        let accepting = match source.accepting_components(&mut candidate.meter, cancel) {
-            Ok(accepting) => accepting,
-            Err(crate::exact_probabilistic::FairProductError::Product(error)) => {
-                return unbounded_failure(error, &limits, subject)
-            }
-            Err(
-                crate::exact_probabilistic::FairProductError::MissingOperation
-                | crate::exact_probabilistic::FairProductError::InvalidForm
-                | crate::exact_probabilistic::FairProductError::UnfairWitness,
-            ) => return broken(),
-        };
-        if let Err(error) = candidate.reserve(source.product.states.len()) {
-            return document_failure(error, subject);
-        }
-        let mut target = vec![false; source.product.states.len()];
-        for component in &accepting {
-            for state in component {
-                target[*state] = true;
-            }
-        }
-        for (state, _) in &source.product.decided {
-            target[state.index()] = true;
-        }
-        let mut domain = {
-            let graph = match Graph::new(&source.product) {
-                Ok(graph) => graph,
-                Err(error) => return unbounded_failure(error, &limits, subject),
-            };
-            match graph.almost_sure_reach_with_work(&target, &mut || {
-                crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
-            }) {
-                Ok(domain) => domain,
-                Err(error) => return unbounded_failure(error, &limits, subject),
-            }
-        };
-        if domain.iter().any(|covered| !*covered) {
-            for covered in &mut domain {
-                *covered = !*covered;
-            }
-            match refine_source_locks(
-                &mut source,
-                &timed,
-                claim,
-                &grid,
-                &domain,
-                &limits,
-                document_limits.storage_bytes,
-                &mut candidate,
-                cancel,
-            ) {
-                Ok(true) => {}
-                Ok(false) => return unavailable(),
-                Err(error) => {
-                    return match error {
-                        kernel::SourceError::Document(error) => document_failure(error, subject),
-                        kernel::SourceError::Product(error) => build_refusal(error, subject),
-                        kernel::SourceError::Kernel(error) => {
-                            reset_long_run::build_error(error, subject)
-                        }
-                        kernel::SourceError::Timed(error) => reset_long_run::build_error(
-                            crate::exact_probabilistic::reset_long_run::timed_error(error),
-                            subject,
-                        ),
-                    }
-                }
-            }
-            // Every supplied accepting component was already a target, so
-            // the uncovered mask cannot add a lock inside one of those cores.
-            for (state, _) in &source.product.decided {
-                target[state.index()] = true;
-            }
-            let graph = match Graph::new(&source.product) {
-                Ok(graph) => graph,
-                Err(error) => return unbounded_failure(error, &limits, subject),
-            };
-            match graph.almost_sure_reach_with_work(&target, &mut || {
-                crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
-            }) {
-                Ok(domain) if domain.iter().all(|covered| *covered) => {}
-                Ok(_) => return unavailable(),
-                Err(error) => return unbounded_failure(error, &limits, subject),
-            }
-        }
-        let predicate = source
-            .product
-            .labels
-            .iter()
-            .map(|labels| labels[0])
-            .collect::<Vec<_>>();
-        let solution = match decide_general_delay_long_run_mdp(
-            &source.product,
-            &predicate,
-            &accepting,
-            objective,
+        let solution = match solve::original(
+            &mut source,
+            &timed,
+            claim,
+            &grid,
             &limits,
+            document_limits,
+            &mut candidate,
             cancel,
-            &mut candidate.meter,
+            objective,
         ) {
             Ok(solution) => solution,
-            Err(error) => return unbounded_failure(error, &limits, subject),
+            Err(Failure::Unavailable) => return unavailable(),
+            Err(Failure::Document(error))
+            | Err(Failure::Source(kernel::SourceError::Document(error))) => {
+                return document_failure(error, subject)
+            }
+            Err(Failure::Numerical(error)) => return unbounded_failure(error, &limits, subject),
+            Err(Failure::Source(kernel::SourceError::Product(error))) => {
+                return build_refusal(error, subject)
+            }
+            Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
+                return reset_long_run::build_error(error, subject)
+            }
+            Err(Failure::Source(kernel::SourceError::Timed(error))) => {
+                return reset_long_run::build_error(
+                    crate::exact_probabilistic::reset_long_run::timed_error(error),
+                    subject,
+                )
+            }
         };
         if let Err(error) = candidate.reserve(std::mem::size_of::<Part>()) {
             return document_failure(error, subject);
