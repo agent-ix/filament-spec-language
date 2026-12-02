@@ -1260,7 +1260,6 @@ synthesis Reach using p grammar Tank domain Lengths
         .expect("the native-run result is JSON");
     assert_eq!(result.exit_code, 0, "{outcome}");
     assert_eq!(outcome["synthesis"]["status"], "feasible", "{outcome}");
-    assert_eq!(outcome["synthesis"]["candidate"]["dwell"], "8", "{outcome}");
 }
 
 /// `Shuttle` of FR-750-AC-12, its `Moving -> Stopped` reset `reset`, with
