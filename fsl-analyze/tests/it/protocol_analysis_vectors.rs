@@ -10,7 +10,7 @@ use fsl_foundation::RequestIndex;
 use fsl_replay::protocol_analysis::{
     AssessedRootDraft, BoundsDraft, ProjectionBoundsDraft, RunBudget,
 };
-use fsl_replay::spine::read_native_run_result;
+use fsl_replay::spine::{read_native_run_result, NativeRunResult};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -113,7 +113,11 @@ fn execute(case: &Value) -> Value {
         .expect("a served protocol result");
     let record = artifact.record().expect("the artifact has a native result");
     let bytes = record.to_bytes().expect("the native result writes");
-    let read = read_native_run_result(&bytes).expect("the strict reader admits the written result");
+    let NativeRunResult::ProtocolAnalysis(read) =
+        read_native_run_result(&bytes).expect("the strict reader admits the written result")
+    else {
+        panic!("the writer emits a protocol-analysis result");
+    };
     assert_eq!(read.to_bytes().expect("the native result rewrites"), bytes);
     serde_json::from_slice(&bytes).expect("the native result is JSON")
 }
