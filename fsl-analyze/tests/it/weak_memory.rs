@@ -265,7 +265,10 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
         let read = fsl_package::admit_checked_package(
             emitted.package().bytes(),
             subject.model.simulation.packages,
-            fsl_package::V2ReadLimits::fixture(),
+            fsl_package::V2ReadLimits {
+                work: 2_000_000,
+                ..fsl_package::V2ReadLimits::fixture()
+            },
         )
         .expect("the emitted SB package strictly reads");
         assert_eq!(read.name(), emitted.package().identity().name.as_ref());
