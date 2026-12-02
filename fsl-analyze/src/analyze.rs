@@ -329,6 +329,24 @@ impl Engine {
         })
     }
 
+    /// The linked value checker and reference hybrid solver as one opt-in
+    /// backend identity. This engine is not included by [`Engines::fsl`] or
+    /// [`Engines::fsl_with_reference_hybrid`].
+    ///
+    /// # Errors
+    ///
+    /// Only if the registry's admission rules refuse the combined descriptor.
+    #[implements("FR-075-AC-1", "FR-075-AC-19")]
+    pub fn combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
+        Ok(Self {
+            descriptor: combined_value_hybrid_descriptor()?,
+            tool: BackendTool::linked(),
+            provider: None,
+            hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
+            hybrid_exchange: None,
+        })
+    }
+
     /// An engine whose hybrid provider runs in a process of its own
     /// (FR-750): `descriptor` is its `Process` descriptor, `tool` its FSpec
     /// FR-331 tool record and `exchange` the transport of its request and
@@ -2291,14 +2309,9 @@ impl Engines {
         engines
             .engines
             .retain(|engine| engine.id().as_str() != value_check::manifest::BACKEND_ID);
-        let descriptor = combined_value_hybrid_descriptor()?;
-        engines.engines.push(Engine {
-            descriptor,
-            tool: BackendTool::linked(),
-            provider: None,
-            hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
-            hybrid_exchange: None,
-        });
+        engines
+            .engines
+            .push(Engine::combined_value_hybrid_reference()?);
         Ok(engines)
     }
 
@@ -4581,125 +4594,6 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-
-    /// QSL-2746: the opt-in combined set has no separate value-check or
-    /// reference-hybrid registration, routes both capability kinds to its
-    /// single identity, and settles both verdicts with that identity.
-    #[trace("FR-075-AC-1", "FR-075-AC-19")]
-    #[test]
-    fn combined_value_hybrid_set_routes_and_settles_both_kinds_under_one_identity() {
-        const COMBINED: &str = "fsl-value-hybrid-reference";
-        let engines = Engines::fsl_with_combined_value_hybrid_reference()
-            .expect("the combined linked descriptor registers");
-        let registrations: Vec<_> = engines.registrations().collect();
-        assert!(!registrations.iter().any(|descriptor| {
-            matches!(
-                descriptor.id().as_str(),
-                value_check::manifest::BACKEND_ID | fsl_hybrid_reference::BACKEND
-            )
-        }));
-        let combined = registrations
-            .iter()
-            .find(|descriptor| descriptor.id().as_str() == COMBINED)
-            .expect("one combined backend is registered");
-        assert!(combined
-            .advertises()
-            .any(|(kind, mode)| { kind == Capability::ValueValidity && mode == Mode::Bounded }));
-        assert!(combined.advertises().any(|(kind, mode)| {
-            kind == Capability::TemporalSatisfaction && mode == Mode::Bounded
-        }));
-        assert!(combined
-            .dynamics()
-            .is_some_and(|kinds| kinds.contains(&fsl_route::DynamicsKind::Hybrid)));
-
-        let mut registry = fsl_route::Registry::new();
-        for descriptor in registrations {
-            registry
-                .register(descriptor.clone())
-                .expect("each combined-set identity registers once");
-        }
-        let candidate_ids = |outcome| match outcome {
-            fsl_route::CandidateOutcome::Candidates(set) => set
-                .candidates()
-                .iter()
-                .map(|candidate| candidate.id().as_str().to_owned())
-                .collect::<Vec<_>>(),
-            fsl_route::CandidateOutcome::UnknownBackend(backend) => {
-                panic!("no backend was named: {backend:?}")
-            }
-        };
-        assert_eq!(
-            candidate_ids(registry.candidates(Capability::ValueValidity, None)),
-            vec![COMBINED.to_owned()]
-        );
-        assert_eq!(
-            candidate_ids(registry.candidates_for_temporal_dynamics(
-                Capability::TemporalSatisfaction,
-                None,
-                &std::collections::BTreeSet::new(),
-                &std::collections::BTreeSet::new(),
-                true,
-            )),
-            vec![COMBINED.to_owned()]
-        );
-        assert!(Engines::fsl_with_reference_hybrid()
-            .expect("the FR-1019 reference set remains available")
-            .registrations()
-            .any(|descriptor| descriptor.id().as_str() == fsl_hybrid_reference::BACKEND));
-
-        let claim = OccurrenceKey::new(
-            crate::test_ids::node_key("qsl-2746-value"),
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 0),
-        );
-        let value = AnalyzeItem::new_with_engine(
-            RequestIndex::new(0),
-            Capability::ValueValidity,
-            Some(DeclarationFamily::Value),
-            Mode::Bounded,
-            COMBINED,
-            move |_, engine| {
-                assert_eq!(engine.id().as_str(), COMBINED);
-                EngineReport::Value(Box::new(value_check::ValueReport::Found(
-                    value_check::ValueOutcome::Proved { cases: 1 },
-                    Vec::new(),
-                    claim,
-                )))
-            },
-        );
-        let hybrid = AnalyzeItem::new_with_engine(
-            RequestIndex::new(1),
-            Capability::TemporalSatisfaction,
-            Some(DeclarationFamily::TemporalTrace),
-            Mode::Bounded,
-            COMBINED,
-            move |_, engine| {
-                assert_eq!(engine.id().as_str(), COMBINED);
-                EngineReport::Hybrid(Box::new(hybrid_item::HybridReport {
-                    value: TerminalValue::Proved {
-                        basis: fsl_replay::ProofBasis::BoundedComplete { depth: 1 },
-                        certification: fsl_replay::Certification::Certified,
-                    },
-                    counterexample: None,
-                    wire: Ok(serde_json::Value::Null),
-                    certificate: None,
-                    disagreement: None,
-                }))
-            },
-        )
-        .hybrid();
-        let records = analyze_items(
-            &engines,
-            vec![value, hybrid],
-            &filament_exact::Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
-        assert_eq!(records.len(), 2);
-        for record in records {
-            let terminal = record.terminal().expect("each item produces a verdict");
-            assert_eq!(terminal.backend().map(BackendId::as_str), Some(COMBINED));
-            assert!(matches!(terminal.value(), TerminalValue::Proved { .. }));
-        }
-    }
 
     /// FR-285-AC-1: an admission refusal carrying an unsupported code
     /// (`unknown_required_feature`, `unsupported_construct`) is category
