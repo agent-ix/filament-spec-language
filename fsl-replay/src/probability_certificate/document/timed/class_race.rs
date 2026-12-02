@@ -207,6 +207,31 @@ impl Race<'_, '_> {
         reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
         pending: &mut VecDeque<ProbabilityProductKey>,
     ) -> Result<DigitalWorkloadChoices, ProbabilityDocumentError> {
+        let mut temporary = 0_u64;
+        let result = self.choices_inner(
+            current,
+            actions,
+            meter,
+            storage,
+            reached,
+            pending,
+            &mut temporary,
+        );
+        *storage = storage.saturating_sub(temporary);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn choices_inner(
+        &self,
+        current: &RegionState,
+        actions: &[fsl_eval::simulation::model::Action],
+        meter: &mut filament_exact::Meter,
+        storage: &mut u64,
+        reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
+        pending: &mut VecDeque<ProbabilityProductKey>,
+        temporary: &mut u64,
+    ) -> Result<DigitalWorkloadChoices, ProbabilityDocumentError> {
         let mut supports = Vec::new();
         let mut free = Vec::new();
         let mut largest = 0;
@@ -322,7 +347,10 @@ impl Race<'_, '_> {
             ));
         }
         let mut assignments = Vec::new();
-        enumerate_classes(
+        let row_bytes = std::mem::size_of::<Vec<ClassDelta>>()
+            .saturating_add(free.len().saturating_mul(std::mem::size_of::<ClassDelta>()));
+        let mut class_bytes = 0_usize;
+        enumerate_classes_accounted(
             &points
                 .iter()
                 .map(|point| point.region.instant())
@@ -331,6 +359,14 @@ impl Race<'_, '_> {
             self.run.limits.states,
             self.run.cancel,
             &mut assignments,
+            &mut |count| {
+                let bytes = count.saturating_mul(row_bytes);
+                if bytes > class_bytes {
+                    reserve_temporary(storage, temporary, bytes - class_bytes, self.run.limits)?;
+                    class_bytes = bytes;
+                }
+                Ok(())
+            },
         )?;
         if assignments.is_empty() {
             return Ok((Vec::new(), Vec::new()));
@@ -396,6 +432,14 @@ impl Race<'_, '_> {
                     if let Some(edge) = edges.iter_mut().find(|edge| edge.target == key) {
                         edge.probability = edge.probability.add(&share);
                     } else {
+                        reserve_temporary(
+                            storage,
+                            temporary,
+                            key.as_bytes()
+                                .len()
+                                .saturating_add(std::mem::size_of::<ProbabilityEdge>()),
+                            self.run.limits,
+                        )?;
                         edges.push(ProbabilityEdge {
                             target: key,
                             probability: share,
@@ -403,6 +447,23 @@ impl Race<'_, '_> {
                     }
                 }
                 edges.sort_by(|left, right| left.target.cmp(&right.target));
+                reserve_temporary(
+                    storage,
+                    temporary,
+                    std::mem::size_of::<(Vec<ProbabilityEdge>, FreeDelayRow)>()
+                        .saturating_add(
+                            drawn
+                                .len()
+                                .saturating_mul(std::mem::size_of::<(ScheduledIdentity, u64)>()),
+                        )
+                        .saturating_add(
+                            free.len()
+                                .saturating_mul(
+                                    std::mem::size_of::<(ScheduledIdentity, FreeDelay)>(),
+                                ),
+                        ),
+                    self.run.limits,
+                )?;
                 options.push((
                     edges,
                     FreeDelayRow {
@@ -430,6 +491,9 @@ impl Race<'_, '_> {
             &per_draw,
             self.run.limits.edges,
             self.run.cancel,
+            storage,
+            temporary,
+            self.run.limits,
         )
     }
 
@@ -504,7 +568,7 @@ impl Race<'_, '_> {
 
 /// Enumerate ordered partitions within each open time class. Unlike integer
 /// instants, an open class admits every weak ordering of its identities.
-#[implements("FR-204-AC-9", "FR-204-AC-11")]
+#[cfg(test)]
 fn enumerate_classes(
     instants: &[bool],
     sets: &[Vec<u32>],
@@ -512,11 +576,24 @@ fn enumerate_classes(
     cancel: &Cancel,
     out: &mut Vec<Vec<ClassDelta>>,
 ) -> Result<(), ProbabilityDocumentError> {
+    enumerate_classes_accounted(instants, sets, limit, cancel, out, &mut |_| Ok(()))
+}
+
+#[implements("FR-204-AC-9", "FR-204-AC-11")]
+fn enumerate_classes_accounted(
+    instants: &[bool],
+    sets: &[Vec<u32>],
+    limit: usize,
+    cancel: &Cancel,
+    out: &mut Vec<Vec<ClassDelta>>,
+    account: &mut impl FnMut(usize) -> Result<(), ProbabilityDocumentError>,
+) -> Result<(), ProbabilityDocumentError> {
     fn keep(
         pending: &mut Vec<Vec<ClassDelta>>,
         completed: usize,
         next: Vec<ClassDelta>,
         limit: usize,
+        account: &mut impl FnMut(usize) -> Result<(), ProbabilityDocumentError>,
     ) -> Result<(), ProbabilityDocumentError> {
         let actual = pending.len().saturating_add(completed).saturating_add(1);
         if actual > limit {
@@ -526,6 +603,7 @@ fn enumerate_classes(
                 actual: u64::try_from(actual).unwrap_or(u64::MAX),
             });
         }
+        account(actual)?;
         pending.push(next);
         Ok(())
     }
@@ -557,7 +635,7 @@ fn enumerate_classes(
                     steps: *step,
                     rank: 0,
                 });
-                keep(&mut pending, out.len(), next, limit)?;
+                keep(&mut pending, out.len(), next, limit, account)?;
                 continue 'prefix;
             }
             let members = chosen.iter().filter(|class| class.steps == *step).count();
@@ -572,7 +650,7 @@ fn enumerate_classes(
                     steps: *step,
                     rank: 0,
                 });
-                keep(&mut pending, out.len(), next, limit)?;
+                keep(&mut pending, out.len(), next, limit, account)?;
                 continue;
             }
             // Join an existing block, or insert a new block before, between,
@@ -581,7 +659,7 @@ fn enumerate_classes(
             for rank in 0..blocks {
                 let mut next = chosen.clone();
                 next.push(ClassDelta { steps: *step, rank });
-                keep(&mut pending, out.len(), next, limit)?;
+                keep(&mut pending, out.len(), next, limit, account)?;
             }
             for rank in 0..=blocks {
                 let mut next = chosen.clone();
@@ -592,7 +670,7 @@ fn enumerate_classes(
                     earlier.rank += 1;
                 }
                 next.push(ClassDelta { steps: *step, rank });
-                keep(&mut pending, out.len(), next, limit)?;
+                keep(&mut pending, out.len(), next, limit, account)?;
             }
         }
     }
@@ -605,6 +683,9 @@ fn combine(
     per_draw: &[Vec<(Vec<ProbabilityEdge>, FreeDelayRow)>],
     edge_limit: usize,
     cancel: &Cancel,
+    storage: &mut u64,
+    temporary: &mut u64,
+    limits: ProbabilityDocumentLimits,
 ) -> Result<DigitalWorkloadChoices, ProbabilityDocumentError> {
     if per_draw.is_empty() || per_draw.iter().any(Vec::is_empty) {
         return Ok((Vec::new(), Vec::new()));
@@ -627,6 +708,15 @@ fn combine(
                 {
                     existing.probability = existing.probability.add(&edge.probability);
                 } else {
+                    reserve_temporary(
+                        storage,
+                        temporary,
+                        edge.target
+                            .as_bytes()
+                            .len()
+                            .saturating_add(std::mem::size_of::<ProbabilityEdge>()),
+                        limits,
+                    )?;
                     choice.push(edge.clone());
                 }
             }
@@ -639,9 +729,21 @@ fn combine(
                 actual: u64::try_from(edges).unwrap_or(u64::MAX),
             });
         }
+        let action = ProductAction::free_delays(system, &rows)
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        reserve_temporary(
+            storage,
+            temporary,
+            action
+                .to_bytes()
+                .map_err(|_| ProbabilityDocumentError::Malformed)?
+                .len()
+                .saturating_add(std::mem::size_of::<Vec<ProductAction>>())
+                .saturating_add(std::mem::size_of::<Vec<ProbabilityEdge>>()),
+            limits,
+        )?;
         choices.push(choice);
-        aliases.push(vec![ProductAction::free_delays(system, &rows)
-            .map_err(|_| ProbabilityDocumentError::Malformed)?]);
+        aliases.push(vec![action]);
         let Some(at) = (0..selected.len())
             .rev()
             .find(|at| selected[*at] + 1 < per_draw[*at].len())
@@ -654,10 +756,64 @@ fn combine(
     Ok((choices, aliases))
 }
 
+fn reserve_temporary(
+    storage: &mut u64,
+    temporary: &mut u64,
+    bytes: usize,
+    limits: ProbabilityDocumentLimits,
+) -> Result<(), ProbabilityDocumentError> {
+    reserve_storage(storage, bytes, limits)?;
+    *temporary = temporary.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-196-AC-19")]
+    fn race_class_rows_refuse_before_retained_bytes_exceed_the_document_limit() {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 40,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            accounting: crate::AccountingLimits::default().0,
+        };
+        let mut storage = 0;
+        let mut temporary = 0;
+        let mut retained = 0;
+        let mut rows = Vec::new();
+        let result = enumerate_classes_accounted(
+            &[true, false, true],
+            &[vec![0, 1, 2]],
+            100,
+            &Cancel::new(),
+            &mut rows,
+            &mut |count| {
+                let bytes = count * 32;
+                if bytes > retained {
+                    reserve_temporary(&mut storage, &mut temporary, bytes - retained, limits)?;
+                    retained = bytes;
+                }
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound: 40,
+                actual: 64
+            })
+        ));
+        assert!(rows.is_empty());
+        assert_eq!(storage, 32);
+        assert_eq!(temporary, 32);
+    }
 
     #[test]
     #[trace("FR-204-AC-11")]
