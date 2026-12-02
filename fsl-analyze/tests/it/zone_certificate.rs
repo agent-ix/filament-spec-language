@@ -152,7 +152,7 @@ fn the_search_certificates_are_accepted() {
 
 /// ADR-018 V-6: the core refuses a certificate when a reached timed
 /// successor relation contains a refused operation guard.
-#[trace("FR-245-AC-1")]
+#[trace("FR-245-AC-13")]
 #[test]
 fn a_refused_timed_guard_does_not_supply_certificate_edges() {
     let (base, certificate) = no_late_reply();
@@ -162,7 +162,11 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         "not self.inflight and (self.phase = 2 or self.phase = 3)",
         "narrow(self.phase + 3) >= 0",
     );
-    let body = format!("function narrow using v(n: Integer): Int[0, 2] pure {{ n }}\n{body}");
+    let body = format!(
+        "function narrow using v(n: Integer): Int[0, 2] pure {{ n }}\n\
+         function undefined_remainder using v(n: Integer): Integer pure {{ 6 mod n }}\n\
+         pre UndefinedSend using v on M::Call::send {{ undefined_remainder(self.phase) >= 0 }}\n{body}"
+    );
     let refused = crate::timed_world::world_with_mode(
         &crate::zone_search::rpc_document(),
         &format!("{}{}", crate::zone_search::TIMED, INFINITE),
@@ -174,15 +178,23 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         "NoLateReply"
     );
     let system = refused.system();
-    let node = &refused.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the claim has letters");
+    let timed = TimedSystem::new(&system, "M").expect("the refused timed model");
+    let expansion = timed
+        .guarded_expansion(timed.initial().remove(0).discrete())
+        .expect("the initial state expands");
+    assert!(expansion.undefined.is_some(), "one guard is undefined");
+    assert!(expansion.refused.is_some(), "another guard is refused");
+    let clause_node = &refused.package.graph().temporal_clauses()[0];
+    let letters = system
+        .clause_letters(clause_node)
+        .expect("the claim has letters");
     let check = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
             simulation: refused.request(),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Clause {
-                clause: node.clause(),
+                clause: clause_node.clause(),
                 letters: &letters,
             },
         },
@@ -192,7 +204,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         CertificateCheckLimits::default(),
         &Cancel::new(),
     );
-    assert_eq!(check, Err(ZoneCertificateRefusal::Undecided));
+    assert_eq!(check, Ok(rejected(CertificateRule::BadState, node(0))));
 }
 
 /// Part of FR-245-AC-2 and FR-245-AC-7 (TC-700, TC-1197): each tampering of

@@ -3897,9 +3897,10 @@ impl<O> Checker<'_, '_, O> {
     #[implements("FR-245-AC-13")]
     pub(super) fn steps_at(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
         let expanded = self.timed.guarded_expansion(state).or_else(undecided)?;
-        if expanded.refused.is_some()
-            || (expanded.undefined.is_some() && !self.refutes_undefined_guards())
-        {
+        if expanded.undefined.is_some() && !self.refutes_undefined_guards() {
+            return undecided(());
+        }
+        if expanded.undefined.is_none() && expanded.refused.is_some() {
             return undecided(());
         }
         Ok(expanded.steps)
