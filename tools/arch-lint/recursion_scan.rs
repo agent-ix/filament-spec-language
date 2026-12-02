@@ -1811,6 +1811,49 @@ mod tests {
 
     #[trace("TC-3301", "FR-356-AC-12")]
     #[test]
+    fn type_identity_spelling_keeps_generic_and_container_order() {
+        for (input, expected) in [
+            (
+                "crate::Outer<Option<(u8, u16)>>",
+                "crate::Outer<Option<(u8,u16)>>",
+            ),
+            ("&[Vec<u8>; 32]", "&[Vec<u8>; _]"),
+            ("Trait<'a, 32, Vec<u8>>", "Trait<'a,_,Vec<u8>>"),
+        ] {
+            let ty: syn::Type = syn::parse_str(input).unwrap();
+            assert_eq!(super::quote_type(&ty), expected);
+        }
+    }
+
+    #[trace("TC-3301", "FR-356-AC-12")]
+    #[test]
+    fn type_identity_spelling_handles_a_directly_built_deep_tree() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut ty: syn::Type = syn::parse_str("u8").unwrap();
+                for _ in 0..100_000 {
+                    ty = syn::Type::Reference(syn::TypeReference {
+                        and_token: Default::default(),
+                        lifetime: None,
+                        mutability: None,
+                        elem: Box::new(ty),
+                    });
+                }
+                let spelling = super::quote_type(&ty);
+                // syn's generated Drop is outside this walk's contract.
+                std::mem::forget(ty);
+                assert_eq!(spelling.len(), 100_002);
+                assert!(spelling[..100_000].bytes().all(|byte| byte == b'&'));
+                assert!(spelling.ends_with("u8"));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[trace("TC-3301", "FR-356-AC-12")]
+    #[test]
     fn workspace_gate_rejects_unknown_stale_and_malformed_inputs() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
