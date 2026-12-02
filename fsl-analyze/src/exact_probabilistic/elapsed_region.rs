@@ -11,9 +11,9 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
 use super::{
-    configured, fault, lattice_undefined, one, zero, Builder, DState, DelayMove, ExactProbLimits,
-    Form, Halt, MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction,
-    ProductRefusal, Tail,
+    configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
+    MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal,
+    TraceStep,
 };
 
 type SourceKey = Vec<u8>;
@@ -569,24 +569,43 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
 
     #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-21")]
     pub(super) fn source_tick(&mut self, at: usize, state: &DState) -> super::Step<Vec<Planned>> {
+        Ok(vec![self.reset_source_clock(at, state, &[])?])
+    }
+
+    #[implements("FR-877-AC-21")]
+    fn reset_source_clock(
+        &mut self,
+        at: usize,
+        state: &DState,
+        planned: &[Planned],
+    ) -> super::Step<Planned> {
         let packed = self.packed_representative(state)?;
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state);
-        Ok(vec![self.delay_move(DelayMove {
-            at,
-            state,
-            choice: ProductAction::TerminalStutter,
-            delayed: (target.clocks, target.deadline),
-            corner: None,
-            tail: Tail::Running,
+        let taken = TraceStep {
+            action: None,
+            draw: None,
+            probability: one(),
             elapsed_ticks: 0,
-            planned: &[],
-            omit_unchanged: false,
-        })?])
+            chain: Vec::new(),
+        };
+        let target = self.arrive(at, target, 0, &[], Some(&taken), planned, |_| false)?;
+        crate::exact_probabilistic::observe_edge_construction();
+        Ok(Planned {
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            target,
+            probability: one(),
+            rewards: self.system.zero_rewards(),
+            elapsed_ticks: 0,
+            step: Some(taken),
+            zero_delay: true,
+        })
     }
 
-    #[implements("FR-877-AC-16", "FR-877-AC-17")]
+    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-21")]
     pub(super) fn source_restart(
         &mut self,
         at: usize,
@@ -596,21 +615,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         if state.deadline.is_none_or(|value| value == 0) {
             return Ok(());
         }
-        let packed = self.packed_representative(state)?;
-        let state = &packed;
-        let region = self.region_of(state)?.reset(self.caps.len(), 0);
-        let target = self.state_in(&region, state);
-        let mut moved = self.delay_move(DelayMove {
-            at,
-            state,
-            choice: ProductAction::TerminalStutter,
-            delayed: (target.clocks, target.deadline),
-            corner: None,
-            tail: Tail::Running,
-            elapsed_ticks: 0,
-            planned,
-            omit_unchanged: false,
-        })?;
+        let mut moved = self.reset_source_clock(at, state, planned)?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
         planned.push(moved);
         Ok(())
