@@ -537,7 +537,7 @@ pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
     assemble_measure_probability_document, assemble_probability_proof_document,
     check_probability_certificate_package, check_probability_certificate_source,
-    conditional_measure_probability_certificate, digital_key_clocks, timed_certificate_model_state,
+    conditional_measure_probability_certificate, digital_key_clocks, is_digital_timed_key, timed_certificate_model_state,
     digital_probability_product_key, read_general_long_run_probability_certificate,
     read_long_run_probability_certificate, read_measure_probability_certificate,
     read_probability_certificate, read_probability_proof_document,
