@@ -4082,7 +4082,8 @@ mod tests {
         let mut denied = fsl_package::NativeJoinBudget::new(10_000_000, 0);
         assert!(matches!(
             ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &mut denied),
-            Err(ReferenceCatalogError::Denied(_))
+            Err(ReferenceCatalogError::Projection(error))
+                if error.code == filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedStorage
         ));
         let limit = owner.view().effective_limits().work_units;
         let remaining = limit - owner.consumed(NormalizationLimitKind::WorkUnits);
