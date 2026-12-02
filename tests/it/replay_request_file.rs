@@ -217,6 +217,11 @@ impl Fixture {
                     "role": occurrence.origin().role().as_str(),
                     "ordinal": occurrence.origin().ordinal().to_string()},
                 "over": null},
+            "invocation": {
+                "authority": "test",
+                "identity": "ix://test/invocation",
+                "revision_namespace": "test-revisions",
+                "revision": "test-revision-1"},
             "source": {"kind": "claim_free"},
             "obligation_identity": {
                 "node_id": graph.wire_value(obligation.node()).unwrap(),
