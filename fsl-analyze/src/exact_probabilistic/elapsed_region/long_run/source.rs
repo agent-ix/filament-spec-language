@@ -844,7 +844,13 @@ where
         Ok(())
     }
 
-    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-43")]
+    #[implements(
+        "FR-196-AC-25",
+        "FR-196-AC-28",
+        "FR-196-AC-30",
+        "FR-204-AC-43",
+        "FSpec-FR-725-AC-16"
+    )]
     fn expand_operation(&mut self, at: usize) -> Result<(), Error> {
         let selected = self.selected(at)?;
         let pending_length = self.source.positions[at]
@@ -883,6 +889,10 @@ where
             let (fire, mut remaining) = self.due(at)?;
             remaining.retain(|schedule| schedule != &law.schedule);
             for mut post in draw.posts {
+                let point = self.representative_of(&post.model, &post.geometry)?;
+                let (phase, held) = self.observe(&point, self.source.positions[at].phase)?;
+                post.phase = phase;
+                post.control = GeneralLongRunControl::Ready { held };
                 if remaining.is_empty() {
                     self.finish_plan(&mut post)?;
                 } else {
@@ -927,6 +937,7 @@ where
     #[implements(
         "FR-196-AC-25",
         "FR-196-AC-29",
+        "FR-196-AC-30",
         "FR-204-AC-43",
         "FR-204-AC-45",
         "FSpec-FR-725-AC-20"
@@ -1074,7 +1085,11 @@ where
                                 physical_classes.push(step);
                             }
                         }
-                        let (phase, held) = self.observe(&post, phase)?;
+                        // This is a possible post in an original law/window,
+                        // not yet an actual position. A losing race's post
+                        // must not activate the claim or evaluate P. The
+                        // reached Operation observes it before emitting an
+                        // actual post edge.
                         let position = Position {
                             model: Rc::new(
                                 self.system
@@ -1090,7 +1105,7 @@ where
                             ),
                             geometry: post_geometry,
                             phase,
-                            control: GeneralLongRunControl::Ready { held },
+                            control: GeneralLongRunControl::Ready { held: false },
                             tail: DigitalTail::Running,
                             selected: None,
                             pending: None,

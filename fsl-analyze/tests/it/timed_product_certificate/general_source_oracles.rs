@@ -1830,3 +1830,92 @@ fn general_each_bounded_positive_races_keep_later_activation_and_source_lock_pay
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
 }
+
+fn forced_loser_source(undefined_wins: bool) -> World {
+    let package = timed_world::document(
+        &["x", "y"],
+        &[
+            ("a", &["phase", "x"]),
+            ("b", &["phase", "x"]),
+            ("c", &["x"]),
+        ],
+    );
+    let (a, b) = if undefined_wins { (2, 1) } else { (1, 2) };
+    let body = format!(
+        "{}\
+        function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
+        pre A using v on M::Call::a {{ self.phase = 0 and self.x = {a} ms }}\n\
+        post AReturned using v on M::Call::a {{ self.phase = 1 and self.x = 0 ms }}\n\
+        pre B using v on M::Call::b {{ self.phase = 0 and self.x = {b} ms }}\n\
+        post BReturned using v on M::Call::b {{ self.phase = 2 and self.x = 0 ms }}\n\
+        pre C using v on M::Call::c {{ self.phase = 1 and self.x = 1 ms }}\n\
+        post CReturned using v on M::Call::c {{ self.x = 0 ms }}\n\
+        time invariant Boundary when {{ true }} {{ self.x <= 2 ms }}\n\
+        {}",
+        timed_world::DENSE,
+        every_claim(
+            "Source",
+            "quotient(2 - c.phase) > 0 and c.y >= 0 ms",
+            "",
+            ">= rational(1, 1)"
+        ),
+    );
+    timed_world::world_with_mode(
+        &package,
+        &format!("{PROFILES}profile d = \"filament.value.integer-division.truncating/v1\";\n"),
+        &body,
+        filament_semantic_value::checking::CheckMode::Kernel,
+    )
+}
+
+/// B's phase2 post is legal in its own later window, but A must fire first
+/// and disables B. Actual observations are initial phase0 and phase1 posts;
+/// reading quotient at the never-reached phase2 would invent an undefined P.
+#[trace("FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[test]
+fn general_losing_race_post_does_not_observe_an_undefined_predicate() {
+    let world = forced_loser_source(false);
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the original source admits");
+    let first = wait(&timed, &initial(&timed), &ratio(1, 1));
+    let steps = timed.steps(&first).expect("original enabled operations");
+    assert!(!steps.is_empty());
+    assert!(steps
+        .iter()
+        .all(|(step, _)| step.operation().contains("Call/a\"")));
+    let mut state = take(&timed, &first, "a");
+    for _ in 0..3 {
+        state = take(&timed, &wait(&timed, &state, &ratio(1, 1)), "c");
+    }
+    let proof = general_proof(&world, "Source", &ratio(1, 1));
+    rejects_changed_bound(&world, "Source", &proof);
+}
+
+/// Reversing the two original windows makes B the actual winner. Its P read
+/// must still fail and produce the concrete original undefined refutation.
+#[trace("FR-196-AC-30", "FSpec-FR-725-AC-16")]
+#[test]
+fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
+    let world = forced_loser_source(true);
+    let record = settle(&world, "Source");
+    assert!(
+        matches!(
+            record.terminal().map(|t| t.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "{:?}",
+        record.settlement
+    );
+    let undefined = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the concrete original refutation")
+        .found
+        .undefined()
+        .expect("an actual undefined predicate");
+    assert_eq!(
+        undefined.evaluation.cause,
+        fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+    );
+    assert!(record.exact_probabilistic.is_none());
+}
