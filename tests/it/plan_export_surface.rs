@@ -901,12 +901,7 @@ fn the_six_reference_planning_examples_plan_as_specified() {
     ] {
         // FR-1014: the example holds only its envelope; the unit, model,
         // snapshot and plan are FSpec's published fixture files.
-        let directory = tempfile::tempdir().unwrap();
-        let prefix = format!("proposals/planning-v1/fixtures/{case}/");
-        for (path, bytes) in filament_specification::published_files(&prefix) {
-            let name = path.strip_prefix(&prefix).expect("a fixture file");
-            std::fs::write(directory.path().join(name), bytes).unwrap();
-        }
+        let (directory, _) = fixture_request(case, &|unit| unit, json!({}));
         let envelope = root.join(case).join("request.json");
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
