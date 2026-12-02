@@ -3259,6 +3259,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-063-AC-7")]
     #[implements("FR-226-AC-13")]
+    #[implements("FR-090-AC-27")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3281,6 +3282,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Read a checker-owned admitted proof with the live binder frame and
     /// original observation provenance, through the shared value evaluator.
     #[implements("FR-1048-AC-4")]
+    #[implements("FR-090-AC-27")]
     fn evaluate_package_loop_value(
         &self,
         proof: &fsl_package::BareProtocolProof,
@@ -3794,6 +3796,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
 /// Preserve the same loop-proof outcome on the source and package routes.
 #[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7", "FR-090-AC-27", "FR-1048-AC-4")]
 fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLoopProofFailure> {
     match outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
