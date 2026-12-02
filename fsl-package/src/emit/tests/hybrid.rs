@@ -528,6 +528,42 @@ fn braking2_slows_and_recent_emit_initial_entries_resets_activation_and_fairness
     );
 }
 
+/// FR-531-AC-65: a checked hybrid `Each` guard and capture retain distinct
+/// consuming-use roots through strict I2 admission.
+#[trace("FR-531-AC-65")]
+#[test]
+fn hybrid_each_guard_and_capture_use_location_slots_are_admitted() {
+    use filament_contract_model::CheckedUseLocationSlot as Slot;
+
+    let declarations = BRAKING2.replace(
+        "capture v0: Rational[0, 20; 1, 1] = q.v;",
+        "capture v0: Rational[0, 21; 1, 1] = q.v + 1;",
+    );
+    assert_ne!(declarations, BRAKING2, "the capture use is row-bearing");
+    let (emission, _) = compile(&format!("{}{declarations}", braking(FLOW)));
+    let admitted = admitted_package(&emission);
+    let slows = admitted
+        .temporal_clause_names()
+        .expect("admitted hybrid claim names")
+        .iter()
+        .find(|name| name.name.as_ref() == "Slows")
+        .expect("Slows hybrid claim");
+    let rows = admitted
+        .checked_term_data()
+        .and_then(|data| data.use_locations.as_deref())
+        .expect("strict reader admits the use-location sidecar");
+    let slots = rows
+        .iter()
+        .filter(|row| {
+            row.root.declaration == slows.declaration && row.root.occurrence == slows.occurrence
+        })
+        .map(|row| row.root.slot)
+        .collect::<BTreeSet<_>>();
+
+    assert!(slots.contains(&Slot::ActivationGuard));
+    assert!(slots.contains(&Slot::Capture { index: 0 }));
+}
+
 /// FR-447-AC-12 (FSpec FR-481-AC-8, AC-9): every restored hybrid node is
 /// equal to the FSpec vector, not merely the members named in the example.
 #[trace("TC-1220", "FR-447-AC-12", "FSpec-FR-481-AC-8", "FSpec-FR-481-AC-9")]
