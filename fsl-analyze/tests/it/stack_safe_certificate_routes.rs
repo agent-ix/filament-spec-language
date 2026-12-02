@@ -30,9 +30,11 @@ use crate::stack_safe_support::{deep_unit, on_small_stack};
 
 const DEPTH: usize = 100_000;
 // Flat-ID sorting and source/use joins charge identifier bytes at O(N log N).
-// This fixed-depth qualification profile grants finite producer work; each
-// test still requires a complete proof and independent acceptance.
+// This fixed-depth qualification profile grants finite producer work and
+// metadata storage; each test still requires a complete proof and independent
+// acceptance. The default 16 MiB storage refused at a use-location record.
 const USE_LOCATION_WORK: u64 = 2 * 1024 * 1024 * 1024;
+const USE_LOCATION_STORAGE: u64 = 128 * 1024 * 1024;
 
 /// A right-nested Boolean expression retained inside one `holds` atom.
 /// Temporal occurrence keys store every full operand path, so putting this
@@ -116,6 +118,7 @@ impl Counter {
             UNLIMITED,
         );
         subject.simulation.emit.use_location_work_units = USE_LOCATION_WORK;
+        subject.simulation.emit.use_location_storage = USE_LOCATION_STORAGE;
         subject
     }
 
@@ -276,6 +279,7 @@ fn stack_safe_prove_provider_deep() {
         let subject = world.subject();
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         limits.emit.use_location_work_units = USE_LOCATION_WORK;
+        limits.emit.use_location_storage = USE_LOCATION_STORAGE;
         let results = fsl_analyze::provider::run(
             &world.package,
             &SubjectBinding {
