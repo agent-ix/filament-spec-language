@@ -871,6 +871,7 @@ impl ClauseDisposition {
     /// The FR-109 stage this disposition reports at.
     #[implements("FR-531-AC-69")]
     #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
+    #[implements("FR-356-AC-14")]
     pub fn stage(&self) -> ClauseRunStage {
         match self.semantic() {
             Self::UseSource { .. } => ClauseRunStage::Evaluate,
@@ -909,6 +910,7 @@ impl ClauseDisposition {
     /// the catalog says so.
     #[implements("FR-531-AC-69")]
     #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
+    #[implements("FR-356-AC-14")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         use filament_semantic_value::catalog::Category;
         match self.semantic() {
@@ -978,6 +980,7 @@ impl ClauseDisposition {
     /// FR-109 Outputs' `truth`: only for `success` and `violation`.
     #[implements("FR-531-AC-69")]
     #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
+    #[implements("FR-356-AC-14")]
     pub fn truth(&self) -> Option<bool> {
         match self.semantic() {
             Self::Evaluate(CallOutcome::Completed(CallValue::Boolean(value))) => Some(*value),
@@ -1124,6 +1127,7 @@ impl TemporalVerdict {
     /// The catalog category of this verdict (FR-285): `pending` and
     /// `indeterminate` are the catalog's own. The label and exit are the
     /// category's, and FSL keeps no table of them.
+    #[implements("FR-356-AC-14")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         use filament_semantic_value::catalog::Category;
         match self {
@@ -1653,6 +1657,7 @@ fn temporal_claim(package: &fsl_package::CheckedPackage, name: &str) -> Option<O
 impl ClauseRunReport {
     /// The run's catalog category (FR-109, FR-285), read from the
     /// disposition and from nowhere else.
+    #[implements("FR-356-AC-14")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         self.disposition.category()
     }

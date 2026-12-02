@@ -4,10 +4,12 @@
 use core::fmt;
 
 use fsl_foundation::walk::{debug_tree, drop_children, DebugField, DebugNode};
+use ix_trace_rs::implements;
 
 use super::ClauseDisposition;
 
 impl Drop for ClauseDisposition {
+    #[implements("FR-356-AC-14")]
     fn drop(&mut self) {
         drop_children(self, |disposition, children| {
             if let Self::ConsumingSlot { original, .. } = disposition {
@@ -23,6 +25,7 @@ impl Drop for ClauseDisposition {
 }
 
 impl fmt::Debug for ClauseDisposition {
+    #[implements("FR-356-AC-14")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         debug_tree(f, self, |disposition| {
             macro_rules! tuple {
@@ -119,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-109-AC-1", "FR-109-AC-2")]
+    #[trace("FR-109-AC-1", "FR-109-AC-2", "FR-356-AC-14")]
     fn wrappers_preserve_leaf_mapping_and_six_derived_debug_forms() {
         for depth in 0..12 {
             for truth in [None, Some(false), Some(true)] {
@@ -187,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-109-AC-1")]
+    #[trace("FR-109-AC-1", "FR-356-AC-14")]
     fn deep_wrappers_map_format_and_release_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
