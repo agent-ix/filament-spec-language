@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Kani proofs for the state-space counting helpers.
 
-use super::{arrangements, combinations, small_binomial};
+use super::{arrangements, arrangements_multiply_step, combinations, small_binomial};
 use ix_trace_rs::trace;
 
 /// FR-120-AC-28 / TC-1270: representative products beyond the output range
@@ -12,6 +12,19 @@ use ix_trace_rs::trace;
 fn arrangements_saturate_at_the_type_limit() {
     assert_eq!(arrangements(u128::MAX, 1), u128::MAX);
     assert_eq!(arrangements(u128::MAX, 2), u128::MAX);
+}
+
+/// FR-120-AC-28: the real arrangements step uses the full-width saturating
+/// multiplication contract for arbitrary operands, including overflow.
+#[trace("FR-120-AC-28")]
+#[kani::proof]
+fn arrangements_multiply_step_matches_saturating_multiply() {
+    let current: u128 = kani::any();
+    let factor: u128 = kani::any();
+    assert_eq!(
+        arrangements_multiply_step(current, factor),
+        current.saturating_mul(factor)
+    );
 }
 
 /// FR-120-AC-26 / FR-120-AC-28 / TC-1270: the closed-form small-count

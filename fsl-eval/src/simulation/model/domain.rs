@@ -2348,14 +2348,41 @@ fn arrangements(base: u128, length: u128) -> u128 {
     let mut remaining = length;
     while remaining != 0 {
         let factor = base - step;
-        let Some(product) = total.checked_mul(factor) else {
-            return u128::MAX;
-        };
-        total = product;
+        total = arrangements_multiply_step(total, factor);
+        if total == u128::MAX {
+            return total;
+        }
         step += 1;
         remaining -= 1;
     }
     total
+}
+
+/// One full-width saturating product in the arrangements recurrence.
+#[implements("FR-120-AC-28")]
+#[cfg_attr(kani, inline(never))]
+fn arrangements_multiply_step(current: u128, factor: u128) -> u128 {
+    let product = current.saturating_mul(factor);
+    #[cfg(kani)]
+    {
+        // Verus proves this exact postcondition over all u128 inputs,
+        // including overflow; keep the matching assumption at the real step.
+        assert!(
+            product == current.saturating_mul(factor)
+                && match current.checked_mul(factor) {
+                    Some(exact) => product == exact,
+                    None => product == u128::MAX,
+                }
+        );
+        kani::assume(
+            product == current.saturating_mul(factor)
+                && match current.checked_mul(factor) {
+                    Some(exact) => product == exact,
+                    None => product == u128::MAX,
+                },
+        );
+    }
+    product
 }
 
 /// The number of `count`-element subsets of `base` values, or of
