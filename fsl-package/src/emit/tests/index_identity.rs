@@ -29,8 +29,6 @@ fn chain(depth: usize) -> Vec<NodeKey> {
     keys
 }
 
-#[test]
-#[trace("FSpec-FR-322-AC-137")]
 fn source_key_equality_preserves_all_identity_fields_without_comparison_allocation() {
     let left = chain(512).pop().expect("the deepest key");
     let equal = chain(512).pop().expect("an independently built equal key");
@@ -138,8 +136,9 @@ fn rewrite(depth: usize, repeated: bool) -> (u64, Vec<u8>) {
 }
 
 #[test]
-#[trace("FSpec-FR-322-AC-137")]
+#[trace("FSpec-FR-322-AC-278")]
 fn structural_index_rewrite_keeps_allocation_linear_in_chain_depth() {
+    source_key_equality_preserves_all_identity_fields_without_comparison_allocation();
     let (small, _) = rewrite(256, false);
     let (large, _) = rewrite(512, false);
     eprintln!("QSL4014_REWRITE depth256_bytes={small} depth512_bytes={large}");
@@ -147,7 +146,7 @@ fn structural_index_rewrite_keeps_allocation_linear_in_chain_depth() {
 }
 
 #[test]
-#[trace("FSpec-FR-322-AC-137")]
+#[trace("FSpec-FR-322-AC-278")]
 fn structural_index_rewrite_reference_and_one_pass_preserve_the_same_identity_bytes() {
     let (_, one_pass) = rewrite(32, false);
     let (_, repeated) = rewrite(32, true);
