@@ -114,28 +114,7 @@ impl SourceGraph {
             pending: None,
             certificate_state: Some(key),
         };
-        let projected = project_admitted(&key, admission)?;
-        admission
-            .work(
-                u64::try_from(self.keys.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_mul(
-                        u64::try_from(projected.len())
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
-                    ),
-            )
-            .map_err(|_| {
-                super::super::source_admission_refusal(
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                )
-            })?;
-        let fresh = self
-            .keys
-            .iter()
-            .zip(&self.fresh)
-            .any(|(key, fresh)| *fresh && *key == projected);
-        Ok(fresh.then(|| !self.divergent.contains(&projected)))
+        self.is_locked_admitted(&key, admission)
     }
 }
 

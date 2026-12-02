@@ -5,7 +5,8 @@ use crate::analyze::exact::candidate::CandidateBudget;
 use crate::analyze::exact::*;
 use crate::exact_probabilistic::elapsed_region::long_run as kernel;
 use crate::exact_probabilistic::{
-    decide_general_delay_long_run_mdp, ExtRational, Graph, LongRunResult, UnboundedObjective,
+    decide_general_delay_long_run_mdp, ExactProbLimits, ExtRational, Graph, LongRunResult,
+    UnboundedObjective,
 };
 use crate::exact_probabilistic::{ProbProduct, ProductAction};
 use fsl_eval::simulation::model::RegionCause;

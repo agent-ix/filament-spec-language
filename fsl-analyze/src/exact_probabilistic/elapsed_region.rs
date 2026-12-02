@@ -636,7 +636,8 @@ impl SourceGraph {
         })
     }
 
-    /// A missing source projection is unavailable, rather than a source lock.
+    /// A projection without fresh source membership is unavailable, rather
+    /// than a source lock.
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
     pub(crate) fn is_locked_admitted(
         &self,
@@ -659,10 +660,12 @@ impl SourceGraph {
                     admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
                 )
             })?;
-        Ok(self
+        let fresh = self
             .keys
-            .contains(&projected)
-            .then(|| !self.divergent.contains(&projected)))
+            .iter()
+            .zip(&self.fresh)
+            .any(|(key, fresh)| *fresh && *key == projected);
+        Ok(fresh.then(|| !self.divergent.contains(&projected)))
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
@@ -1446,7 +1449,7 @@ mod source_admission_tests {
         let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
         let legacy = SourceGraph::build(&builder).unwrap_or_else(|_| panic!("tiny source builds"));
         let mut storage = 37;
-        let admitted = SourceGraph::build_admitted(
+        let mut admitted = SourceGraph::build_admitted(
             &system,
             claim,
             &limits,
@@ -1499,6 +1502,14 @@ mod source_admission_tests {
                 .is_locked_admitted(&unknown, &mut admission)
                 .unwrap(),
             None
+        );
+        admitted.fresh.fill(false);
+        assert_eq!(
+            admitted
+                .is_locked_admitted(&builder.nodes[0].key, &mut admission)
+                .unwrap(),
+            None,
+            "a known projection without a fresh source member is unavailable"
         );
     }
 }
