@@ -3365,6 +3365,7 @@ fn contract_result(
                         detail.replace(Some(contract_evidence(
                             system,
                             ContractSite {
+                                identity,
                                 context: &clause.context,
                                 declaring,
                                 operation,
@@ -3511,6 +3512,7 @@ fn contract_result(
                         detail.replace(Some(contract_evidence(
                             system,
                             ContractSite {
+                                identity,
                                 context: &clause.context,
                                 declaring,
                                 operation,
@@ -3542,9 +3544,10 @@ fn contract_result(
     })
 }
 
-/// Where a contract clause is declared: the context object type and the
-/// operation (declaring type and name) it constrains.
+/// A contract clause: its identity, and where it is declared: the context
+/// object type and the operation (declaring type and name) it constrains.
 struct ContractSite<'a> {
+    identity: &'a NodeKey,
     context: &'a EffectiveId,
     declaring: &'a EffectiveId,
     operation: &'a str,
@@ -3563,6 +3566,7 @@ fn contract_evidence(
     post: Option<&ModelSimState>,
 ) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
     let ContractSite {
+        identity,
         context,
         declaring,
         operation,
@@ -3600,6 +3604,9 @@ fn contract_evidence(
             arguments,
             result,
             abstract_arguments: None,
+            reads: &system
+                .contract_clause_reads(identity)
+                .map_err(|_| ModelBasedTestError::Unspelled)?,
         })
         .map_err(|_| ModelBasedTestError::Unspelled)?;
     let contract = ModelBasedContractEvidence {

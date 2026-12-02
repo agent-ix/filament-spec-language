@@ -347,7 +347,25 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                     fsl_analyze::provider::ProviderTarget::Contract(claim),
                 ) = (&mut verdict, target)
                 {
-                    counterexample.violated = claim.claim().clone();
+                    counterexample.violated = fsl_replay::contract_check::DocumentLocus::new(
+                        claim.claim().node(),
+                        claim.claim().origin(),
+                    );
+                    // The document was written over the same unit checked as
+                    // another package: its operation anchor names the
+                    // item's package.
+                    let mut document =
+                        serde_json::to_value(&**counterexample).expect("the document serializes");
+                    let package = serde_json::to_value(&counterexample.violated.node)
+                        .expect("the node serializes")["package"]
+                        .clone();
+                    for execution in document["executions"].as_array_mut().expect("executions") {
+                        if execution["operation"].is_object() {
+                            execution["operation"]["package"] = package.clone();
+                        }
+                    }
+                    **counterexample =
+                        serde_json::from_value(document).expect("the document reads back");
                 }
                 verdict
             })
@@ -517,28 +535,25 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
-    let mut found = record
-        .contract_check
-        .as_deref()
-        .expect("the contract arm refutes Wrong")
-        .clone();
+    let (_, found) = fsl_analyze::analyze::split_records(vec![record], &package);
+    let mut wire = found
+        .first()
+        .and_then(|found| found.wire.clone().ok())
+        .expect("the contract arm refutes Wrong and spells it");
     match row {
         ContractRow::Reproduces => {}
         ContractRow::PremiseFails => {
-            let post = found.executions[0]
-                .post_state
-                .as_mut()
-                .expect("a preservation violation reads its post-state");
-            let value = post
-                .object_mut(&crate::counter::key("counters"), "a")
-                .and_then(|object| object.fields.get_mut(&crate::counter::key("Counter/value")))
-                .expect("the counter holds value");
-            *value = filament_exact::Value::Integer(1_i64.into());
+            // The post-state record of `a`: its first part and its entry in
+            // the population `counters`.
+            let post = &mut wire["executions"][0]["post_state"];
+            let one = json!({"type": "integer", "value": "1"});
+            post["fields"][0]["value"] = one.clone();
+            post["fields"][1]["value"]["entries"][0]["value"]["fields"][0]["value"] = one;
         }
-        ContractRow::Bound => found.bound = true,
+        ContractRow::Bound => wire["bound"] = json!(true),
     }
     fsl_analyze::provider::ProviderVerdict::RefutedContract {
-        counterexample: Box::new(found),
+        counterexample: Box::new(serde_json::from_value(wire).expect("a contract document")),
     }
 }
 
