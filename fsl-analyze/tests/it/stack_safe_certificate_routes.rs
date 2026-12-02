@@ -352,6 +352,8 @@ fn stack_safe_zone_certificate_deep() {
 #[test]
 fn stack_safe_hybrid_certificate_deep() {
     on_small_stack(|| {
+        let started = std::time::Instant::now();
+        eprintln!("hybrid deep: source admission started");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.temporal.infinite-trace/v1\";\n\
@@ -362,6 +364,7 @@ fn stack_safe_hybrid_certificate_deep() {
             not_chain("h.x <= 1"),
         );
         let package = deep_unit(&counter::document(false), source, DEPTH + 16);
+        eprintln!("hybrid deep: source admitted at {:?}", started.elapsed());
         let graph = package.graph();
         let claim = &graph.hybrid_claims()[0];
         let HybridFormula::Always(_, body) = &claim.formula else {
@@ -381,6 +384,10 @@ fn stack_safe_hybrid_certificate_deep() {
             matches!(condition, HybridTerm::Compare(_, left, _) if matches!(&**left, HybridTerm::Variable(_))),
             "the retained leaf reads the hybrid state"
         );
+        eprintln!(
+            "hybrid deep: retained term checked at {:?}",
+            started.elapsed()
+        );
         let model = &graph.hybrid_models()[claim.model.get()];
         let certificate = json!({
             "type": "inductive-enclosure",
@@ -395,6 +402,10 @@ fn stack_safe_hybrid_certificate_deep() {
             &certificate,
         )
         .expect("the enclosure has the declared mode and variable");
+        eprintln!(
+            "hybrid deep: independent check started at {:?}",
+            started.elapsed()
+        );
         let result = fsl_replay::check_hybrid_certificate(
             graph,
             claim,
@@ -407,6 +418,10 @@ fn stack_safe_hybrid_certificate_deep() {
         assert!(
             matches!(result, fsl_replay::HybridCertificateOutcome::Accepted(_)),
             "{result:?}"
+        );
+        eprintln!(
+            "hybrid deep: independent check accepted at {:?}",
+            started.elapsed()
         );
     });
 }
