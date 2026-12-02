@@ -3,9 +3,10 @@
 
 use vstd::prelude::*;
 use vstd::calc;
-use vstd::arithmetic::div_mod::lemma_fundamental_div_mod;
+use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_mod_pos_bound};
 use vstd::arithmetic::mul::{
     lemma_mul_is_associative, lemma_mul_is_commutative, lemma_mul_is_distributive_add,
+    lemma_mul_is_distributive_sub, lemma_mul_is_distributive_sub_other_way,
 };
 
 verus! {
@@ -17,6 +18,67 @@ pub open spec fn euclidean_gcd(left: nat, right: nat) -> nat
         left
     } else {
         euclidean_gcd(right, left % right)
+    }
+}
+
+pub open spec fn euclidean_gcd_int(left: int, right: int) -> int
+    decreases right,
+{
+    if right <= 0 {
+        left
+    } else {
+        euclidean_gcd_int(right, left % right)
+    }
+}
+
+pub open spec fn euclidean_gcd_int_bezout(left: int, right: int, x: int, y: int) -> bool {
+    euclidean_gcd_int(left, right) == x * left + y * right
+}
+
+pub proof fn euclidean_gcd_int_has_bezout(left: int, right: int)
+    requires left >= 0, right >= 0,
+    ensures exists|x: int, y: int|
+        #[trigger] euclidean_gcd_int_bezout(left, right, x, y),
+    decreases right,
+{
+    if right == 0 {
+        assert(euclidean_gcd_int_bezout(left, right, 1, 0));
+    } else {
+        let remainder = left % right;
+        lemma_mod_pos_bound(left, right);
+        euclidean_gcd_int_has_bezout(right, remainder);
+        let (x, y) = choose|x: int, y: int|
+            #[trigger] euclidean_gcd_int_bezout(right, remainder, x, y);
+        let quotient = left / right;
+        lemma_fundamental_div_mod(left, right);
+        assert(euclidean_gcd_int(left, right)
+            == euclidean_gcd_int(right, remainder));
+        assert(euclidean_gcd_int(left, right) == x * right + y * remainder);
+        assert(remainder == left - quotient * right);
+        lemma_mul_is_distributive_sub(y, left, quotient * right);
+        lemma_mul_is_associative(y, quotient, right);
+        lemma_mul_is_distributive_sub_other_way(right, x, y * quotient);
+        calc! {
+            (==)
+            euclidean_gcd_int(left, right); {
+                assert(euclidean_gcd_int(left, right) == x * right + y * remainder);
+            }
+            x * right + y * remainder; {
+                assert(remainder == left - quotient * right);
+            }
+            x * right + y * (left - quotient * right); {
+                lemma_mul_is_distributive_sub(y, left, quotient * right);
+            }
+            x * right + (y * left - y * (quotient * right)); {
+                lemma_mul_is_associative(y, quotient, right);
+            }
+            x * right + (y * left - (y * quotient) * right); {}
+            y * left + (x * right - (y * quotient) * right); {
+                lemma_mul_is_distributive_sub_other_way(right, x, y * quotient);
+            }
+            y * left + (x - y * quotient) * right;
+        }
+        assert(euclidean_gcd_int_bezout(left, right, y, x - y * quotient));
     }
 }
 
