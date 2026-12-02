@@ -144,6 +144,7 @@ impl<'a> CheckedSubject<'a> {
 /// A check entry's protocol subject (FR-205, ADR-027 PS-1): a
 /// [`CheckedSubject`] together with one protocol clause of its package and
 /// the clause's bindings, all plain data.
+#[implements("FR-1051-AC-4")]
 pub type ProtocolCheckSubject<'a> = ProtocolSubjectData<CheckedSubject<'a>>;
 
 /// The protocol subject rebuilt over the checked package's own model input.

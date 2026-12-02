@@ -8,6 +8,7 @@
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::SmtItem;
 pub use fsl_eval::smt::{Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
+use ix_trace_rs::implements;
 
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::model_check::item::{CheckItem, ModelCheckItem};
@@ -22,6 +23,7 @@ pub trait SmtQuerySubject<I> {
     /// # Errors
     ///
     /// As [`encode_smt_query`].
+    #[implements("FR-315-AC-1", "FR-315-AC-2", "FR-315-AC-20")]
     fn encode_query(
         &self,
         item: I,
@@ -31,6 +33,7 @@ pub trait SmtQuerySubject<I> {
 }
 
 impl<'i> SmtQuerySubject<ModelCheckItem<'i>> for ModelSubject<'_> {
+    #[implements("FR-315-AC-1", "FR-315-AC-2", "FR-315-AC-20")]
     fn encode_query(
         &self,
         item: ModelCheckItem<'i>,
@@ -52,6 +55,7 @@ impl<'i> SmtQuerySubject<ModelCheckItem<'i>> for ModelSubject<'_> {
 }
 
 impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
+    #[implements("FR-315-AC-1", "FR-315-AC-2", "FR-315-AC-20")]
     fn encode_query(
         &self,
         item: CheckItem<'i>,
@@ -148,6 +152,7 @@ fn loop_proof() -> SmtEncodingRefusal {
 /// [`SmtEncodingRefusal`] naming the construct, with its locus, when the item
 /// or the subject uses a construct the encoding has no form for; no script is
 /// written.
+#[implements("FR-315-AC-1", "FR-315-AC-2", "FR-315-AC-20")]
 pub fn encode_smt_query<I, S: SmtQuerySubject<I> + ?Sized>(
     subject: &S,
     item: I,
