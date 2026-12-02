@@ -97,7 +97,7 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         fsl_package::emit_checked(&checked, EmitLimits::fixture()).expect("the unit emits");
     let admitted: CheckedPackageV2 = fsl_package::admit_checked_package(
         emission.package().bytes(),
-        &Default::default(),
+        &fsl_semantics::model::intake::PackageInput::default(),
         read_limits(),
     )
     .expect("the emission admits");
@@ -468,8 +468,12 @@ fn an_unsupplied_selection_of_the_root_name_is_a_missing_selection() {
         serde_json::from_slice(&root.bytes).expect("the package is JSON");
     wire["lock"]["dependency_selections"] = serde_json::json!([{"identity": "dep"}]);
     let bytes = serde_json::to_vec(&wire).expect("the edited package serializes");
-    let refusal = fsl_package::admit_checked_package(&bytes, &Default::default(), read_limits())
-        .expect_err("an unsupplied selection refuses");
+    let refusal = fsl_package::admit_checked_package(
+        &bytes,
+        &fsl_semantics::model::intake::PackageInput::default(),
+        read_limits(),
+    )
+    .expect_err("an unsupplied selection refuses");
     assert_eq!(refusal.code, Code::MissingImport, "{refusal:?}");
     assert_eq!(
         refusal.cause,
@@ -527,7 +531,7 @@ fn read(
         .collect();
     fsl_package::admit_checked_package_with_dependencies(
         bytes,
-        &Default::default(),
+        &fsl_semantics::model::intake::PackageInput::default(),
         &dependencies,
         read_limits(),
     )
