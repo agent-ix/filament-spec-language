@@ -1403,6 +1403,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
     }
 
     /// Process a native outcome under its invocation's already granted apply.
+    #[implements("FR-1012-AC-1")]
     fn admit_candidate(
         &mut self,
         parent: usize,
@@ -1422,12 +1423,8 @@ impl<R: PlanRules> Search<'_, '_, R> {
         let mut rejected = false;
         for policy in 0..self.rules.policy_count() {
             self.charge(PlanLimit::MaxWork)?;
-            let previous = self
-                .rules
-                .copy_policy_states(std::slice::from_ref(&self.nodes[parent].monitors[policy]))?
-                .pop()
-                .ok_or(Stop::Error(PlanSearchError::StateKey))?;
-            match self.rules.policy_advance(policy, &previous, &state)? {
+            let previous = &self.nodes[parent].monitors[policy];
+            match self.rules.policy_advance(policy, previous, &state)? {
                 MonitorStep::Continue(monitor) => monitors.push(monitor),
                 MonitorStep::Reject => {
                     rejected = true;
