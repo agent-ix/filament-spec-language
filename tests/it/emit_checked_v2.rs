@@ -62,7 +62,10 @@ pub(crate) fn read_back(bytes: &[u8], documents: &[&[u8]]) -> CheckedPackageV2 {
         fsl_semantics::model::intake::package_input(documents.iter().copied()).unwrap()
     {
         evidence
-            .insert_domain_package_document(identity.as_str(), document)
+            .insert_domain_package_document(
+                identity.as_str(),
+                document.as_ref().clone().into_boxed_slice(),
+            )
             .expect("a fresh evidence key");
     }
     match CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence) {
@@ -656,7 +659,10 @@ fn a_malformed_switch_transition_is_refused_not_read_as_a_generic_term() {
             fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap()
         {
             evidence
-                .insert_domain_package_document(identity.as_str(), document)
+                .insert_domain_package_document(
+                    identity.as_str(),
+                    document.as_ref().clone().into_boxed_slice(),
+                )
                 .unwrap();
         }
         CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence)

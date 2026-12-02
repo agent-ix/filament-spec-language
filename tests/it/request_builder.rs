@@ -56,7 +56,7 @@ pub(super) fn check(declarations: &str) -> CheckedGraph {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .expect("each checked request-builder fixture retains its formatted package identity");
