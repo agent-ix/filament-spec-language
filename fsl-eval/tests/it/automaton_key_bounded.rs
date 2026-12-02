@@ -666,3 +666,72 @@ fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
 }
+
+/// The compact source monitor is an ordered vector of eventuality states;
+/// its framing and every state tag are strictly admitted.
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-1", "FSpec-FR-803-AC-2")]
+fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
+    use filament_exact::Meter;
+    use fsl_eval::automaton::{PolicyState, PolicyStateError, StepPolicy};
+    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+
+    let fixture = fixture(
+        INFINITE,
+        "c: Counter",
+        "on origin",
+        "eventually holds(c.level >= 1)",
+    );
+    let policy = StepPolicy::new(&fixture.clause).unwrap();
+    let states = [
+        PolicyState::Eventually(false),
+        PolicyState::Eventually(true),
+    ];
+    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let bytes = policy
+        .encode_source_monitor(2, &states, &mut meter)
+        .unwrap();
+    let header = b"fsl-eventual-monitor/v1";
+    let mut expected = header.to_vec();
+    expected.extend_from_slice(&2_u64.to_le_bytes());
+    expected.extend_from_slice(&[0, 1]);
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        policy
+            .admit_source_monitor(2, &bytes, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .unwrap(),
+        states
+    );
+
+    let reversed = [states[1], states[0]];
+    assert_ne!(
+        policy
+            .encode_source_monitor(2, &reversed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .unwrap(),
+        bytes,
+        "instance order contributes to monitor identity"
+    );
+    assert!(matches!(
+        policy.encode_source_monitor(1, &states, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        Err(PolicyStateError::Invalid)
+    ));
+
+    let mut malformed = bytes.clone();
+    malformed[0] ^= 1;
+    assert!(matches!(
+        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        Err(PolicyStateError::Invalid)
+    ));
+    let mut malformed = bytes.clone();
+    malformed[header.len()] = 3;
+    assert!(matches!(
+        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        Err(PolicyStateError::Invalid)
+    ));
+    let mut malformed = bytes;
+    *malformed.last_mut().unwrap() = 2;
+    assert!(matches!(
+        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        Err(PolicyStateError::Invalid)
+    ));
+}

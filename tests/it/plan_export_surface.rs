@@ -543,7 +543,22 @@ fn a_non_safety_policy_is_evaluated_on_each_completed_plan() {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|state| state.to_string().contains("\"versionNumber\":3"));
+            .any(|state| {
+                state["populations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|population| {
+                        population["objects"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|object| {
+                                object["fields"]["versionNumber"]
+                                    == json!({"type": "integer", "value": "3"})
+                            })
+                    })
+            });
         assert!(visits, "{value}");
     } else {
         assert_eq!(outcome["status"], "infeasible", "{value}");

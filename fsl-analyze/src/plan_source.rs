@@ -21,9 +21,7 @@ use filament_exact::{
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::stop::Stop as ValueStop;
-use fsl_eval::automaton::{
-    PolicyContext, PolicyKeyCache, PolicyState, PolicyStateError, StepPolicy,
-};
+use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPolicy};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
 use fsl_eval::simulation::model::{read_clause, ClauseReading};
@@ -150,9 +148,6 @@ pub struct SourcePlan<'a> {
     traces: Vec<Vec<ModelSimState>>,
     positive_policies: bool,
     policy_cache: Vec<StepPolicy>,
-    /// Canonical per-instance keys retained only for finite-state policies,
-    /// indexed by the source policy and its admitted instance order.
-    policy_key_caches: Vec<Vec<PolicyKeyCache>>,
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
     policy_instances: Option<Vec<Option<std::sync::Arc<[ModelInstance]>>>>,
@@ -351,7 +346,6 @@ impl<'a> SourcePlan<'a> {
             traces: Vec::new(),
             positive_policies,
             policy_cache: Vec::new(),
-            policy_key_caches: Vec::new(),
             policy_instances: None,
             trace_ids: BTreeMap::new(),
             fault: None,
@@ -746,7 +740,7 @@ impl<'a> SourcePlan<'a> {
         Ok(self.policy_cache[index])
     }
 
-    #[implements("FR-1012-AC-10", "FR-1012-AC-11")]
+    #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11")]
     fn canonical_policy(
         &mut self,
         index: usize,
@@ -766,42 +760,44 @@ impl<'a> SourcePlan<'a> {
             .cloned()
             .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
         let instances = policy_instances.as_deref().unwrap_or(&[]);
-        let identity = node.identity();
-        let parameter = node.over();
-        let mut contexts = Vec::new();
-        self.policy_capacity(&mut contexts, instances.len())?;
-        contexts.extend(instances.iter().map(|instance| PolicyContext {
-            node: &identity,
-            claim: node.claim(),
-            parameter: &parameter,
-            instance: &instance.key,
-        }));
-        let has_key_cache = policy.uses_run_scoped_key_cache();
-        if has_key_cache {
-            while self.policy_key_caches.len() <= index {
-                let mut caches = std::mem::take(&mut self.policy_key_caches);
-                self.policy_capacity(&mut caches, 1)?;
-                caches.push(Vec::new());
-                self.policy_key_caches = caches;
-            }
-            let mut caches = std::mem::take(&mut self.policy_key_caches[index]);
-            while caches.len() < contexts.len() {
-                self.policy_capacity(&mut caches, 1)?;
-                caches.push(PolicyKeyCache::default());
-            }
-            self.policy_key_caches[index] = caches;
-        }
-        let caches = has_key_cache.then(|| self.policy_key_caches[index].as_mut_slice());
+        let compact_monitor = policy.uses_compact_source_monitor();
+        let identity = (!compact_monitor).then(|| node.identity());
+        let parameter = (!compact_monitor).then(|| node.over());
+        let contexts = if compact_monitor {
+            None
+        } else {
+            let identity = identity
+                .as_ref()
+                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+            let parameter = parameter
+                .as_ref()
+                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+            let mut contexts = Vec::new();
+            self.policy_capacity(&mut contexts, instances.len())?;
+            contexts.extend(instances.iter().map(|instance| PolicyContext {
+                node: &identity,
+                claim: node.claim(),
+                parameter: &parameter,
+                instance: &instance.key,
+            }));
+            Some(contexts)
+        };
         let before = if let Some(bytes) = previous {
-            let admitted = if let Some(caches) = caches {
-                policy.admit_with_key_cache(
-                    &contexts,
+            let admitted = if compact_monitor {
+                policy.admit_source_monitor(
+                    instances.len(),
                     bytes,
-                    caches,
                     &mut self.system.evaluation_meter(),
                 )
             } else {
-                policy.admit(&contexts, bytes, &mut self.system.evaluation_meter())
+                match contexts.as_deref() {
+                    Some(contexts) => {
+                        policy.admit(contexts, bytes, &mut self.system.evaluation_meter())
+                    }
+                    None => {
+                        return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
+                    }
+                }
             };
             admitted.map_err(|error| self.policy_stop(error))?
         } else {
@@ -882,15 +878,19 @@ impl<'a> SourcePlan<'a> {
         if close {
             return Ok(MonitorStep::Continue(Vec::new()));
         }
-        let encoded = if has_key_cache {
-            policy.encode_with_key_cache(
-                &contexts,
+        let encoded = if compact_monitor {
+            policy.encode_source_monitor(
+                instances.len(),
                 &after,
-                &mut self.policy_key_caches[index],
                 &mut self.system.evaluation_meter(),
             )
         } else {
-            policy.encode(&contexts, &after, &mut self.system.evaluation_meter())
+            match contexts.as_deref() {
+                Some(contexts) => {
+                    policy.encode(contexts, &after, &mut self.system.evaluation_meter())
+                }
+                None => return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested)),
+            }
         }
         .map_err(|error| self.policy_stop(error))?;
         Ok(MonitorStep::Continue(encoded))
