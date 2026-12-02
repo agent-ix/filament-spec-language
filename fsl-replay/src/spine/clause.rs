@@ -859,6 +859,20 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
 }
 
 impl ClauseDisposition {
+    /// Consume this disposition and return its compile refusal, if present.
+    /// Other variants are released normally. Retained consuming-slot wrappers
+    /// remain distinct from a direct compile disposition.
+    #[implements("FR-356-AC-14")]
+    pub fn into_compile_refusal(mut self) -> Option<CompileRefusal> {
+        match &mut self {
+            Self::Compile(refusal) => Some(core::mem::replace(
+                refusal.as_mut(),
+                CompileRefusal::Omitted(Vec::new()),
+            )),
+            _ => None,
+        }
+    }
+
     /// Borrow the original disposition behind retained consuming-slot metadata.
     #[implements("FR-531-AC-69")]
     pub(crate) fn semantic(&self) -> &Self {
