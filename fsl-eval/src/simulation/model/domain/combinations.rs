@@ -115,7 +115,7 @@ pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u
                     mathematical_pool,
                     original_count as int,
                 ) >= u128::MAX as int);
-                assert(combinations_verus::saturate_u128(
+                assert(arrangements_verus::saturate_u128(
                     combinations_verus::binomial_count(
                         mathematical_pool,
                         original_count as int,
@@ -201,7 +201,7 @@ pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u
                 base as int,
                 original_count as int,
                 repeat,
-            ) == combinations_verus::saturate_u128(
+            ) == arrangements_verus::saturate_u128(
                 combinations_verus::binomial_count(pool as int, count as int),
             ));
         }
@@ -229,7 +229,7 @@ pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u
                         pool as int,
                         requested_count as int,
                     ),
-                total as int == combinations_verus::saturate_u128(
+                total as int == arrangements_verus::saturate_u128(
                     combinations_verus::binomial_count(pool as int, step as int),
                 ),
             decreases remaining,
@@ -283,7 +283,7 @@ pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u
                 combinations_verus::binomial_nonnegative(pool as int, step as int);
                 assert(mathematical_total <= u128::MAX as int) by {
                     if mathematical_total > u128::MAX as int {
-                        assert(combinations_verus::saturate_u128(mathematical_total)
+                        assert(arrangements_verus::saturate_u128(mathematical_total)
                             == u128::MAX as int);
                         assert(total as int == u128::MAX as int);
                         assert(false);
@@ -399,9 +399,8 @@ pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u
                     pool as int,
                     step as int + 1,
                 );
-                combinations_verus::saturation_specs_equal(next_count);
                 assert(next_total as int
-                    == combinations_verus::saturate_u128(next_count));
+                    == arrangements_verus::saturate_u128(next_count));
             } else {
                 combinations_verus::saturated_binomial_prefix_step(
                     pool,
@@ -444,11 +443,6 @@ pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u
                     reduced_total,
                     reduced_numerator,
                 );
-                let next_count = combinations_verus::binomial_count(
-                    pool as int,
-                    step as int + 1,
-                );
-                combinations_verus::saturation_specs_equal(next_count);
                 assert(arrangements_verus::saturate_u128(
                     reduced_total as int * reduced_numerator as int,
                 ) == u128::MAX as int);
@@ -473,7 +467,7 @@ pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u
             repeat,
             pool as int,
         );
-        assert(total as int == combinations_verus::saturate_u128(
+        assert(total as int == arrangements_verus::saturate_u128(
             combinations_verus::binomial_count(pool as int, count as int),
         ));
         assert(combinations_verus::combinations_count(
@@ -492,7 +486,7 @@ pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u
     verus_spec(result =>
         requires
             total == u128::MAX,
-            total as int == combinations_verus::saturate_u128(
+            total as int == arrangements_verus::saturate_u128(
                 combinations_verus::binomial_count(pool as int, step as int),
             ),
             step < count,
@@ -554,7 +548,7 @@ fn saturated_combinations_result(
     verus_spec(result =>
         requires count <= 3 && count <= pool,
         ensures result as int
-            == combinations_verus::saturate_u128(
+            == arrangements_verus::saturate_u128(
                 combinations_verus::binomial_count(pool as int, count as int),
             ),
     )
@@ -568,7 +562,7 @@ pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
             #[cfg(verus_keep_ghost)]
             proof! {
                 assert(combinations_verus::binomial_count(pool as int, 0) == 1);
-                assert(combinations_verus::saturate_u128(1) == 1);
+                assert(arrangements_verus::saturate_u128(1) == 1);
             }
             1
         }
@@ -577,7 +571,7 @@ pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
             proof! {
                 combinations_verus::binomial_one(pool as int);
                 assert(combinations_verus::binomial_count(pool as int, 1) == pool as int);
-                assert(combinations_verus::saturate_u128(pool as int) == pool as int);
+                assert(arrangements_verus::saturate_u128(pool as int) == pool as int);
             }
             pool
         }

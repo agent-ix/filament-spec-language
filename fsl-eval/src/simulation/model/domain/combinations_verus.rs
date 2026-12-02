@@ -15,10 +15,6 @@ use vstd::prelude::*;
 
 verus! {
 
-pub open spec fn saturate_u128(value: int) -> int {
-    if value > u128::MAX as int { u128::MAX as int } else { value }
-}
-
 /// Pascal's mathematical binomial coefficient, independent of the Rust fold.
 pub open spec fn binomial_count(n: int, k: int) -> int
     decreases n,
@@ -37,7 +33,7 @@ pub open spec fn combinations_count(base: int, count: int, repeat: bool) -> int 
         if count > base {
             0
         } else {
-            saturate_u128(binomial_count(base, count))
+            arrangements_verus::saturate_u128(binomial_count(base, count))
         }
     } else if base == 0 {
         if count == 0 { 1 } else { 0 }
@@ -46,7 +42,7 @@ pub open spec fn combinations_count(base: int, count: int, repeat: bool) -> int 
     } else if base + count > u128::MAX as int {
         u128::MAX as int
     } else {
-        saturate_u128(binomial_count(base + count - 1, count))
+        arrangements_verus::saturate_u128(binomial_count(base + count - 1, count))
     }
 }
 
@@ -65,23 +61,23 @@ pub proof fn combinations_count_matches_pool(
                 && pool == base + count - 1),
     ensures
         combinations_count(base, count, repeat)
-            == saturate_u128(binomial_count(pool, count)),
+            == arrangements_verus::saturate_u128(binomial_count(pool, count)),
 {
     if repeat {
         assert(base != 0 && base != 1);
         assert(base + count <= u128::MAX as int);
         assert(pool == base + count - 1);
         assert(combinations_count(base, count, repeat)
-            == saturate_u128(binomial_count(base + count - 1, count)));
+            == arrangements_verus::saturate_u128(binomial_count(base + count - 1, count)));
         assert(combinations_count(base, count, repeat)
-            == saturate_u128(binomial_count(pool, count)));
+            == arrangements_verus::saturate_u128(binomial_count(pool, count)));
     } else {
         assert(pool == base);
         assert(count <= base);
         assert(combinations_count(base, count, repeat)
-            == saturate_u128(binomial_count(base, count)));
+            == arrangements_verus::saturate_u128(binomial_count(base, count)));
         assert(combinations_count(base, count, repeat)
-            == saturate_u128(binomial_count(pool, count)));
+            == arrangements_verus::saturate_u128(binomial_count(pool, count)));
     }
 }
 
@@ -289,12 +285,6 @@ pub proof fn binomial_three_closed_form(n: int)
     }
 }
 
-pub proof fn saturation_specs_equal(value: int)
-    ensures saturate_u128(value) == arrangements_verus::saturate_u128(value),
-{
-    assert(saturate_u128(value) == arrangements_verus::saturate_u128(value));
-}
-
 pub proof fn binomial_count_non_decreasing(n: int, k: int)
     requires 0 <= k, 2 * (k + 1) <= n,
     ensures binomial_count(n, k + 1) >= binomial_count(n, k),
@@ -324,9 +314,9 @@ pub proof fn saturated_binomial_prefix_step(
         step < count,
         count <= pool - count,
         total == u128::MAX,
-        total as int == saturate_u128(binomial_count(pool as int, step as int)),
+        total as int == arrangements_verus::saturate_u128(binomial_count(pool as int, step as int)),
     ensures
-        saturate_u128(binomial_count(pool as int, step as int + 1))
+        arrangements_verus::saturate_u128(binomial_count(pool as int, step as int + 1))
             == u128::MAX as int,
 {
     let current = binomial_count(pool as int, step as int);
@@ -337,13 +327,13 @@ pub proof fn saturated_binomial_prefix_step(
     assert(next >= current);
     assert(current >= u128::MAX as int) by {
         if current < u128::MAX as int {
-            assert(saturate_u128(current) == current);
+            assert(arrangements_verus::saturate_u128(current) == current);
             assert(total as int == current);
             assert(false);
         }
     }
     assert(next >= u128::MAX as int);
-    assert(saturate_u128(next) == u128::MAX as int);
+    assert(arrangements_verus::saturate_u128(next) == u128::MAX as int);
 }
 
 pub proof fn saturated_binomial_tail(pool: int, step: int, count: int)
@@ -351,12 +341,12 @@ pub proof fn saturated_binomial_tail(pool: int, step: int, count: int)
         0 <= step <= count,
         0 <= pool <= u128::MAX as int,
         count <= pool - count,
-        saturate_u128(binomial_count(pool, step)) == u128::MAX as int,
-    ensures saturate_u128(binomial_count(pool, count)) == u128::MAX as int,
+        arrangements_verus::saturate_u128(binomial_count(pool, step)) == u128::MAX as int,
+    ensures arrangements_verus::saturate_u128(binomial_count(pool, count)) == u128::MAX as int,
     decreases count - step,
 {
     if step < count {
-        assert(saturate_u128(binomial_count(pool, step)) == u128::MAX as int);
+        assert(arrangements_verus::saturate_u128(binomial_count(pool, step)) == u128::MAX as int);
         saturated_binomial_prefix_step(
             pool as u128,
             step as u128,
@@ -374,11 +364,11 @@ pub proof fn saturation_respects_binomial_equality(
 )
     requires
         binomial_count(pool, left_count) == binomial_count(pool, right_count),
-        saturate_u128(binomial_count(pool, left_count)) == u128::MAX as int,
+        arrangements_verus::saturate_u128(binomial_count(pool, left_count)) == u128::MAX as int,
     ensures
-        saturate_u128(binomial_count(pool, right_count)) == u128::MAX as int,
+        arrangements_verus::saturate_u128(binomial_count(pool, right_count)) == u128::MAX as int,
 {
-    assert(saturate_u128(binomial_count(pool, right_count)) == u128::MAX as int);
+    assert(arrangements_verus::saturate_u128(binomial_count(pool, right_count)) == u128::MAX as int);
 }
 
 pub proof fn binomial_exact_step_product(
@@ -441,7 +431,7 @@ pub proof fn small_binomial_two_saturates(
         result == left.saturating_mul(right),
     ensures
         result as int
-            == saturate_u128(binomial_count(pool as int, 2)),
+            == arrangements_verus::saturate_u128(binomial_count(pool as int, 2)),
 {
     let pool_int = pool as int;
     let half_int = half as int;
@@ -509,9 +499,8 @@ pub proof fn small_binomial_two_saturates(
         == arrangements_verus::saturate_u128(operation_product));
     assert(arrangements_verus::saturate_u128(operation_product)
         == arrangements_verus::saturate_u128(raw_product));
-    saturation_specs_equal(raw_product);
-    assert(saturate_u128(binomial_count(pool_int, 2))
-        == saturate_u128(raw_product));
+    assert(arrangements_verus::saturate_u128(binomial_count(pool_int, 2))
+        == arrangements_verus::saturate_u128(raw_product));
 }
 
 pub proof fn small_binomial_three_factor_relation(
@@ -667,7 +656,7 @@ pub proof fn small_binomial_three_saturates(
         result == ab.saturating_mul(c),
     ensures
         result as int
-            == saturate_u128(binomial_count(pool as int, 3)),
+            == arrangements_verus::saturate_u128(binomial_count(pool as int, 3)),
 {
     let pool_int = pool as int;
     let a_int = a as int;
@@ -704,9 +693,8 @@ pub proof fn small_binomial_three_saturates(
         ));
     assert(result as int
         == arrangements_verus::saturate_u128(raw_product));
-    saturation_specs_equal(raw_product);
-    assert(saturate_u128(binomial_count(pool_int, 3))
-        == saturate_u128(raw_product));
+    assert(arrangements_verus::saturate_u128(binomial_count(pool_int, 3))
+        == arrangements_verus::saturate_u128(raw_product));
 }
 
 pub proof fn product_three_two_factors(a: int, b: int)
@@ -1370,9 +1358,9 @@ pub proof fn combinations_subset_complement_nonsaturated(base: int, count: int)
 {
     binomial_complement_symmetry(base, count);
     assert(combinations_count(base, count, false)
-        == saturate_u128(binomial_count(base, count)));
+        == arrangements_verus::saturate_u128(binomial_count(base, count)));
     assert(combinations_count(base, base - count, false)
-        == saturate_u128(binomial_count(base, base - count)));
+        == arrangements_verus::saturate_u128(binomial_count(base, base - count)));
 }
 
 pub proof fn combinations_stars_and_bars_representable_nonsaturated(
