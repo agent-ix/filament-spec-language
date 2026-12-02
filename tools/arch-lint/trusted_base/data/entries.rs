@@ -725,12 +725,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         1,
     ),
     object(
-        "O-3",
-        "fsl_replay::outcome::counterexample::replay_task_product_trace",
-        "TaskProductSystem",
-        1,
-    ),
-    object(
         "O-4",
         "fsl_replay::model_check::refinement_replay::replay_free_delay_refinement_trace",
         "RefinementSystems",

@@ -1010,7 +1010,7 @@ impl Run<'_, '_> {
             }
         };
         let inputs = ProtocolReplayInputs {
-            reference_budget: crate::analyze::clause_item::replay_budget(model.input()),
+            reference_budget: crate::analyze::replay_budget(model.input()),
             package: self.package,
             binding: self.binding,
             limits: self.limits,

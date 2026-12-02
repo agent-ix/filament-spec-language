@@ -332,7 +332,7 @@ impl<'a> ClauseSubject<'a> {
     }
 
     /// Replays `payload`, a counterexample of this clause, through
-    /// `replay_model_trace` over the same source and the production letters:
+    /// `replay_model_trace` over the same source and subject binding:
     /// the replay `item` settles `refuted` by, run again for a caller that
     /// holds the record's counterexample.
     ///
@@ -1106,8 +1106,8 @@ impl<'a> PackageClauseSubject<'a> {
     }
 
     /// Replays `payload`, a counterexample of this clause, from the package
-    /// bytes and the handoff supply over the package route's production
-    /// letters, as [`ClauseSubject::replay_counterexample`] does over the
+    /// bytes and the handoff supply with the checker's own atom readings,
+    /// as [`ClauseSubject::replay_counterexample`] does over the
     /// source.
     ///
     /// # Errors
