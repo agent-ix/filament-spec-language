@@ -21,7 +21,9 @@ mod exact_division_impl;
     verus_keep_ghost,
     verus_spec(next =>
         requires right > 0,
-        ensures next.0 == right && next.1 == left % right,
+        ensures next.0 == right && next.1 == left % right
+            && gcd_verus::euclidean_gcd_int(left as int, right as int)
+                == gcd_verus::euclidean_gcd_int(next.0 as int, next.1 as int),
     )
 )]
 #[cfg_attr(kani, inline(never))]
@@ -41,7 +43,9 @@ pub(crate) fn greatest_common_divisor_step(left: u128, right: u128) -> (u128, u1
     verus_keep_ghost,
     verus_spec(result => ensures
         gcd_verus::euclidean_gcd(initial_left as nat, initial_right as nat)
-            == result as nat,
+            == result as nat
+            && gcd_verus::euclidean_gcd_int(initial_left as int, initial_right as int)
+                == result as int,
     )
 )]
 pub(crate) fn greatest_common_divisor(initial_left: u128, initial_right: u128) -> u128 {
@@ -55,6 +59,8 @@ pub(crate) fn greatest_common_divisor(initial_left: u128, initial_right: u128) -
             invariant
                 gcd_verus::euclidean_gcd(left as nat, right as nat)
                     == gcd_verus::euclidean_gcd(initial_left as nat, initial_right as nat),
+                gcd_verus::euclidean_gcd_int(left as int, right as int)
+                    == gcd_verus::euclidean_gcd_int(initial_left as int, initial_right as int),
             decreases right,
         )
     )]
@@ -93,11 +99,13 @@ pub(crate) fn greatest_common_divisor(initial_left: u128, initial_right: u128) -
     verus_keep_ghost,
     verus_spec(result => ensures
         result.2 as nat == gcd_verus::euclidean_gcd(value as nat, other as nat)
+            && result.2 as int == gcd_verus::euclidean_gcd_int(value as int, other as int)
             && (result.2 == 0 ==> result.0 == value && result.1 == other)
             && (result.2 > 0 ==> result.0 * result.2 == value
                 && result.0 <= u128::MAX / result.2
                 && result.1 * result.2 == other
-                && result.1 <= u128::MAX / result.2),
+                && result.1 <= u128::MAX / result.2
+                && gcd_verus::euclidean_gcd_int(result.0 as int, result.1 as int) == 1),
     )
 )]
 pub(crate) fn divide_gcd_factors(value: u128, other: u128) -> (u128, u128, u128) {
@@ -141,6 +149,18 @@ pub(crate) fn divide_gcd_factors(value: u128, other: u128) -> (u128, u128, u128)
     #[cfg(any(kani, verus_keep_ghost))]
     assert!(common > 0 && other % common == 0);
     let reduced_other = exact_division_impl::divide_exact_u128(other, common);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(reduced_value as int * common as int == value as int);
+        assert(reduced_other as int * common as int == other as int);
+        gcd_verus::normalized_factors_are_coprime(
+            value,
+            other,
+            reduced_value,
+            reduced_other,
+            common,
+        );
+    }
     (reduced_value, reduced_other, common)
 }
 
