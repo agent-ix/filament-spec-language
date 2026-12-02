@@ -2433,6 +2433,7 @@ impl<T, U> Fold for Retag<'_, T, U> {
 impl ConcreteRun {
     /// Exact obligation coordinates, in the class chain's canonical
     /// traversal order, coalescing equal places with equal caps.
+    #[implements("FR-204-AC-10", "FR-202-AC-8")]
     pub(crate) fn race_clocks(&self) -> Option<Vec<(Rational, u64)>> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);

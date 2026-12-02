@@ -211,6 +211,7 @@ impl Walk {
     /// or idle, takes the realised delay into the target region, entering the
     /// idle tail takes none, any other step keeps the delay the product
     /// states.
+    #[implements("FR-204-AC-10", "FR-202-AC-8")]
     pub(super) fn elapsed_of(
         &self,
         system: &ModelSystem<'_>,
