@@ -223,15 +223,19 @@ fn cargo_child(
     threads: &str,
     concurrent: bool,
 ) -> Output {
+    let jobs = std::env::var("CARGO_BUILD_JOBS")
+        .ok()
+        .and_then(|jobs| jobs.parse::<std::num::NonZeroUsize>().ok())
+        .map_or(4, |jobs| jobs.get().min(4));
     let mut command = Command::new("cargo");
     command
         .current_dir(manifest.parent().expect("xtask parent is workspace root"))
+        .env("CARGO_BUILD_JOBS", jobs.to_string())
         .args([
             "test",
             "--locked",
             "-p",
             "xtask",
-            "-j6",
             "--test",
             "qualification_determinism",
         ]);
