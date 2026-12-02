@@ -10,6 +10,96 @@ use std::sync::{
     Arc, Mutex,
 };
 
+fn kind_error(
+    forms: &Forms<'_>,
+    form: &Json,
+    ty: &ValueType,
+    prior: bool,
+) -> (Code, &'static str, String) {
+    let run = Mutex::new(
+        SuppliedRun::new(
+            SuppliedLimits::default().with_conversion_work_units(u64::MAX),
+            Cancel::new(),
+        )
+        .unwrap(),
+    );
+    let result = if prior {
+        let normalized = ConvertedJson(
+            forms
+                .oracle_canonical_input(
+                    form,
+                    ty,
+                    &mut Path::new(),
+                    &mut Position {
+                        argument: 0,
+                        next: 0,
+                        run: &run,
+                    },
+                )
+                .expect("bounded prior normalization reaches native validation"),
+        );
+        forms
+            .oracle_read_at(&normalized.0, ty, &mut Path::new())
+            .map_err(|stop| match stop {
+                ReadStop::Defect(mut defect) => {
+                    defect.path = canonical_pointer(form, &normalized.0, &defect.path);
+                    ReadStop::Defect(defect)
+                }
+                other => other,
+            })
+            .map(|value| (value, Json::Null))
+    } else {
+        forms.read_canonical_with_form(form, ty, 0, &run)
+    };
+    match result {
+        Err(ReadStop::Defect(defect)) => (defect.code, defect.cause, defect.path),
+        Err(other) => panic!("expected the typed malformed-member defect: {other:?}"),
+        Ok((_, form)) => {
+            fsl_foundation::node_wire::discard_node_json(form);
+            panic!("malformed scalar member was admitted");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-650-AC-3", "FR-650-AC-10")]
+fn malformed_deep_enum_and_quantity_members_keep_delayed_kind_refusals() {
+    std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+        let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let compiled = crate::spine::compose(
+            fsl_foundation::SourceIdentity::new("test", "malformed-native-members"), "members.native",
+            b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nenum Color { RED, GREEN }\ndimension Time;\nunit s : Time = rational(1, 1);\nfunction color using v(c: Color): Color pure { c }\nfunction amount using v(q: Quantity<s>): Quantity<s> pure { q }\n",
+            &packages, &crate::spine::DependencyInput::default(), crate::spine::SpineLimits::default(),
+        ).expect("the actual enum and unit declarations check");
+        let scope = compiled.package.graph().scope();
+        let forms = Forms::new(scope.types(), scope.enums()).in_world(compiled.package.graph().package_name(), None);
+        let shape = scope.enums()[0].shape();
+        let owner = shape.variants().next().expect("enum has members").owner().clone();
+        let name = declaration_form(&owner).expect("enum declaration has a canonical name");
+        let enum_ty = ValueType::Enum(shape);
+        let shallow = pair([("type", Json::String("enum".into())), ("name", name.clone()), ("member", Json::Bool(false))]);
+        let expected = kind_error(&forms, &shallow, &enum_ty, true);
+        let mut raw = Json::Bool(false);
+        for _ in 0..100_000 { raw = Json::Array(vec![raw]); }
+        let deep = ConvertedJson(pair([("type", Json::String("enum".into())), ("name", name), ("member", raw)]));
+        assert_eq!(kind_error(&forms, &deep.0, &enum_ty, false), expected);
+
+        let unit = forms.unit_named("s").expect("declared source unit resolves");
+        let unit_text = crate::id_text::unit_text(&unit).expect("unit has a canonical form");
+        let quantity_ty = ValueType::Quantity(unit);
+        for member in ["numerator", "denominator"] {
+            let mut shallow = pair([("type", Json::String("rational".into())), ("unit", Json::String(unit_text.clone())), ("numerator", Json::String("1".into())), ("denominator", Json::String("1".into()))]);
+            shallow[member] = Json::Bool(false);
+            let expected = kind_error(&forms, &shallow, &quantity_ty, true);
+            let mut raw = Json::Bool(false);
+            for _ in 0..100_000 { raw = Json::Array(vec![raw]); }
+            let mut deep = ConvertedJson(shallow);
+            deep.0[member] = raw;
+            assert_eq!(kind_error(&forms, &deep.0, &quantity_ty, false), expected);
+        }
+    }).expect("small-stack worker starts").join().expect("native normalization refuses and releases malformed deep members");
+}
+
 fn convert(
     forms: &Forms<'_>,
     form: &Json,
