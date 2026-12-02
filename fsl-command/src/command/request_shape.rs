@@ -164,6 +164,8 @@ enum Shape {
     Object(&'static [Entry]),
     /// An array of objects, each with these required members and groups.
     Objects(&'static [Entry]),
+    /// An array with one concrete example object and the same required shape.
+    ObjectsExample(&'static [Entry]),
 }
 
 struct Field {
@@ -201,6 +203,29 @@ const PROGRAM: &[Entry] = &[required("source", Shape::Object(SOURCE))];
 const MODEL: &[Entry] = &[
     required("format", Shape::Leaf("\"semantic-ir/2.0.0\"")),
     required("source", Shape::Object(SOURCE)),
+];
+
+const EVIDENCE_PROGRAM_SOURCE: &[Entry] = &[
+    required("file", Shape::Leaf("\"unit.native\"")),
+    required("authority", Shape::Leaf("\"export-contracts\"")),
+    required("identity", Shape::Leaf("\"contracts:counter\"")),
+    required("document", Shape::Leaf("\"Counter\"")),
+    required("formal_revision", Shape::Leaf("1")),
+];
+
+const EVIDENCE_PROGRAM: &[Entry] = &[required("source", Shape::Object(EVIDENCE_PROGRAM_SOURCE))];
+
+const EVIDENCE_MODEL_SOURCE: &[Entry] = &[
+    required("file", Shape::Leaf("\"counter.json\"")),
+    required("authority", Shape::Leaf("\"contracts\"")),
+    required("identity", Shape::Leaf("\"counter-reference\"")),
+    required("document", Shape::Leaf("\"CounterInput\"")),
+    required("formal_revision", Shape::Leaf("1")),
+];
+
+const EVIDENCE_MODEL: &[Entry] = &[
+    required("format", Shape::Leaf("\"semantic-ir/2.0.0\"")),
+    required("source", Shape::Object(EVIDENCE_MODEL_SOURCE)),
 ];
 
 const LIBRARY: &[Entry] = &[
@@ -268,11 +293,17 @@ const EXPORT: &[Entry] = &[
 ];
 
 const EXPORT_EVIDENCE: &[Entry] = &[
-    models(),
+    required(
+        "models",
+        Shape::ObjectsExample(
+            EVIDENCE_MODEL,
+        ),
+    ),
+    required("program", Shape::Object(EVIDENCE_PROGRAM)),
     required(
         "export_evidence",
         Shape::Leaf(
-            "{\"artifact\":\"proof.txt\",\"obligation\":\"Obligation\",\"package\":{},\"tool\":\"tlc\"}",
+            "{\"artifact\":\"bounded.cfg\",\"obligation\":\"Bounded\",\"package\":{\"generator\":{\"identity\":\"filament-spec-language\",\"version\":\"0.3.0\"},\"limits\":{\"export.nodes\":100000,\"export.output_bytes\":16777216,\"export.work_units\":16777216},\"source_package\":{\"identity\":\"contracts:counter\",\"version\":\"1\"},\"target_profile\":\"filament.output.tla2/v1\"},\"tool\":\"tlc\"}",
         ),
     ),
 ];
@@ -404,6 +435,7 @@ fn token(name: &str) -> String {
     name.replace('~', "~0").replace('/', "~1")
 }
 
+#[implements("FR-1047-AC-7")]
 fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
     let base = format!("{base}/{}", token(field.name));
     match field.shape {
@@ -413,7 +445,7 @@ fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
                 collect(entries, &members, &base, out);
             }
         }
-        Shape::Objects(entries) => {
+        Shape::Objects(entries) | Shape::ObjectsExample(entries) => {
             if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(raw.get()) {
                 for (index, item) in items.into_iter().enumerate() {
                     if let Some(members) = object(item) {
@@ -795,6 +827,7 @@ fn indent(depth: usize) -> String {
     "  ".repeat(depth)
 }
 
+#[implements("FR-1047-AC-7")]
 fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
     out.push_str("{\n");
     let fields: Vec<&Field> = entries
@@ -811,6 +844,14 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
         match field.shape {
             Shape::Object(inner) => write_object(inner, depth + 1, out),
             Shape::Objects(_) => out.push_str("[]"),
+            Shape::ObjectsExample(entries) => {
+                out.push_str("[\n");
+                out.push_str(&indent(depth + 2));
+                write_object(entries, depth + 2, out);
+                out.push('\n');
+                out.push_str(&indent(depth + 1));
+                out.push(']');
+            }
             Shape::Leaf(text) => {
                 let value: serde_json::Value =
                     serde_json::from_str(text).expect("a request example leaf is valid JSON text");
@@ -895,5 +936,69 @@ mod tests {
         assert!(!is_missing_member(&unknown));
         let wrong = serde_json::from_str::<Probe>(r#"{"needed":"x"}"#).unwrap_err();
         assert!(!is_missing_member(&wrong));
+    }
+
+    /// The public evidence example must bind against the package re-derived
+    /// from the source and model it names before reaching FR-1022's pending
+    /// capability result.
+    #[test]
+    #[ix_trace_rs::trace("FR-1047-AC-7")]
+    fn evidence_example_binds_to_its_rederived_counter_package() {
+        use crate::command::{ExportSelection, RequestOverrides, RunLimits};
+
+        let text =
+            super::super::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap();
+        let positions = ["\"models\":", "\"program\":", "\"export_evidence\":"].map(|member| {
+            text.find(member)
+                .expect("evidence example member is present")
+        });
+        assert!(
+            positions[0] < positions[1] && positions[1] < positions[2],
+            "evidence member order: {text}"
+        );
+        let models_start = positions[0];
+        let models_end = positions[1];
+        let model = &text[models_start..models_end];
+        let model_members = [
+            "\"models\": [",
+            "\"format\":",
+            "\"source\": {",
+            "\"file\":",
+            "\"authority\":",
+            "\"identity\":",
+            "\"document\":",
+            "\"formal_revision\":",
+        ];
+        let mut previous = 0;
+        for member in model_members {
+            let position = model[previous..]
+                .find(member)
+                .unwrap_or_else(|| panic!("evidence model member {member} missing: {model}"));
+            previous += position + member.len();
+        }
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("unit.native"),
+            include_str!("../../tests/fixtures/cli-contract/counter.native"),
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join("counter.json"),
+            include_bytes!("../../tests/fixtures/cli-contract/counter.semantic-ir.json"),
+        )
+        .unwrap();
+        let path = directory.path().join("request.json");
+        std::fs::write(&path, text).unwrap();
+
+        let result = super::super::export_with_limits_and_overrides(
+            &path,
+            ExportSelection::Evidence,
+            RunLimits::default(),
+            &RequestOverrides::default(),
+        )
+        .unwrap();
+        let document = serde_json::to_value(result.outcome.unwrap()).unwrap();
+        assert_eq!(result.exit_code, 21, "{document}");
+        assert_eq!(document["diagnostics"][0]["cause"], "unimplemented-meaning");
     }
 }

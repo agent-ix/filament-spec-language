@@ -41,10 +41,12 @@ pub(crate) fn bounded_fixture_over(
     let mut documents = Documents::new(doc);
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);
+    let claims = crate::liveness_support::claims_of(&package);
     Fixture {
         package,
         temporal_clock_selections,
         clauses,
+        claims,
         documents,
         initial,
         keys: vec!["c"],

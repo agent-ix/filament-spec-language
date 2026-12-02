@@ -24,9 +24,9 @@ use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{
     evaluate_protocol_trace, settle_protocol_check, undefined_finding, CounterexampleKind,
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep,
-    ModelTraceSubject, ProtocolCertificateRequest, ProtocolTraceEnd, ProtocolTraceSubject,
-    ProtocolWire, QualifiedName, ReplayTargetMembers, RequestTargetWire, TemporalCounterexample,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, ProtocolWire, QualifiedName,
+    ReplayTargetMembers, RequestTargetWire, TemporalCounterexample, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
 use ix_trace_rs::implements;
@@ -912,6 +912,7 @@ struct Run<'a, 'b> {
     provision: &'a SourceProvision,
     protocol: &'a CheckedProtocol,
     subject: &'b ReplaySubject<'a, 'b>,
+    invocation: Option<&'b fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl Run<'_, '_> {
@@ -970,14 +971,16 @@ impl Run<'_, '_> {
             },
             _ => ModelCheckItem::DeadlockFreedom,
         };
-        let certificate = ProtocolCertificateRequest {
-            subject: self.subject.subject(over.clone())?,
-            temporal_clock_selections: &[],
+        let certificate = crate::model_check::protocol_certificate_request(
+            self.subject.subject(over.clone())?,
+            &[],
             item,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        };
+            None,
+            None,
+            None,
+            None,
+        )
+        .ok_or(ReplayFault::Broken)?;
         let shape = match clause {
             Some(node) => {
                 let name = QualifiedName::new(vec![
@@ -1020,6 +1023,7 @@ impl Run<'_, '_> {
             provision: self.provision,
             subject: trace_subject,
             backend: BACKEND_ID,
+            invocation: self.invocation,
         };
         let outcome = ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample),
@@ -1111,6 +1115,7 @@ pub(crate) fn finite_replay_item<'a>(
     trace: Result<SuppliedTrace, TraceDefect>,
 ) -> AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
+    let invocation = analysis.invocation.clone();
     let input = input.clone();
     AnalyzeItem::new(
         index,
@@ -1143,6 +1148,7 @@ pub(crate) fn finite_replay_item<'a>(
                 provision,
                 protocol,
                 subject: &subject,
+                invocation: invocation.as_ref(),
             };
             match subject.replay(&trace) {
                 Ok(ReplayVerdict::Replayed(steps)) => finite_report(FiniteReplayReport::Replayed(

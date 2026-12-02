@@ -343,6 +343,7 @@ impl Subject<'_, '_> {
             Profile::CyclicMdp => Ok(RewardSubject {
                 graph,
                 ranks: BTreeMap::new(),
+                costs: Some(costs),
                 objective: None,
             }),
             Profile::CyclicDtmc => {
@@ -350,6 +351,7 @@ impl Subject<'_, '_> {
                 Ok(RewardSubject {
                     graph,
                     ranks,
+                    costs: None,
                     objective: None,
                 })
             }
@@ -363,10 +365,12 @@ impl Subject<'_, '_> {
 }
 
 /// A reward profile's graph and witness ranks (none for the cyclic MDP
-/// profile). The profile builder consumes draw costs while deriving ranks.
+/// profile). Cyclic MDP proofs retain draw costs so their Bellman values can
+/// derive progress ranks.
 pub(super) struct RewardSubject {
     pub(super) graph: Graph,
     pub(super) ranks: BTreeMap<Vec<u8>, u64>,
+    pub(super) costs: Option<BTreeMap<Vec<u8>, Vec<Vec<Rational>>>>,
     /// The claim's reward objective, read and charged once with the graph.
     pub(super) objective: Option<fsl_replay::ProbabilityRewardObjective>,
 }
@@ -985,6 +989,7 @@ fn acyclic_ranks(
     Ok(RewardSubject {
         graph,
         ranks,
+        costs: None,
         objective: None,
     })
 }

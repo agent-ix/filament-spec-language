@@ -9,11 +9,12 @@
 //! `["workload-resolve",schedule,delay]` and
 //! `["free-delays",[[given,free],...]]`, written and read as RFC 8785 JCS
 //! octets through `quire-canonical`. Parsing is syntactic only: it checks the
-//! octets, the tag, the members, the decimal delays and the schedule order
-//! inside each row, and names schedules by their canonical bytes. Whether a
-//! body is an enabled choice at a state is the checker's: [`FreeDelaysRace`]
-//! admits a `FreeDelays` body against the race the checker rederived, and
-//! every refusal is `invalid_runtime_input`/`invalid-value`.
+//! octets, the tag, the members, the decimal delays or class deltas and the
+//! schedule order inside each row, and names schedules by their canonical
+//! bytes. Whether a body is an enabled choice at a state is the checker's:
+//! [`FreeDelaysRace`] admits digital ticks against its rederived race; the
+//! region checker independently reconstructs class choices. Every body
+//! refusal is `invalid_runtime_input`/`invalid-value`.
 
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
@@ -32,16 +33,38 @@ const LIMITS: Limits = Limits::new(u64::MAX);
 const PRODUCT_KEY_TAG: &str = "filament.probability-product-key/v1";
 
 /// One row of a `FreeDelays` action (FR-196): a drawn given-delay vector and
-/// the scheduler's delay for every free racing identity after that draw, in
-/// digital units.
+/// the scheduler's delay for every free racing identity after that draw.
+/// Given delays count the route's LCD units; free entries name ticks on the
+/// digital route and classes on the region route.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeDelayRow {
     /// Each racing identity whose delay a `discrete` distribution gives, with
     /// its drawn delay.
     pub given: Vec<(ScheduledIdentity, u64)>,
-    /// Each racing identity whose delay no distribution gives, with the delay
-    /// the scheduler chooses for it.
-    pub free: Vec<(ScheduledIdentity, u64)>,
+    /// Each racing identity whose delay no distribution gives, with the
+    /// route-specific delay the scheduler chooses for it.
+    pub free: Vec<(ScheduledIdentity, FreeDelay)>,
+}
+
+/// A free delay on the document's route: an integer tick on the digital
+/// route, or a symbolic class of the region race chain.
+/// Ticks encode as unsigned decimal strings; classes encode as an object
+/// with `steps` and `rank`, each an unsigned decimal string.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum FreeDelay {
+    /// Integer digital units.
+    Tick(u64),
+    /// Region time successors and the dense ordering within that class.
+    Class(ClassDelta),
+}
+
+/// A class delta in a region race (FR-204 "Class rows").
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ClassDelta {
+    /// Number of symbolic time successors from the race's starting region.
+    pub steps: u32,
+    /// Dense rank among identities that choose the same open class.
+    pub rank: u32,
 }
 
 /// FR-196's canonical `schedule`, `[operation,receiver,arguments]`, of one
@@ -331,19 +354,19 @@ pub struct FreeDelayActionRow {
     /// The given racing identities with their drawn delays.
     pub given: Vec<(Schedule, u64)>,
     /// The free racing identities with the scheduler's delays.
-    pub free: Vec<(Schedule, u64)>,
+    pub free: Vec<(Schedule, FreeDelay)>,
 }
 
 /// FR-196's closed canonical semantic action body.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProductAction {
+    /// `["reset"]`: return to the conditioned instance's initial waiting state
+    /// and the reset process's initial product key.
+    Reset,
     /// `["identity",schedule]`.
     Identity(Schedule),
     /// `["post-state",product_key]`: the complete canonical target key.
     PostState(ProbabilityProductKey),
-    /// `["reset"]`: the conditional-reading reset process returns to its
-    /// initial product key.
-    Reset,
     /// `["terminal-stutter"]`.
     TerminalStutter,
     /// `["delay"]`: the ordinary running unit delay.
@@ -378,24 +401,28 @@ impl ProductAction {
     ///
     /// [`ProductActionError::Schedule`] when an identity has no canonical
     /// schedule.
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
     pub fn free_delays(
         system: &ModelSystem<'_>,
         rows: &[FreeDelayRow],
     ) -> Result<Self, ProductActionError> {
-        let pairs = |list: &[(ScheduledIdentity, u64)]| {
+        fn pairs<T: Copy>(
+            system: &ModelSystem<'_>,
+            list: &[(ScheduledIdentity, T)],
+        ) -> Result<Vec<(Schedule, T)>, ProductActionError> {
             let mut pairs = list
                 .iter()
                 .map(|(identity, delay)| Ok((Schedule::of(system, identity)?, *delay)))
                 .collect::<Result<Vec<_>, ProductActionError>>()?;
             pairs.sort_by(|left, right| left.0.cmp(&right.0));
             Ok::<_, ProductActionError>(pairs)
-        };
+        }
         let mut body = rows
             .iter()
             .map(|row| {
                 Ok(FreeDelayActionRow {
-                    given: pairs(&row.given)?,
-                    free: pairs(&row.free)?,
+                    given: pairs(system, &row.given)?,
+                    free: pairs(system, &row.free)?,
                 })
             })
             .collect::<Result<Vec<_>, ProductActionError>>()?;
@@ -409,6 +436,7 @@ impl ProductAction {
     ///
     /// [`ProductActionError::Canonical`] when a `PostState` key is not one JSON
     /// document or the body does not encode.
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
     pub fn to_bytes(&self) -> Result<Vec<u8>, ProductActionError> {
         let key;
         let view = match self {
@@ -439,6 +467,7 @@ impl ProductAction {
     /// delay, or a row whose `given` or `free` pairs are not in strictly
     /// ascending schedule order.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
     pub fn parse(bytes: &[u8]) -> Result<Self, ProductActionRefusal> {
         let document = read_document(bytes).ok_or(ProductActionRefusal::NotCanonical)?;
         if to_vec(&document.root(), LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?
@@ -473,7 +502,7 @@ impl ProductAction {
                     .map(|row| match array(row)?.as_slice() {
                         [given, free] => Ok(FreeDelayActionRow {
                             given: pairs(*given)?,
-                            free: pairs(*free)?,
+                            free: free_pairs(*free)?,
                         }),
                         _ => Err(ProductActionRefusal::Shape),
                     })
@@ -528,6 +557,45 @@ fn pairs(node: NodeRef<'_>) -> Result<Vec<(Schedule, u64)>, ProductActionRefusal
             return Err(ProductActionRefusal::ScheduleOrder);
         }
         pairs.push((schedule, decimal(*delay)?));
+    }
+    Ok(pairs)
+}
+
+#[implements("FR-204-AC-9", "FR-204-AC-11")]
+fn free_pairs(node: NodeRef<'_>) -> Result<Vec<(Schedule, FreeDelay)>, ProductActionRefusal> {
+    let mut pairs: Vec<(Schedule, FreeDelay)> = Vec::new();
+    for pair in array(node)? {
+        let members = array(pair)?;
+        let [schedule, delay] = members.as_slice() else {
+            return Err(ProductActionRefusal::Shape);
+        };
+        let schedule = Schedule::from_node(*schedule)?;
+        if pairs.last().is_some_and(|(last, _)| *last >= schedule) {
+            return Err(ProductActionRefusal::ScheduleOrder);
+        }
+        let delay = match delay.node() {
+            Node::String(_) => FreeDelay::Tick(decimal(*delay)?),
+            Node::Object(fields) => {
+                let mut steps = None;
+                let mut rank = None;
+                for (name, value) in fields {
+                    let slot = match name {
+                        "steps" => &mut steps,
+                        "rank" => &mut rank,
+                        _ => return Err(ProductActionRefusal::Shape),
+                    };
+                    *slot = Some(
+                        u32::try_from(decimal(value)?).map_err(|_| ProductActionRefusal::Delay)?,
+                    );
+                }
+                FreeDelay::Class(ClassDelta {
+                    steps: steps.ok_or(ProductActionRefusal::Shape)?,
+                    rank: rank.ok_or(ProductActionRefusal::Shape)?,
+                })
+            }
+            _ => return Err(ProductActionRefusal::Shape),
+        };
+        pairs.push((schedule, delay));
     }
     Ok(pairs)
 }
@@ -621,7 +689,24 @@ impl Encode for View<'_> {
                 for row in *rows {
                     writer.begin_array()?;
                     write_pairs(writer, &row.given)?;
-                    write_pairs(writer, &row.free)?;
+                    writer.begin_array()?;
+                    for (schedule, delay) in &row.free {
+                        writer.begin_array()?;
+                        schedule.encode_into(writer)?;
+                        match delay {
+                            FreeDelay::Tick(ticks) => writer.string(&ticks.to_string())?,
+                            FreeDelay::Class(class) => {
+                                writer.begin_object()?;
+                                writer.name("rank")?;
+                                writer.string(&class.rank.to_string())?;
+                                writer.name("steps")?;
+                                writer.string(&class.steps.to_string())?;
+                                writer.end_object()?;
+                            }
+                        }
+                        writer.end_array()?;
+                    }
+                    writer.end_array()?;
                     writer.end_array()?;
                 }
                 writer.end_array()?;
@@ -854,11 +939,12 @@ impl FreeDelaysRace {
             .collect()
     }
 
+    #[implements("FR-202-AC-8")]
     fn free_row(
         &self,
         row: usize,
-        pairs: &[(Schedule, u64)],
-    ) -> Result<Vec<(ScheduledIdentity, u64)>, ProductActionRefusal> {
+        pairs: &[(Schedule, FreeDelay)],
+    ) -> Result<Vec<(ScheduledIdentity, FreeDelay)>, ProductActionRefusal> {
         if pairs.len() != self.free.len() {
             return Err(ProductActionRefusal::FreeIdentities { row });
         }
@@ -869,7 +955,10 @@ impl FreeDelaysRace {
                 if racer.schedule != *schedule {
                     return Err(ProductActionRefusal::FreeIdentities { row });
                 }
-                if !racer.window.contains(delay) {
+                let FreeDelay::Tick(ticks) = delay else {
+                    return Err(ProductActionRefusal::FreeOutsideWindow { row });
+                };
+                if !racer.window.contains(ticks) {
                     return Err(ProductActionRefusal::FreeOutsideWindow { row });
                 }
                 Ok((racer.identity.clone(), *delay))
@@ -888,6 +977,35 @@ mod tests {
 
     fn body(rows: &str) -> String {
         format!(r#"["free-delays",{rows}]"#)
+    }
+
+    #[trace("FR-204-AC-9", "FR-204-AC-11")]
+    #[test]
+    fn class_deltas_round_trip_and_refuse_unknown_or_missing_members() {
+        let text = body(&format!(
+            r#"[[[[{A},"2"]],[[{B},{{"rank":"0","steps":"3"}}]]]]"#
+        ));
+        let parsed = ProductAction::parse(text.as_bytes()).expect("a class row");
+        let ProductAction::FreeDelays(rows) = &parsed else {
+            panic!("a free-delay action")
+        };
+        assert_eq!(
+            rows[0].free[0].1,
+            FreeDelay::Class(ClassDelta { steps: 3, rank: 0 })
+        );
+        assert_eq!(parsed.to_bytes().expect("class encoding"), text.as_bytes());
+        for class in [
+            r#"{"steps":"3"}"#,
+            r#"{"rank":"0","steps":"3","typo":"0"}"#,
+            r#"{"rank":"00","steps":"3"}"#,
+            r#"{"rank":"0","steps":"4294967296"}"#,
+        ] {
+            let malformed = body(&format!(r#"[[[[{A},"2"]],[[{B},{class}]]]]"#));
+            assert!(
+                ProductAction::parse(malformed.as_bytes()).is_err(),
+                "{class}"
+            );
+        }
     }
 
     #[trace("TC-631", "FR-196-AC-14")]
@@ -922,7 +1040,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [vec![9], vec![10]]
         );
-        assert_eq!(parsed[1].free[0].1, 2);
+        assert_eq!(parsed[1].free[0].1, FreeDelay::Tick(2));
     }
 
     #[trace("TC-631", "FR-196-AC-14")]

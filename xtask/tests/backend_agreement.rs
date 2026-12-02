@@ -5,6 +5,7 @@ mod backend_agreement {
     use std::collections::{BTreeMap, BTreeSet};
     use std::ffi::OsString;
     use std::fs;
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use filament_exact::{Cancel, Integer, Value as RuntimeValue};
@@ -267,14 +268,46 @@ mod backend_agreement {
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
         let report = document(&outcome);
         assert_eq!(report["counts"]["agree"], 2);
-        assert_eq!(
-            report["entries"][1]["candidates"][0]["replay"]["result"],
-            "reproduced-with-evaluated-witness"
-        );
-        assert_eq!(
-            report["entries"][0]["candidates"][1]["disposition"],
-            "supported"
-        );
+        for (index, (vector, result, category)) in
+            [("P", "proved", "success"), ("R", "refuted", "violation")]
+                .into_iter()
+                .enumerate()
+        {
+            let entry = &report["entries"][index];
+            assert_eq!(entry["vector"], vector);
+            assert_eq!(entry["request_index"], 0);
+            assert_eq!(entry["capability"], "V1-TOOL-004");
+            assert_eq!(entry["settlement"], "agree");
+            assert_eq!(entry["candidates"].as_array().unwrap().len(), 2);
+            for (candidate_index, candidate) in
+                entry["candidates"].as_array().unwrap().iter().enumerate()
+            {
+                let backend = format!("reference-{candidate_index}");
+                assert_eq!(candidate["backend"], backend);
+                assert_eq!(candidate["disposition"], "supported");
+                assert_eq!(candidate["record"]["category"], category);
+                assert_eq!(candidate["record"]["request_index"], 0);
+                assert_eq!(
+                    candidate["record"]["record"],
+                    json!({
+                        "backend":backend, "settled_by":"result", "result":result,
+                        "basis":{"type":"exhaustive"}, "cause":null
+                    })
+                );
+                if result == "refuted" {
+                    assert_eq!(
+                        candidate["replay"],
+                        json!({"result":"reproduced-with-evaluated-witness"})
+                    );
+                    assert_eq!(
+                        candidate["record"]["counterexample"]["values"][0]["value"],
+                        json!({"type":"integer","value":"4"})
+                    );
+                } else {
+                    assert!(candidate["replay"].is_null());
+                }
+            }
+        }
     }
 
     #[test]
@@ -287,6 +320,20 @@ mod backend_agreement {
         let report = document(&outcome);
         assert_eq!(report["entries"][0]["settlement"], "agree");
         assert_eq!(report["entries"][1]["settlement"], "conflict");
+        assert_eq!(report["entries"][1]["vector"], "R");
+        assert_eq!(report["entries"][1]["request_index"], 0);
+        for (index, result) in ["refuted", "proved"].into_iter().enumerate() {
+            let candidate = &report["entries"][1]["candidates"][index];
+            let backend = format!("reference-{index}");
+            assert_eq!(candidate["backend"], backend);
+            assert_eq!(
+                candidate["record"]["record"],
+                json!({
+                    "backend":backend, "settled_by":"result", "result":result,
+                    "basis":{"type":"exhaustive"}, "cause":null
+                })
+            );
+        }
         assert_eq!(
             report["entries"][1]["candidates"][0]["record"]["record"]["result"],
             "refuted"
@@ -328,11 +375,35 @@ mod backend_agreement {
     #[test]
     #[trace("TC-1193", "FR-448-AC-3")]
     fn bounded_proofs_compare_only_inside_the_declared_domain() {
+        let settle = |mut candidates: Vec<CandidateRecord>, expected: &str, code| {
+            let settlement = gate::compare(&mut candidates);
+            let outcome = gate::report(
+                vec![Entry {
+                    vector: "bounded".into(),
+                    request_index: Some(0),
+                    capability: "V1-TOOL-004".into(),
+                    settlement,
+                    candidates,
+                    failure: None,
+                }],
+                false,
+            )
+            .unwrap();
+            assert_eq!(outcome.code, code, "{}", outcome.stdout);
+            let report = document(&outcome);
+            assert_eq!(report["entries"][0]["settlement"], expected);
+            report["entries"][0].clone()
+        };
         let mut proof = record("proved");
         proof.record.as_mut().unwrap()["record"]["basis"] =
             json!({"type":"bounded-complete","depth":3});
         let mut records = [proof.clone(), record("refuted")];
         assert_eq!(gate::compare(&mut records), Settlement::Conflict);
+        let entry = settle(records.to_vec(), "conflict", 1);
+        assert_eq!(
+            entry["candidates"][0]["record"]["record"]["basis"],
+            json!({"type":"bounded-complete","depth":3})
+        );
         proof.declared_domain = Some(vec![DomainBound {
             parameter: json!("x"),
             lower: "0".into(),
@@ -345,16 +416,44 @@ mod backend_agreement {
             .as_ref()
             .unwrap()
             .contains("declared domain"));
+        let entry = settle(records.to_vec(), "not-compared", 0);
+        assert_eq!(
+            entry["candidates"][0]["declared_domain"],
+            json!([{"parameter":"x","lower":"0","upper":"10"}])
+        );
+        assert!(entry["candidates"][0]["not_compared"]
+            .as_str()
+            .unwrap()
+            .contains("declared domain"));
         records[1].record.as_mut().unwrap()["counterexample"]["values"][0]["value"]["value"] =
             json!("4");
         assert_eq!(gate::compare(&mut records), Settlement::Conflict);
+        settle(records.to_vec(), "conflict", 1);
         for category in ["inconclusive", "incomplete", "unsupported", "tested"] {
             let mut other = record("inconclusive");
             other.record.as_mut().unwrap()["category"] = json!(category);
             let mut records = [record("proved"), other];
             assert_eq!(gate::compare(&mut records), Settlement::NotCompared);
             assert!(records[1].not_compared.as_ref().unwrap().contains(category));
+            let entry = settle(records.to_vec(), "not-compared", 0);
+            assert!(entry["candidates"][1]["not_compared"]
+                .as_str()
+                .unwrap()
+                .contains(category));
         }
+        let mut reached = record("inconclusive");
+        reached.record.as_mut().unwrap()["category"] = json!("inconclusive");
+        reached.record.as_mut().unwrap()["record"]["cause"] =
+            json!({"kind":"bound-reached","depth":3});
+        let entry = settle(vec![record("proved"), reached], "not-compared", 0);
+        assert_eq!(
+            entry["candidates"][1]["record"]["record"]["cause"],
+            json!({"kind":"bound-reached","depth":3})
+        );
+        assert!(entry["candidates"][1]["not_compared"]
+            .as_str()
+            .unwrap()
+            .contains("inconclusive"));
     }
 
     #[test]
@@ -365,6 +464,13 @@ mod backend_agreement {
             .unwrap();
         assert_eq!(outcome.code, 1);
         assert_eq!(document(&outcome)["entries"][0]["settlement"], "conflict");
+        let report = document(&outcome);
+        let candidate = &report["entries"][0]["candidates"][1];
+        assert_eq!(report["entries"][0]["vector"], "P");
+        assert_eq!(candidate["backend"], "reference-1");
+        assert_eq!(candidate["record"]["record"]["backend"], "reference-1");
+        assert_eq!(candidate["record"]["record"]["result"], "refuted");
+        assert_eq!(candidate["record"]["category"], "violation");
         assert_eq!(
             document(&outcome)["entries"][0]["candidates"][1]["replay"]["result"],
             "inconclusive"
@@ -374,6 +480,15 @@ mod backend_agreement {
             .unwrap();
         assert_eq!(outcome.code, 0);
         assert_eq!(document(&outcome)["counts"]["not-compared"], 2);
+        let report = document(&outcome);
+        assert_eq!(
+            report["entries"][0]["candidates"][0]["record"]["record"]["result"],
+            "proved"
+        );
+        assert_eq!(
+            report["entries"][0]["candidates"][1]["record"]["record"]["cause"],
+            json!({"kind":"replay-parity"})
+        );
     }
 
     #[test]
@@ -382,26 +497,46 @@ mod backend_agreement {
         let corpus = Corpus::new();
         let mut provider = FixtureProvider::new(Plan::Reference, 2);
         provider.missing_tool = true;
-        assert!(corpus
+        let error = corpus
             .run(&provider, &[])
             .err()
-            .expect("missing tool refuses")
-            .to_string()
-            .contains("reference-0: missing test-tool"));
+            .expect("missing tool refuses");
+        assert_eq!(error.exit_code(), 2);
+        assert!(error.to_string().contains("reference-0: missing test-tool"));
         for options in [
             &["--limit", "s3.nodes=ten"][..],
             &["--capability", "CAP-Z"][..],
         ] {
-            assert!(corpus.run(&provider, options).is_err());
+            let error = corpus
+                .run(&provider, options)
+                .err()
+                .expect("invalid operand refuses");
+            assert_eq!(error.exit_code(), 2);
+            assert!(error.to_string().contains(options[1]), "{error}");
+            let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+                .env("FSL", std::env::current_exe().unwrap())
+                .args(["backend-agreement", "--corpus"])
+                .arg(corpus.directory.path())
+                .args(options)
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains(options[1]));
+            assert!(output.stdout.is_empty());
         }
         assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
         let provider = FixtureProvider::new(Plan::Reference, 1);
-        assert!(corpus
+        let error = corpus
             .run(&provider, &[])
             .err()
-            .expect("no comparable item refuses")
-            .to_string()
-            .contains("no-comparable-item"));
+            .expect("no comparable item refuses");
+        assert_eq!(error.exit_code(), 2);
+        assert!(error.to_string().contains("no-comparable-item"));
         assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     }
 
@@ -431,7 +566,8 @@ mod backend_agreement {
     #[test]
     #[trace("TC-1193", "FR-448-AC-6")]
     fn repeated_reports_are_byte_equal_and_sorted_by_vector_then_index() {
-        let corpus = Corpus::new();
+        let mut corpus = Corpus::new();
+        corpus.document["vectors"].as_array_mut().unwrap().reverse();
         let provider = FixtureProvider::new(Plan::Reference, 2);
         let first = corpus.run(&provider, &[]).unwrap();
         let second = corpus.run(&provider, &[]).unwrap();
@@ -439,6 +575,38 @@ mod backend_agreement {
         let report = document(&first);
         assert_eq!(report["entries"][0]["vector"], "P");
         assert_eq!(report["entries"][1]["vector"], "R");
+        let candidates = vec![record("proved"), record("proved")];
+        let entries = [("R", 9), ("P", 10), ("R", 1), ("P", 2)].map(|(vector, index)| Entry {
+            vector: vector.into(),
+            request_index: Some(index),
+            capability: "V1-TOOL-004".into(),
+            settlement: Settlement::Agree,
+            candidates: candidates.clone(),
+            failure: None,
+        });
+        let first = gate::report(entries.to_vec(), false).unwrap();
+        let second = gate::report(entries.into_iter().rev().collect(), false).unwrap();
+        assert_eq!(first.stdout, second.stdout);
+        let ordered = document(&first)["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["vector"].as_str().unwrap().to_owned(),
+                    entry["request_index"].as_u64().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ordered,
+            vec![
+                ("P".into(), 2),
+                ("P".into(), 10),
+                ("R".into(), 1),
+                ("R".into(), 9)
+            ]
+        );
     }
 
     #[test]
@@ -464,11 +632,23 @@ mod backend_agreement {
         let outcome = corpus.run(&provider, &[]).unwrap();
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
         assert_eq!(document(&outcome)["counts"]["not-compiled"], 1);
+        let report = document(&outcome);
+        assert_eq!(report["entries"][2]["vector"], "T");
+        assert_eq!(report["entries"][2]["settlement"], "not-compiled");
+        assert_eq!(report["entries"][2]["failure"]["code"], "ill_typed");
         fs::remove_file(corpus.directory.path().join("T.native")).unwrap();
         let outcome = corpus.run(&provider, &[]).unwrap();
         assert_eq!(outcome.code, 1);
         assert_eq!(document(&outcome)["counts"]["tool-failure"], 1);
         assert_eq!(document(&outcome)["counts"]["agree"], 2);
+        let missing = document(&outcome);
+        assert_eq!(missing["entries"][2]["failure"]["path"], "T.native");
+        let expected_io = fs::canonicalize(corpus.directory.path().join("T.native"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(missing["entries"][2]["failure"]["io"], expected_io);
+        assert_eq!(missing["entries"][0], report["entries"][0]);
+        assert_eq!(missing["entries"][1], report["entries"][1]);
     }
 
     #[test]
@@ -523,6 +703,16 @@ mod backend_agreement {
             document(&outcome)["entries"][1]["candidates"][0]["replay"]["code"],
             "resource_exhausted"
         );
+        let candidate = &document(&outcome)["entries"][1]["candidates"][0];
+        assert_eq!(
+            candidate["replay"],
+            json!({"result":"refused","code":"resource_exhausted","cause":"replay-accounting-limit"})
+        );
+        assert_eq!(candidate["record"]["record"]["result"], "refuted");
+        assert!(candidate["not_compared"]
+            .as_str()
+            .unwrap()
+            .contains("not reproduced"));
         provider.replay = Some(Recheck::Fault {
             detail: "injected-replay-invariant".into(),
         });
@@ -531,6 +721,10 @@ mod backend_agreement {
         assert_eq!(
             document(&outcome)["entries"][1]["settlement"],
             "tool-failure"
+        );
+        assert_eq!(
+            document(&outcome)["entries"][1]["candidates"][0]["replay"],
+            json!({"result":"fault","detail":"injected-replay-invariant"})
         );
     }
 }

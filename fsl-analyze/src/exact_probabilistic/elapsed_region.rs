@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_replay::ProbabilityKeyAdmission;
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
@@ -17,7 +17,7 @@ use serde_json::{json, Value as JsonValue};
 use super::{
     configured, fault, lattice_undefined, one, zero, Builder, DState, DelayMove, ExactProbLimits,
     Form, Halt, MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction,
-    ProductRefusal, SourceMap, SourceSet, Tail,
+    ProductRefusal, SourceMap, SourceSet, Tail, TraceStep,
 };
 
 type SourceKey = Vec<u8>;
@@ -27,7 +27,7 @@ pub(crate) mod long_run;
 
 #[path = "elapsed_region/solve.rs"]
 mod solve;
-pub(crate) use solve::{solve, Solution};
+pub(crate) use solve::{solve, solve_at, Solution};
 
 #[derive(Clone)]
 struct Choice {
@@ -38,6 +38,7 @@ struct Choice {
 /// Continuation facts derived from the complete source, without a measure.
 pub(crate) struct SourceGraph {
     lattice: bool,
+    product_states: usize,
     keys: Vec<SourceKey>,
     fresh: Vec<bool>,
     choices: Vec<Vec<Choice>>,
@@ -54,6 +55,7 @@ mod source_region;
 pub(crate) struct Analysis {
     source: Rc<SourceGraph>,
     region: bool,
+    mixed: bool,
 }
 
 /// Build the symbolic elapsed product and its complete source continuation.
@@ -830,7 +832,7 @@ impl SourceGraph {
         Ok(!self.divergent.contains(&project(key)?))
     }
 
-    #[implements("FR-877-AC-12", "FR-877-AC-17")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
         let timed = TimedSystem::for_subject(builder.system, &builder.claim.subject)
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
@@ -981,6 +983,7 @@ impl SourceGraph {
             time_locked: Vec::new(),
             window_reward: None,
             step_weights: None,
+            race_residual: None,
             window_formula: None,
             max_clocks,
             partial: false,
@@ -1001,7 +1004,7 @@ impl SourceGraph {
         })
     }
 
-    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21", "FR-204-AC-45")]
     fn finish_source(mut source: Builder<'_, '_, '_>) -> super::Step<Self> {
         let lattice_elapsed = source.lattice_elapsed;
         source.explore()?;
@@ -1043,7 +1046,10 @@ impl SourceGraph {
                 !edge.elapsed.is_zero()
             } else {
                 matches!(edge.choice, ProductAction::TerminalStutter)
-                    && source.nodes[edge.from.index()].state.deadline == Some(source.subdivisions)
+                    && source.nodes[edge.from.index()]
+                        .state
+                        .deadline
+                        .is_some_and(|clock| clock >= source.subdivisions)
                     && source.nodes[edge.to.index()].state.deadline == Some(0)
             };
             if tick {
@@ -1071,6 +1077,30 @@ impl SourceGraph {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         };
+        if let Some(admission) = &source.caller_admission {
+            Builder::source_collection_work(Some(admission), Some(product.edges.len()))?;
+            if product
+                .edges
+                .iter()
+                .any(|edge| matches!(edge.choice, ProductAction::FreeDelays(_)))
+            {
+                return Err(fault("admitted-free-source-has-no-row-kernels").into());
+            }
+        }
+        let evaluation = crate::exact_probabilistic::rows::Evaluation::of(&product)
+            .map_err(|_| fault("elapsed-source-row-kernels"))?;
+        let (keys, fresh) = if source.caller_admission.is_some() {
+            (keys, fresh)
+        } else {
+            (
+                evaluation
+                    .extend(&keys)
+                    .ok_or_else(|| fault("elapsed-source-row-projection"))?,
+                evaluation
+                    .extend(&fresh)
+                    .ok_or_else(|| fault("elapsed-source-row-progress"))?,
+            )
+        };
         let choices = if let Some(admission) = &source.caller_admission {
             let mut reserve = |bytes: Option<usize>| -> super::Step<()> {
                 let mut admission = admission.borrow_mut();
@@ -1090,7 +1120,7 @@ impl SourceGraph {
                     .map_err(|_| Builder::admission_denied(&mut admission))
             };
             choices_with(
-                &product,
+                &evaluation.product,
                 &mut |left, right| source.same_source_action(left, right),
                 &mut |action| source.copy_source_action(action),
                 &mut |probability| source.copy_rational(probability),
@@ -1099,7 +1129,7 @@ impl SourceGraph {
                 })),
             )?
         } else {
-            choices(&product)
+            choices(&evaluation.product)
         };
         let mut adjacency = source.source_buffer::<Vec<usize>>(choices.len())?;
         for actions in &choices {
@@ -1179,6 +1209,7 @@ impl SourceGraph {
         }
         Ok(Self {
             lattice: lattice_elapsed,
+            product_states: product.states.len(),
             keys,
             fresh,
             choices,
@@ -1253,7 +1284,7 @@ impl SourceGraph {
         }
         let fresh_winning: BTreeSet<_> = winning
             .into_iter()
-            .filter(|state| self.fresh[*state])
+            .filter(|state| *state < self.product_states && self.fresh[*state])
             .map(|state| self.keys[state].clone())
             .collect();
         Ok(domain_keys.is_subset(&fresh_winning))
@@ -1261,7 +1292,7 @@ impl SourceGraph {
 }
 
 impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
-    #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10")]
+    #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-20")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
         let source = match SourceGraph::build(&self) {
             Ok(source) => Rc::new(source),
@@ -1275,6 +1306,10 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(*path), None)),
         };
         let region = self.subdivisions > 1;
+        let mixed = matches!(
+            crate::exact_probabilistic::route::delay_class(self.system, self.claim),
+            Some(DelayClass::Mixed)
+        );
         let mut product = self.finish(initial)?;
         for (index, key) in product.states.iter().enumerate() {
             if is_entry(key)
@@ -1289,31 +1324,58 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             }
         }
         product.decided.sort_by_key(|(state, _)| state.index());
-        Ok((ProbBuild::Built(product), Some(Analysis { source, region })))
+        Ok((
+            ProbBuild::Built(product),
+            Some(Analysis {
+                source,
+                region,
+                mixed,
+            }),
+        ))
     }
 
-    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-204-AC-45")]
+    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-21", "FR-204-AC-45")]
     pub(super) fn source_tick(&mut self, at: usize, state: &DState) -> super::Step<Vec<Planned>> {
+        let mut planned = self.source_buffer::<Planned>(1)?;
+        planned.push(self.reset_source_clock(at, state, &[])?);
+        Ok(planned)
+    }
+
+    #[implements("FR-877-AC-21")]
+    fn reset_source_clock(
+        &mut self,
+        at: usize,
+        state: &DState,
+        planned: &[Planned],
+    ) -> super::Step<Planned> {
         let packed = self.packed_representative(state)?;
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state)?;
-        let mut planned = self.source_buffer::<Planned>(1)?;
-        planned.push(self.delay_move(DelayMove {
-            at,
-            state,
-            choice: ProductAction::TerminalStutter,
-            delayed: (target.clocks, target.deadline),
-            corner: None,
-            tail: Tail::Running,
+        let taken = TraceStep {
+            choice: Some(ProductAction::TerminalStutter),
+            action: None,
+            draw: None,
+            probability: one(),
             elapsed_ticks: 0,
-            planned: &[],
-            omit_unchanged: false,
-        })?);
-        Ok(planned)
+            chain: Vec::new(),
+        };
+        let target = self.arrive(at, target, 0, &[], Some(&taken), planned, |_| false)?;
+        crate::exact_probabilistic::observe_edge_construction();
+        Ok(Planned {
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            target,
+            probability: one(),
+            rewards: self.system.zero_rewards(),
+            elapsed_ticks: 0,
+            step: Some(taken),
+            zero_delay: true,
+        })
     }
 
-    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-204-AC-45")]
+    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-21", "FR-204-AC-45")]
     pub(super) fn source_restart(
         &mut self,
         at: usize,
@@ -1323,21 +1385,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         if state.deadline.is_none_or(|value| value == 0) {
             return Ok(());
         }
-        let packed = self.packed_representative(state)?;
-        let state = &packed;
-        let region = self.region_of(state)?.reset(self.caps.len(), 0);
-        let target = self.state_in(&region, state)?;
-        let mut moved = self.delay_move(DelayMove {
-            at,
-            state,
-            choice: ProductAction::TerminalStutter,
-            delayed: (target.clocks, target.deadline),
-            corner: None,
-            tail: Tail::Running,
-            elapsed_ticks: 0,
-            planned,
-            omit_unchanged: false,
-        })?;
+        let mut moved = self.reset_source_clock(at, state, planned)?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
         Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
         planned.push(moved);
@@ -1914,5 +1962,44 @@ mod source_traversal_tests {
             visited, 1,
             "false target-mask entries cannot bypass original cancellation"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-877-AC-21", "FR-877-AC-22")]
+    #[test]
+    fn one_winning_given_row_does_not_establish_an_inactive_source_stay() {
+        let choice = |edges| Choice {
+            action: ProductAction::TerminalStutter,
+            edges,
+        };
+        let half = one().div(&Rational::from_integer(2_i64.into())).unwrap();
+        let source = SourceGraph {
+            lattice: false,
+            product_states: 3,
+            keys: vec![vec![0], vec![1], vec![2], vec![0], vec![0]],
+            fresh: vec![true; 5],
+            choices: vec![
+                vec![choice(vec![(3, half.clone()), (4, half)])],
+                vec![choice(vec![(1, one())])],
+                vec![choice(vec![(2, one())])],
+                vec![choice(vec![(1, one())])],
+                vec![choice(vec![(2, one())])],
+            ],
+            ticks: SourceMap::Legacy(BTreeMap::from([((1, 1), ())])),
+            divergent: SourceMap::Legacy(BTreeMap::new()),
+            source_grid: None,
+            clock_identities: Vec::new(),
+        };
+        assert!(source
+            .can_stay(&BTreeSet::from([vec![1]]), &mut || Ok(()))
+            .unwrap());
+        assert!(!source
+            .can_stay(&BTreeSet::from([vec![0], vec![1]]), &mut || Ok(()))
+            .unwrap());
     }
 }

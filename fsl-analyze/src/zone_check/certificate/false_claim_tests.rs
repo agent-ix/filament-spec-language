@@ -172,7 +172,8 @@ fn settle(claim_name: &str) -> Settled {
         .expect("the typed zone certificate is built");
         check_state_graph_certificate(
             ZoneCertificateRequest {
-                simulation: world.request(),
+                subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                    .expect("the zone subject names its package"),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: CertifiedItem::StateGraph {
@@ -181,7 +182,6 @@ fn settle(claim_name: &str) -> Settled {
                 },
             },
             &obligation,
-            crate::zone_check::certificate_item,
             &certificate,
             CertificateCheckLimits::default(),
             &Cancel::new(),

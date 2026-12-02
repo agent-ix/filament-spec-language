@@ -146,7 +146,8 @@ fn zone_run<'w>(
             reductions,
         },
         certificate: ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks,
             item: certified,
@@ -689,7 +690,8 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             reductions: &reductions,
         },
         certificate: ZoneCertificateRequest {
-            simulation: timers.request(),
+            subject: fsl_replay::checked_subject(&(timers.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::DeadlockFreedom,

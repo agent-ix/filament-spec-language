@@ -5,7 +5,10 @@ use super::*;
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
 
 fn emitted() -> fsl_package::Emission {
-    let compiled = spine(&proved(), &BTreeMap::new());
+    let compiled = spine(
+        &proved(),
+        &fsl_semantics::model::intake::PackageInput::new(),
+    );
     fsl_package::emit_checked(&compiled.package, fsl_package::EmitLimits::fixture())
         .expect("genuine checked source emits")
 }

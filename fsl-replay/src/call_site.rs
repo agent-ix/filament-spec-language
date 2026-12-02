@@ -1327,6 +1327,8 @@ mod tests {
             dependencies: Vec::new(),
             replay_target: crate::RequestTargetWire::function(function, declaration),
             source: ReplaySource::Input(assignments),
+            invocation: Some(crate::test_invocation_ref()),
+            source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(0), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),

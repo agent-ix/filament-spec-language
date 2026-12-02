@@ -301,6 +301,8 @@ pub fn run_with_replay_context(
     packages: &fsl_semantics::model::intake::PackageInput,
     dependencies: &DependencyInput,
     limits: CallerLimits,
+    source_invocation: crate::InvocationDocumentRef,
+    invocation: crate::InvocationDocumentRef,
     call: &Call,
     objects: &ObjectEnvironment,
     cancel: &Cancel,
@@ -315,6 +317,8 @@ pub fn run_with_replay_context(
         packages,
         dependencies,
         limits,
+        source_invocation,
+        invocation,
         call,
         objects,
         cancel,
@@ -335,6 +339,8 @@ fn run_with_replay_context_using_allocator(
     packages: &fsl_semantics::model::intake::PackageInput,
     dependencies: &DependencyInput,
     limits: CallerLimits,
+    source_invocation: crate::InvocationDocumentRef,
+    invocation: crate::InvocationDocumentRef,
     call: &Call,
     objects: &ObjectEnvironment,
     cancel: &Cancel,
@@ -361,7 +367,14 @@ fn run_with_replay_context_using_allocator(
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
             let package_id = PackageId::from_checked_package(checked.package());
-            let context = PluginReplayContext::new(checked, emitted, models, limits);
+            let context = PluginReplayContext::new(
+                checked,
+                emitted,
+                models,
+                limits,
+                source_invocation,
+                invocation,
+            );
             Ok((members, context, package_id))
         },
     )?;
@@ -428,9 +441,11 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             source.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             limits,
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
@@ -490,7 +505,14 @@ mod tests {
             &call.function,
         )
         .expect("requirements associate with the call");
-        let context = PluginReplayContext::new(checked, emitted, models, limits);
+        let context = PluginReplayContext::new(
+            checked,
+            emitted,
+            models,
+            limits,
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
+        );
         let package_id = PackageId::from_checked_package(checked.package());
         let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
             .next()
@@ -533,7 +555,7 @@ mod tests {
         )
         .expect("parses")
         .into_value();
-        let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+        let models = spine::select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
             .expect("selects")
             .into_value();
         let checked = spine::check(
@@ -646,9 +668,11 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             b"this is not valid source",
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
@@ -823,6 +847,8 @@ mod tests {
             &composed.emitted_unit,
             &composed.models,
             CallerLimits::default(),
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
         );
         let theirs = oracle
             .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))

@@ -65,6 +65,7 @@ use super::{
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_replay::{ProbabilityDocumentError, ProbabilityKeyAdmission};
 
+mod class_race;
 #[path = "elapsed_region.rs"]
 pub(crate) mod elapsed_region;
 
@@ -472,6 +473,7 @@ fn configured_with_starts<'s, 'a, 'c>(
         time_locked: Vec::new(),
         window_reward,
         step_weights: None,
+        race_residual: None,
         partial: false,
         omitted: Vec::new(),
         observed_goals: Vec::new(),
@@ -2069,14 +2071,13 @@ pub(crate) fn symbolic_elapsed_claim(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
-    free_elapsed_claim(system, claim)
-        || (matches!(
-            claim.form,
-            ProbForm::Quantile {
-                measure: BoundedMeasure::Elapsed { .. },
-                ..
-            }
-        ) && super::route::every_delay_given(system, claim))
+    matches!(
+        claim.form,
+        ProbForm::Quantile {
+            measure: BoundedMeasure::Elapsed { .. },
+            ..
+        }
+    ) && super::route::delay_class(system, claim).is_some()
 }
 
 #[implements("FR-877-AC-8", "FR-877-AC-15")]
@@ -2646,6 +2647,9 @@ struct Builder<'r, 'a, 'c> {
     /// The window reward of each step of the chain the next `arrive` reads,
     /// one per landed model state (FR-204: each tied identity's own step).
     step_weights: Option<Vec<Rational>>,
+    /// A mixed race's monitor after its symbolic delay and before any
+    /// discrete position is read. Present only during that row's expansion.
+    race_residual: Option<Residual<()>>,
     partial: bool,
     omitted: Vec<(usize, super::build::OmittedEdge)>,
     /// Kept observation edges that hit the MeanTime goal, including no-ops.
@@ -4045,8 +4049,9 @@ impl<'c> Builder<'_, '_, 'c> {
         let formula = self.formula()?;
         let parts = self.subdivisions;
         let mut places = self.tick_places(&reached.clocks);
-        let mut residual =
-            residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
+        let mut residual = match &self.race_residual {
+            Some(delayed) => residual::normalize(&mut places, delayed.clone()),
+            None => residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
                 let ticks = obligation
                     .place
                     .integer
@@ -4057,7 +4062,8 @@ impl<'c> Builder<'_, '_, 'c> {
                     integer: ticks / parts,
                     class: u32::try_from(ticks % parts).unwrap_or(u32::MAX),
                 }
-            });
+            }),
+        };
         for truths in letters {
             let letter = |atom: usize| truths.get(atom).copied().unwrap_or(false);
             residual = residual::read(formula, &mut places, residual, &letter, &());
@@ -4742,13 +4748,6 @@ impl<'c> Builder<'_, '_, 'c> {
             Tail::IdleDelayed => DigitalTail::IdleDelayed,
             Tail::IdleEntry => DigitalTail::IdleEntry,
         };
-        if self.subdivisions != 1
-            && !self.lattice_elapsed
-            && !matches!(self.form, Form::WindowFormula { .. })
-            && !state.tied.is_empty()
-        {
-            return Err(fault("a-region-key-has-no-tie-decision-state").into());
-        }
         let key = if self.subdivisions == 1 {
             let pending = self.tied_pending(&state.tied)?;
             super::product_key::digital(DigitalProductKeyInput {
@@ -4785,12 +4784,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let (clocks, claim_clocks) =
                 self.region_places(clocks, deadline, measure, &obligations)?;
             self.check_window_key(state, &clocks)?;
-            let pending = if self.lattice_elapsed || matches!(self.form, Form::WindowFormula { .. })
-            {
-                self.tied_pending(&state.tied)?
-            } else {
-                None
-            };
+            let pending = self.tied_pending(&state.tied)?;
             super::product_key::region(RegionKey {
                 binding,
                 discrete,
@@ -6037,19 +6031,33 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-45")]
     fn moves(&mut self, at: usize) -> Step<Vec<Planned>> {
         let state = self.copy_state(&self.nodes[at].state)?;
-        if self.source_mode && !self.lattice_elapsed && state.deadline == Some(self.subdivisions) {
+        if self.source_mode
+            && !self.lattice_elapsed
+            && state
+                .deadline
+                .is_some_and(|elapsed| elapsed >= self.subdivisions)
+        {
             return self.source_tick(at, &state);
         }
         let local = self.local(&state.model)?;
-        let mut planned = match state.tail {
-            Tail::Running => match self.workload {
-                None => self.scheduler_moves(at, &state, &local),
-                Some(workload) => self.workload_moves(at, &state, &local, workload),
-            },
-            Tail::IdleReady | Tail::IdleDelayed => self.idle_moves(at, &state),
-            // A tail-entry state is decided and has no move.
-            Tail::IdleEntry => Ok(Vec::new()),
-        }?;
+        let race = if state.tail == Tail::Running {
+            self.class_race(at, &state, &local)
+        } else {
+            Ok(None)
+        };
+        self.race_residual = None;
+        let mut planned = match race? {
+            Some(planned) => planned,
+            None => match state.tail {
+                Tail::Running => match self.workload {
+                    None => self.scheduler_moves(at, &state, &local),
+                    Some(workload) => self.workload_moves(at, &state, &local, workload),
+                },
+                Tail::IdleReady | Tail::IdleDelayed => self.idle_moves(at, &state),
+                // A tail-entry state is decided and has no move.
+                Tail::IdleEntry => Ok(Vec::new()),
+            }?,
+        };
         if self.source_mode && !self.lattice_elapsed {
             self.source_restart(at, &state, &mut planned)?;
         } else if self.symbolic_elapsed && state.tail == Tail::Running {
@@ -6998,14 +7006,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             // A tie: the delay is taken once, to the tie decision state where
             // the scheduler picks the tied identities one at a time (FR-204
-            // "Ties under every scheduler"). The region product has no such
-            // state yet.
-            if self.subdivisions != 1 && !self.lattice_elapsed {
-                return Err(ProductRefusal::RegionTie {
-                    state: Box::new(self.nodes[at].key.clone()),
-                }
-                .into());
-            }
+            // "Ties under every scheduler").
             let decision = DState {
                 tied: tied.clone(),
                 ..start.clone()
@@ -7464,7 +7465,7 @@ impl<'c> Builder<'_, '_, 'c> {
             racers.push((window, conditioned));
         }
         if free && !matches!(self.form, Form::MeanTime { .. }) {
-            self.refuse_undecided_free_delays(state, local, &windows, reached)?;
+            self.refuse_undecided_free_delays(at, state, local, &windows, reached)?;
         }
         if racers.is_empty() && free {
             if !matches!(self.form, Form::MeanTime { .. }) {
@@ -7550,6 +7551,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-203-AC-17")]
     fn refuse_undecided_free_delays(
         &mut self,
+        at: usize,
         state: &DState,
         local: &Rc<Local>,
         windows: &[Window],
@@ -7558,10 +7560,12 @@ impl<'c> Builder<'_, '_, 'c> {
         let mut enabled = self.enabled(local, &state.model, &state.clocks)?;
         enabled.retain(|action| self.given(&action.identity.operation).is_none());
         if enabled.len() >= 2 {
-            return Err(ProductRefusal::WorkloadFreeDelays(
-                fsl_replay::WorkloadFreeDelayRefusal::ManyFreeEnabled,
-            )
-            .into());
+            let transition = enabled
+                .first()
+                .and_then(|action| action.draws.first())
+                .ok_or_else(|| fault("a-free-delay-refusal-has-an-enabled-transition"))?
+                .transition;
+            return self.not_stochastic(at, transition);
         }
         if reached >= 1 {
             for action in &enabled {
@@ -7570,14 +7574,34 @@ impl<'c> Builder<'_, '_, 'c> {
                     .find(|window| window.identity == action.identity)
                     .is_some_and(|window| !window.contains(1, reached));
                 if closes {
-                    return Err(ProductRefusal::WorkloadFreeDelays(
-                        fsl_replay::WorkloadFreeDelayRefusal::ClosesBeforeFiring,
-                    )
-                    .into());
+                    let transition = action
+                        .draws
+                        .first()
+                        .ok_or_else(|| fault("a-free-delay-refusal-has-an-enabled-transition"))?
+                        .transition;
+                    return self.not_stochastic(at, transition);
                 }
             }
         }
         Ok(())
+    }
+
+    #[implements("FR-203-AC-17")]
+    fn not_stochastic(
+        &self,
+        at: usize,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+    ) -> Step<()> {
+        let state = self.nodes[at]
+            .key
+            .certificate_state
+            .clone()
+            .ok_or_else(|| fault("a-digital-not-stochastic-refusal-has-a-product-key"))?;
+        Err(ProductRefusal::NotStochastic {
+            state,
+            identity: transition.clone(),
+        }
+        .into())
     }
 
     /// A single unambiguous free identity retains FR-204's existing workload
@@ -7740,7 +7764,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 )?;
                 let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
                     given: drawn.clone(),
-                    free: chosen,
+                    free: chosen
+                        .into_iter()
+                        .map(|(id, ticks)| (id, fsl_replay::FreeDelay::Tick(ticks)))
+                        .collect(),
                 }]);
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();

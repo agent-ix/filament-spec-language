@@ -1489,6 +1489,8 @@ fn every_behavior_result(
         .collect();
     let item = fsl_replay::ModelCheckItem::DeadlockFreedom;
     let request = crate::model_check::ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         workers: 1,
         subject,
         temporal_clock_selections: &[],
@@ -1500,13 +1502,16 @@ fn every_behavior_result(
         max_live_instances: form.max_live_instances,
         limits: form.limits,
     };
-    let certificate = fsl_replay::ProtocolCertificateRequest {
-        subject: certificate_subject,
-        temporal_clock_selections: &[],
+    let Some(certificate) = crate::model_check::protocol_certificate_request(
+        certificate_subject,
+        &[],
         item,
-        max_store_buffer: form.max_store_buffer,
-        max_messages: form.max_messages,
-        max_live_instances: form.max_live_instances,
+        form.max_store_buffer,
+        form.max_messages,
+        form.max_live_instances,
+        None,
+    ) else {
+        return internal_fault();
     };
     let outcome = match crate::model_check::check_protocol(request, cancel) {
         Ok(outcome) => outcome,

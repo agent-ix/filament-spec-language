@@ -36,7 +36,7 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
-use fsl_replay::{check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal};
+use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{
     settle_existential, ProductClosureClause, ProductClosureRefusal, ProductClosureRequest,
     ResultLabel, StateGraphMethod,
@@ -333,6 +333,8 @@ impl World {
         let letters = Constant(holds);
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -406,6 +408,8 @@ impl World {
         };
         let run = check_state_graph(
             StateGraphRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 subject: self.subject(&package, universes),
                 temporal_clock_selections: Vec::new(),
                 items: vec![StateGraphItem::new(claim)],
@@ -432,15 +436,19 @@ impl World {
         let (package, clause) = self.clause(over);
         let letters = Constant(true);
         check_closure(
-            &CertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(&package, universes),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                &self.subject(&package, universes),
+                &[],
+                &ModelCheckItem::Clause {
                     clause: &clause,
                     letters: &letters,
                 },
-                smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-            },
+                Some(&fsl_replay::node_occurrence(
+                    &package.graph().temporal_clauses()[0],
+                )),
+                fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
             &Cancel::new(),
@@ -1306,6 +1314,8 @@ impl World {
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -1339,6 +1349,8 @@ impl World {
         let letters = system.clause_letters(node).expect("a clause");
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -1724,6 +1736,8 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let run = |subject, clause, letters| {
             check_model(
                 ModelCheckRequest {
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject,
@@ -2027,6 +2041,8 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 subject,
                 temporal_clock_selections: &[],
@@ -2194,6 +2210,8 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
 
     let checked = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(&package, bounded()),
@@ -2444,6 +2462,8 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         .expect("the letters build");
     let run = check_single_existential(
         SingleExistentialRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subject: world.subject(&package, both()),

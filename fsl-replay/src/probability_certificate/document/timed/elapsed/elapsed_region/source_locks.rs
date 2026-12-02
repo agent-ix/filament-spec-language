@@ -730,7 +730,7 @@ pub(super) fn memberships(
             binding: None,
             scale,
             route: TimedProbabilityRoute::Region,
-            given: false,
+            delays: fsl_eval::simulation::model::DelayClass::Free,
             caps,
             window: 0,
             threshold: 0,

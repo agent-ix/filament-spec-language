@@ -95,6 +95,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -309,6 +310,7 @@ pub(super) fn check<'a>(
             RunRequest {
                 max_depth: request.max_depth,
                 workers: request.workers,
+                fingerprint: request.fingerprint,
                 partial_order: request.reductions.partial_order,
                 stutter_closure,
                 limits: request.limits,
@@ -343,6 +345,7 @@ pub(super) fn check<'a>(
 pub(super) struct ProtocolLivenessOptions<'c> {
     pub(super) workers: usize,
     pub(super) limits: fsl_replay::ModelCheckLimits,
+    pub(super) fingerprint: Option<super::FingerprintOptions>,
     pub(super) ignore_memory_constraints: bool,
     pub(super) instance_bound: Option<InstanceBound>,
     /// The request's state constraint (FR-158).
@@ -355,6 +358,7 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     clippy::too_many_arguments,
     reason = "protocol liveness inputs plus the explicit clock selection table"
 )]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn check_protocol<M>(
     subject: &ProtocolSubject<'_>,
     system: &ProtocolSystem<'_, M>,
@@ -369,6 +373,13 @@ where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
+    if let Some(name) = options.constraint {
+        if !system.model().has_constraint(name) {
+            return Err(ModelCheckRefusal::UnknownConstraint {
+                name: name.to_owned(),
+            });
+        }
+    }
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Err(fault("a-liveness-item-is-a-clause"));
     };
@@ -452,6 +463,7 @@ where
         RunRequest {
             max_depth,
             workers: options.workers,
+            fingerprint: options.fingerprint,
             partial_order: false,
             stutter_closure: false,
             limits: options.limits,
@@ -559,13 +571,13 @@ fn decide_bindings<S: LiveSubject>(
         constraint: bound.constraint,
         retained: bound.retained,
         expansions: Rc::new(RefCell::new(BTreeMap::new())),
-        dead_constrained: RefCell::new(BTreeSet::new()),
+        dead_constrained: RefCell::new(StateKeySet::default()),
         cancel,
         meter: RefCell::new(Meter::new(meter)),
         transitions_left: Cell::new(max_transitions),
         lifted: Cell::new(0),
-        dead_limited: RefCell::new(BTreeSet::new()),
-        dead_message_limited: RefCell::new(BTreeSet::new()),
+        dead_limited: RefCell::new(StateKeySet::default()),
+        dead_message_limited: RefCell::new(StateKeySet::default()),
         certify: bound.certify,
     };
     run.decide(totals)
@@ -745,6 +757,7 @@ fn retained<'l, S: LiveSubject>(
             limits,
             identity,
             max_depth: None,
+            fingerprint: run.request.fingerprint,
         },
         run.request.workers,
         hooks,
@@ -1226,10 +1239,10 @@ struct Totals {
     charged_edges: u64,
     /// Distinct protocol states where an enabled activation was left
     /// unexpanded by `max_live_instances` (ADR-027 AE-4).
-    instance_limited: BTreeSet<StateKey>,
+    instance_limited: StateKeySet,
     /// Distinct model states where a send was cut by the channel bound, over
     /// every binding (`message_bound_limited`).
-    message_limited: BTreeSet<StateKey>,
+    message_limited: StateKeySet,
 }
 
 impl Totals {
@@ -1292,6 +1305,7 @@ impl Totals {
 struct RunRequest<'p> {
     max_depth: Option<usize>,
     workers: usize,
+    fingerprint: Option<super::FingerprintOptions>,
     /// Whether partial-order reduction is selected (FR-156).
     partial_order: bool,
     /// Add an unfair self-loop at every model state (FR-380).
@@ -2820,6 +2834,79 @@ impl<T: SubjectTransition> From<Built<T>> for FirstHit<T> {
     }
 }
 
+/// An exact state-key set indexed by a stable hash. State keys may be backed
+/// by a lazy file range, so keep them as values and compare full keys within
+/// each hash bucket instead of using them as ordered-map keys.
+#[derive(Clone, Debug, Default)]
+struct StateKeySet {
+    buckets: BTreeMap<u64, Vec<StateKey>>,
+    len: usize,
+}
+
+impl StateKeySet {
+    fn insert(&mut self, key: StateKey) {
+        let bucket = self.buckets.entry(state_key_hash(&key)).or_default();
+        if bucket.iter().any(|existing| existing == &key) {
+            return;
+        }
+        bucket.push(key);
+        self.len += 1;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &StateKey> {
+        self.buckets.values().flatten()
+    }
+
+    fn extend(&mut self, keys: impl IntoIterator<Item = StateKey>) {
+        for key in keys {
+            self.insert(key);
+        }
+    }
+}
+
+fn state_key_hash(key: &StateKey) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+type LiveProductIndex = BTreeMap<(u64, StateId), Vec<(StateKey, ProductStateId)>>;
+
+fn insert_live_product(
+    index: &mut LiveProductIndex,
+    key: StateKey,
+    automaton: StateId,
+    product: ProductStateId,
+) {
+    let entries = index
+        .entry((state_key_hash(&key), automaton))
+        .or_default();
+    if let Some((_, existing)) = entries.iter_mut().find(|(candidate, _)| candidate == &key) {
+        *existing = product;
+    } else {
+        entries.push((key, product));
+    }
+}
+
+fn live_product(
+    index: &LiveProductIndex,
+    key: &StateKey,
+    automaton: StateId,
+) -> Option<ProductStateId> {
+    index
+        .get(&(state_key_hash(key), automaton))?
+        .iter()
+        .find_map(|(candidate, product)| (candidate == key).then_some(*product))
+}
+
 /// The shallowest depth each model state is known at, by its state-key
 /// state key: a product state's, or the model-only pass's own.
 #[derive(Default)]
@@ -2938,7 +3025,7 @@ struct Run<'r, S: LiveSubject> {
     /// Raw model expansions shared by every binding in this liveness run.
     expansions: SharedExpansions<S>,
     /// The model states the constraint cut in the model-only passes.
-    dead_constrained: RefCell<BTreeSet<StateKey>>,
+    dead_constrained: RefCell<StateKeySet>,
     instance_bound: Option<InstanceBound>,
     request: RunRequest<'r>,
     cancel: &'r Cancel,
@@ -2954,9 +3041,9 @@ struct Run<'r, S: LiveSubject> {
     lifted: Cell<usize>,
     /// The model states the memory bound cut a store of in the model-only
     /// passes.
-    dead_limited: RefCell<BTreeSet<StateKey>>,
+    dead_limited: RefCell<StateKeySet>,
     /// The model states whose send the channel bound cut in the model-only pass.
-    dead_message_limited: RefCell<BTreeSet<StateKey>>,
+    dead_message_limited: RefCell<StateKeySet>,
     certify: Certify<'r>,
 }
 
@@ -3226,7 +3313,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut limited = self.dead_limited.take();
         let mut message_limited = self.dead_message_limited.take();
         let mut constrained = self.dead_constrained.take();
-        let mut instance_limited = BTreeSet::new();
+        let mut instance_limited = StateKeySet::default();
         for state in run.graph.states() {
             for (finding, set) in [
                 (&Finding::BoundLimited, &mut limited),
@@ -3311,11 +3398,23 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// Every binding is proved: the reductions in the order symmetry,
     /// partial-order (ADR-021 RV-1), else the component certificate.
+    #[implements("FR-126-AC-33")]
     fn proof(
         &self,
         explored: &[Explored<'r, S>],
         stats: RunStats,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
+        if let Some(options) = self.request.fingerprint {
+            let fingerprint_key_inputs = explored.iter().fold(0_u64, |total, run| {
+                total.saturating_add(run.graph.fingerprint_key_inputs())
+            });
+            return Ok(ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+                stats,
+            });
+        }
         let mut reductions: Vec<AppliedReduction> = explored
             .iter()
             .filter_map(|run| run.binding.applied.clone())
@@ -3503,9 +3602,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 fsl_replay::meter_bound(&self.request.meter, counter),
             ),
             Halt::Cancelled(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None),
-            Halt::FamilyIncomplete(cause) => {
-                Ending::Stopped(IncompleteCause::FamilySemanticIncomplete(cause), None)
-            }
+            Halt::FamilyIncomplete(cause) => Ending::Stopped(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Halt::Automaton(limit) => reached(ModelCheckLimit::MaxAutomatonStates, limit),
             Halt::RetainedBytes(bound) => reached(ModelCheckLimit::AnalysisRetainedBytes, bound),
             Halt::InitialStates => reached(
@@ -3687,13 +3787,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             ))
         };
         let mut examined = Depths::default();
-        let mut live: BTreeMap<(StateKey, StateId), ProductStateId> = BTreeMap::new();
+        let mut live = LiveProductIndex::new();
         for (index, state) in run.graph.states().iter().enumerate() {
             let reconstruction = &state.reconstruction;
             let state_key = reconstruction.model_key.clone();
             examined.reach(state_key.clone(), reconstruction.depth);
             if let Property::After(at) = &reconstruction.property {
-                live.insert((state_key, *at), ProductStateId(index));
+                insert_live_product(&mut live, state_key, *at, ProductStateId(index));
             }
         }
         let mut nodes: Vec<DeadNode<S::State, Tr<S>>> = Vec::new();
@@ -3941,7 +4041,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         run: &Explored<'_, S>,
         roots: &[DeadRoot<S::State, Tr<S>>],
         nodes: &[DeadNode<S::State, Tr<S>>],
-        live: &BTreeMap<(StateKey, StateId), ProductStateId>,
+        live: &LiveProductIndex,
         at: usize,
         mut kind: CounterexampleKind,
     ) -> Result<Built<Tr<S>>, ModelCheckRefusal> {
@@ -3968,10 +4068,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             let identity = Permutation::identity();
             let (initial, mut lift) = match &root.via {
                 Some((state_key, at, transition)) => {
-                    let Some(parent) = live.get(&(state_key.clone(), *at)) else {
+                    let Some(parent) = live_product(live, state_key, *at) else {
                         return Err(fault("a-dead-root-was-reached-from-a-product-state").into());
                     };
-                    let (start, path) = tree_path(&run.graph, *parent);
+                    let (start, path) = tree_path(&run.graph, parent);
                     let (initial, mut lift) = self.lift_start(run, start)?;
                     self.lift_edges(run, &mut lift, &path)?;
                     if let ProductTransition::Model(transition) = transition {

@@ -725,6 +725,9 @@ pub struct RunInput<'a> {
     pub package: &'a fsl_package::CheckedPackage,
     /// The model-check input every item's model system reads.
     pub model: fsl_eval::simulation::model::ModelCheckInput<'a>,
+    /// Caller-selected function invocation identity used by analyzer-generated
+    /// function-target replay requests (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> RunInput<'a> {
@@ -734,7 +737,19 @@ impl<'a> RunInput<'a> {
         Self {
             package,
             model: fsl_eval::simulation::model::ModelCheckInput::source(package),
+            invocation: None,
         }
+    }
+
+    /// Bind the caller-selected invocation identity without deriving it from
+    /// the package, source identity, request id or snapshot.
+    #[must_use]
+    pub fn with_invocation(
+        mut self,
+        invocation: fsl_foundation::witness::InvocationDocumentRef,
+    ) -> Self {
+        self.invocation = Some(invocation);
+        self
     }
 }
 
@@ -760,7 +775,6 @@ pub fn subject_bindings<'a>(
 }
 
 /// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
-#[cfg(any(test, feature = "test-support"))]
 pub fn checked_model_subject<'a>(
     subject: &fsl_eval::model_subject::ModelSubject<'a>,
 ) -> Option<fsl_replay::CheckedSubject<'a>> {
@@ -772,7 +786,11 @@ pub fn checked_model_subject<'a>(
 fn replay_documents(
     binding: &SubjectBinding<'_>,
 ) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-    let mut documents: Vec<_> = binding.packages.values().cloned().collect();
+    let mut documents: Vec<Vec<u8>> = binding
+        .packages
+        .values()
+        .map(|bytes| bytes.as_ref().clone())
+        .collect();
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)
             .map_err(document::effect_decision::ReceiptError::into_replay_error)?
@@ -1289,6 +1307,19 @@ pub struct AnalyzeLimits {
     /// coverage"), each over the published default and each refused when an
     /// item states the same limit itself.
     pub engines: EngineBounds,
+    /// Search identity and spill strategy forwarded to each exact state-key
+    /// EN-1 route (FR-126-AC-33, FR-126-AC-34).
+    pub model_check_search: ModelCheckSearchOptions,
+}
+
+/// Opt-in search settings shared by EN-1 analysis routes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ModelCheckSearchOptions {
+    /// Use inexact fingerprints for state coalescing; found evidence is still
+    /// replayed through its route's ordinary path.
+    pub fingerprint: Option<crate::model_check::FingerprintOptions>,
+    /// Positive resident-memory ceiling for frontier and seen-set storage.
+    pub spill_memory_ceiling_bytes: Option<u64>,
 }
 
 impl AnalyzeLimits {
@@ -1338,6 +1369,7 @@ impl AnalyzeLimits {
             read,
             replay: fsl_replay::ReplayLimits::default(),
             engines: EngineBounds::default(),
+            model_check_search: ModelCheckSearchOptions::default(),
         }
     }
 }
@@ -1408,6 +1440,9 @@ pub struct AnalyzeRequest<'a> {
     pub provision: SourceProvision,
     /// Which proofs settle `proved`.
     pub certification: CertificationPolicy,
+    /// The caller-selected function invocation identity, when the selected
+    /// items can emit function-target replay (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// The outcome of analyzing a request, preserving the typed result for each
@@ -1714,6 +1749,13 @@ impl ItemDetail {
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The caller-supplied invocation reference has an empty label.
+    #[error("the caller-selected invocation document reference is malformed")]
+    InvocationInvalid,
+    /// A selected item can emit function-target replay but the caller did not
+    /// supply its exact invocation document identity (FSL FR-620).
+    #[error("function-target replay requires the caller-selected invocation document")]
+    InvocationRequired,
     /// FR-1046 canonical receipt admission refused the selected document.
     #[error(transparent)]
     EffectDecision(Box<document::effect_decision::ReceiptRefusal>),
@@ -1767,6 +1809,24 @@ pub enum AnalyzeRefusal {
         /// Why no budget carries it.
         refusal: fsl_replay::BudgetRefusal,
     },
+}
+
+/// Whether an admitted claim form can emit a function-target replay request.
+#[implements("FR-620-AC-17")]
+pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
+    item.kind == Capability::TemporalSatisfaction
+        && matches!(
+            item.form.as_ref(),
+            Some(request::ItemForm::Temporal(form))
+                if matches!(
+                    form.item_kind,
+                    fsl_route::request::ItemKind::DeadlockFreedom
+                        | fsl_route::request::ItemKind::TimeLockFreedom
+                        | fsl_route::request::ItemKind::RaceFreedom
+                        | fsl_route::request::ItemKind::LoopInvariant
+                        | fsl_route::request::ItemKind::LoopTermination
+                )
+        )
 }
 
 /// The deadline stated by the frontend, which owns its timer.
@@ -1984,7 +2044,10 @@ impl AnalyzeRefusal {
                     )],
                 )
             }
-            Self::EngineConflict { .. } | Self::CallerBound { .. } => OutcomeDocument::new(
+            Self::EngineConflict { .. }
+            | Self::CallerBound { .. }
+            | Self::InvocationInvalid
+            | Self::InvocationRequired => OutcomeDocument::new(
                 Operation::Analyze,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),
@@ -2390,6 +2453,21 @@ impl Engines {
         Ok(())
     }
 
+    /// Ask the first registered in-process hybrid engine to validate one
+    /// FR-819 plan candidate. Engines that only support ordinary hybrid
+    /// claims are skipped until they implement the plan request.
+    #[implements("FR-1021-AC-3")]
+    pub fn solve_hybrid_plan(
+        &self,
+        request: &fsl_replay::HybridPlanSolveRequest<'_>,
+        cancel: &Cancel,
+    ) -> Option<fsl_replay::HybridPlanAnswer> {
+        self.engines
+            .iter()
+            .find_map(|engine| engine.hybrid_provider())
+            .map(|provider| provider.solve_plan(request, cancel))
+    }
+
     pub(crate) fn get(&self, backend: &BackendId) -> Option<&Engine> {
         self.engines.iter().find(|engine| engine.id() == backend)
     }
@@ -2733,6 +2811,8 @@ pub(crate) enum Refusal {
     /// `failed` with the refusal's diagnostic and its detail (FR-750
     /// "Replay refusals": the invariant a checked package broke).
     FailedWithDetail(CatalogCode, Box<serde_json::Map<String, serde_json::Value>>),
+    /// FR-331 provider-defined EN-1 spill storage failure.
+    SpillStorage(fsl_replay::SpillStorageFailure),
     /// FR-750: `unsupported`, `unsupported_construct`/`expression-form`, the
     /// detail of a hybrid provider's construct outside its class, which the
     /// record completes with the backend.
@@ -4029,7 +4109,7 @@ fn claim_terminal(
         Ok(Outcome::FamilyIncomplete(cause)) => TerminalRecord::incomplete(
             index,
             backend,
-            IncompleteCause::FamilySemanticIncomplete(cause.clone()),
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
         ),
         Err(refusal) => TerminalRecord::declined_with(
             index,
@@ -4502,6 +4582,10 @@ fn settle(
         ),
         EngineReport::Refused(Refusal::Failed(code)) => record(
             terminal(TerminalRecord::failed_with(index, backend, code)),
+            None,
+        ),
+        EngineReport::Refused(Refusal::SpillStorage(cause)) => record(
+            terminal(TerminalRecord::spill_storage_failed(index, backend, cause)),
             None,
         ),
         EngineReport::Refused(Refusal::FailedWithDetail(code, detail)) => record(

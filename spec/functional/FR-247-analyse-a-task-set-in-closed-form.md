@@ -83,6 +83,14 @@ pub enum ClosedFormOutcome {
 | FR-247-AC-3 | AMC set `Mc`: `a` `LO`, `C = 1`, `T = D = 4`, priority 1; `b` `HI`, `C(LO) = 1`, `C(HI) = 3`, `T = D = 6`, priority 2. It returns `Schedulable` with low-mode response 2 for `b` and high-mode response 4. With `C(HI) = 6` it returns `SufficientTestFailed`; with `C(LO) = C(HI) = 5` it returns `Miss` in low mode. | Test (TC-702) |
 | FR-247-AC-4 | An EDF set with utilization below 1 whose QPA check sequence under the default limit has more than 3 points, run with `max_demand_points` 3, returns `Stopped(LimitReached, MaxDemandPoints)` naming the value 3. | Test (TC-702) |
 | FR-247-AC-5 | `Ctl` under fixed priority with `max_demand_points` 1 returns `Stopped(LimitReached, MaxDemandPoints)` naming the value 1, and so does `Ctl` under EDF, although both are decided under the default limit: each fixed-priority window iteration, each EDF busy-period iteration and each QPA demand point costs one unit of `max_demand_points`, checked before the step it pays for. | Test (TC-702) |
+| FR-247-AC-6 | Fixed-priority analysis of Buttazzo (2005), Figure 5, returns `Schedulable` with response times `(2,4,8)` for `(C,T=D)` of `(2,4),(2,8),(2,12)` in rate-monotonic order. | Test |
+| FR-247-AC-7 | Fixed-priority analysis of Burns, Wellings and Zhang (2009), Table 3, returns `Schedulable` with responses `(1,2,4)` in priority order `tau1,tau3,tau2`. | Test |
+| FR-247-AC-8 | Fixed-priority analysis of Buttazzo (2005), Figure 8's overloaded set `(C,T=D)=(4,8),(6,12),(5,20)`, returns a miss for the second task, job 0, with iterates `6,10,14` exceeding deadline 12. | Test |
+| FR-247-AC-9 | The busy-period recurrence returns the synchronous busy-period length 988 published for Burns, Wellings and Zhang (2009), Table 1 and Section 4, using `tau10` and the other nine tasks as interference with measurement bound 1500. | Test |
+| FR-247-AC-10 | EDF analysis of the full Burns, Wellings and Zhang (2009), Table 1 set returns `Schedulable` with busy-period horizon 988, consistent with Sections 3.2 and 4. | Test |
+| FR-247-AC-11 | EDF analysis of Buttazzo (2005), Figure 8's overloaded set returns `Miss(Utilization(5/4))`. | Test |
+| FR-247-AC-12 | AMC-rtb analysis of Bate, Burns and Davis (2015), Section IV's four-task table, returns `Schedulable` with low-mode responses `(8,12,16,24)` for `tau1` through `tau4` and high-mode bounds `(22,30)` for `tau3,tau4`. | Test |
+| FR-247-AC-13 | AMC-rtb analysis of Bate, Burns and Davis (2022), Appendix A, returns `SufficientTestFailed` with low-mode responses `(1,2,10)`, high-mode prefix bound 6 and failing `tau3` bound 19 exceeding deadline 18. | Test |
 
 ## Dependencies
 
@@ -94,3 +102,7 @@ pub enum ClosedFormOutcome {
 - M. Joseph and P. Pandya, 1986; N. Audsley et al., 1993; J. Lehoczky,
   1990; S. Baruah, L. Rosier and R. Howell, 1990; F. Zhang and A. Burns,
   2009; S. Baruah, A. Burns and R. Davis, 2011 (ADR-026 References).
+- G. C. Buttazzo, [Rate Monotonic vs. EDF: Judgment Day](https://retis.santannapisa.it/~giorgio/paps/2005/rtsj05-rmedf.pdf), Real-Time Systems 29, 2005, Sections 4 and 5.1, Figures 5 and 8.
+- A. Burns, A. J. Wellings and F. Zhang, [Combining EDF and FP Scheduling: Analysis and Implementation in Ada 2005](https://www.cs.york.ac.uk/rts/static/papers/R%3ABurns%3A2009.pdf), 2009, Tables 1 and 3, Sections 3.2 and 4.
+- I. Bate, A. Burns and R. I. Davis, [A Bailout Protocol for Mixed Criticality Systems](https://www-users.york.ac.uk/~rd17/papers/BailoutECRTS2015.pdf), ECRTS 2015, Section IV's unnumbered four-task table, PDF page 4.
+- I. Bate, A. Burns and R. I. Davis, [Analysis-Runtime Co-design for Adaptive Mixed Criticality Scheduling](https://eprints.whiterose.ac.uk/186541/1/AMCR_RTAS.pdf), RTAS 2022, Appendix A.

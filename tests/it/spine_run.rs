@@ -86,14 +86,14 @@ fn front_end_package_is_independent_of_provider_registry() {
         source.clone(),
         "spine-compile.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     );
     let populated_result = crate::support::front_end::emitted(
         source,
         "spine-compile.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     );
     assert_eq!(empty_result.is_ok(), populated_result.is_ok());
@@ -1250,7 +1250,7 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
             crate::TEST_PACKAGE_NAME.to_owned(),
             "program.native",
             &program,
-            &std::collections::BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
             &Call {

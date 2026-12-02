@@ -182,6 +182,8 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
     let selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &selections,
             subject: world.subject(&["c"], UNLIMITED),

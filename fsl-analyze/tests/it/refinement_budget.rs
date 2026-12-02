@@ -33,6 +33,8 @@ fn meter(work: u64) -> ScalarLimits {
 fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(meter(work)),
@@ -428,6 +430,8 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
         let before = fsl_analyze::model_check::keyed_initial_states();
         let outcome = check_refinement(
             RefinementCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 refinement: world.refinement(),
                 concrete: ModelSubject {
                     simulation,

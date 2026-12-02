@@ -800,10 +800,10 @@ impl SourceAction {
     }
 
     #[implements("FR-204-AC-45")]
-    fn fork_delays(
-        delays: &[(Schedule, u64)],
+    fn fork_delays<D: Copy>(
+        delays: &[(Schedule, D)],
         budget: &mut Budget<'_>,
-    ) -> Result<Vec<(Schedule, u64)>, Error> {
+    ) -> Result<Vec<(Schedule, D)>, Error> {
         let mut copied = budget.vector(delays.len())?;
         for (schedule, delay) in delays {
             budget.work(1)?;
@@ -3088,7 +3088,14 @@ mod tests {
                 },
                 ProductAction::FreeDelays(vec![crate::FreeDelayActionRow {
                     given: vec![(schedule.clone(), 3)],
-                    free: vec![(schedule.clone(), 5)],
+                    free: vec![(schedule.clone(), crate::FreeDelay::Tick(5))],
+                }]),
+                ProductAction::FreeDelays(vec![crate::FreeDelayActionRow {
+                    given: vec![(schedule.clone(), 3)],
+                    free: vec![(
+                        schedule.clone(),
+                        crate::FreeDelay::Class(crate::ClassDelta { steps: 2, rank: 1 }),
+                    )],
                 }]),
             ];
             for choice in choices {

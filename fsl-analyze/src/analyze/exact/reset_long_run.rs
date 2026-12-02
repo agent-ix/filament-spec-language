@@ -442,7 +442,6 @@ pub(super) fn outside_stage(
             | ProductRefusal::DelayDistribution { .. }
             | ProductRefusal::ZeroDelayCycle { .. }
             | ProductRefusal::NotStochastic { .. }
-            | ProductRefusal::RegionTie { .. }
             | ProductRefusal::ZeroWeightWindow { .. }
             | ProductRefusal::WorkloadFreeDelays(_),
         ) => super::long_run::run_delay_general_in_scope(

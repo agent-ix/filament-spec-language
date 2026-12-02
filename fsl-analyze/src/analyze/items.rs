@@ -47,7 +47,7 @@ use crate::statistical::{
     StatisticalRequest,
 };
 use crate::zone_check::{
-    certificate_item, check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
+    check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
     settle_timed_refinement, settle_zone_check, TimedLivenessHalf, TimedRefinementOutcome,
     TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome, ZoneCheckItem,
     ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest, ZoneItem,
@@ -344,16 +344,25 @@ pub(super) fn run_protocol_item(
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel| settle_protocol_item(item, None, cancel),
+        move |cancel| {
+            settle_protocol_item(
+                item,
+                None,
+                &fsl_route::reductions::Reductions::default(),
+                cancel,
+            )
+        },
     )
 }
 
 /// Run `item` on EN-1 over its protocol subject and settle it (FR-215,
 /// FR-217).
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 pub(super) fn settle_protocol_item(
     item: ProtocolItem<'_>,
     constraint: Option<&str>,
+    reductions: &fsl_route::reductions::Reductions,
     cancel: &Cancel,
 ) -> EngineReport {
     let ProtocolItem {
@@ -385,7 +394,7 @@ pub(super) fn settle_protocol_item(
         .collect();
     let over = request.subject.over.clone();
     let simulation = request.subject.model.simulation.clone();
-    match check_protocol_retaining(request, constraint, cancel, &retained) {
+    match check_protocol_retaining(request, constraint, reductions, cancel, &retained) {
         Ok(outcome) => {
             let allocation = super::document::effect_decision::ReplayAllocation::default();
             let record = fsl_replay::settle_protocol_check(
@@ -564,7 +573,6 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                     check_zone_certificate(
                         certificate,
                         &obligation,
-                        certificate_item,
                         proof,
                         certificate_limits,
                         cancel,
@@ -845,6 +853,7 @@ fn derived_graph_limits(limits: &DerivedLimits) -> fsl_eval::simulation::Limits 
 /// item settles `inconclusive`, never `refuted`.
 /// A run or check over a package that does not hold `derived`'s anchor
 /// refuses [`DerivedItemMismatch::OtherAnchor`].
+#[implements("FSpec-FR-368-AC-17", "FR-1051-AC-4")]
 pub fn derived_model_item<'a>(
     derived: &RequestItem,
     obligation: &ItemObligation<SubjectIdentity>,
@@ -860,11 +869,15 @@ pub fn derived_model_item<'a>(
     let over = |subject: &fsl_eval::model_subject::ModelSubject<'_>| {
         SubjectIdentity::of(subject) == obligation.subject
     };
+    let checked = crate::model_check::smt::certificate_model_subject(&item.certificate.subject);
     if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
-        || !matches!(item.certificate.item, ModelCheckItem::DeadlockFreedom)
+        || !matches!(
+            item.certificate.item,
+            fsl_replay::CheckItem::DeadlockFreedom
+        )
         || obligation.kind != ObligationKind::DeadlockFreedom
         || !over(&item.request.subject)
-        || !over(&item.certificate.subject)
+        || !over(&checked)
     {
         return Err(DerivedItemMismatch::OtherItem {
             index,
@@ -873,7 +886,7 @@ pub fn derived_model_item<'a>(
     }
     let packages = [
         joined(&item.request.subject.simulation.input, derived)?,
-        joined(&item.certificate.subject.simulation.input, derived)?,
+        joined(&checked.simulation.input, derived)?,
     ];
     join_anchor(derived, packages.clone())?;
     let expected = join_terminals(derived, packages)?;
@@ -904,6 +917,7 @@ pub fn derived_model_item<'a>(
 /// [`DerivedItemMismatch`] when `derived` is no `deadlock-freedom` or
 /// `race-freedom` item, or `item`'s run or its certificate check decides
 /// another item or is over other resolved models than `obligation`'s.
+#[implements("FSpec-FR-368-AC-17", "FR-1051-AC-4")]
 pub fn derived_protocol_item<'a, S>(
     derived: &RequestItem,
     obligation: &ItemObligation<S>,
@@ -927,7 +941,7 @@ pub fn derived_protocol_item<'a, S>(
         | (ObligationKind::RaceFreedom { models }, ItemKind::RaceFreedom) => models,
         (ObligationKind::ProtocolLoopInvariant { models, repeat }, ItemKind::LoopInvariant) => {
             if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
+                || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopInvariant { repeat: found } if found == *repeat)
             {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
@@ -935,7 +949,7 @@ pub fn derived_protocol_item<'a, S>(
         }
         (ObligationKind::ProtocolLoopTermination { models, repeat }, ItemKind::LoopTermination) => {
             if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
+                || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopTermination { repeat: found } if found == *repeat)
             {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
@@ -953,8 +967,24 @@ pub fn derived_protocol_item<'a, S>(
                     resolved.parallel == *parallel && resolved.model == *model
                 })
     };
+    let certificate_decides = matches!(
+        (&item.certificate.item, kind),
+        (
+            fsl_replay::CheckItemData::DeadlockFreedom,
+            ItemKind::DeadlockFreedom
+        ) | (
+            fsl_replay::CheckItemData::RaceFreedom,
+            ItemKind::RaceFreedom
+        ) | (
+            fsl_replay::CheckItemData::LoopInvariant { .. },
+            ItemKind::LoopInvariant
+        ) | (
+            fsl_replay::CheckItemData::LoopTermination { .. },
+            ItemKind::LoopTermination
+        )
+    );
     if !decides(&item.request.item)
-        || !decides(&item.certificate.item)
+        || !certificate_decides
         || !over(&item.request.subject.memory)
         || !over(&item.certificate.subject.memory)
     {
@@ -1000,6 +1030,7 @@ pub fn derived_protocol_item<'a, S>(
 /// its replay then refuses as [`derived_model_item`]'s does. A run or check
 /// over a package that does not hold `derived`'s anchor refuses
 /// [`DerivedItemMismatch::OtherAnchor`].
+#[implements("FSpec-FR-368-AC-17", "FR-1051-AC-4")]
 pub fn derived_zone_item<'a, S: Clone + Eq + 'a>(
     derived: &RequestItem,
     mut item: TimedItem<'a, S>,
@@ -1035,7 +1066,10 @@ pub fn derived_zone_item<'a, S: Clone + Eq + 'a>(
             derived,
         )?),
         JoinPackage::Source(source(
-            item.certificate.simulation.source_package(),
+            match item.certificate.subject.package {
+                fsl_replay::SubjectPackage::Source { package, .. } => Some(package),
+                fsl_replay::SubjectPackage::Package(_) => None,
+            },
             derived,
         )?),
     ];
@@ -1141,7 +1175,6 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                     check_zone_certificate(
                         certificate,
                         &obligation,
-                        certificate_item,
                         proof,
                         certificate_limits,
                         cancel,
@@ -1361,6 +1394,14 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(
             fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause.clone()),
         ),
+        ModelCheckRefusal::SpillStorage(error) => {
+            Refusal::SpillStorage(fsl_replay::SpillStorageFailure {
+                store: error.store,
+                operation: error.operation,
+                category: error.category,
+                segment: error.segment,
+            })
+        }
         // A refused `holds` evaluation settles as FR-203 and FR-192 settle
         // the same outcome: `failed` with the refusal's own code and cause,
         // and a broken invariant for a refusal that names none or an outcome
@@ -1415,6 +1456,8 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         // wrongly, or the race-freedom item over a model subject.
         ModelCheckRefusal::RaceOverModel
         | ModelCheckRefusal::Workers
+        | ModelCheckRefusal::SpillMemoryCeiling
+        | ModelCheckRefusal::SearchOptionsUnsupported
         | ModelCheckRefusal::LoopProofOverModel
         | ModelCheckRefusal::InvariantOverProtocol
         | ModelCheckRefusal::Liveness(LivenessRefusal::UnknownOperation { .. })
@@ -1591,6 +1634,7 @@ mod tests {
             | Refusal::NotEmitted
             | Refusal::UnsupportedConstruct(_)
             | Refusal::Incomplete(_)
+            | Refusal::SpillStorage(_)
             | Refusal::Allocation(_) => None,
         }
     }

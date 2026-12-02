@@ -5,7 +5,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
-    settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, UnavailabilityCause,
+    settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, NotStochasticState,
+    UnavailabilityCause,
 };
 use ix_trace_rs::implements;
 
@@ -14,7 +15,7 @@ use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 
 /// Settle a product build refusal. A request refusal has no terminal record;
 /// every run stop or settled build failure has an FR-331 result.
-#[implements("FR-203-AC-2", "FR-203-AC-16")]
+#[implements("FR-203-AC-2", "FR-203-AC-16", "FR-203-AC-17")]
 pub fn settle_product_refusal(
     refusal: ProductRefusal,
     subject: SubjectLimits<'_>,
@@ -59,9 +60,16 @@ pub fn settle_product_refusal(
             claim,
             member,
         }),
-        request @ (ProductRefusal::NotStochastic { .. }
-        | ProductRefusal::RegionTie { .. }
-        | ProductRefusal::ZeroWeightWindow { .. }) => return Err(request),
+        ProductRefusal::NotStochastic { state, identity } => {
+            // FR-331's existing state locus is an opaque canonical byte key.
+            // For EN-5 this is the complete digital product key, not only its
+            // underlying model-state key.
+            ExactProbBuildIssue::Unsupported(UnavailabilityCause::NotStochastic {
+                state: NotStochasticState::Product(state),
+                identity,
+            })
+        }
+        request @ ProductRefusal::ZeroWeightWindow { .. } => return Err(request),
         request @ ProductRefusal::WorkloadFreeDelays(_) => return Err(request),
         ProductRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
             match classify_extent_failure(&failure) {

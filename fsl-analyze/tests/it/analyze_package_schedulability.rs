@@ -266,7 +266,10 @@ fn package_release_backing_admits_task_product_candidates() {
     }
     for (identity, domain) in &packages {
         evidence
-            .insert_domain_package_document(identity.clone(), domain.clone())
+            .insert_domain_package_document(
+                identity.clone(),
+                domain.as_ref().clone().into_boxed_slice(),
+            )
             .expect("one evidence package per identity");
     }
     let checked = match filament_contract_model::CheckedPackageV2::read(
@@ -371,6 +374,7 @@ fn package_release_backing_admits_task_product_candidates() {
             ),
             budget,
             certification: Default::default(),
+            invocation: None,
         },
         &capture,
         &filament_exact::Cancel::new(),

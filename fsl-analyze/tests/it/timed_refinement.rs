@@ -142,7 +142,8 @@ pub(crate) fn free_delay_world(abstract_guard: &str) -> Refining {
 /// FR-245's request for checking a certificate of `world`'s one refinement.
 pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_> {
     ZoneCertificateRequest {
-        simulation: world.concrete_request(),
+        subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
+            .expect("the zone subject names its package"),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {

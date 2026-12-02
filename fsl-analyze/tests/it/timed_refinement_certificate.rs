@@ -9,7 +9,7 @@
 
 use filament_exact::{Cancel, Integer};
 use fsl_analyze::zone_check::{
-    certificate_item, check_free_delay_refinement, TimedRefinementUndecided, TimedSafetyOutcome,
+    check_free_delay_refinement, TimedRefinementUndecided, TimedSafetyOutcome,
 };
 use fsl_replay::{
     check_free_delay_zone_certificate, check_zone_certificate, CertificateCheckLimits,
@@ -48,7 +48,6 @@ fn check_with(
     check_zone_certificate(
         request,
         &obligation(world),
-        certificate_item,
         certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -129,7 +128,6 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
     let checked = check_free_delay_zone_certificate(
         certificate_request(&world),
         &obligation(&world),
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -145,7 +143,6 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
     let rejected = check_free_delay_zone_certificate(
         certificate_request(&world),
         &obligation(&world),
-        certificate_item,
         &altered,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -502,7 +499,7 @@ fn a_meter_stop_is_no_rejection_and_another_package_is_stale() {
     let world = holds("self.inflight");
     let certificate = certified(&world);
     let mut request = certificate_request(&world);
-    request.simulation.meter.work_units = 0;
+    request.subject.limits.meter.work_units = 0;
     match check_with(&world, request, &certificate) {
         Ok(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter { .. },

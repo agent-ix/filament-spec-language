@@ -205,6 +205,7 @@ fn stack_safe_analysis_request_deep() {
                 provision,
                 items: vec![item],
                 certification: Default::default(),
+                invocation: None,
             },
             &engines,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),

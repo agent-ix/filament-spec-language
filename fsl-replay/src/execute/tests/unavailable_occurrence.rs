@@ -33,7 +33,7 @@ const U: Option<i64> = None;
 /// one per parameter in declared order.
 fn replay_witness(body: &str, texts: &[String]) -> Result<ReplayResult, ReplayRefusal> {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{body}");
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let entries: Vec<String> = texts
         .iter()
         .enumerate()

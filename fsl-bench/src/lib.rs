@@ -14,9 +14,9 @@
 //! - [`deep_input`]: complete-V1 units nested 1 to 100,000 levels deep,
 //!   built from fuzzer bytes and compiled through S1 to S4, for the
 //!   `fuzz/` deep-input target (FR-356-AC-7).
-//! - [`model`]: a Semantic IR 2.0.0 document with N object types and a
-//!   population, carried through model intake (`admit` ->
-//!   `read_domain_package`), then normalization and population admission.
+//! - [`model`]: Semantic IR 2.0.0 documents carried through model intake and
+//!   normalization, including the package-typed widening-redefinition shape
+//!   used by the model assembly and normalization benchmark.
 //! - [`recursion`]: N self-recursive functions, N recursive components.
 //! - [`rss`]: the process's peak resident set size, for the probe.
 //! - [`world`]: a parametrised one-type domain package, native unit and
@@ -28,8 +28,9 @@
 //! - [`text_cluster`]: N mutually referencing, Text-reachable records and
 //!   one structural equality, for FR-093's text-leaf walk.
 //!
-//! No generator panics on a refusal from the layer it feeds: a refusal is a
-//! measured result, reported by the probe, not a harness failure.
+//! Benchmark generators report refusals as measured results. The
+//! [`parse_bytes`] and [`format_idempotent`] fuzz oracles assert located
+//! refusals and formatting invariants; an oracle failure fails the fuzz run.
 
 #![forbid(unsafe_code)]
 
@@ -49,15 +50,19 @@ pub mod check;
 #[cfg(feature = "counters")]
 pub mod counters;
 pub mod deep_input;
+pub mod format_idempotent;
 pub mod kernel;
 pub mod mc;
 pub mod model;
 pub mod package;
 pub mod parse;
+pub mod parse_bytes;
 #[cfg(feature = "property-generators")]
 pub mod prop;
 pub mod recursion;
+pub mod request_intake;
 pub mod rss;
+pub mod temporal_trace;
 pub mod text_cluster;
 pub mod timed_idle;
 pub mod world;

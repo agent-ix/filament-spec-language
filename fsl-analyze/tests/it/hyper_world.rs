@@ -26,8 +26,8 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::{
     alias_provisions, alias_system, check_hyper, check_single_existential, retain,
-    HyperCheckRequest, ModelCheckRefusal, ProductStateId, RetainedGraph, SingleExistentialRequest,
-    SingleExistentialRun,
+    FingerprintOptions, HyperCheckRequest, ModelCheckRefusal, ProductStateId, RetainedGraph,
+    SingleExistentialRequest, SingleExistentialRun,
 };
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
 use fsl_eval::hyper::{
@@ -904,6 +904,33 @@ impl World {
         self.run_through(&seams, &seams, limits, cancel)
     }
 
+    /// The run of the clause using the selected fingerprint identity.
+    pub(crate) fn run_fingerprinted(
+        &self,
+        fingerprint: FingerprintOptions,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        let seams = self.seams();
+        check_hyper(
+            HyperCheckRequest {
+                fingerprint: Some(fingerprint),
+                spill_memory_ceiling_bytes: None,
+                clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
+                subjects: (0..self.clause.aliases().len())
+                    .map(|_| self.subject())
+                    .collect(),
+                letters: &seams,
+                matcher: &seams,
+                limits: ModelCheckLimits::default(),
+                meter: UNLIMITED,
+                reductions: Reductions::default(),
+                retained: None,
+                max_depth: self.max_depth,
+            },
+            &Cancel::new(),
+        )
+    }
+
     /// The run of the clause when the request selects `reductions`, with one
     /// subject for each alias of the clause.
     pub(crate) fn run_selecting(
@@ -913,6 +940,8 @@ impl World {
         let seams = self.seams();
         check_hyper(
             HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
                 evaluator_clause: &self.evaluator_clause,
                 subjects: (0..self.clause.aliases().len())
@@ -952,6 +981,8 @@ impl World {
         let evaluator_clause = self.clause.evaluator_view();
         check_single_existential(
             SingleExistentialRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
                 evaluator_clause: &evaluator_clause,
                 subject: self.subject(),
@@ -965,6 +996,32 @@ impl World {
         )
     }
 
+    /// The HP-5 run using the selected fingerprint identity.
+    pub(crate) fn run_single_fingerprinted(
+        &self,
+        limits: ModelCheckLimits,
+        fingerprint: FingerprintOptions,
+        seed: Option<u64>,
+    ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+        let seams = self.seams();
+        let evaluator_clause = self.clause.evaluator_view();
+        check_single_existential(
+            SingleExistentialRequest {
+                fingerprint: Some(fingerprint),
+                spill_memory_ceiling_bytes: None,
+                clause: &self.clause,
+                evaluator_clause: &evaluator_clause,
+                subject: self.subject(),
+                letters: &seams,
+                limits,
+                max_depth: self.max_depth,
+                seed,
+                meter: UNLIMITED,
+            },
+            &Cancel::new(),
+        )
+    }
+
     /// The run of the clause storing its product states on `retained`.
     pub(crate) fn run_retaining(
         &self,
@@ -973,6 +1030,8 @@ impl World {
         let seams = self.seams();
         check_hyper(
             HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
                 evaluator_clause: &self.evaluator_clause,
                 subjects: vec![self.subject()],
@@ -999,6 +1058,8 @@ impl World {
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         check_hyper(
             HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
                 evaluator_clause: &self.evaluator_clause,
                 subjects: vec![self.subject()],

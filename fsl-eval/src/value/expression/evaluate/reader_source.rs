@@ -6,10 +6,10 @@ use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use ix_trace_rs::implements;
 
-use super::node_source::{Callee, NodeSource};
+use super::node_source::{Callee, NodeChildren, NodeSource};
 use crate::simulation::model::BodyReads;
+use ix_trace_rs::implements;
 
 /// One node handle in the package-owned admitted projection.
 #[derive(Clone, Copy)]
@@ -30,6 +30,7 @@ impl<'arena> ReaderNode<'arena> {
 impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
     type Child = usize;
     type Literal = CheckedLiteral;
+    type Children = NodeChildren<'arena, Self>;
 
     fn kind(self) -> &'arena NodeKind<Self::Child, Self::Literal> {
         self.projection
@@ -72,17 +73,9 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.occurrence(self.index)
     }
 
-    fn children(self) -> Vec<Self> {
-        self.projection
-            .children(self.index)
-            .expect("projection node index is valid")
-            .iter()
-            .copied()
-            .map(|index| Self {
-                projection: self.projection,
-                index,
-            })
-            .collect()
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
+        NodeChildren::new(self)
     }
 
     #[implements("FR-107-AC-23")]
@@ -118,6 +111,8 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
 }
 
 impl<'arena> fsl_semantics::source::footprint::AtomNode<'arena> for ReaderNode<'arena> {
+    type Children = NodeChildren<'arena, Self>;
+
     fn form(self) -> fsl_semantics::source::footprint::AtomForm<'arena, Self> {
         fsl_semantics::source::footprint::atom_form(
             NodeSource::kind(self),
@@ -127,7 +122,8 @@ impl<'arena> fsl_semantics::source::footprint::AtomNode<'arena> for ReaderNode<'
         )
     }
 
-    fn children(self) -> Vec<Self> {
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
         NodeSource::children(self)
     }
 }
@@ -135,6 +131,7 @@ impl<'arena> fsl_semantics::source::footprint::AtomNode<'arena> for ReaderNode<'
 impl<'arena> fsl_semantics::source::footprint::ReadNode<'arena> for ReaderNode<'arena> {
     type Child = usize;
     type Literal = CheckedLiteral;
+    type Children = NodeChildren<'arena, Self>;
 
     fn kind(self) -> &'arena NodeKind<Self::Child, Self::Literal> {
         NodeSource::kind(self)
@@ -152,7 +149,8 @@ impl<'arena> fsl_semantics::source::footprint::ReadNode<'arena> for ReaderNode<'
         NodeSource::location(self)
     }
 
-    fn children(self) -> Vec<Self> {
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
         NodeSource::children(self)
     }
 

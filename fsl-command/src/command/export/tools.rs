@@ -17,8 +17,6 @@ use std::{
 /// One optional observer executable family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Tool {
-    /// Lean's command line compiler.
-    Lean,
     /// TLC from the configured TLA+ tools JAR and Java runtime.
     Tlc,
 }
@@ -26,7 +24,6 @@ pub(super) enum Tool {
 impl Tool {
     fn name(self) -> &'static str {
         match self {
-            Self::Lean => "lean",
             Self::Tlc => "tlc",
         }
     }
@@ -35,7 +32,6 @@ impl Tool {
 /// Tool paths supplied by the host, never by a request.
 #[derive(Clone, Debug, Default)]
 pub(super) struct HostTools {
-    lean: Option<PathBuf>,
     java: Option<PathBuf>,
     tla2tools: Option<PathBuf>,
 }
@@ -44,7 +40,6 @@ impl HostTools {
     /// Read the host's tool selections from the documented environment names.
     pub(super) fn from_env() -> Self {
         Self {
-            lean: env_path("FSL_TOOL_LEAN"),
             java: env_path("FSL_TOOL_JAVA"),
             tla2tools: env_path("FSL_TOOL_TLA2TOOLS"),
         }
@@ -77,12 +72,10 @@ struct ToolPin {
 
 // Qualification-host pins are added by QSL-2745 commit 3. Until then,
 // configured executables are probed but cannot produce a verdict.
-const LEAN_PIN: Option<ToolPin> = None;
 const TLC_PIN: Option<ToolPin> = None;
 
 fn pin(tool: Tool) -> Option<ToolPin> {
     match tool {
-        Tool::Lean => LEAN_PIN,
         Tool::Tlc => TLC_PIN,
     }
 }
@@ -117,16 +110,9 @@ impl ToolUnavailable {
 }
 
 /// Probe only the configured absolute host path; never search ambient `PATH`.
-#[implements("FR-290-AC-8", "FR-1018-AC-2")]
+#[implements("FR-1018-AC-2")]
 pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
     let (executable, prefix, extra_digest): (PathBuf, Vec<OsString>, Option<PathBuf>) = match tool {
-        Tool::Lean => (
-            host.lean
-                .clone()
-                .ok_or_else(|| ToolUnavailable::missing(tool))?,
-            Vec::new(),
-            None,
-        ),
         Tool::Tlc => {
             let java = host
                 .java
@@ -204,7 +190,6 @@ pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavaila
     };
     let mut version_args = candidate.prefix.clone();
     version_args.push(OsString::from(match tool {
-        Tool::Lean => "--version",
         Tool::Tlc => "-version",
     }));
     let sandbox = Sandbox::new().map_err(|error| {
@@ -504,6 +489,9 @@ pub(super) fn run(
     }
     let _ = stdout_thread.join();
     let _ = stderr_thread.join();
+    if stop.is_none() && captured > bounds.output_bytes {
+        stop = Some(RunEnd::OutputExceeded);
+    }
     stop.unwrap_or_else(|| RunEnd::Exited {
         code: exit.flatten(),
         stdout,
@@ -607,7 +595,27 @@ fn process_group_rss(group: u32) -> Option<u64> {
     found.then_some(total)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+#[implements("FR-1018-AC-2", "FSpec-FR-818-AC-2")]
+fn process_group_rss(group: u32) -> Option<u64> {
+    use libproc::{
+        pid_rusage::{pidrusage, RUsageInfoV2},
+        processes::{pids_by_type, ProcFilter},
+    };
+
+    let pids = pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group }).ok()?;
+    let mut found = false;
+    let mut total = 0u64;
+    for pid in pids {
+        let pid = i32::try_from(pid).ok()?;
+        let resident_bytes = pidrusage::<RUsageInfoV2>(pid).ok()?.ri_resident_size;
+        found = true;
+        total = total.saturating_add(resident_bytes);
+    }
+    found.then_some(total)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn process_group_rss(_group: u32) -> Option<u64> {
     None
 }
@@ -706,9 +714,9 @@ mod tests {
         ));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
+    #[trace("FSpec-TC-1977")]
     fn run_stops_a_process_group_at_the_rss_bound() {
         let sandbox = Sandbox::new().unwrap();
         let args = vec![OsString::from("-c"), OsString::from("/bin/sleep 10 & wait")];
@@ -728,10 +736,10 @@ mod tests {
     #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
     fn probe_refuses_a_configured_tool_without_a_qualified_pin() {
         let host = HostTools {
-            lean: Some(PathBuf::from("/bin/echo")),
-            ..HostTools::default()
+            java: Some(PathBuf::from("/bin/echo")),
+            tla2tools: Some(PathBuf::from("/bin/echo")),
         };
-        let unavailable = probe(Tool::Lean, &host).expect_err("no compiled qualification pin");
+        let unavailable = probe(Tool::Tlc, &host).expect_err("no compiled qualification pin");
         assert!(!unavailable.missing);
         assert!(
             unavailable.reason.contains("found version"),

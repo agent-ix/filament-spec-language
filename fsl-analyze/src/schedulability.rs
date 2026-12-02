@@ -16,6 +16,8 @@ mod busy_period;
 mod edf;
 mod fixed_priority;
 pub mod manifest;
+#[cfg(test)]
+mod test_support;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_replay::{
