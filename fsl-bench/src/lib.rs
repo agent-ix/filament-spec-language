@@ -49,11 +49,13 @@ pub mod check;
 #[cfg(feature = "counters")]
 pub mod counters;
 pub mod deep_input;
+pub mod format_idempotent;
 pub mod kernel;
 pub mod mc;
 pub mod model;
 pub mod package;
 pub mod parse;
+pub mod parse_bytes;
 #[cfg(feature = "property-generators")]
 pub mod prop;
 pub mod recursion;
