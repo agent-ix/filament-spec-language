@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -407,6 +407,22 @@ FUZZ_RUNS ?= 10000
 fuzz-deep-input:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -s none deep_input -- -runs=$(FUZZ_RUNS) -max_len=64
+
+fuzz-snapshot_json:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -s none snapshot_json -- -runs=$(FUZZ_RUNS)
+
+fuzz-grammar_generated:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -s none grammar_generated -- -runs=$(FUZZ_RUNS)
+
+fuzz-typed_expression:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -s none typed_expression -- -runs=$(FUZZ_RUNS)
+
+fuzz-eval_checked:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -s none eval_checked -- -runs=$(FUZZ_RUNS)
 
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
