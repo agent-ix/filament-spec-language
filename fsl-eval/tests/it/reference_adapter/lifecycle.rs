@@ -1191,7 +1191,7 @@ fn an_admitted_root_without_a_call_site_is_a_fault_before_work() {
 /// cancelled. The direct call returns the located `function.call` incomplete
 /// result without admitting a charge; `execute` returns the cancellation and
 /// no value.
-#[trace("FR-276-AC-6")]
+#[trace("TC-757", "FR-276-AC-6")]
 #[test]
 fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge() {
     let count = FunctionDeclaration::new(
