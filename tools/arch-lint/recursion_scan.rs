@@ -172,17 +172,14 @@ impl<'ast> Visit<'ast> for InherentMethodCollector {
             return;
         }
         if node.trait_.is_none() {
-            let self_type = quote_type(&node.self_ty);
-            let type_name = self_type.rsplit("::").next().unwrap_or(&self_type);
+            let Some(self_type) = inherent_type_symbol(&node.self_ty, &self.module_path) else {
+                return;
+            };
             for item in &node.items {
                 if let syn::ImplItem::Fn(function) = item {
                     if !has_cfg_test(&function.attrs) {
                         self.methods.insert(inherent_method_key(
-                            self.module_path
-                                .first()
-                                .map(String::as_str)
-                                .unwrap_or_default(),
-                            type_name,
+                            &self_type,
                             &function.sig.ident.to_string(),
                         ));
                     }
@@ -195,17 +192,12 @@ impl<'ast> Visit<'ast> for InherentMethodCollector {
     #[implements("FR-356-AC-12")]
     fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
         if !has_cfg_test(&node.attrs) && serde_remote_self(&node.attrs) {
-            let crate_name = self
-                .module_path
-                .first()
-                .map(String::as_str)
-                .unwrap_or_default();
+            let self_type = TypeSymbol {
+                module_path: self.module_path.clone(),
+                name: node.ident.to_string(),
+            };
             for method in ["serialize", "deserialize"] {
-                self.methods.insert(inherent_method_key(
-                    crate_name,
-                    &node.ident.to_string(),
-                    method,
-                ));
+                self.methods.insert(inherent_method_key(&self_type, method));
             }
         }
         syn::visit::visit_item_struct(self, node);
@@ -244,7 +236,7 @@ struct SourceCollector {
     source_path: String,
     module_path: Vec<String>,
     inherent_methods: BTreeSet<String>,
-    impl_context: Vec<(String, bool, TraitInputShape)>,
+    impl_context: Vec<(Option<TypeSymbol>, bool, TraitInputShape)>,
     findings: Vec<Finding>,
     functions: Vec<FunctionCandidate>,
     types: Vec<TypeCandidate>,
@@ -257,12 +249,14 @@ struct FunctionCandidate {
     source: String,
     line: usize,
     calls: BTreeSet<String>,
+    qualified_calls: BTreeSet<String>,
 }
 
 struct CallTargets<'a> {
     module: &'a [String],
     method_scope: Option<&'a [String]>,
     targets: BTreeSet<String>,
+    qualified_targets: BTreeSet<String>,
     bare_names: BTreeSet<String>,
 }
 
@@ -302,15 +296,15 @@ impl<'ast> Visit<'ast> for CallTargets<'_> {
                             self.module,
                             &segments.first().cloned().into_iter().collect(),
                         ) {
-                            self.targets.insert(
-                                target
-                                    .module_path
-                                    .iter()
-                                    .chain(std::iter::once(&target.name))
-                                    .cloned()
-                                    .collect::<Vec<_>>()
-                                    .join("::"),
-                            );
+                            let resolved = target
+                                .module_path
+                                .iter()
+                                .chain(std::iter::once(&target.name))
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join("::");
+                            self.qualified_targets.insert(resolved.clone());
+                            self.targets.insert(resolved);
                         }
                     }
                 }
@@ -351,6 +345,19 @@ fn append_mutual_call_findings(functions: &[FunctionCandidate], findings: &mut V
                 if let [target] = targets.as_slice() {
                     if *target != index {
                         edges[index].insert(*target);
+                    } else if function.qualified_calls.contains(call)
+                        && !findings.iter().any(|finding| {
+                            finding.kind == "direct-function"
+                                && finding.item_path == function.item_path
+                                && finding.source == function.source
+                        })
+                    {
+                        findings.push(Finding {
+                            kind: "direct-function".into(),
+                            item_path: function.item_path.clone(),
+                            source: function.source.clone(),
+                            line: function.line,
+                        });
                     }
                 }
             }
@@ -478,6 +485,7 @@ impl SourceCollector {
             module: &module,
             method_scope: method.then_some(&self.module_path),
             targets: BTreeSet::new(),
+            qualified_targets: BTreeSet::new(),
             bare_names: BTreeSet::new(),
         };
         calls.visit_block(block);
@@ -516,6 +524,7 @@ impl SourceCollector {
             source: self.source_path.clone(),
             line: line_of(signature),
             calls: calls.targets,
+            qualified_calls: calls.qualified_targets,
         });
     }
 
@@ -698,7 +707,15 @@ fn expand_type_reference(
         visited.clone(),
     )];
     while let Some((current, context, local_modules, visited)) = pending.pop() {
-        let Some(symbol) = resolve_type_symbol(&current.path, &context, &local_modules) else {
+        let symbol = if current.path == ["Self"] {
+            Some(TypeSymbol {
+                module_path: candidate.module_path.clone(),
+                name: candidate.leaf.clone(),
+            })
+        } else {
+            resolve_type_symbol(&current.path, &context, &local_modules)
+        };
+        let Some(symbol) = symbol else {
             continue;
         };
         if let Some(alias) = aliases
@@ -838,6 +855,7 @@ impl<'ast> Visit<'ast> for SourceCollector {
         if has_cfg_test(&node.attrs) {
             return;
         }
+        let self_type = inherent_type_symbol(&node.self_ty, &self.module_path);
         let self_name = quote_type(&node.self_ty);
         let trait_name = node.trait_.as_ref().map(|(_, path, _)| quote_path(path));
         let trait_input_shape = node
@@ -849,11 +867,8 @@ impl<'ast> Visit<'ast> for SourceCollector {
         if let Some(trait_name) = &trait_name {
             self.module_path.push(format!("impl[{trait_name}]"));
         }
-        self.impl_context.push((
-            quote_type(&node.self_ty),
-            trait_name.is_some(),
-            trait_input_shape,
-        ));
+        self.impl_context
+            .push((self_type, trait_name.is_some(), trait_input_shape));
         syn::visit::visit_item_impl(self, node);
         self.impl_context.pop();
         if trait_name.is_some() {
@@ -882,16 +897,11 @@ impl<'ast> Visit<'ast> for SourceCollector {
         let item_path = self.item_path(&item);
         let (self_type, trait_impl, trait_input_shape) =
             self.impl_context.last().cloned().unwrap_or_default();
-        let self_type_name = self_type.rsplit("::").next().unwrap_or(&self_type);
         let ignore_self_type_call = trait_impl
-            && self.inherent_methods.contains(&inherent_method_key(
-                self.module_path
-                    .first()
-                    .map(String::as_str)
-                    .unwrap_or_default(),
-                self_type_name,
-                &item,
-            ));
+            && self_type.as_ref().is_some_and(|self_type| {
+                self.inherent_methods
+                    .contains(&inherent_method_key(self_type, &item))
+            });
         let mut calls = DirectCalls {
             target: item.clone(),
             allow_bare: false,
@@ -1391,10 +1401,32 @@ fn trait_input_shape(path: &syn::Path) -> TraitInputShape {
 }
 
 #[implements("FR-356-AC-12")]
-fn inherent_method_key(crate_name: &str, self_type: &str, method: &str) -> String {
+fn inherent_method_key(self_type: &TypeSymbol, method: &str) -> String {
     format!(
-        "{crate_name}::{}::{method}",
-        self_type.rsplit("::").next().unwrap_or(self_type)
+        "{}::{}::{method}",
+        self_type.module_path.join("::"),
+        self_type.name
+    )
+}
+
+#[implements("FR-356-AC-12")]
+fn inherent_type_symbol(ty: &syn::Type, module_path: &[String]) -> Option<TypeSymbol> {
+    let syn::Type::Path(path) = ty else {
+        return None;
+    };
+    if path.qself.is_some() {
+        return None;
+    }
+    let segments: Vec<String> = path
+        .path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect();
+    resolve_type_symbol(
+        &segments,
+        module_path,
+        &segments.first().cloned().into_iter().collect(),
     )
 }
 
@@ -1808,6 +1840,105 @@ mod tests {
         scan_source, Allowlist, AllowlistEntry, AllowlistReason, Finding,
     };
     use ix_trace_rs::trace;
+
+    #[trace("TC-3301", "FR-356-AC-12")]
+    #[test]
+    fn qualified_direct_recursion_is_not_discarded_as_a_self_edge() {
+        for source in [
+            "mod nested { pub fn recur() { super::nested::recur(); } }",
+            "mod nested { pub fn recur() { crate::nested::recur(); } }",
+            "mod nested { pub fn recur() { self::recur(); } }",
+            "fn recur() { nested::step(); } mod nested { fn step() { super::recur(); } }",
+        ] {
+            let findings = scan_source(source, "src/lib.rs", "fixture").unwrap();
+            assert!(
+                !findings.is_empty(),
+                "qualified recursion escaped: {source}"
+            );
+            let error = compare_allowlist(
+                &findings,
+                &Allowlist {
+                    entries: Vec::new(),
+                },
+            )
+            .unwrap_err();
+            assert!(error.contains("unallowlisted"), "{error}");
+            if !source.starts_with("fn recur") {
+                assert_eq!(findings.len(), 1);
+                assert_eq!(findings[0].kind, "direct-function");
+                assert_eq!(findings[0].item_path, "fixture::nested::recur");
+            }
+        }
+    }
+
+    #[trace("TC-3301", "FR-356-AC-12")]
+    #[test]
+    fn owning_self_paths_resolve_to_the_enclosing_struct_and_enum() {
+        let findings = scan_source(
+            r#"
+            mod nested {
+                struct Node { next: Option<Box<Self>> }
+                enum Tree { Leaf, Children(Vec<Arc<Self>>) }
+                struct Borrowed<'a> { next: Option<&'a Self> }
+            }
+        "#,
+            "src/lib.rs",
+            "fixture",
+        )
+        .unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .map(|finding| (finding.kind.as_str(), finding.item_path.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("recursive-type", "fixture::nested::Node"),
+                ("recursive-type", "fixture::nested::Tree")
+            ]
+        );
+        assert!(compare_allowlist(
+            &findings,
+            &Allowlist {
+                entries: Vec::new()
+            }
+        )
+        .unwrap_err()
+        .contains("unallowlisted recursive-type fixture::nested::Node"));
+    }
+
+    #[trace("TC-3301", "FR-356-AC-12")]
+    #[test]
+    fn inherent_methods_suppress_only_the_same_module_qualified_type() {
+        let source = r#"
+            mod first { pub struct Node; impl Node { pub fn run(&self) {} } }
+            mod second {
+                pub struct Node;
+                pub trait Run { fn run(&self); }
+                impl Run for Node { fn run(&self) { self.run(); } }
+            }
+            mod third {
+                pub struct Node;
+                pub trait Run { fn run(&self); }
+                impl Run for Node { fn run(&self) { self.run(); } }
+            }
+            impl crate::third::Node { fn run(&self) {} }
+        "#;
+        let findings = scan_source(source, "src/lib.rs", "fixture").unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].kind, "direct-function");
+        assert_eq!(
+            findings[0].item_path,
+            "fixture::second::Node::impl[Run]::run"
+        );
+        assert!(compare_allowlist(
+            &findings,
+            &Allowlist {
+                entries: Vec::new()
+            }
+        )
+        .unwrap_err()
+        .contains("unallowlisted direct-function fixture::second::Node::impl[Run]::run"));
+    }
 
     #[trace("TC-3301", "FR-356-AC-12")]
     #[test]
