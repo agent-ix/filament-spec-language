@@ -56,7 +56,16 @@ pub(super) fn with_replay<T>(
     request: &HyperReplayRequest<'_, '_>,
     read: impl FnOnce(&HyperReplay<'_, '_>) -> Result<T, ReplayRefusal>,
 ) -> Result<T, ReplayRefusal> {
-    let named = &request.instance;
+    with_subjects(request, |clause, owned| {
+        read_instance(request, clause, owned, read)
+    })
+}
+
+/// Reconstruct the authored clause and its alias systems before instance admission.
+pub(crate) fn with_subjects<T>(
+    request: &HyperReplayRequest<'_, '_>,
+    read: impl FnOnce(&CheckedHyperClause, &[ModelSystem<'_>]) -> Result<T, ReplayRefusal>,
+) -> Result<T, ReplayRefusal> {
     let first = request
         .subjects
         .first()
@@ -120,6 +129,17 @@ pub(super) fn with_replay<T>(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(ReplayRefusal::Admission)?;
+    read(&clause, &owned)
+}
+
+fn read_instance<T>(
+    request: &HyperReplayRequest<'_, '_>,
+    clause: &CheckedHyperClause,
+    owned: &[ModelSystem<'_>],
+    read: impl FnOnce(&HyperReplay<'_, '_>) -> Result<T, ReplayRefusal>,
+) -> Result<T, ReplayRefusal> {
+    let named = &request.instance;
+    let evaluator_clause = clause.evaluator_view();
     let slot = |alias: &str| {
         clause
             .aliases()
@@ -201,7 +221,7 @@ pub(super) fn with_replay<T>(
             })
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
-    let input = first.simulation().input;
+    let input = request.subjects[0].simulation().input;
     let letters =
         CheckedHyperLetters::for_evaluator(input.evaluator, &evaluator_clause, systems.clone())
             .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;

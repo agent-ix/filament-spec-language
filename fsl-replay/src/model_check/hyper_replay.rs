@@ -49,10 +49,8 @@
 //!   `Inconclusive`. A trace of a projected counterexample has no loop and no
 //!   fairness to check.
 //!
-//! The facade entry `replay_model_trace_tuple` recompiles the package and
-//! resolves the clause, which the S4 emission of a hyper clause will supply;
-//! this function takes the recompiled clause and the admitted systems it
-//! would hand over. A counterexample that breaks FSpec FR-400's reader rules
+//! The check entries resolve their clause and reconstruct their systems from
+//! the checked owner and native bindings. A counterexample that breaks FSpec FR-400's reader rules
 //! is refused here as the shape it breaks. The `step-tuple` arm joins with
 //! its replay. An `Undefined` counterexample of an `align skip` clause holds
 //! skipped steps, unmarked, and is refused as not yet implemented.
@@ -78,8 +76,7 @@ use std::collections::BTreeSet;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, HyperForm};
+use fsl_semantics::check::{CheckedHyperClause, HyperForm};
 use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -95,11 +92,14 @@ use crate::model_check::replay::{
     LoopState, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue, Position,
 };
 
+pub(crate) mod subject;
+pub use subject::HyperReplayRequest;
+
 /// What replaying a hyper counterexample reads beside the traces: the
 /// recompiled clause, each trace variable's admitted system, the instance the
 /// counterexample binds, the seams to the clause's atoms and `match`, and the
 /// evaluation budget.
-pub struct HyperReplay<'a, 's> {
+pub(crate) struct HyperReplay<'a, 's> {
     /// The recompiled clause.
     pub clause: &'a CheckedHyperClause,
     /// Span-free evaluator projection of the checked clause.
@@ -127,22 +127,8 @@ pub struct HyperReplay<'a, 's> {
     pub cancel: &'a Cancel,
 }
 
-/// Inputs for replaying a FR-179 `step-tuple` counterexample.
-pub struct ModelRelationReplay<'a, 's> {
-    /// The recompiled relation.
-    pub relation: &'a CheckedModelRelation,
-    /// The package that owns the checked relation body.
-    pub package: &'a CheckedPackage,
-    /// One admitted model system per execution, in binding order.
-    pub systems: Vec<&'a ModelSystem<'s>>,
-    /// The relation body's evaluation budget.
-    pub meter: ScalarLimits,
-    /// The replay cancellation handle.
-    pub cancel: &'a Cancel,
-}
-
 /// Source-free inputs for replaying the same HP-1 execution tuple.
-pub struct ModelRelationReplayInput<'a, 's> {
+pub(crate) struct ModelRelationReplayInput<'a, 's> {
     /// The admitted relation's execution facts.
     pub relation: &'a ModelRelationDescriptor,
     /// The route's evaluator, keyed by the claim occurrence.
@@ -160,21 +146,12 @@ pub struct ModelRelationReplayInput<'a, 's> {
 /// the execution's named operation. The relation body is then recomputed over
 /// those transitions.
 pub fn replay_model_relation_tuple(
-    replay: &ModelRelationReplay<'_, '_>,
+    request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    let relation = ModelRelationDescriptor::of_source(replay.package, replay.relation)
-        .map_err(|_| fault("relation-descriptor-owned-by-package"))?;
-    replay_model_relation_input(
-        &ModelRelationReplayInput {
-            relation: &relation,
-            evaluator: replay.package,
-            systems: replay.systems.clone(),
-            meter: replay.meter,
-            cancel: replay.cancel,
-        },
-        counterexample,
-    )
+    subject::with_relation(request, |replay| {
+        replay_model_relation_on(replay, counterexample)
+    })
 }
 
 /// Replay an HP-1 tuple through its route's evaluator without source inputs.
@@ -182,7 +159,7 @@ pub fn replay_model_relation_tuple(
 /// # Errors
 ///
 /// Refuses malformed execution traces or inconsistent admitted inputs.
-pub fn replay_model_relation_input(
+fn replay_model_relation_on(
     replay: &ModelRelationReplayInput<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
@@ -350,6 +327,15 @@ pub fn replay_model_relation_input(
 ///
 /// [`ReplayRefusal`] as above.
 pub fn replay_hyper_trace_tuple(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    subject::with_replay(request, |replay| {
+        replay_hyper_trace_on(replay, counterexample)
+    })
+}
+
+fn replay_hyper_trace_on(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
@@ -424,6 +410,22 @@ pub fn replay_hyper_trace_tuple(
 /// Check an HP-2 candidate witness using the same trace, `μ_U` and fairness
 /// checks as counterexample replay, without reading the clause body.
 pub fn check_match_witness(
+    request: &HyperReplayRequest<'_, '_>,
+    witness: &MatchWitness,
+    replay_limits: ReplayLimits,
+) -> MatchWitnessCheck {
+    if let Err(bound) = BoundExceeded::check(witness.measured_bytes(), replay_limits) {
+        return MatchWitnessCheck::Refused(ReplayRefusal::Request(
+            crate::request::ReplayRequestRefusal::BoundExceeded(bound),
+        ));
+    }
+    subject::with_replay(request, |replay| {
+        Ok(check_match_witness_on(replay, witness, replay_limits))
+    })
+    .unwrap_or_else(MatchWitnessCheck::Refused)
+}
+
+fn check_match_witness_on(
     replay: &HyperReplay<'_, '_>,
     witness: &MatchWitness,
     replay_limits: ReplayLimits,

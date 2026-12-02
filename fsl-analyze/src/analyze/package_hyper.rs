@@ -219,29 +219,12 @@ impl<'a> PackageHyperSubject<'a> {
             &certificate,
             cancel,
             |payload| {
-                let fault = |cause| {
-                    fsl_replay::ReplayRefusal::Fault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "package-hyper-item",
-                            cause,
-                        ),
-                    )
-                };
-                let instance = super::hyper_route::counterexample_instance(
-                    source_clause,
-                    &owned,
-                    &slot_of,
-                    &payload.instance,
-                )
-                .ok_or_else(|| fault("counterexample-instance"))?;
                 fsl_replay::replay_hyper_trace_tuple(
-                    &fsl_replay::HyperReplay {
-                        clause: source_clause,
-                        evaluator_clause: evaluator_clause.clone(),
-                        systems: systems.clone(),
-                        instance: &instance,
-                        letters: &letters,
-                        matcher: &matcher,
+                    &fsl_replay::HyperReplayRequest {
+                        subjects: super::hyper_route::checked_hyper_subjects(&subjects)?,
+                        claim: occurrence.clone(),
+                        instance: payload.instance.clone(),
+                        position_limit: crate::plan::MODEL_BASED_POSITIONS,
                         meter: limits.accounting,
                         max_witness_set: form.limits.max_witness_set,
                         max_states: u64::try_from(form.limits.limits.max_states)

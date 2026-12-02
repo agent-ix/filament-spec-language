@@ -381,8 +381,7 @@ pub use model_check::hyper_outcome::{
     BoundCovers, HyperOutcome, HyperReducedScope, HyperReductionCause,
 };
 pub use model_check::hyper_replay::{
-    check_match_witness, replay_hyper_trace_tuple, replay_model_relation_input,
-    replay_model_relation_tuple, HyperReplay, ModelRelationReplay, ModelRelationReplayInput,
+    check_match_witness, replay_hyper_trace_tuple, replay_model_relation_tuple, HyperReplayRequest,
 };
 pub use model_check::hyper_settle::{
     settle_hyper_check, settle_hyper_form, settle_hyper_smt, settle_model_relation_check,

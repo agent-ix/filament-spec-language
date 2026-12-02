@@ -12,7 +12,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    replay_hyper_trace_tuple, settle_hyper_check, BoundCovers, HyperOutcome, HyperReplay,
+    replay_hyper_trace_tuple, settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest,
     IncompleteCause, InconclusiveCause, RunStats, UndecidedCause,
 };
 use fsl_route::Mode;
@@ -50,6 +50,7 @@ pub(super) fn hyper_item<'a>(
     let input = analysis.model.clone();
     let binding = binding.clone();
     let form = form.clone();
+    let replay_claim = key.clone();
     Some(
         AnalyzeItem::new(
             index,
@@ -195,24 +196,12 @@ pub(super) fn hyper_item<'a>(
                     Some(&certificate),
                     cancel,
                     |payload| {
-                        let instance =
-                            counterexample_instance(clause, &owned, &slot_of, &payload.instance)
-                                .ok_or_else(|| {
-                                    fsl_replay::ReplayRefusal::Fault(
-                                        filament_semantic_value::catalog::InternalFault::new(
-                                            "hyper-item",
-                                            "counterexample-instance",
-                                        ),
-                                    )
-                                })?;
                         replay_hyper_trace_tuple(
-                            &HyperReplay {
-                                clause,
-                                evaluator_clause: evaluator_clause.clone(),
-                                systems: systems.clone(),
-                                instance: &instance,
-                                letters: &letters,
-                                matcher: &matcher,
+                            &HyperReplayRequest {
+                                subjects: checked_hyper_subjects(&subjects)?,
+                                claim: replay_claim.clone(),
+                                instance: payload.instance.clone(),
+                                position_limit: crate::plan::MODEL_BASED_POSITIONS,
                                 meter: limits.accounting,
                                 max_witness_set: form.limits.max_witness_set,
                                 max_states: u64::try_from(form.limits.limits.max_states)
@@ -645,12 +634,15 @@ fn run_relation(
         &certificate,
         cancel,
         |payload| {
-            fsl_replay::replay_model_relation_input(
-                &fsl_replay::ModelRelationReplayInput {
-                    relation,
-                    evaluator: input.evaluator,
-                    systems: systems.iter().collect(),
+            fsl_replay::replay_model_relation_tuple(
+                &HyperReplayRequest {
+                    subjects: checked_hyper_subjects(&subjects)?,
+                    claim: relation.occurrence().clone(),
+                    instance: Vec::new(),
+                    position_limit: crate::plan::MODEL_BASED_POSITIONS,
                     meter: limits.accounting,
+                    max_witness_set: form.limits.max_witness_set,
+                    max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
                     cancel,
                 },
                 payload,
@@ -733,36 +725,24 @@ impl<'a> PackageRelationSubject<'a> {
     }
 }
 
-/// The instance a counterexample names: the tuple of FR-125 "Instancing" over
-/// the clause's parameters (the producer's one derivation, `claim_instance_tuples`)
-/// whose keys are the counterexample's. `None` when no tuple matches or the
-/// clause has no instance.
-pub(super) fn counterexample_instance(
-    clause: &fsl_semantics::check::CheckedHyperClause,
-    owned: &[fsl_eval::simulation::model::ModelSystem<'_>],
-    slot_of: &impl Fn(&str) -> Option<usize>,
-    named: &[(String, String)],
-) -> Option<Vec<fsl_eval::hyper::ParameterBinding>> {
-    let mut requests = Vec::with_capacity(clause.parameters().len());
-    for parameter in clause.parameters() {
-        requests.push(crate::model_check::ParameterRequest {
-            name: parameter.name.as_str(),
-            object: &parameter.object,
-            system: owned.get(slot_of(parameter.alias.as_str())?)?,
-        });
-    }
-    let subjects: Vec<_> = owned.iter().collect();
-    crate::model_check::claim_instance_tuples(&subjects, &requests)
-        .ok()?
-        .into_iter()
-        .find(|tuple| {
-            tuple.len() == named.len()
-                && tuple.iter().all(|binding| {
-                    named.iter().any(|(name, key)| {
-                        name == &binding.parameter && key == &binding.instance.key
-                    })
+/// Preserve the invocation's native bindings, proof bounds and resource handles.
+pub(super) fn checked_hyper_subjects<'a>(
+    subjects: &[ModelSubject<'a>],
+) -> Result<Vec<fsl_replay::CheckedSubject<'a>>, fsl_replay::ReplayRefusal> {
+    subjects
+        .iter()
+        .map(|subject| {
+            fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                .ok_or_else(|| {
+                    fsl_replay::ReplayRefusal::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "hyper-item",
+                            "subject-has-checked-owner",
+                        ),
+                    )
                 })
         })
+        .collect()
 }
 
 /// The replay of one HP-5 instance's written evidence through the replay
