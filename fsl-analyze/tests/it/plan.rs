@@ -158,6 +158,24 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
                 Some("safe")
             );
             assert!(outcome.dispositions[1].1.result.is_none());
+            document.nodes[1].method.name = "model_based_test".into();
+            let calls = negotiate.calls.borrow().len();
+            let failure = execute_plan(
+                &world.package,
+                &document,
+                &inputs(&world, &document),
+                &engines,
+                &negotiate,
+                &limits,
+                &Cancel::new(),
+            )
+            .expect_err("an unknown model-based-test claim still fails consumer preflight");
+            let StageFailure::Fault(failure) = failure else {
+                panic!("unknown claim keeps its typed internal fault");
+            };
+            assert_eq!(failure.stage(), "verification-plan");
+            assert_eq!(failure.invariant(), "unknown-plan-claim");
+            assert_eq!(negotiate.calls.borrow().len(), calls);
             document.format = "invalid".into();
             document.package = "different-package".into();
             document.nodes[1].name = document.nodes[0].name.clone();
