@@ -163,7 +163,7 @@ fn sb_protocol_obligation(
 /// TC-664 step 3: the full protocol obligations retain each effective
 /// memory model; the same SB claim holds under SC and is violated under
 /// TSO and RA. Source TSO and selected TSO identify the same obligation.
-#[trace("TC-664")]
+#[trace("TC-664", "FR-219-AC-3")]
 #[test]
 fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
     let sc = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
@@ -2639,7 +2639,7 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
 /// same run settles `InstanceBoundReached`, including at a completed depth
 /// horizon. A shallower horizon reached before either bound is ordinary
 /// `BoundReached`.
-#[trace("TC-654")]
+#[trace("TC-654", "FR-209-AC-4")]
 #[test]
 fn the_memory_bound_settles_before_the_instance_bound() {
     let run = format!(
