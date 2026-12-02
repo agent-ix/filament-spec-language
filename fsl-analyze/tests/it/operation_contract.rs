@@ -164,7 +164,7 @@ fn refuted(record: &AnalyzeRecord) -> &fsl_replay::contract_check::ContractCount
     assert!(
         matches!(terminal(record), TerminalValue::Refuted),
         "expected refuted: {:?}",
-        terminal(record)
+        record.settlement
     );
     let counterexample = record
         .contract_check
@@ -1057,6 +1057,38 @@ mod simulation {
             ContractObligation::SimulationInitial
         );
         assert!(counterexample.executions[0].operation.is_none());
+    }
+
+    #[trace("FSpec-FR-485-AC-9", "FSpec-FR-485-AC-18", "FR-1051-AC-4")]
+    #[test]
+    fn the_native_simulation_handoff_reproduces_an_initial_mapping_failure() {
+        let world = Cas::with(
+            Variant {
+                concrete_value: 1,
+                ..Variant::CAS
+            },
+            &cas_refines_counter(),
+        );
+        let claim = item(&world, None);
+        let request = ContractRequest {
+            package: Some(world.package()),
+            input: None,
+            claim: select_contract(world.package(), &claim).expect("selects the initial rule"),
+            subject: world.concrete_request(UNLIMITED),
+            abstract_subject: Some(AbstractSubject {
+                package: world.package(),
+                initial: vec![world.abstract_initial()],
+            }),
+            max_cases: None,
+        };
+        let outcome = fsl_analyze::contract_check::check_contract(request, &Cancel::new());
+        assert!(
+            matches!(
+                outcome,
+                Ok(fsl_analyze::contract_check::ContractOutcome::Refuted(..))
+            ),
+            "native simulation handoff: {outcome:?}",
+        );
     }
 
     /// An initial state of two counters has no context object: the violation
