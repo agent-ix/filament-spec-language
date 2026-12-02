@@ -150,6 +150,51 @@ fn the_search_certificates_are_accepted() {
     );
 }
 
+/// ADR-018 V-6: the core refuses a certificate when a reached timed
+/// successor relation contains a refused operation guard.
+#[trace("FR-245-AC-1")]
+#[test]
+fn a_refused_timed_guard_does_not_supply_certificate_edges() {
+    let (base, certificate) = no_late_reply();
+    let claim = "temporal NoLateReply using inf over (c: M::Call) clock \"model-steps\" on origin \
+         { always holds(not c.late) }\n";
+    let body = crate::analyze_family_support::rpc_body_with(4, ">= 1", ">=", claim).replace(
+        "not self.inflight and (self.phase = 2 or self.phase = 3)",
+        "narrow(self.phase + 3) >= 0",
+    );
+    let body = format!("function narrow using v(n: Integer): Int[0, 2] pure {{ n }}\n{body}");
+    let refused = crate::timed_world::world_with_mode(
+        &crate::zone_search::rpc_document(),
+        &format!("{}{}", crate::zone_search::TIMED, INFINITE),
+        &body,
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    assert_eq!(
+        base.package.graph().temporal_clauses()[0].clause().name(),
+        "NoLateReply"
+    );
+    let system = refused.system();
+    let node = &refused.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("the claim has letters");
+    let check = fsl_replay::check_zone_certificate(
+        fsl_replay::ZoneCertificateRequest {
+            simulation: refused.request(),
+            model: "M",
+            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            item: fsl_replay::CertifiedItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+        },
+        &certificate.obligation,
+        certificate_item,
+        &certificate,
+        CertificateCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert_eq!(check, Err(ZoneCertificateRefusal::Undecided));
+}
+
 /// Part of FR-245-AC-2 and FR-245-AC-7 (TC-700, TC-1197): each tampering of
 /// `NoLateReply`'s certificate is rejected at its rule and locus. Removing
 /// a node leaves the first edge that named it `SuccessorMissing` at that

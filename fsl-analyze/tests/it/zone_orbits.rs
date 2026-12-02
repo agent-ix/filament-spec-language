@@ -247,9 +247,12 @@ fn bound_to(counterexample: &TemporalCounterexample) -> &str {
 fn undecided_clause(outcome: &Outcome) -> String {
     match outcome {
         ZoneCheckOutcome::Undecided {
-            cause: ZoneUndecided::UndecidedSuccessor(stop),
+            cause:
+                ZoneUndecided::UndecidedSuccessor(fsl_eval::simulation::model::TimedStop::Undecided(
+                    reading,
+                )),
             ..
-        } => format!("{stop:?}"),
+        } if reading.cause.is_none() => format!("{reading:?}"),
         other => panic!("expected Undecided(UndecidedSuccessor), got {other:?}"),
     }
 }

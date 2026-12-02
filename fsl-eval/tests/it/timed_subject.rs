@@ -1771,6 +1771,20 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
         timed.is_urgent(initial.discrete()).is_err(),
         "a refused urgent guard is undecided, not a disabled operation"
     );
+    assert!(
+        matches!(
+            timed.guarded_steps(initial.discrete()),
+            Err(fsl_eval::simulation::model::TimedStop::Undecided(_))
+        ),
+        "ordinary timed step expansion preserves the refusal"
+    );
+    assert!(
+        matches!(
+            timed.steps_reading_undefined_as_disabled(&initial),
+            Err(fsl_eval::simulation::model::TimedStop::Undecided(_))
+        ),
+        "the undefined-as-disabled route still preserves a refusal"
+    );
 }
 
 /// Part of FR-231-AC-2 (TC-686): a behaviour of `Rpc` that ends at the
