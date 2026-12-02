@@ -42,7 +42,13 @@ fn corpus() -> [ProtocolCase; 3] {
         },
         ProtocolCase {
             name: "deadlocked-order",
-            body: order_protocol(false),
+            body: order_protocol(false)
+                .replace("capacity 4 overflow reject", "capacity 1 overflow block")
+                .replace(
+                    "send Placed via Order as (placed: Ack) { true };",
+                    "send Placed via Order as (placed: Ack) { true };\n\
+                     send Blocked via Order as (blocked: Ack) { true };",
+                ),
             subject: json!({"protocol": {"protocol": "Flow", "over": over,
                 "roles": {"Buyer": binding, "Seller": binding}}}),
             item: json!({"claim": "Flow", "kind": "temporal-satisfaction",
