@@ -223,8 +223,8 @@ pub fn fuzz(data: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay::spine::{ClauseRunStage, TemporalVerdict};
     use ix_trace_rs::trace;
-    use spine::{ClauseRunStage, TemporalVerdict};
 
     #[test]
     #[trace("FR-329-AC-1")]
