@@ -18,7 +18,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
 use filament_contract_model::NativeJoinChargeKind;
 use filament_exact::{NodeKey, NodeKeyView, PathSegmentView};
@@ -194,6 +194,34 @@ impl<B: SourceUseBudget> Payment<'_, B> {
         Ok(())
     }
 
+    fn reserve_entry<K: Eq + Hash, V, S: BuildHasher>(
+        &mut self,
+        entries: &mut HashMap<K, V, S>,
+    ) -> Result<(), SourceUseRefusal<B::Error>> {
+        if entries.capacity() == 0 {
+            self.charge(NativeJoinChargeKind::Storage, 1)?;
+        }
+        self.charge(NativeJoinChargeKind::Storage, 1)?;
+        if self.budget.is_some() {
+            entries
+                .len()
+                .checked_add(1)
+                .and_then(|len| len.checked_mul(std::mem::size_of::<(K, V)>()))
+                .ok_or(SourceUseRefusal::SizeOverflow(self.locus))?;
+            if entries.len() == entries.capacity() && !entries.is_empty() {
+                self.work(entries.len() as u128)?;
+            }
+            entries
+                .try_reserve(1)
+                .map_err(|source| SourceUseRefusal::EntryAllocation {
+                    additional: 1,
+                    source,
+                    locus: self.locus,
+                })?;
+        }
+        Ok(())
+    }
+
     #[implements("FR-531-AC-68")]
     fn compare_text(
         &mut self,
@@ -281,6 +309,8 @@ struct Ranking<'k> {
     ids: HashMap<usize, usize, BuildHasherDefault<IdentityHasher>>,
     shapes: Vec<Shape<'k>>,
     texts: Vec<TextFact<'k>>,
+    /// Established relative native order, which survives insertion and rotation.
+    relative_order: HashMap<(usize, usize), Ordering>,
     /// Each shape's class.
     class_of: Vec<usize>,
     /// Each class's representative shape.
@@ -342,6 +372,7 @@ impl<'k> Ranking<'k> {
             ids: HashMap::with_hasher(BuildHasherDefault::default()),
             shapes: Vec::new(),
             texts: Vec::new(),
+            relative_order: HashMap::new(),
             class_of: Vec::new(),
             representative: Vec::new(),
             left: Vec::new(),
@@ -379,27 +410,7 @@ impl<'k> Ranking<'k> {
         payment: &mut Payment<'_, B>,
     ) -> Result<(), SourceUseRefusal<B::Error>> {
         payment.work(1)?;
-        if self.ids.capacity() == 0 {
-            payment.charge(NativeJoinChargeKind::Storage, 1)?;
-        }
-        payment.charge(NativeJoinChargeKind::Storage, 1)?;
-        if payment.budget.is_some() {
-            self.ids
-                .len()
-                .checked_add(1)
-                .and_then(|len| len.checked_mul(std::mem::size_of::<(usize, usize)>()))
-                .ok_or(SourceUseRefusal::SizeOverflow(payment.locus))?;
-            if self.ids.len() == self.ids.capacity() && !self.ids.is_empty() {
-                payment.work(self.ids.len() as u128)?;
-            }
-            self.ids
-                .try_reserve(1)
-                .map_err(|source| SourceUseRefusal::EntryAllocation {
-                    additional: 1,
-                    source,
-                    locus: payment.locus,
-                })?;
-        }
+        payment.reserve_entry(&mut self.ids)?;
         self.ids.insert(identity(key), shape);
         Ok(())
     }
@@ -738,19 +749,34 @@ impl<'k> Ranking<'k> {
     /// Placed shapes `a` and `b` by their classes' ranks.
     #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn compare_classes_using<B: SourceUseBudget>(
-        &self,
+        &mut self,
         a: usize,
         b: usize,
         payment: &mut Payment<'_, B>,
     ) -> Result<Ordering, SourceUseRefusal<B::Error>> {
         let (a, b) = (self.class_of[a], self.class_of[b]);
         if a == b {
-            Ok(Ordering::Equal)
-        } else {
-            Ok(self
-                .rank_using(a, payment)?
-                .cmp(&self.rank_using(b, payment)?))
+            return Ok(Ordering::Equal);
         }
+        // Class-index order only addresses a symmetric fact. It never decides
+        // semantic order; a miss keeps both original native rank walks.
+        payment.work(1)?;
+        let (pair, reverse) = if a < b {
+            ((a, b), false)
+        } else {
+            ((b, a), true)
+        };
+        if let Some(order) = self.relative_order.get(&pair).copied() {
+            return Ok(if reverse { order.reverse() } else { order });
+        }
+        let order = self
+            .rank_using(a, payment)?
+            .cmp(&self.rank_using(b, payment)?);
+        payment.work(1)?;
+        payment.reserve_entry(&mut self.relative_order)?;
+        self.relative_order
+            .insert(pair, if reverse { order.reverse() } else { order });
+        Ok(order)
     }
 
     /// Every class's rank, by an in-order walk.
@@ -907,6 +933,142 @@ mod tests {
             assert_eq!(bound, exact.limits[at] - 1);
             assert!(attempted > bound);
             assert_eq!(locus, SourceUseLocus::Root(3));
+        }
+    }
+
+    #[trace("FR-531-AC-67", "FR-531-AC-68")]
+    #[test]
+    fn paid_relative_order_survives_rank_changes_and_denies_unpaid_retention() {
+        fn prepared<'a>(
+            left: &'a NodeKey,
+            right: &'a NodeKey,
+            budget: &mut Allowance,
+            locus: SourceUseLocus,
+        ) -> (Ranking<'a>, usize, usize) {
+            let mut ranking = Ranking::new();
+            let mut payment = Payment {
+                budget: Some(budget),
+                locus,
+            };
+            // Reverse native order so class-index order cannot satisfy the oracle.
+            for key in [right, left] {
+                ranking
+                    .class_using(key.view(), &mut payment)
+                    .expect("paid key class");
+            }
+            let a = ranking
+                .built_using(left.view(), &mut payment)
+                .expect("paid shape lookup")
+                .expect("retained left shape");
+            let b = ranking
+                .built_using(right.view(), &mut payment)
+                .expect("paid shape lookup")
+                .expect("retained right shape");
+            (ranking, a, b)
+        }
+        let left = chain(64, "m");
+        let right = chain(64, "z");
+        let before_both = NodeKey::new("a", vec![text("first")], 0).unwrap();
+        let locus = SourceUseLocus::CanonicalNode(9);
+        let unlimited = || Allowance {
+            limits: [u128::MAX; 2],
+            spent: [0; 2],
+        };
+        let mut budget = unlimited();
+        let (mut ranking, a, b) = prepared(&left, &right, &mut budget, locus);
+        let pair = (ranking.class_of[b], ranking.class_of[a]);
+        assert!(pair.0 < pair.1);
+        assert!(!ranking.relative_order.contains_key(&pair));
+        let start = budget.spent;
+        let order = ranking
+            .compare_classes_using(
+                a,
+                b,
+                &mut Payment {
+                    budget: Some(&mut budget),
+                    locus,
+                },
+            )
+            .expect("original native rank comparison");
+        assert_eq!(order, left.cmp(&right));
+        let cold = [budget.spent[0] - start[0], budget.spent[1] - start[1]];
+        assert!(cold.iter().all(|cost| *cost > 0));
+        let old_rank = ranking
+            .rank_using(
+                ranking.class_of[a],
+                &mut Payment {
+                    budget: Some(&mut budget),
+                    locus,
+                },
+            )
+            .expect("old native rank");
+        ranking
+            .class_using(
+                before_both.view(),
+                &mut Payment {
+                    budget: Some(&mut budget),
+                    locus,
+                },
+            )
+            .expect("insert before both existing classes");
+        let new_rank = ranking
+            .rank_using(
+                ranking.class_of[a],
+                &mut Payment {
+                    budget: Some(&mut budget),
+                    locus,
+                },
+            )
+            .expect("new native rank");
+        assert!(new_rank > old_rank, "actual numeric ranks changed");
+        for (a, b, expected) in [(a, b, order), (b, a, order.reverse())] {
+            let before = budget.spent;
+            let actual = ranking
+                .compare_classes_using(
+                    a,
+                    b,
+                    &mut Payment {
+                        budget: Some(&mut budget),
+                        locus,
+                    },
+                )
+                .expect("warm relative native order");
+            assert_eq!(actual, expected);
+            assert!(budget.spent[0] - before[0] < cold[0]);
+            assert_eq!(budget.spent[1], before[1], "no new fact on a hit");
+        }
+        for at in 0..2 {
+            let mut short = unlimited();
+            let (mut ranking, a, b) = prepared(&left, &right, &mut short, locus);
+            short.limits[at] = short.spent[at] + cold[at] - 1;
+            let error = ranking
+                .compare_classes_using(
+                    a,
+                    b,
+                    &mut Payment {
+                        budget: Some(&mut short),
+                        locus,
+                    },
+                )
+                .expect_err("first unpaid comparison fact retention");
+            let SourceUseRefusal::Budget((kind, bound, attempted, denied_locus)) = error else {
+                panic!("native allowance denial: {error:?}")
+            };
+            assert_eq!(
+                kind,
+                if at == 0 {
+                    NativeJoinChargeKind::Work
+                } else {
+                    NativeJoinChargeKind::Storage
+                }
+            );
+            assert_eq!(bound, short.limits[at]);
+            assert!(attempted > bound);
+            assert_eq!(denied_locus, locus);
+            assert!(
+                !ranking.relative_order.contains_key(&pair),
+                "no unpaid fact retained"
+            );
         }
     }
 
