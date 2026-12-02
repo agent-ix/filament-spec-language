@@ -4,9 +4,61 @@
 use super::super::{
     is_refuted, objective_mismatch, relabelled, settle_limited, settle_witness_tampered,
 };
-use super::{model, parity, proof, quantile, ratio, refutation, skew_with_prefix};
+use super::{
+    accepted, document_limits, key, model, parity, proof, quantile, ratio, refutation,
+    rejected_rule, set_key, skew_with_prefix, structural_refusal, subsystem,
+};
 use crate::timed_world::{self, World};
+use filament_exact::{Cancel, CancelCause};
+use fsl_analyze::analyze::claim_identity;
+use fsl_replay::{
+    ExactProbabilityCertificateCheck, InconclusiveCause, ProbabilisticSchedulerChoice,
+    ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimit, ProductAction,
+    TerminalValue,
+};
 use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+fn public_keys(doc: &Value) {
+    let rows = doc["values"].as_array().expect("values");
+    assert!(!rows.is_empty());
+    for row in rows {
+        let product = key(row);
+        assert_eq!(product.as_array().expect("product key").len(), 8);
+        let clocks = product[4][1][4].as_array().expect("model clocks");
+        assert_eq!(clocks.len(), 1, "only the declared model clock is public");
+        assert_eq!(clocks[0][0][1], "x");
+        assert_eq!(product[4][1][5][0], "elapsed");
+        assert!(
+            product[7].is_null() || product[7][0] == "tied",
+            "private race/source bookkeeping cannot become a pending state: {product}"
+        );
+    }
+}
+
+fn round_trip(doc: &Value, subsystem: bool) -> Value {
+    let typed = fsl_replay::read_probability_certificate(
+        &serde_json::to_vec(doc).expect("document"),
+        document_limits(),
+        &Cancel::new(),
+    )
+    .expect("the real reader accepts mixed elapsed evidence");
+    let bytes = if subsystem {
+        fsl_replay::write_elapsed_quantile_subsystem(&typed, document_limits(), &Cancel::new())
+    } else {
+        fsl_replay::write_probability_certificate(&typed, document_limits(), &Cancel::new())
+    }
+    .expect("the real writer retains mixed elapsed evidence");
+    let read = fsl_replay::read_probability_certificate(&bytes, document_limits(), &Cancel::new())
+        .expect("the written evidence reads back");
+    assert_eq!(read, typed);
+    let written: Value = serde_json::from_slice(&bytes).expect("written document");
+    assert_eq!(
+        &written, doc,
+        "canonical write/read retains all class-row evidence"
+    );
+    written
+}
 
 fn race(claims: &str) -> World {
     model(
@@ -32,7 +84,7 @@ fn race(claims: &str) -> World {
     )
 }
 
-#[trace("FR-877-AC-20")]
+#[trace("FR-877-AC-20", "FR-921-AC-34", "FR-921-AC-35")]
 #[test]
 fn mixed_elapsed_quantile_uses_the_complete_conditioned_race_kernel() {
     let world = race(
@@ -41,12 +93,20 @@ fn mixed_elapsed_quantile_uses_the_complete_conditioned_race_kernel() {
             + &quantile("Refuted", "0.75", "<= 1 ms")),
     );
     proof(&world, "Lower", ratio(0, 1), "lower");
-    proof(&world, "Upper", ratio(-1, 2), "upper");
+    let upper = proof(&world, "Upper", ratio(-1, 2), "upper");
+    assert!(upper["values"]
+        .as_array()
+        .expect("values")
+        .iter()
+        .any(|row| key(row)[5][2] == "complete"));
+    // Completion freezes the objective, but the source's legal idle tail
+    // continues. A false global source lock would permit inactive value 0
+    // instead of the independently checked upper value -1/2.
     let witness = refutation(&world, "Refuted", ratio(1, 2));
     assert!(!witness.scheduler.is_empty());
 }
 
-#[trace("FR-877-AC-19", "FR-877-AC-20", "FR-877-AC-22")]
+#[trace("FR-877-AC-19", "FR-877-AC-20", "FR-877-AC-22", "FR-920-AC-14")]
 #[test]
 fn mixed_elapsed_workload_retains_residual_transform_optimization() {
     let claims = (quantile("Lower", "0.5", "<= 1 ms") + &quantile("Upper", "0.5", ">= 1 ms"))
@@ -70,6 +130,9 @@ fn mixed_elapsed_workload_retains_residual_transform_optimization() {
     ] {
         let doc = proof(&world, name, value, kind);
         assert_eq!(doc["objective"]["optimization"], expected);
+        let written = round_trip(&doc, false);
+        assert!(accepted(&world, name, &written));
+        public_keys(&written);
         for spelling in ["workload", other] {
             assert!(objective_mismatch(
                 &world,
@@ -80,7 +143,7 @@ fn mixed_elapsed_workload_retains_residual_transform_optimization() {
     }
 }
 
-#[trace("FR-877-AC-9", "FR-877-AC-22")]
+#[trace("FR-877-AC-9", "FR-877-AC-22", "FR-921-AC-34")]
 #[test]
 fn omitting_one_given_branch_cannot_refute_a_mixed_elapsed_quantile() {
     let world = race(&quantile("Refuted", "0.75", "<= 1 ms"));
@@ -90,9 +153,188 @@ fn omitting_one_given_branch_cannot_refute_a_mixed_elapsed_quantile() {
     parity(&settle_witness_tampered(&world, "Refuted", |offered| {
         *offered = witness.clone();
     }));
+    let mut repeated = refutation(&world, "Refuted", ratio(1, 2));
+    repeated.paths.push(repeated.paths[0].clone());
+    let record = settle_witness_tampered(&world, "Refuted", move |offered| {
+        *offered = repeated.clone();
+    });
+    assert!(
+        matches!(
+            record.terminal().expect("terminal stop").value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+                | TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
+        ),
+        "repeating a positive branch cannot establish refutation: {record:#?}"
+    );
+    assert!(record.probabilistic_counterexample.is_none());
 }
 
-#[trace("FR-877-AC-9", "FR-877-AC-22")]
+#[trace("FR-877-AC-9", "FR-877-AC-22", "FR-921-AC-34")]
+#[test]
+fn mixed_elapsed_checker_rejects_missing_or_repeated_rows_and_forged_elapsed_values() {
+    let world =
+        race(&(quantile("Upper", "0.5", ">= 1 ms") + &quantile("Refuted", "0.75", "<= 1 ms")));
+    let honest = proof(&world, "Upper", ratio(-1, 2), "upper");
+    for mutate_clock in [false, true] {
+        let mut changed = honest.clone();
+        let row = changed["values"]
+            .as_array_mut()
+            .expect("values")
+            .iter_mut()
+            .find(|row| key(row)[5][2] == "active")
+            .expect("later activation is reachable");
+        if mutate_clock {
+            let mut product = key(row);
+            product[4][1][5][3] = json!("999");
+            set_key(row, &product);
+        } else {
+            row["value"] = json!({"numerator": "-1", "denominator": "1"});
+        }
+        assert_eq!(
+            rejected_rule(&world, "Upper", &changed),
+            if mutate_clock {
+                ProbabilityCertificateRule::Malformed
+            } else {
+                ProbabilityCertificateRule::InequalityFails
+            },
+        );
+    }
+    let witness = refutation(&world, "Refuted", ratio(1, 2));
+    for repeated in [false, true] {
+        let mut changed = witness.clone();
+        let rows = changed
+            .scheduler
+            .iter_mut()
+            .find_map(|(_, choice)| match choice {
+                ProbabilisticSchedulerChoice::Deterministic(ProductAction::FreeDelays(rows)) => {
+                    Some(rows)
+                }
+                _ => None,
+            })
+            .expect("the independently replayed policy selects a class race");
+        assert_eq!(rows.len(), 2);
+        if repeated {
+            rows.insert(1, rows[0].clone());
+        } else {
+            rows.pop();
+        }
+        structural_refusal(&settle_witness_tampered(
+            &world,
+            "Refuted",
+            move |offered| {
+                *offered = changed.clone();
+            },
+        ));
+    }
+}
+
+#[trace("FR-877-AC-22", "FR-921-AC-35")]
+#[test]
+fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuous_evidence() {
+    let world = race(&quantile("Upper", "0.5", ">= 1 ms"));
+    let doc = proof(&world, "Upper", ratio(-1, 2), "upper");
+    let bytes = serde_json::to_vec(&doc).expect("document");
+    let claims = world.package.graph().probabilistic_model().claims();
+    let identity = claim_identity(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Upper")
+            .expect("claim"),
+    )
+    .expect("claim identity");
+    let subject = world.checker();
+    let run =
+        |limits, cancel: &Cancel| subject.check_document(claims, &identity, &bytes, limits, cancel);
+    let limits = document_limits();
+    assert!(matches!(
+        run(limits, &Cancel::new()),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+    ));
+    for (offered, expected) in [
+        (
+            fsl_replay::ProbabilityDocumentLimits {
+                storage_bytes: 0,
+                ..limits
+            },
+            ProbabilityDocumentLimit::StorageBytes,
+        ),
+        (
+            fsl_replay::ProbabilityDocumentLimits {
+                states: 0,
+                ..limits
+            },
+            ProbabilityDocumentLimit::States,
+        ),
+        (
+            fsl_replay::ProbabilityDocumentLimits {
+                scalar_bits: 0,
+                ..limits
+            },
+            ProbabilityDocumentLimit::RationalBits,
+        ),
+    ] {
+        let actual = run(offered, &Cancel::new());
+        assert!(
+            matches!(actual, Err(ProbabilityDocumentError::Limit { limit, .. }) if limit == expected),
+            "{expected:?}: {actual:?}"
+        );
+    }
+    let mut no_work = limits;
+    no_work.accounting.work_units = 0;
+    let actual = run(no_work, &Cancel::new());
+    assert!(
+        matches!(actual, Err(ProbabilityDocumentError::Accounting(_))),
+        "{actual:?}"
+    );
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
+    assert_eq!(
+        run(limits, &cancel),
+        Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+    );
+}
+
+#[trace("FR-877-AC-15", "FR-877-AC-22", "FR-921-AC-35")]
+#[test]
+fn mixed_elapsed_zero_time_toggle_cannot_be_valued_as_a_divergent_stay() {
+    let world = model(
+        &timed_world::document(&["x"], &[
+            ("start", &["phase", "inflight", "x"]),
+            ("toggle", &["retried"]),
+            ("done", &["phase", "late"]),
+        ]),
+        "pre Start using v on M::Call::start { self.phase = 0 }\n\
+         post Started using v on M::Call::start { self.phase = 1 and self.inflight = true and self.x = 0 ms }\n\
+         delay M::Call::start ~ discrete { 0 ms: 1 };\n\
+         pre Toggle using v on M::Call::toggle { self.phase = 1 }\n\
+         post Toggled using v on M::Call::toggle { self.retried = not self.retried }\n\
+         pre Done using v on M::Call::done { self.phase = 1 }\n\
+         post Finished using v on M::Call::done { self.phase = 2 and self.late = true }\n\
+         delay M::Call::done ~ discrete { 2 ms: 1 };\n\
+         time invariant During when { self.phase = 1 } { self.x <= 2 ms }\n",
+        &quantile("Upper", "0.5", ">= 1.5 ms"),
+    );
+    // Every admissible continuation completes at elapsed 2, so the strict
+    // indicator is 0 and its signed reward is -1/2. Toggling forever at the
+    // same instant cannot turn that active component into a legal zero stay.
+    let mut forged = proof(&world, "Upper", ratio(-1, 2), "upper");
+    let mut active = 0;
+    for row in forged["values"].as_array_mut().expect("values") {
+        if key(row)[5][2] == "active" {
+            row["value"] = json!({"numerator": "0", "denominator": "1"});
+            active += 1;
+        }
+    }
+    assert!(active > 0);
+    assert_eq!(
+        rejected_rule(&world, "Upper", &forged),
+        ProbabilityCertificateRule::InequalityFails
+    );
+}
+
+#[trace("FR-877-AC-9", "FR-877-AC-22", "FR-920-AC-14", "FR-921-AC-34")]
 #[test]
 fn a_compact_mixed_elapsed_refutation_keeps_whole_public_actions() {
     let world = race(&quantile("Refuted", "0.75", "<= 1 ms"));
@@ -107,6 +349,33 @@ fn a_compact_mixed_elapsed_refutation_keeps_whole_public_actions() {
     assert!(witness.paths.is_empty());
     assert!(witness.subsystem.is_some());
     assert!(!witness.scheduler.is_empty());
+    public_keys(&round_trip(&subsystem(witness), true));
+    let mut races = 0;
+    for (_, choice) in &witness.scheduler {
+        if let ProbabilisticSchedulerChoice::Deterministic(
+            action @ ProductAction::FreeDelays(rows),
+        ) = choice
+        {
+            races += 1;
+            assert_eq!(
+                rows.len(),
+                2,
+                "both conditioned given vectors remain public"
+            );
+            assert!(rows
+                .iter()
+                .all(|row| row.given.len() == 1 && row.free.len() == 1));
+            let bytes = action.to_bytes().expect("class-row action writer");
+            assert_eq!(
+                ProductAction::parse(&bytes).expect("class-row action reader"),
+                *action
+            );
+        }
+    }
+    assert!(
+        races > 0,
+        "the compact public policy contains a conditioned class race"
+    );
 }
 
 #[trace("FR-877-AC-21")]
@@ -123,7 +392,7 @@ fn a_given_prefix_preserves_the_dense_elapsed_skew_suffix() {
     refutation(&world, "UpperRefuted", ratio(1, 2));
 }
 
-#[trace("FR-877-AC-16", "FR-877-AC-21")]
+#[trace("FR-877-AC-16", "FR-877-AC-21", "FR-921-AC-35")]
 #[test]
 fn a_mixed_race_crossing_the_private_tick_keeps_inactive_divergence() {
     let claims = quantile("Upper", "0.5", ">= 1.5 ms");
@@ -148,5 +417,6 @@ fn a_mixed_race_crossing_the_private_tick_keeps_inactive_divergence() {
          time invariant During when { self.phase = 1 } { self.x <= 2 ms }\n",
         &claims,
     );
-    proof(&world, "Upper", ratio(0, 1), "upper");
+    let doc = proof(&world, "Upper", ratio(0, 1), "upper");
+    public_keys(&round_trip(&doc, false));
 }
