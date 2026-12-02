@@ -177,16 +177,48 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
     assert_ne!(sc_identity, ra_identity);
     assert_ne!(tso_identity, ra_identity);
     assert_eq!(sb_protocol_obligation(&tso, &[]), tso_identity);
+    let claim = |selection: &[MemorySelection]| {
+        let mut subject = sc.subject(selection);
+        // The default 1M I2 budget refused this fixture at 1,000,005 units.
+        // Keep that admission issue separate from the memory-model oracle.
+        subject.model.simulation.emit =
+            subject
+                .model
+                .simulation
+                .emit
+                .with_read(fsl_package::V2ReadLimits {
+                    work: 2_000_000,
+                    ..subject.model.simulation.emit.read_limits()
+                });
+        check_protocol(
+            ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                workers: 1,
+                temporal_clock_selections: sc.temporal_clock_selections(),
+                subject,
+                item: ModelCheckItem::Clause {
+                    clause: sc.checked().graph().temporal_clauses()[0].clause(),
+                    letters: sc.letters,
+                },
+                max_depth: None,
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: None,
+                limits: ModelCheckLimits::default(),
+                ignore_memory_constraints: false,
+            },
+            &Cancel::new(),
+        )
+        .expect("the SB claim admits within its explicit I2 work budget")
+    };
+    assert!(matches!(claim(&[]), ModelCheckOutcome::Holds { .. }));
     assert!(matches!(
-        sc.claim(&[], None),
-        ModelCheckOutcome::Holds { .. }
-    ));
-    assert!(matches!(
-        sc.claim(&selected_tso, None),
+        claim(&selected_tso),
         ModelCheckOutcome::Violated { .. }
     ));
     assert!(matches!(
-        sc.claim(&selected_ra, None),
+        claim(&selected_ra),
         ModelCheckOutcome::Violated { .. }
     ));
 }
