@@ -916,19 +916,6 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         }))
     }
 
-    /// [`Self::document`] as JSON.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::document`].
-    fn wire(
-        &self,
-        counterexample: &ContractCounterexample,
-    ) -> Result<serde_json::Value, crate::CounterexampleWireError> {
-        serde_json::to_value(self.document(counterexample)?)
-            .map_err(|_| crate::CounterexampleWireError::Unspelled("contract counterexample"))
-    }
-
     /// `counterexample` as its FSpec FR-485 document: each state the FR-181
     /// typed `record` of the context object, each argument beside its
     /// parameter's declaration identity. The document is unbound-only: it
@@ -1119,7 +1106,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         };
         let evaluated = match self.violations(&case, Some(&recorded)) {
             Ok(evaluated) => evaluated,
-            Err(Stop::Expansion(_)) => return Ok(None),
+            Err(Stop::Expansion) => return Ok(None),
             Err(Stop::Fault(fault)) => return Err(fault),
         };
         for found in evaluated.violations {
@@ -1239,7 +1226,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         let wanted = serde_json::to_value(document).map_err(|_| fault("a-document-serializes"))?;
         let evaluated = match self.violations(&case, Some(&application)) {
             Ok(evaluated) => evaluated,
-            Err(Stop::Expansion(_)) => return Ok(ReadDocument::NotReproduced(None)),
+            Err(Stop::Expansion) => return Ok(ReadDocument::NotReproduced(None)),
             Err(Stop::Fault(fault)) => return Err(fault),
         };
         for found in evaluated.violations {
@@ -1269,7 +1256,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     ) -> Result<Option<DeclarationKey>, InternalFault> {
         let stop = |stop: Stop| match stop {
             Stop::Fault(fault) => fault,
-            Stop::Expansion(_) => fault("a-context-key-reads-no-budget"),
+            Stop::Expansion => fault("a-context-key-reads-no-budget"),
         };
         Ok(match (&self.claim.target, obligation) {
             (
@@ -2093,13 +2080,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 evaluated.undecided = true;
             }
             StepVerdict::Stopped(_) => {
-                return Err(Stop::Expansion(ExpansionStop {
-                    cause: filament_semantic_value::catalog::CatalogCode::new(
-                        "resource_exhausted",
-                        "insufficient-next-charge",
-                    ),
-                    limit: None,
-                }));
+                return Err(Stop::Expansion);
             }
             StepVerdict::Fault(fault) => return Err(Stop::Fault(fault)),
         }
@@ -2140,12 +2121,12 @@ fn open_contracts(cases: &OperationCases, evaluated: &mut Evaluated) {
 
 /// Why an evaluation stopped before a verdict.
 enum Stop {
-    Expansion(ExpansionStop),
+    Expansion,
     Fault(InternalFault),
 }
 
 impl From<ExpansionStop> for Stop {
-    fn from(stop: ExpansionStop) -> Self {
-        Self::Expansion(stop)
+    fn from(_: ExpansionStop) -> Self {
+        Self::Expansion
     }
 }

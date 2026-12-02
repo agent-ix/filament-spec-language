@@ -1316,56 +1316,6 @@ mod simulation {
         assert!(execution["abstract_arguments"].is_array(), "{execution}");
     }
 
-    /// The source route's refinement facts of a CAS world, as the arm reads
-    /// them.
-    struct CasSimulation<'w>(&'w Cas);
-
-    impl fsl_replay::contract_check::ContractSimulationInput for CasSimulation<'_> {
-        fn refinement(&self) -> &dyn fsl_replay::RefinementRead {
-            self.0.refinement()
-        }
-
-        fn proof_eligible(&self) -> bool {
-            self.0.refinement().proof_eligible()
-        }
-
-        fn operation(
-            &self,
-            row: usize,
-        ) -> Option<fsl_replay::contract_check::ContractOperationIdentity> {
-            let (declaring, name) = self.0.refinement().steps().get(row)?.concrete_operation()?;
-            let anchor = self
-                .0
-                .package()
-                .graph()
-                .operation_anchor_of(declaring.clone(), name)?
-                .clone();
-            Some(fsl_replay::contract_check::ContractOperationIdentity {
-                declaring,
-                name: name.to_owned(),
-                anchor,
-            })
-        }
-
-        fn world(&self) -> &dyn fsl_replay::RefinementWorld {
-            self.0.package()
-        }
-
-        fn abstract_initial(&self) -> &[fsl_semantics::model::observation::DocumentRef] {
-            &[]
-        }
-
-        fn typed_value_json(&self, value: &filament_exact::Value) -> Option<serde_json::Value> {
-            let scope = self.0.package().graph().scope();
-            fsl_eval::simulation::model::typed_value_json(
-                value,
-                scope.types(),
-                scope.variant_types(),
-                scope.enums(),
-            )
-        }
-    }
-
     /// FSpec FR-485-AC-21: a received `simulation-step` document replays from
     /// its records with the rule's arguments read from the recorded
     /// `abstract_arguments`: the written document reproduces, and the same

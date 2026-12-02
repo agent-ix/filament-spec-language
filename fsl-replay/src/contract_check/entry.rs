@@ -86,7 +86,7 @@ pub fn read_contract_counterexample_document(
 struct Simulation<'a> {
     refinement: &'a dyn RefinementRead,
     world: &'a dyn RefinementWorld,
-    operations: Vec<ContractOperationIdentity>,
+    operations: Vec<Option<ContractOperationIdentity>>,
     initial: &'a [DocumentRef],
 }
 
@@ -98,7 +98,7 @@ impl ContractSimulationInput for Simulation<'_> {
         true
     }
     fn operation(&self, row: usize) -> Option<ContractOperationIdentity> {
-        self.operations.get(row).cloned()
+        self.operations.get(row).cloned().flatten()
     }
     fn world(&self) -> &dyn RefinementWorld {
         self.world
@@ -143,20 +143,17 @@ fn with_target<R>(
                     .steps()
                     .iter()
                     .map(|step| {
-                        let (declaring, name) = step
-                            .concrete_operation()
-                            .ok_or_else(|| fault("a-simulation-row-is-an-operation-row"))?;
+                        let (declaring, name) = step.concrete_operation()?;
                         let anchor = package
                             .graph()
-                            .operation_anchor_of(declaring.clone(), name)
-                            .ok_or_else(|| fault("a-simulation-operation-has-an-anchor"))?;
-                        Ok(ContractOperationIdentity {
+                            .operation_anchor_of(declaring.clone(), name)?;
+                        Some(ContractOperationIdentity {
                             declaring,
                             name: name.to_owned(),
                             anchor,
                         })
                     })
-                    .collect::<Result<Vec<_>, ContractRefusal>>()?;
+                    .collect();
                 let simulation = Simulation {
                     refinement,
                     world: package,
@@ -218,29 +215,18 @@ fn with_package<R>(
         .steps()
         .iter()
         .map(|row| {
-            let node = row
-                .source_node
-                .as_ref()
-                .ok_or_else(|| fault("a-simulation-row-is-an-operation-row"))?;
-            let (context, name) = package
-                .operation_anchor(node)
-                .ok_or_else(|| fault("a-simulation-operation-has-an-anchor"))?;
-            let key = package
-                .object_declaration_key(context)
-                .ok_or_else(|| fault("operation-owner-is-admitted"))?;
-            let declaring = model
-                .type_identity(&key)
-                .ok_or_else(|| fault("operation-owner-is-admitted"))?;
-            let anchor = package
-                .node_key(node)
-                .ok_or_else(|| fault("a-simulation-operation-has-an-anchor"))?;
-            Ok(ContractOperationIdentity {
+            let node = row.source_node.as_ref()?;
+            let (context, name) = package.operation_anchor(node)?;
+            let key = package.object_declaration_key(context)?;
+            let declaring = model.type_identity(&key)?;
+            let anchor = package.node_key(node)?;
+            Some(ContractOperationIdentity {
                 declaring,
                 name,
                 anchor,
             })
         })
-        .collect::<Result<Vec<_>, ContractRefusal>>()?;
+        .collect();
     let claim = ContractClaim {
         claim: request.claim.clone(),
         form: ContractForm::Simulation,
