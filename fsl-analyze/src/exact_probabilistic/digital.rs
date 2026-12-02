@@ -2373,8 +2373,11 @@ impl<'c> Builder<'_, '_, 'c> {
                 ClockPlace::Integer(_) | ClockPlace::Saturated => 0,
             })
             .collect();
-        residual::read_key(self.formula()?, &residual::encode(residual), &classes)
-            .map(|_| ())
+        let formula = self.formula()?;
+        let member = residual::encode(residual);
+        let read = residual::read_key(formula, &member, &classes);
+        quire_canonical::drop_value(member);
+        read.map(|_| ())
             .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
     }
 
@@ -2767,7 +2770,10 @@ impl<'c> Builder<'_, '_, 'c> {
             ]),
             _ => JsonValue::Null,
         });
-        let monitor = match &state.residual {
+        // The residual's monitor member is built last, after every step that can
+        // refuse, and handed to a consumer that drops it from a heap stack: a
+        // deep member is not stack-safe to drop (QSL-3996).
+        let with_residual = |monitor: Option<JsonValue>| match &state.residual {
             Some(residual) => Some(residual::monitor_key(residual)),
             None => monitor,
         };
@@ -2785,6 +2791,7 @@ impl<'c> Builder<'_, '_, 'c> {
             return Err(fault("a-region-key-has-no-tie-decision-state").into());
         }
         let key = if self.subdivisions == 1 {
+            let pending = self.tied_pending(&state.tied)?;
             digital_probability_product_key(DigitalProductKeyInput {
                 binding,
                 discrete,
@@ -2804,12 +2811,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 tail,
                 monitor: match &window_key {
                     Some((monitor, _, _)) => Some(monitor.clone()),
-                    None => monitor,
+                    None => with_residual(monitor),
                 },
                 accumulator: window_key
                     .as_ref()
                     .map(|(_, accumulator, _)| accumulator.clone()),
-                pending: self.tied_pending(&state.tied)?,
+                pending,
                 elapsed: measure,
                 window: window_key.as_ref().map(|(_, _, clock)| *clock),
             })
@@ -2819,7 +2826,13 @@ impl<'c> Builder<'_, '_, 'c> {
             let (clocks, claim_clocks) =
                 self.region_places(clocks, deadline, measure, &obligations)?;
             self.check_window_key(state, &clocks)?;
-            RegionKey {
+            let pending = if self.lattice_elapsed || matches!(self.form, Form::WindowFormula { .. })
+            {
+                self.tied_pending(&state.tied)?
+            } else {
+                None
+            };
+            let mut key = RegionKey {
                 binding,
                 discrete,
                 unit,
@@ -2831,16 +2844,15 @@ impl<'c> Builder<'_, '_, 'c> {
                 clocks,
                 claim_clocks,
                 tail,
-                monitor,
+                monitor: with_residual(monitor),
                 accumulator: None,
-                pending: if self.lattice_elapsed || matches!(self.form, Form::WindowFormula { .. })
-                {
-                    self.tied_pending(&state.tied)?
-                } else {
-                    None
-                },
+                pending,
+            };
+            let encoded = key.encode();
+            if let Some(member) = key.monitor.take() {
+                quire_canonical::drop_value(member);
             }
-            .encode()
+            encoded
         }
         .map_err(|_| fault("certificate-timed-product-key-encodes"))?;
         Ok(key)

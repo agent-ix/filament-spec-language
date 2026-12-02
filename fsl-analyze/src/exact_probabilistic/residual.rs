@@ -1368,7 +1368,9 @@ fn jcs(value: &Value) -> Vec<u8> {
 /// The residual's member value (`["window", this]` is the monitor key),
 /// built from a heap stack. The `Value` itself is not stack-safe to drop,
 /// copy or compare when deep; a caller that holds a deep residual uses
-/// [`encode_bytes`].
+/// [`encode_bytes`], or hands the value on to a consumer that does not copy it
+/// and drops it with `quire_canonical::drop_value` (QSL-3996).
+/// [`monitor_key`] holds the same limits.
 pub(super) fn encode<T>(residual: &Residual<T>) -> Value {
     let Ok(member) = fold_tree(&mut EncodeMember(std::marker::PhantomData), residual);
     member
@@ -1550,7 +1552,7 @@ impl Iterator for MemberBytes<'_> {
 
 /// The monitor key member, `["window", residual]`.
 pub(super) fn monitor_key<T>(residual: &Residual<T>) -> Value {
-    json!(["window", encode(residual)])
+    Value::Array(vec![json!("window"), encode(residual)])
 }
 
 /// Flatten, fold constants, remove duplicate operands, sort them on their
@@ -1958,7 +1960,16 @@ impl TailState {
             Tag::Ready => "idle-ready",
             Tag::Delayed => "idle-delayed",
         };
-        jcs(&json!([tag, model, encode(&self.residual)]))
+        // The member is written from bytes: a `Value` of a deep residual is not
+        // stack-safe to copy or drop (QSL-3996). The bytes are `jcs` of the array.
+        let mut key = b"[".to_vec();
+        key.extend(jcs(&json!(tag)));
+        key.push(b',');
+        key.extend(jcs(&Value::Array(model)));
+        key.push(b',');
+        key.extend(encode_bytes(&self.residual));
+        key.push(b']');
+        key
     }
 }
 

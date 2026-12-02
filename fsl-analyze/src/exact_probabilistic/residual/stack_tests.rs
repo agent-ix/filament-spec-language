@@ -9,9 +9,9 @@ use std::cell::RefCell;
 
 use super::{
     advance, chain_sum, decimal, encode, encode_bytes, has_clock_atom, has_operator, jcs,
-    monitor_key, nnf, normalize, read as read_at, read_member, read_obligation, retag, shape,
-    start, tail_truth, time_lock_value, EncodedBytes, Formula, KeyRefusal, Kind, Nnf, Obligation,
-    Operands, Operator, Place, Residual, Source, Window,
+    monitor_key, nnf, normalize, read as read_at, read_key, read_member, read_obligation, retag,
+    shape, start, tail_truth, time_lock_value, EncodedBytes, Formula, KeyRefusal, Kind, Nnf,
+    Obligation, Operands, Operator, Place, Residual, Source, Window,
 };
 
 const DEPTH: usize = 100_000;
@@ -1417,4 +1417,153 @@ fn streamed_byte_order_equals_the_order_of_the_encoded_bytes() {
             );
         }
     }
+}
+
+/// A 100,000-deep residual's monitor member is built, read back, keyed and
+/// dropped on a 512 KiB stack through the paths the digital key takes: the
+/// read-back of `check_window_key`, `digital_probability_product_key` and
+/// `RegionKey::encode`. The key bytes carry the same member the bytes of
+/// `encode_bytes` write, and `jcs(encode)` is `encode_bytes` on the deep
+/// residual and on generated shallow ones.
+#[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+#[test]
+fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
+    use fsl_replay::{DigitalProductKeyInput, DigitalTail, RegionKey};
+
+    for levels in [0, 1, 2, 5, 40, 333] {
+        for sorted in [false, true] {
+            let residual = pending_chain(levels, sorted);
+            assert_eq!(jcs(&encode(&residual)), encode_bytes(&residual));
+            let monitor = monitor_key(&residual);
+            let mut wrapped = b"[\"window\",".to_vec();
+            wrapped.extend(encode_bytes(&residual));
+            wrapped.push(b']');
+            assert_eq!(jcs(&monitor), wrapped);
+        }
+    }
+
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(|| {
+            let source = Source::Always(
+                Window::closed(0, 2),
+                Box::new(Source::Eventually(
+                    Window::closed(0, 2),
+                    Box::new(Source::Atom {
+                        atom: 0,
+                        clocked: false,
+                    }),
+                )),
+            );
+            let formula = Formula::of(&source);
+            drop(source);
+            let residual = pending_chain(DEPTH, true);
+            let mut wrapped = b"[\"window\",".to_vec();
+            wrapped.extend(encode_bytes(&residual));
+            wrapped.push(b']');
+
+            let member = encode(&residual);
+            assert_eq!(
+                quire_canonical::to_vec(&member, quire_canonical::Limits::new(u64::MAX)).unwrap(),
+                encode_bytes(&residual)
+            );
+            let read = read_key(&formula, &member, &[]);
+            quire_canonical::drop_value(member);
+            let read = read.expect("the chain is in normal form");
+            drop(read);
+
+            let monitor = monitor_key(&residual);
+            let product = fsl_replay::digital_probability_product_key(DigitalProductKeyInput {
+                binding: None,
+                discrete: json!([]),
+                unit: json!(["unit", "second"]),
+                scale: 1,
+                clocks: Vec::new(),
+                deadline: None,
+                tail: DigitalTail::Running,
+                monitor: Some(monitor),
+                accumulator: None,
+                pending: None,
+                elapsed: None,
+                window: None,
+            })
+            .expect("the digital key encodes");
+            assert!(product
+                .as_bytes()
+                .windows(wrapped.len())
+                .any(|part| part == wrapped.as_slice()));
+
+            let mut key = RegionKey {
+                binding: None,
+                discrete: json!([]),
+                unit: json!(["unit", "second"]),
+                scale: 1,
+                clocks: Vec::new(),
+                claim_clocks: Vec::new(),
+                tail: DigitalTail::Running,
+                monitor: Some(monitor_key(&residual)),
+                accumulator: None,
+                pending: None,
+                corner: None,
+            };
+            let region = key.encode().expect("the region key encodes");
+            if let Some(member) = key.monitor.take() {
+                quire_canonical::drop_value(member);
+            }
+            assert!(region
+                .as_bytes()
+                .windows(wrapped.len())
+                .any(|part| part == wrapped.as_slice()));
+            drop(residual);
+        })
+        .expect("the thread starts")
+        .join()
+        .expect("no overflow or panic on a 512 KiB stack");
+}
+
+/// The idle tail's state key is the JCS bytes of `[tag, model, member]`, as
+/// the `Value` form wrote them, and a 100,000-deep state is keyed on a
+/// 512 KiB stack.
+#[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+#[test]
+fn the_tail_state_key_is_the_jcs_of_its_array_and_a_deep_one_keys_on_a_small_stack() {
+    use super::{ClockPlace, Tag, TailState};
+
+    let state = |tag, levels, sorted| TailState {
+        tag,
+        model: vec![
+            ClockPlace::Integer(3),
+            ClockPlace::Open {
+                integer: 1,
+                class: 2,
+            },
+            ClockPlace::Saturated,
+        ],
+        residual: pending_chain(levels, sorted),
+    };
+    for tag in [Tag::Ready, Tag::Delayed] {
+        for levels in [0, 1, 7, 100] {
+            let held = state(tag, levels, true);
+            let name = if tag == Tag::Ready {
+                "idle-ready"
+            } else {
+                "idle-delayed"
+            };
+            let old = jcs(&json!([
+                name,
+                [["3", "0"], ["1", "2"], ["saturated"]],
+                encode(&held.residual)
+            ]));
+            assert_eq!(held.key(), old);
+        }
+    }
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(move || {
+            let deep = state(Tag::Ready, DEPTH, true);
+            assert!(deep.key().len() > DEPTH);
+        })
+        .expect("the thread starts")
+        .join()
+        .expect("no overflow or panic on a 512 KiB stack");
 }
