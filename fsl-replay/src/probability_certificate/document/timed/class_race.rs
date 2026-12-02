@@ -825,11 +825,15 @@ impl Race<'_, '_> {
                     )
                     .map_err(|error| admission.refusal(error))
                 };
-                *temporary = temporary.saturating_add(storage.saturating_sub(before));
+                // Successful scopes own the retained row label. Keep their
+                // conservative reservation, including codec scratch, while
+                // the returned scheduler aliases remain live.
+                if result.is_err() {
+                    *temporary = temporary.saturating_add(storage.saturating_sub(before));
+                }
                 let action = result?;
-                reserve_temporary(
+                reserve_storage(
                     storage,
-                    temporary,
                     action
                         .to_bytes()
                         .map_err(|_| ProbabilityDocumentError::Malformed)?

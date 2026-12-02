@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 
 /// Derive a schedule from the source owner's admitted identity facts. The
 /// caller's admission covers both source encoding and checker projection.
-#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-28")]
+#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-25")]
 pub(super) fn schedule(
     system: &ModelSystem<'_>,
     identity: &ScheduledIdentity,
@@ -34,7 +34,7 @@ pub(super) fn schedule(
 /// Project the three distinct source fields, preserving the receiver and
 /// argument documents verbatim. In particular, a clock selector is not a
 /// value to decode and re-encode through the data-value algebra.
-#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-28")]
+#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-25")]
 fn project(
     scope: &ModelKeyScope<'_>,
     operation: &str,
@@ -138,6 +138,7 @@ struct Fields<'a> {
 }
 
 impl Encode for Fields<'_> {
+    #[implements("FR-196-AC-25")]
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
@@ -157,6 +158,7 @@ impl Encode for Fields<'_> {
 struct Receiver<'a>(&'a ObjectReference);
 
 impl Encode for Receiver<'_> {
+    #[implements("FR-196-AC-25")]
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
@@ -196,7 +198,7 @@ pub(super) fn free_delays(
     Ok(ProductAction::FreeDelays(body))
 }
 
-#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-28")]
+#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-25")]
 fn pairs<T: Copy>(
     system: &ModelSystem<'_>,
     entries: &[(ScheduledIdentity, T)],
@@ -283,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-28")]
+    #[trace("FR-196-AC-25")]
     fn source_fields_keep_typed_arguments_and_distinct_opaque_clock_selectors() {
         let cancel = Cancel::new();
         funded(u64::MAX, IdentityLimits::default(), crate::AccountingLimits::default().0, &cancel, |scope| {
@@ -307,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-196-AC-28", "FR-921-AC-29")]
+    #[trace("FR-921-AC-29")]
     fn source_field_projection_retains_actual_storage_work_byte_and_cancel_stops() {
         let receiver = receiver();
         let operation = r#"{"node":"Call/choose","package":"fixture"}"#;

@@ -19,7 +19,7 @@ struct Point {
 }
 
 impl Context<'_, '_, '_> {
-    #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-28", "FR-921-AC-29")]
+    #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-25", "FR-921-AC-29")]
     fn source_schedule(
         &mut self,
         identity: &Identity,
@@ -45,7 +45,11 @@ impl Context<'_, '_, '_> {
             )
             .map_err(|error| admission.refusal(error))
         };
-        *temporary = temporary.saturating_add(self.storage.saturating_sub(before));
+        // The Schedule moves into a live graph label; its successful scope's
+        // conservative reservation must outlive this expansion's scratch.
+        if result.is_err() {
+            *temporary = temporary.saturating_add(self.storage.saturating_sub(before));
+        }
         result
     }
 
@@ -576,7 +580,9 @@ impl Context<'_, '_, '_> {
                     )
                     .map_err(|error| admission.refusal(error))
                 };
-                *temporary = temporary.saturating_add(self.storage.saturating_sub(before));
+                if result.is_err() {
+                    *temporary = temporary.saturating_add(self.storage.saturating_sub(before));
+                }
                 let name = result?;
                 self.mixed_temporary(
                     temporary,
@@ -617,14 +623,23 @@ impl Context<'_, '_, '_> {
             {
                 return Err(Error::Malformed);
             }
-            let aliases = given
-                .iter()
-                .map(|(identity, _)| {
-                    self.source_schedule(identity, temporary)
-                        .map(ProductAction::Identity)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let name = aliases.first().cloned().ok_or(Error::Malformed)?;
+            self.retain(
+                given
+                    .len()
+                    .saturating_mul(std::mem::size_of::<ProductAction>()),
+            )?;
+            let mut aliases = Vec::with_capacity(given.len());
+            for (identity, _) in &given {
+                aliases.push(ProductAction::Identity(
+                    self.source_schedule(identity, temporary)?,
+                ));
+            }
+            if aliases.is_empty() {
+                return Err(Error::Malformed);
+            }
+            let name = aliases.remove(0);
+            // Name itself participates in matching, so the first admitted
+            // label need not be deep-cloned into the additional aliases.
             self.push(
                 graph,
                 at,
@@ -1381,6 +1396,139 @@ pub(super) fn replay_paths(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-921-AC-29", "FR-921-AC-35")]
+    fn multiple_public_expansions_retain_large_argument_labels_under_the_storage_cap() {
+        use crate::{timed_hand_models::every, timed_world};
+
+        let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
+            &["x"],
+            &[("given", &["phase", "x"]), ("free", &["phase", "x"])],
+        ))
+        .expect("the concrete timed package");
+        // A singleton argument has one admitted value, irrespective of its
+        // representation size. It is absent from post-state keys and remains
+        // present in each operation's live schedule label.
+        let digits = "7".repeat(16_384);
+        let mut tag = document["types"][0].clone();
+        tag["identity"] = json!(timed_world::ident("Tag"));
+        tag["displayName"] = json!("Tag");
+        for (at, keyword) in ["min", "max"].iter().enumerate() {
+            tag["constraints"][at]["identity"] =
+                json!(timed_world::ident(&format!("Tag/{keyword}")));
+            tag["constraints"][at]["operands"]["value"] = json!(digits);
+        }
+        for operation in document["types"][1]["operations"]
+            .as_array_mut()
+            .expect("operations")
+        {
+            let mut parameter = timed_world::wire_field("tag", &timed_world::ident("Tag"));
+            parameter["identity"] = json!(format!(
+                "{}/tag",
+                operation["identity"].as_str().expect("identity")
+            ));
+            operation["params"] = json!([parameter]);
+        }
+        document["types"].as_array_mut().expect("types").push(tag);
+        let claim_text = every("Labels", "quantile 0.5 of (elapsed from holds(c.phase = 0) until holds(c.phase = 3) within 4 ms) <= 3 ms");
+        let world = timed_world::world(
+            &serde_json::to_vec(&document).expect("package bytes"),
+            crate::timed_hand_models::PROFILES,
+            &format!("{}\n\
+                pre Given using v on M::Call::given {{ self.phase < 3 }}\n\
+                post GivenNext using v on M::Call::given {{ self.phase = pre(self.phase) + 1 and self.x = 0 ms }}\n\
+                delay M::Call::given ~ discrete {{ 1 ms: 1 }};\n\
+                pre Free using v on M::Call::free {{ self.phase < 3 }}\n\
+                post FreeNext using v on M::Call::free {{ self.phase = pre(self.phase) + 1 and self.x = 0 ms }}\n\
+                time invariant Waiting when {{ self.phase < 3 }} {{ self.x <= 1 ms }}\n\
+                {claim_text}", timed_world::DENSE),
+        );
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Labels")
+            .expect("the checked quantile");
+        let timed = TimedSystem::new(&system, &claim.subject.alias).expect("timed model");
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let scale =
+            certificate_scale(&system, &timed, claim, TimedProbabilityRoute::Region).expect("LCD");
+        let run = |storage_bytes| {
+            let limits = ProbabilityDocumentLimits {
+                storage_bytes,
+                ..limits
+            };
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut ctx = Context {
+                system: &system,
+                timed: &timed,
+                query: super::super::super::query(claim).expect("query"),
+                claim,
+                binding: claim_binding(&system, claim)
+                    .expect("binding")
+                    .map(|b| b.reference),
+                scale,
+                route: TimedProbabilityRoute::Region,
+                delays: DelayClass::Mixed,
+                caps: place_caps(&timed, scale).expect("caps"),
+                window: 4 * scale,
+                threshold: 3 * scale,
+                threshold_negative: false,
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+                edges: 0,
+            };
+            let result = ctx.enumerate(true, &BTreeSet::new());
+            (result, storage)
+        };
+        let (ample, retained) = run(limits.storage_bytes);
+        let graph = ample.expect("ample storage admits the same concrete source");
+        assert!(
+            graph.positions.len() >= 4,
+            "several public states retain labels"
+        );
+        let live_label_bytes = graph
+            .actions
+            .iter()
+            .flatten()
+            .map(|action| {
+                std::iter::once(&action.name)
+                    .chain(&action.aliases)
+                    .map(|name| {
+                        u64::try_from(name.to_bytes().expect("canonical label").len())
+                            .expect("label size")
+                    })
+                    .sum::<u64>()
+            })
+            .sum::<u64>();
+        assert!(live_label_bytes > 16_384);
+        assert!(
+            retained >= live_label_bytes,
+            "live labels need retained storage: {retained} < {live_label_bytes}"
+        );
+        let (small, _) = run(live_label_bytes - 1);
+        assert!(
+            matches!(
+                small,
+                Err(Error::Limit {
+                    limit: ProbabilityDocumentLimit::StorageBytes,
+                    ..
+                })
+            ),
+            "deep live labels cannot be refunded as transient codec scratch"
+        );
+    }
 
     #[test]
     #[trace("FR-921-AC-34")]
