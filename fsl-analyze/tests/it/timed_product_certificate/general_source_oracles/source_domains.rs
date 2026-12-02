@@ -45,13 +45,23 @@ fn collection_source(carry: bool, divergent: bool) -> World {
         "self.ts = sequence[M::Timer { x: 0 ms, n: 1 }]"
     };
     let pulse = if divergent { "self.x = 0 ms" } else { "true" };
+    let setup_time = if carry {
+        "self.x = rational(1, 4) ms"
+    } else {
+        "self.x > 0 ms"
+    };
+    let pulse_time = if carry {
+        "self.x = rational(1, 2) ms"
+    } else {
+        "self.x > 0 ms"
+    };
     let body = format!(
         "{}\
-        pre Setup using v on M::Call::setup {{ self.phase = 0 and self.x > 0 ms }}\n\
+        pre Setup using v on M::Call::setup {{ self.phase = 0 and {setup_time} }}\n\
         post SetUp using v on M::Call::setup {{ self.phase = 1 and {setup} }}\n\
         post SetUpData using v on M::Call::setup {{ self.phase = 1 and size(self.ts) = 1 and \
         forall(e in self.ts: e.n = 1) }}\n\
-        pre Pulse using v on M::Call::pulse {{ self.phase = 1 and self.x > 0 ms }}\n\
+        pre Pulse using v on M::Call::pulse {{ self.phase = 1 and {pulse_time} }}\n\
         post Pulsed using v on M::Call::pulse {{ {pulse} }}\n\
         time invariant Bound when {{ true }} {{ self.x < 1 ms }}\n\
         {}",
@@ -133,7 +143,15 @@ fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
 }
 
 fn context_source(divergent: bool) -> World {
-    let package = timed_world::document(&["x", "v"], &[("pulse", &["x"])]);
+    let mut package: Value =
+        serde_json::from_slice(&timed_world::document(&["x", "v"], &[("pulse", &["x"])]))
+            .expect("clock package");
+    package["types"][1]["fields"]
+        .as_array_mut()
+        .expect("fields")
+        .iter_mut()
+        .find(|field| field["name"] == "v")
+        .expect("optional presence field")["presence"] = json!("optional");
     let pulse = if divergent { "self.x = 0 ms and " } else { "" };
     let body = format!(
         "{}\
@@ -144,7 +162,12 @@ fn context_source(divergent: bool) -> World {
         timed_world::DENSE,
         source_claim(divergent),
     );
-    timed_world::world(&package, PROFILES, &body)
+    timed_world::world_holding(
+        &serde_json::to_vec(&package).expect("clock JSON"),
+        PROFILES,
+        &body,
+        &json!({"v": {"boolean": true}}),
+    )
 }
 
 /// The clocks remain live; the postcondition requires the authentic timed
@@ -179,7 +202,13 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
     if divergent {
         let mut state = start.clone();
         for _ in 0..3 {
-            state = take(timed, &wait(timed, &state, &ratio(1, 2)), "pulse");
+            let x = live_clocks(timed, &state)
+                .into_iter()
+                .find(|(name, _, _)| name == "x")
+                .expect("the bounding clock stays live");
+            let duration = ratio(1, 2).sub(&x.2);
+            assert!(duration > ratio(0, 1));
+            state = take(timed, &wait(timed, &state, &duration), "pulse");
             let x = live_clocks(timed, &state)
                 .into_iter()
                 .find(|(name, _, _)| name == "x")
