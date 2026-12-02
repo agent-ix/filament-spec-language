@@ -2546,9 +2546,9 @@ fn evaluate_arguments(
 /// `_` argument is recorded and never quantified over: it takes the first
 /// value of its parameter's domain over the objects of the abstract
 /// pre-state. When that pre-state is empty because the first concrete state
-/// does not map, its objects are lifted by key through the refinement's
-/// object rows. `None` when the row applies no abstract operation or an
-/// argument has no value.
+/// does not map, its objects are lifted by key through the refinement object
+/// row selected by the parameter's declared type. `None` when the row applies
+/// no abstract operation or an argument has no value.
 #[implements("FSpec-FR-485-AC-21")]
 pub fn abstract_step_arguments(
     refinement: &dyn RefinementRead,
@@ -2574,7 +2574,7 @@ pub fn abstract_step_arguments(
     .ok()?;
     let arguments = arguments?;
     let parameters = abstract_system.operation_parameter_types(operation)?;
-    let mut objects: Vec<ObjectReference> = pre
+    let abstract_objects: Vec<ObjectReference> = pre
         .abstract_states
         .first()
         .into_iter()
@@ -2590,38 +2590,45 @@ pub fn abstract_step_arguments(
                 .ok()
         })
         .collect();
-    if pre.abstract_states.is_empty() {
-        for (key, object) in pre
-            .concrete
-            .populations
-            .values()
-            .flat_map(|objects| objects.iter())
-        {
-            for row in refinement
-                .objects()
-                .filter(|row| row.concrete_type() == &object.type_identity)
-            {
-                let Ok(abstracted) = abstract_system.object_reference(row.abstract_type(), key)
-                else {
-                    continue;
-                };
-                if !objects.contains(&abstracted) {
-                    objects.push(abstracted);
-                }
-            }
-        }
-    }
     let values = arguments
         .supplied
         .into_iter()
         .zip(parameters)
         .map(|(supplied, declared)| match supplied {
             Some(value) => Some(value),
-            None => abstract_system
-                .domain_values(&declared, &objects)
-                .ok()?
-                .into_iter()
-                .next(),
+            None => {
+                let objects: Vec<ObjectReference> = if pre.abstract_states.is_empty() {
+                    pre.concrete
+                        .populations
+                        .values()
+                        .flat_map(|objects| objects.iter())
+                        .filter_map(|(key, object)| {
+                            let concrete = concrete_system
+                                .object_reference(&object.type_identity, key)
+                                .ok()?;
+                            match lift_value(
+                                refinement,
+                                concrete_system,
+                                abstract_system,
+                                Some(&declared),
+                                Value::Reference(concrete),
+                            )
+                            .ok()?
+                            {
+                                Value::Reference(abstracted) => Some(abstracted),
+                                _ => None,
+                            }
+                        })
+                        .collect()
+                } else {
+                    abstract_objects.clone()
+                };
+                abstract_system
+                    .domain_values(&declared, &objects)
+                    .ok()?
+                    .into_iter()
+                    .next()
+            }
         })
         .collect::<Option<Vec<_>>>()?;
     Some((operation.clone(), values))
