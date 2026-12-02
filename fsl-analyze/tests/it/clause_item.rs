@@ -17,7 +17,7 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::Limits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, IncompleteCause, ModelCheckLimit, ModelTraceSettlement, ModelTraceValue,
+    CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement, ModelTraceValue,
     TerminalValue,
 };
 use ix_trace_rs::trace;
@@ -60,6 +60,48 @@ fn run(world: &World, limits: ClauseLimits) -> fsl_analyze::analyze::AnalyzeReco
     let mut engines = Engines::default();
     engines
         .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
+        .expect("one engine");
+    let mut records = analyze_items(
+        &engines,
+        vec![subject.item(RequestIndex::new(0))],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    assert_eq!(records.len(), 1);
+    records.remove(0)
+}
+
+/// A source invocation with its caller-owned ledger, matching the package
+/// fixture's retained output context while keeping the two admissions separate.
+fn subject_with_native_budget(world: &World, limits: ClauseLimits) -> ClauseSubject<'_> {
+    let mut input = fsl_analyze::analyze::RunInput::source(&world.package);
+    input.model = input.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(
+            fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    ClauseSubject::new(
+        &input,
+        world.binding(&["c"]),
+        AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &world.provision,
+        &key,
+        limits,
+    )
+    .expect("the source holds the clause")
+}
+
+fn run_with_native_budget(
+    world: &World,
+    limits: ClauseLimits,
+) -> fsl_analyze::analyze::AnalyzeRecord {
+    let subject = subject_with_native_budget(world, limits);
+    let mut engines = Engines::default();
+    engines
+        .with(Engine::model_check().expect("EN-1's manifest admits"))
         .expect("one engine");
     let mut records = analyze_items(
         &engines,
@@ -523,7 +565,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let source = run(&world, ClauseLimits::default());
+    let source = run_with_native_budget(&world, ClauseLimits::default());
     assert_eq!(
         source.terminal().expect("a terminal record").value(),
         &TerminalValue::Refuted
@@ -558,7 +600,11 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
-    .expect("the package route reads every form");
+    .expect("the package route reads every form")
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     let clause = &world.package.graph().temporal_clauses()[0];
     let key = filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity(),
@@ -635,7 +681,11 @@ fn over_package_route(
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
-    .expect("the package route reads every form");
+    .expect("the package route reads every form")
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     check(
         &input,
         &bytes,
@@ -648,12 +698,11 @@ fn over_package_route(
     );
 }
 
-/// FR-940's package evaluator reads fairness with the source route's exact
-/// record and exit. A capture remains a typed pending fact, never an unknown
-/// clause or a capture fault reached by the engine.
-#[trace("TC-2958", "FR-940-AC-6")]
+/// Package fairness and defined unread captures settle through the public item
+/// route with the source record while consuming the invocation's original ledger.
+#[trace("TC-2958", "FR-940-AC-6", "FR-337-AC-11", "FR-531-AC-69")]
 #[test]
-fn package_fairness_matches_source_and_capture_remains_typed_pending() {
+fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
     let formula = "fair weak M::Counter::inc; eventually holds(c.value = 3)";
     let world = World::new(
         model_world::counter(),
@@ -665,7 +714,7 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let source = run(&world, ClauseLimits::default());
+    let source = run_with_native_budget(&world, ClauseLimits::default());
     let terminal = source.terminal().expect("the source clause settles");
     assert_eq!(terminal.value(), &TerminalValue::Refuted);
     assert_eq!(terminal.value().category().exit_code(), 10);
@@ -701,13 +750,14 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
                 .value()
                 .category()
                 .exit_code(),
-            10
+            10,
+            "{package:?}"
         );
         assert_eq!(format!("{package:?}"), format!("{source:?}"));
     });
 
     {
-        let formula = "capture n: Int[0, 3] = c.value; always holds(c.value >= n)";
+        let formula = "capture n: Int[0, 3] = c.value; always holds(c.value <= 1)";
         let world = World::new(
             model_world::counter(),
             "",
@@ -723,8 +773,26 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
             clause.identity(),
             clause.claim().clone(),
         );
+        let source = run_with_native_budget(&world, ClauseLimits::default());
+        assert_eq!(
+            source
+                .terminal()
+                .expect("the source capture clause settles")
+                .value()
+                .category()
+                .exit_code(),
+            10,
+            "{source:?}",
+        );
         over_package_route(&world, |input, bytes, supply| {
-            let refused = fsl_analyze::analyze::PackageClauseSubject::new(
+            let original = input
+                .input()
+                .reference_budget()
+                .expect("the invocation ledger")
+                .0
+                .clone();
+            let before = original.lock().expect("the original ledger").consumed();
+            let subject = fsl_analyze::analyze::PackageClauseSubject::new(
                 input,
                 bytes,
                 supply,
@@ -733,12 +801,29 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
                 &key,
                 ClauseLimits::default(),
             )
-            .err()
-            .expect("the pending clause is refused");
-            let fsl_analyze::analyze::ClauseItemRefusal::Pending { fact, .. } = refused else {
-                panic!("{formula}: a typed pending refusal, not {refused:?}");
-            };
-            assert_eq!(fact, "capture", "{formula}");
+            .expect("captures are admitted package facts");
+            let mut engines = Engines::default();
+            engines
+                .with(Engine::model_check().expect("EN-1's manifest admits"))
+                .expect("one engine");
+            let mut records = analyze_items(
+                &engines,
+                vec![subject.item(RequestIndex::new(0))],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+            );
+            assert_eq!(records.len(), 1);
+            let package = records.remove(0);
+            assert_eq!(format!("{package:?}"), format!("{source:?}"));
+            assert!(
+                original
+                    .lock()
+                    .expect("the original ledger")
+                    .consumed()
+                    .work
+                    > before.work,
+                "the public capture item charges the already consumed invocation ledger"
+            );
         });
     }
 }
@@ -1122,7 +1207,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
     };
 
     let source = |selected: bool| {
-        subject(&world, ClauseLimits::default())
+        subject_with_native_budget(&world, ClauseLimits::default())
             .configured(temporal(selected))
             .replay_counterexample(&payload)
     };
@@ -1212,7 +1297,8 @@ fn closure_round_trip(formula: &str, stem: usize) {
         .remove(0)
     }
 
-    let source_subject = subject(&world, ClauseLimits::default()).configured(temporal());
+    let source_subject =
+        subject_with_native_budget(&world, ClauseLimits::default()).configured(temporal());
     let source = settle(source_subject.item(RequestIndex::new(0)));
     assert_eq!(
         source.terminal().expect("a terminal record").value(),
@@ -1317,4 +1403,125 @@ fn a_closure_violation_after_a_real_step_settles_refuted_through_its_replayed_la
         "always (holds(c.value = 1) implies eventually holds(c.value = 3))",
         1,
     );
+}
+
+/// The replay of the clause's counterexample, under `work` as the run's
+/// `i2.work_units`.
+fn replay_under_work(
+    world: &World,
+    cx: &fsl_replay::TemporalCounterexample,
+    work: u64,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.read.work = work;
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    ClauseSubject::new(
+        &fsl_analyze::analyze::RunInput::source(&world.package),
+        world.binding(&["c"]),
+        limits,
+        &world.provision,
+        &key,
+        ClauseLimits::default(),
+    )
+    .expect("the package holds the clause")
+    .replay_counterexample(cx)
+}
+
+/// FR-255-AC-57 and FR-255-AC-58: the caller's `i2.work_units` reaches the replay re-read. At
+/// a bound below what the re-read charges it refuses, naming `i2.work_units`
+/// with the bound and the attempted count (the published default of 1000000
+/// would have admitted it); at a raised bound the counterexample replays.
+#[trace("FR-255-AC-57", "FR-255-AC-58")]
+#[test]
+fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() {
+    let world = world();
+    let record = run(&world, ClauseLimits::default());
+    let cx = record
+        .model_check
+        .as_ref()
+        .and_then(|model| model.counterexample.clone())
+        .expect("the run refutes the clause");
+
+    let refusal = replay_under_work(&world, &cx, 1000).expect_err("1000 units cannot re-read");
+    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } =
+        fsl_replay::InconclusiveCause::from_replay_refusal(&refusal)
+    else {
+        panic!("a limit refusal names its limit: {refusal:?}");
+    };
+    assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
+    assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
+    assert_eq!(limit.configured_bound(), 1000);
+    assert!(limit.actual() > 1000, "attempted {}", limit.actual());
+    let rendered = limit
+        .render(fsl_foundation::diagnostic::RequestKind::Replay)
+        .to_string();
+    assert!(rendered.contains("i2.work_units"), "{rendered}");
+
+    let replay = replay_under_work(&world, &cx, 5_000_000).expect("a raised bound replays");
+    assert!(
+        matches!(replay.settlement, ModelTraceSettlement::Reproduced { .. }),
+        "{:?}",
+        replay.settlement
+    );
+}
+
+/// FR-255-AC-57: every replay request the analysis builds carries the run's
+/// `i2.*` bounds through the one helper, and no setting native replay
+/// refuses (FR-255-AC-52).
+#[trace("FR-255-AC-57")]
+#[test]
+fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
+    use fsl_foundation::SettingLimits;
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut expected = std::collections::BTreeMap::new();
+    for (offset, (setting, _)) in limits.read.bounds().into_iter().enumerate() {
+        let bound = 7 + offset as u64;
+        assert!(limits.read.set_bound(setting, bound));
+        expected.insert(setting.name().to_owned(), bound);
+    }
+    let carried = limits.replay_stage_limits();
+    assert_eq!(carried, expected);
+    assert!(carried.keys().all(|name| name.starts_with("i2.")));
+    assert_eq!(carried.len(), 8);
+    // The request decodes every entry: none is refused as unknown.
+    let decoded = carried
+        .iter()
+        .try_fold(fsl_replay::StageLimits::default(), |limits, (name, bound)| {
+            limits.with_named(name, *bound)
+        })
+        .expect("replay carries every i2 setting");
+    assert_eq!(
+        decoded.bound(fsl_foundation::Setting::I2WorkUnits),
+        carried.get("i2.work_units").copied()
+    );
+}
+
+/// FR-255-AC-57 at every site that builds a replay request: each
+/// `stage_limits` member of a replay request in these files is built by
+/// `replay_stage_limits()` of the run's limits, never an empty or default
+/// literal. The count of sites is not pinned. The state-graph and hyper-route
+/// sites need a whole model-check run to reach, so this guards them (and the
+/// shape-based clause site) against reverting to an empty map.
+#[trace("FR-255-AC-57")]
+#[test]
+fn every_replay_request_site_carries_the_runs_stage_limits() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analyze");
+    let mut sites = 0;
+    for file in ["clause_item.rs", "state_graph_item.rs", "hyper_route.rs"] {
+        let source = std::fs::read_to_string(root.join(file)).expect("the site source");
+        for line in source.lines() {
+            let line = line.trim();
+            let Some(value) = line.strip_prefix("stage_limits:") else {
+                continue;
+            };
+            sites += 1;
+            let value = value.trim().trim_end_matches(',');
+            assert!(
+                value.ends_with(".replay_stage_limits()"),
+                "{file}: a replay request's stage_limits is `{value}`, not the run's replay_stage_limits()"
+            );
+        }
+    }
+    assert!(sites > 0, "the scan found no replay request site");
 }

@@ -681,7 +681,7 @@ fn product_key(
         clocks,
         claim_clocks: Vec::new(),
         tail: DigitalTail::Running,
-        monitor: Some(control.to_json()?),
+        monitor: Some(control.to_json()?.into()),
         accumulator: None,
         pending,
         corner: Some(Corner {

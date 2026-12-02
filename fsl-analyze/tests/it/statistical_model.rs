@@ -2366,7 +2366,7 @@ fn the_two_ms_claim_keeps_its_first_violating_behaviours() {
             WitnessValue::Measure(MeasureValue::Value(latency)) => {
                 assert!(*latency > ratio(2, 1), "{latency:?}");
             }
-            WitnessValue::Measure(MeasureValue::Censored) => {}
+            WitnessValue::Measure(MeasureValue::Censored { .. }) => {}
             other => panic!("a measured witness: {other:?}"),
         }
         let product = witness
@@ -3672,10 +3672,12 @@ fn a_run_of_zero_delay_cycles_takes_the_unweighted_fraction() {
 }
 
 /// FSpec FR-407 "Time windows": a delay adds no position. The sampled and the
-/// exact route read the same hand-computed value on each one-behaviour model.
+/// exact route read the same hand-computed value on each one-behaviour model,
+/// the exact one over the region route FR-204-AC-47 states.
 /// `send` is the only step. At 5 ms and 6 ms it lands after the window; at
 /// 4 ms it is the position at 4 ms; under a time invariant the state after
 /// `send` at 2 ms is not quiescent, so it has no stutter position either.
+#[trace("FR-204-AC-47")]
 #[test]
 fn a_timed_formula_reads_no_position_inside_a_delay_on_either_route() {
     const HELD: &str = "time invariant Held when { self.phase = 1 } { self.x <= 10 ms }\n";
@@ -3754,17 +3756,42 @@ fn a_timed_formula_reads_no_position_inside_a_delay_on_either_route() {
         expected.push((name, Some(ratio(i64::from(holds), 1)), holds));
     }
     assert_eq!(sampled, expected, "sampled route");
-    // Each window starts above 0 ms, so ADR-038 reads the claim over clock
-    // regions: until that process is built the exact route stops
-    // `incomplete` (QSL-3495). The hand values above stand.
-    let exact_expected: Vec<_> = expected
-        .iter()
-        .map(|(name, _, _)| (*name, "incomplete".to_owned()))
-        .collect();
+    // Every delay is given and every interval closed, and no window opens at
+    // 0 ms, so FSpec FR-421 "Closed and strict conditions" reads each claim
+    // over clock regions; ADR-038 builds that single-window region process
+    // for given delays. Its value is the hand probability above, the same on
+    // every idle-tail choice, so `>= 0.5` settles `proved` at 1 and
+    // `refuted` at 0 (FR-416 "How claims read a time-lock"):
+    // - Eventually: positions at 0 ms and 5 ms, none at 4 ms: 0, refuted.
+    // - Always: no position at 4 ms, the `always` holds vacuously: 1, proved.
+    // - Until: no position at 4 ms where the right operand holds: 0, refuted.
+    // - Window: positions at 0 ms and 6 ms, none in [3 ms, 5 ms]: 0, refuted.
+    // - AtHorizon: `send`'s post-state at 4 ms has `phase = 1`: 1, proved;
+    //   its idle tail's stutters follow a positive delay, so after 4 ms.
+    // - Invariant: the run ends in a time-lock at the 2 ms position, the
+    //   last one it has, so none is stamped 4 ms: 0, refuted.
+    //
+    // A proof is the checker-accepted certificate's exact value 1; a
+    // refutation is the one path, `send` after its given delay, that misses
+    // the event with probability 1 (FR-204-AC-47).
+    let exact_expected: Vec<_> = [
+        ("Eventually", "refuted violation path-set 1 send@5/1"),
+        ("Always", "proved certified 1/1"),
+        ("Until", "refuted violation path-set 1 send@5/1"),
+        ("Window", "refuted violation path-set 1 send@6/1"),
+        ("AtHorizon", "proved certified 1/1"),
+        ("Invariant", "refuted violation path-set 1 send@2/1"),
+    ]
+    .into_iter()
+    .map(|(name, word)| (name, word.to_owned()))
+    .collect();
     assert_eq!(exact, exact_expected, "exact route");
 }
 
-/// The exact route's outcome word for the claim `name`.
+/// The exact route's outcome for the claim `name`, under a policy that
+/// settles `proved` only on a checker-certified proof: the result word, then
+/// for a proof its certification and exact value, and for a refutation its
+/// category, evidence form, path count and first step with its delay in ms.
 fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
     let item = fsl_analyze::analyze::exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
@@ -3787,16 +3814,46 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
         &engines,
         vec![item],
         &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
+        fsl_replay::CertificationPolicy::RequireCertified,
     )
     .remove(0);
-    let terminal = record.terminal().expect("a terminal record");
-    let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
-        .expect("the outcome serializes");
-    outcome["result"]
-        .as_str()
-        .expect("a result word")
-        .to_owned()
+    let outcome = serde_json::to_value(
+        record
+            .outcome_item(&world.package)
+            .expect("a terminal record")
+            .expect("the outcome item is written"),
+    )
+    .expect("the outcome serializes");
+    let text = |value: &serde_json::Value| value.as_str().expect("a string").to_owned();
+    let result = text(&outcome["result"]);
+    match result.as_str() {
+        "proved" => {
+            let value = &outcome["basis"]["value"];
+            format!(
+                "proved {} {}/{}",
+                text(&outcome["certification"]),
+                text(&value["numerator"]),
+                text(&value["denominator"])
+            )
+        }
+        "refuted" => {
+            let evidence = &outcome["counterexample"]["evidence"];
+            let paths = evidence["paths"].as_array().expect("paths");
+            let step = &paths[0][0];
+            let delay = &step["delay"];
+            let operation = text(&step["transition"]["operation"]);
+            format!(
+                "refuted {} {} {} {}@{}/{}",
+                text(&outcome["category"]),
+                text(&evidence["type"]),
+                paths.len(),
+                operation.rsplit('/').next().expect("a segment"),
+                text(&delay["numerator"]),
+                text(&delay["denominator"])
+            )
+        }
+        _ => result,
+    }
 }
 
 /// TC-709 step 5's fixtures: `send` moves `phase` 0 to 1 and, where `reply`

@@ -1857,19 +1857,23 @@ impl std::fmt::Debug for TimedModel {
 }
 
 impl TimedModel {
-    /// Rebuild the delay tables of an admitted model with required direct
-    /// clock fields and no timed clauses. Package readers attach the verified
-    /// clock-place nodes in runtime field order after joining their provenance.
+    /// Rebuild the delay tables of an admitted model with required dense
+    /// clock places outside collection slots. Package readers attach the
+    /// verified clock-place nodes in runtime field order after joining their
+    /// provenance, then attach the admitted timed clauses.
+    #[implements("FR-940-AC-29")]
     pub(crate) fn direct_dense(
         model: &AdmittedModel,
         identity: String,
         model_node: NodeKey,
     ) -> Option<Self> {
         let clocks = clock_fields(model);
-        if clocks
-            .iter()
-            .any(|clock| clock.guarded || !matches!(clock.path.as_slice(), [PlaceStep::Field(_)]))
-        {
+        if clocks.iter().any(|clock| {
+            clock
+                .path
+                .iter()
+                .any(|step| matches!(step, PlaceStep::Slot(_)))
+        }) {
             return None;
         }
         let dimensions = model

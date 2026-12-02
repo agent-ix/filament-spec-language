@@ -131,6 +131,7 @@ const CLASSES: Classes = Classes {
         "protocol_analysis.rs",
         "reference_budget.rs",
         "reference_codec/json.rs",
+        "reference_codec/output.rs",
         "reference_codec.rs",
         "reference_codec/values.rs",
         "refinement_query/handoff.rs",

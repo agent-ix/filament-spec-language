@@ -485,6 +485,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     )]))
                 }),
         ),
+        RunCause::PackageReadLimit { limit, pointer, .. } => (
+            types::Stage::Request,
+            types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
+        ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),
         RunCause::AnalyzeFault | RunCause::MonitorFault | RunCause::MonitorCancelled => {
             (types::Stage::Output, types::Details::Empty {})
@@ -600,6 +604,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::PackageReadLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) | RunCause::SpineInputLocus { failure, .. } => {
                 failure.refusal.cause()

@@ -38,7 +38,7 @@ use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,
     DocumentRef, ObservationLimits, SelectedAnchor, SelectedObject,
 };
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::{json, Value};
 
 use crate::fspec_standard::{self, Settled};
@@ -1475,9 +1475,30 @@ fn outcome() -> &'static Outcome {
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
+/// Full qualification requires every keyed state-core fixture case to have a
+/// source adapter, independently of the catalog source-coverage registry.
+#[implements("FR-350-AC-21")]
+fn full_qualification_gap(
+    requested: bool,
+    keyed: &[(String, &'static str, String)],
+) -> Option<String> {
+    if !requested || keyed.is_empty() {
+        return None;
+    }
+    let cases = keyed
+        .iter()
+        .map(|(id, ticket, _)| format!("{id} ({ticket})"))
+        .collect::<Vec<_>>();
+    Some(format!(
+        "FSPEC_FULL_QUALIFICATION is set and {} state-core fixture cases remain keyed: {}",
+        cases.len(),
+        cases.join(", ")
+    ))
+}
+
 /// Every state-core case runs through the compiler and is accounted for by
 /// the fixture runner and ticket-key registry.
-#[trace("FR-350-AC-22", "FR-350-AC-23")]
+#[trace("FR-350-AC-21", "FR-350-AC-22", "FR-350-AC-23")]
 #[test]
 fn conformance_fspec_state_core_source_cases() {
     let outcome = outcome();
@@ -1491,9 +1512,33 @@ fn conformance_fspec_state_core_source_cases() {
     if let Err(error) = fspec_standard::report(RUNNER, &tally) {
         panic!("{error}");
     }
+    if let Some(error) = full_qualification_gap(
+        std::env::var_os("FSPEC_FULL_QUALIFICATION").is_some(),
+        &tally.keyed,
+    ) {
+        panic!("{error}");
+    }
     println!(
         "conformance: {} state-core source cases matched",
         tally.matched.len()
+    );
+}
+
+/// FR-350-AC-21 keeps AC-23 state-core case keys as full-qualification gaps.
+#[trace("FR-350-AC-21", "FR-350-AC-23")]
+#[test]
+fn full_qualification_fails_while_a_state_core_case_remains_keyed() {
+    let keyed = vec![(
+        "typing/example".to_owned(),
+        "QSL-3048",
+        "no source adapter".to_owned(),
+    )];
+    assert_eq!(full_qualification_gap(false, &keyed), None);
+    assert_eq!(full_qualification_gap(true, &[]), None);
+    let error = full_qualification_gap(true, &keyed).expect("a keyed state case blocks");
+    assert!(
+        error.contains("FSPEC_FULL_QUALIFICATION") && error.contains("typing/example (QSL-3048)"),
+        "{error}"
     );
 }
 

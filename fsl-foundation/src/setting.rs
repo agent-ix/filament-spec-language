@@ -23,6 +23,8 @@ pub const DEFAULT_ZONE_CHECK_MAX_CHECK_WORK: u64 = 100_000;
 pub const DEFAULT_EMIT_USE_LOCATION_WORK_UNITS: u64 = 16_777_216;
 /// The published consuming-use emission storage allowance (FR-255).
 pub const DEFAULT_EMIT_USE_LOCATION_STORAGE: u64 = 16_777_216;
+/// The published strict I2 read heap-byte allowance (FR-255).
+pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 16_777_216;
 
 /// How a setting's counter accumulates: what a denied charge's count is.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -152,12 +154,17 @@ settings! {
     I2Diagnostics => "i2.diagnostics", "I2 v2 reader", DiagnosticCount, Some(10_000);
     I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(1_000_000);
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
+    I2ReadStorageBytes => "i2.read_storage_bytes", "I2 v2 strict read", InputBytes, Some(DEFAULT_I2_READ_STORAGE_BYTES);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
     EmitUseLocationWorkUnits => "emit.use_location_work_units", "E4 consuming-use metadata", WorkBudget, Some(DEFAULT_EMIT_USE_LOCATION_WORK_UNITS);
     EmitUseLocationStorage => "emit.use_location_storage", "E4 consuming-use metadata", LogicalStorage, Some(DEFAULT_EMIT_USE_LOCATION_STORAGE);
     ExportOutputBytes => "export.output_bytes", "export", InputBytes, Some(16_777_216);
     ExportNodes => "export.nodes", "export", NodeCount, Some(100_000);
     ExportWorkUnits => "export.work_units", "export", WorkBudget, Some(16_777_216);
+    ExportEvidenceMaxWallTime => "export_evidence.max_wall_time", "export_evidence", WorkBudget, Some(120);
+    ExportEvidenceMaxMemory => "export_evidence.max_memory", "export_evidence", InputBytes, Some(2_147_483_648);
+    ExportEvidenceMaxOutput => "export_evidence.max_output", "export_evidence", InputBytes, Some(4_194_304);
+    ExportEvidenceMaxArtifact => "export_evidence.max_artifact", "export_evidence", InputBytes, Some(16_777_216);
     ExploreStates => "explore.states", "exploration", NodeCount, Some(10_000_000);
     ExploreTransitions => "explore.transitions", "exploration", EdgeCount, Some(100_000_000);
     ModelCheckMaxStates => "model_check.max_states", "EN-1 model checker", NodeCount, Some(10_000_000);
@@ -709,12 +716,17 @@ mod tests {
             ("i2.diagnostics", Some(10000)),
             ("i2.work_units", Some(1000000)),
             ("i2.native_join_storage", Some(16777216)),
+            ("i2.read_storage_bytes", Some(16777216)),
             ("emit.output_bytes", Some(16777216)),
             ("emit.use_location_work_units", Some(16777216)),
             ("emit.use_location_storage", Some(16777216)),
             ("export.output_bytes", Some(16777216)),
             ("export.nodes", Some(100000)),
             ("export.work_units", Some(16777216)),
+            ("export_evidence.max_wall_time", Some(120)),
+            ("export_evidence.max_memory", Some(2147483648)),
+            ("export_evidence.max_output", Some(4194304)),
+            ("export_evidence.max_artifact", Some(16777216)),
             ("explore.states", Some(10000000)),
             ("explore.transitions", Some(100000000)),
             ("model_check.max_states", Some(10000000)),

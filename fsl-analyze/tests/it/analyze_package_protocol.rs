@@ -395,6 +395,7 @@ fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
 /// identity in both graphs, and a blocked continuation replays without source.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208", "FR-208-AC-2", "FR-206", "FR-850")]
 #[test]
+#[trace("FR-1048-AC-5")]
 fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
     use fsl_eval::simulation::protocol::StepKind;
     let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
@@ -425,6 +426,7 @@ fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
 /// role bindings retain the source route's typed refusal before exploration.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-5", "FR-531", "FR-850")]
 #[test]
+#[trace("FR-1048-AC-5")]
 fn package_workflow_roles_empty_universe_and_binding_refusal() {
     let ws = Workspace::new("package-workflow-role-empty");
     let controls = channel_send("Released", "order", "order.n = k.v")
@@ -702,10 +704,10 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     }
 }
 
-/// Other declared lifetimes remain an explicit package capability boundary.
-#[trace("TC-2958", "FR-940-AC-6", "FR-531", "FR-208")]
+/// Scope and until lifetimes retain the source route's settlement and replay.
+#[trace("TC-2958", "FR-940-AC-6", "FR-531", "FR-208", "FR-1048-AC-5")]
 #[test]
-fn package_workflow_roles_other_lifetimes_remain_named_refusals() {
+fn package_role_scope_and_until_lifetimes_preserve_source_settlement() {
     for lifetime in ["scope", "until(true)"] {
         let ws = Workspace::new(&format!("package-workflow-role-lifetime-{lifetime}"));
         let controls =
@@ -725,21 +727,253 @@ fn package_workflow_roles_other_lifetimes_remain_named_refusals() {
         let (path, _) = package_request(&ws, &path);
         std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
         let package = analyze(&path);
-        let item = package.item(0);
-        let diagnostic = &item["record"]["diagnostic"];
-        assert_eq!(diagnostic["code"], "unsupported_construct", "{item}");
-        assert_eq!(diagnostic["cause"], "not-yet-implemented", "{item}");
-        assert_eq!(
-            diagnostic["detail"]["fact"], "replicated-role-lifetime",
-            "{item}"
-        );
-        assert_eq!(
-            diagnostic["detail"]["lifetime"],
-            lifetime.split('(').next().expect("lifetime name"),
-            "{item}"
-        );
-        assert!(item.get("exploration").is_none(), "{item}");
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], source.document()["items"]);
     }
+}
+
+/// Scope retirement is folded into the final owned step on both routes.
+#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-3")]
+#[test]
+fn package_scope_roles_retire_in_the_last_owned_step() {
+    use fsl_eval::simulation::protocol::StepKind;
+    let ws = Workspace::new("package-scope-role-lifetime");
+    let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
+    let path = workflow_roles_request(&ws, 2, "scope", false, &controls, "closing");
+    let graph = workflow_role_graph(&ws, &path);
+    let mut attempts = 0;
+    for state in &graph {
+        for (step, next) in &state.steps {
+            assert_ne!(step.kind(), StepKind::Retire, "scope has no retire step");
+            if step.kind() == StepKind::Attempt {
+                attempts += 1;
+                assert_eq!(live_workflow_roles(&graph[*next]), 0);
+            }
+        }
+    }
+    assert!(attempts > 0, "a live instance executes Work");
+    workflow_role_parity(&ws, &path, "proved");
+}
+
+/// Until predicates enable retirement only when true, preserving the complete
+/// native state graph and source-absent analysis and replay.
+#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-1", "FR-208-AC-6")]
+#[test]
+fn package_until_roles_preserve_predicate_enabledness() {
+    use std::collections::BTreeSet;
+
+    use fsl_eval::simulation::protocol::{Sc, StepKind};
+
+    for (predicate, expected, changes) in [
+        ("Worker.v >= 0", "refuted", false),
+        ("Worker.v < 0", "proved", false),
+        ("worker_is_zero(Worker.v)", "refuted", true),
+    ] {
+        let ws = Workspace::new(&format!("package-until-role-{expected}-{changes}"));
+        let controls = if changes {
+            crate::fill::attempt("Work", "inc", "WorkerChanged", "worked", "true")
+                .replace("by w", "by Worker")
+        } else {
+            repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker")
+        };
+        let path = workflow_roles_request(
+            &ws,
+            2,
+            &format!("until({predicate})"),
+            false,
+            &controls,
+            "closing",
+        );
+        if changes {
+            let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
+            ws.write(
+                "program.fsl",
+                unit.replace(
+                    "protocol Flow",
+                    "function worker_is_zero using v(x: Int[0, 3]): Boolean pure { x = 0 }
+                     post WorkerChanged using v on M::Cell::inc { self.v = 1 } protocol Flow",
+                )
+                .as_bytes(),
+            );
+        }
+        let graph = package_protocol_graph(
+            &ws,
+            &path,
+            Sc,
+            &["Planning"],
+            false,
+            false,
+            |source, package| {
+                if !changes {
+                    return;
+                }
+                for system in [source, package] {
+                    let graph = crate::fill::reachable(system);
+                    let mut saw_enabled = false;
+                    let mut saw_disabled = false;
+                    let mut saw_distinct_live_values = false;
+                    for state in &graph {
+                        let key: Value =
+                            serde_json::from_slice(state.key.as_bytes()).expect("state key");
+                        let live: BTreeSet<_> = key["roles"]["entries"]
+                            .as_array()
+                            .expect("role map")
+                            .iter()
+                            .filter(|entry| entry["key"]["role"] == "Worker")
+                            .flat_map(|entry| {
+                                entry["value"]["entries"].as_array().expect("instances")
+                            })
+                            .filter(|entry| entry["value"]["value"] == "live")
+                            .map(|entry| entry["key"]["identity"].as_str().expect("object key"))
+                            .collect();
+                        let actual: BTreeSet<_> = state
+                            .steps
+                            .iter()
+                            .filter(|(step, _)| step.kind() == StepKind::Retire)
+                            .map(|(step, _)| {
+                                step.role_instance().expect("retiring instance").1.clone()
+                            })
+                            .collect();
+                        let mut expected = BTreeSet::new();
+                        let mut live_values = BTreeSet::new();
+                        for object in live {
+                            let value = crate::fill::v(state.state.model(), object);
+                            live_values.insert(value);
+                            let enabled = value == 0;
+                            saw_enabled |= enabled;
+                            saw_disabled |= !enabled;
+                            if enabled {
+                                expected.insert(
+                                    system
+                                        .model()
+                                        .reference_model()
+                                        .object_reference(&crate::fill::key("Cell"), object)
+                                        .expect("worker reference"),
+                                );
+                            }
+                        }
+                        saw_distinct_live_values |= live_values.len() > 1;
+                        assert_eq!(
+                            actual, expected,
+                            "retire is enabled exactly for live workers at v=0"
+                        );
+                    }
+                    assert!(
+                        saw_enabled && saw_disabled,
+                        "Work changes the predicate's truth"
+                    );
+                    assert!(
+                        saw_distinct_live_values,
+                        "live workers with different values test binder identity"
+                    );
+                }
+            },
+        );
+        let retires = graph
+            .iter()
+            .flat_map(|state| &state.steps)
+            .filter(|(step, _)| step.kind() == StepKind::Retire)
+            .count();
+        assert_eq!(retires > 0, expected == "refuted");
+        workflow_role_parity(&ws, &path, expected);
+    }
+}
+
+/// A role predicate reads every declaring object's field and its captured
+/// population's membership on both routes, with no unrelated model fields.
+#[trace("TC-661", "FR-216-AC-6", "FR-208-AC-6", "FR-940-AC-6")]
+#[test]
+fn package_until_footprints_read_the_full_universe_and_captured_population() {
+    use std::collections::BTreeSet;
+
+    use fsl_eval::simulation::protocol::{ProtocolLocation, Sc, StepKind};
+    use fsl_eval::simulation::{independent, Footprint, Location};
+
+    let ws = Workspace::new("package-until-role-footprints");
+    let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
+    let path = workflow_roles_request(
+        &ws,
+        2,
+        "until(worker_nonnegative(Worker.v) and present(lookup<M::Cell>(M::cells, j) absent empty))",
+        false,
+        &controls,
+        "closing",
+    );
+    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
+    ws.write(
+        "program.fsl",
+        unit.replace(
+            "role Planning on M::Cell;",
+            "capture j: Reference<M::Cell> = k; role Planning on M::Cell;",
+        )
+        .replace(
+            "protocol Flow",
+            "function worker_nonnegative using v(x: Int[0, 3]): Boolean pure { x >= 0 }
+             protocol Flow",
+        )
+        .as_bytes(),
+    );
+    package_protocol_graph(
+        &ws,
+        &path,
+        Sc,
+        &["Planning"],
+        true,
+        false,
+        |source, package| {
+            let source_graph = crate::fill::reachable(source);
+            let objects: BTreeSet<_> = source_graph
+                .iter()
+                .flat_map(|state| &state.steps)
+                .filter(|(step, _)| step.kind() == StepKind::Spawn)
+                .map(|(step, _)| step.role_instance().expect("role instance").1.clone())
+                .collect();
+            assert_eq!(objects.len(), 2);
+            let role = Location::Protocol(ProtocolLocation::Role {
+                instance: 0,
+                role: "Worker".to_owned(),
+            });
+            let fields: BTreeSet<_> = objects
+                .iter()
+                .map(|object| Location::Field {
+                    object: object.clone(),
+                    field: crate::fill::key("Cell/v"),
+                })
+                .collect();
+            let mut expected = fields.clone();
+            expected.insert(role.clone());
+            expected.insert(Location::AnyMembership {
+                population: crate::fill::key("cells"),
+            });
+            for system in [source, package] {
+                let graph = crate::fill::reachable(system);
+                let mut retires = 0;
+                for state in &graph {
+                    for (step, _) in &state.steps {
+                        if step.kind() != StepKind::Retire {
+                            continue;
+                        }
+                        retires += 1;
+                        let footprint = system
+                            .footprint(&state.state, step)
+                            .expect("until footprint");
+                        assert_eq!(footprint.reads, expected);
+                        assert_eq!(footprint.enabling, expected);
+                        assert_eq!(footprint.writes, BTreeSet::from([role.clone()]));
+                        for field in &fields {
+                            let writer = Footprint {
+                                reads: BTreeSet::new(),
+                                writes: BTreeSet::from([field.clone()]),
+                                enabling: BTreeSet::new(),
+                            };
+                            assert!(!independent(&footprint, &writer));
+                        }
+                    }
+                }
+                assert!(retires > 0, "the native predicate enables retirement");
+            }
+        },
+    );
 }
 
 fn repeat_request(ws: &Workspace, controls: &str, finish: &str) -> std::path::PathBuf {
@@ -1025,10 +1259,10 @@ fn package_repeat_blocked_attempt_preserves_replay_refusal() {
     }
 }
 
-/// Application-bearing proofs retain their explicit unsupported disposition.
-#[trace("TC-2958", "FR-940-AC-6", "FR-730")]
+/// Application-bearing proofs are selected and executed from admitted bytes.
+#[trace("TC-2958", "FR-940-AC-6", "FR-730", "FR-1048-AC-4")]
 #[test]
-fn package_repeat_proof_refuses_before_execution() {
+fn package_repeat_proof_executes_from_admitted_bytes() {
     let ws = Workspace::new("package-repeat-proof");
     let controls = format!(
         "repeat Again by Machining visible () invariant {{ 1 = 1 }} variant {{ 1 }} while {{ false }} {}",
@@ -1043,31 +1277,13 @@ fn package_repeat_proof_refuses_before_execution() {
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     let (package_path, _) = package_request(&ws, &path);
-    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before proof refusal");
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before proof execution");
     let package = analyze(&package_path);
     let item = package.item(0);
-    assert_eq!(package.exit, 21, "{}", package.document());
-    assert_eq!(
-        item["record"]["diagnostic"]["code"], "unsupported_construct",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["cause"], "not-yet-implemented",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["fact"], "repeat-proof",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["node"]["path"]
-            .as_array()
-            .expect("repeat node path")
-            .last(),
-        Some(&json!("Again")),
-        "{item}"
-    );
-    assert!(item.get("exploration").is_none(), "{item}");
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(item, source.item(0), "{}", package.document());
+    assert_eq!(label(&item), "proved", "{item}");
+    assert!(item.get("exploration").is_some(), "{item}");
 }
 
 fn await_request(
@@ -1957,6 +2173,7 @@ fn symbolic_capacity_request(
     "FSpec-FR-785-AC-3"
 )]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_steps_at_zero_one_and_two() {
     for (capacity, second) in [(0, false), (1, false), (2, false), (2, true)] {
         let ws = Workspace::new(&format!("package-symbolic-capacity-{capacity}-{second}"));
@@ -2142,6 +2359,7 @@ fn capacity_outcome(
     "FSpec-FR-785-AC-3"
 )]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals() {
     use fsl_analyze::model_check::ModelCheckRefusal;
     use fsl_eval::model_subject::CapacityBinding;
@@ -2253,6 +2471,7 @@ fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals()
 /// another capacity and refuses missing, unknown and duplicate bindings by type.
 #[trace("TC-2958", "FR-940-AC-6", "FSpec-TC-1911", "FSpec-FR-785-AC-5")]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
     use fsl_eval::model_subject::CapacityBinding;
     use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal};
@@ -2903,7 +3122,7 @@ fn package_send_preserves_bounded_tally_projection() {
 
 /// A compact package frame treats only the real over binder as receiver;
 /// an aliased capture instead reads every matching object, even at slot 0.
-#[trace("TC-2958", "FR-940-AC-6", "FR-220", "FR-155", "FSpec-FR-425")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-220-AC-15", "FR-155", "FSpec-FR-425")]
 #[test]
 fn package_parallel_send_preserves_weak_model_reads() {
     use fsl_eval::simulation::protocol::{Ra, Tso};
@@ -2921,7 +3140,7 @@ fn package_parallel_send_preserves_weak_model_reads() {
                 channel_send(
                     "Read",
                     "observed_payload",
-                    &format!("observed_payload.n <= {binder}.v")
+                    &format!("payload_fits(observed_payload.n, {binder}.v)")
                 ),
             );
             let model = finite_channel_model();
@@ -2943,7 +3162,11 @@ fn package_parallel_send_preserves_weak_model_reads() {
                 unit.replace("role Planning", &format!("{captures} role Planning"))
                     .replace(
                         "protocol Flow",
-                        &format!("{} protocol Flow", crate::fill::contracts("true")),
+                        &format!(
+                            "function payload_fits using v(n: Int[0, 3], cellValue: Int[0, 3]): Boolean pure {{ n <= cellValue }}
+                             {} protocol Flow",
+                            crate::fill::contracts("true"),
+                        ),
                     )
                     .as_bytes(),
             );
@@ -4184,13 +4407,12 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
         }
     }
 
-    let hidden = include_str!(
-        "../fixtures/hidden-choice-source/rules/protocols/handover-hidden-choice.fsl"
-    )
-    .replace(
-        "role Holder on L::Lock;",
-        "role Holder each L::Lock from locks max 18446744073709551615 lifetime workflow;",
-    );
+    let hidden =
+        include_str!("../fixtures/hidden-choice-source/rules/protocols/handover-hidden-choice.fsl")
+            .replace(
+                "role Holder on L::Lock;",
+                "role Holder each L::Lock from locks max 18446744073709551615 lifetime workflow;",
+            );
     let typed_value = crate::provider_schema_support::provider_definition("TypedValue");
     for (name, source, kind) in [
         ("histories", hidden.clone(), "indistinguishable-histories"),
@@ -4224,8 +4446,11 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
             .as_str()
             .expect("single-unit source identity")
             .to_owned();
-        let (selected, _) =
-            crate::analyze_cli_support::package_selection_named(&ws, &request["request"], &namespace);
+        let (selected, _) = crate::analyze_cli_support::package_selection_named(
+            &ws,
+            &request["request"],
+            &namespace,
+        );
         let package_path = ws.write(
             "package.json",
             json!({"format": "native-analyze/1", "request": selected})
@@ -4254,7 +4479,10 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
             for play in plays {
                 references(&play["steps"], &mut found);
             }
-            assert!(!found.is_empty(), "{name} {route}: a step names an object: {body}");
+            assert!(
+                !found.is_empty(),
+                "{name} {route}: a step names an object: {body}"
+            );
             for reference in found {
                 crate::provider_schema_support::assert_valid(
                     &typed_value,

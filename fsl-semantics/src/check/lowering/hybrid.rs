@@ -22,11 +22,7 @@
 //! each node is located at an `Origin::TypeDeclaration` site ([`hybrid_site`]);
 //! every term node of a construct is located at that construct's site.
 
-use filament_exact::{Identifier, Integer, NodeKey, ValueType};
-use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Origin,
-};
-
+use super::use_capture::{CapturedLeaf, FormulaPart};
 use super::{fault, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::hybrid::{
@@ -41,7 +37,13 @@ use crate::check::profile::TemporalProfile;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::check::Signature;
 use crate::value::member::{FairnessTarget, Member, TimedMember};
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
+use filament_exact::{Identifier, Integer, NodeKey, ValueType};
 use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
+use filament_semantic_value::location::{
+    ExpressionLocation as Location, ExpressionOwner as Origin,
+};
+use ix_trace_rs::implements;
 
 /// The stage name this module's faults report.
 const STAGE: &str = "lowering.hybrid";
@@ -63,6 +65,14 @@ pub(crate) enum HybridSite {
     Claim(usize),
     /// The `over` parameter of the claim at this index.
     Over(usize),
+}
+
+struct CapturedFormulaNode {
+    identity: &'static str,
+    member: Option<Member>,
+    arguments: Vec<MemberTerm>,
+    children: Vec<usize>,
+    parts: Vec<(FormulaPart, Option<usize>)>,
 }
 
 /// The `Origin::TypeDeclaration` name of `site`. Spaced, so it names no
@@ -322,6 +332,7 @@ impl Lowering<'_> {
     /// `temporal`/`temporal_clause` node, recording its one `claim`
     /// occurrence at its declared name. Returns the clause node's key and its
     /// `Boolean` result type node.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn hybrid_claim(
         &mut self,
         input: &HybridClaimInput<'_>,
@@ -344,6 +355,7 @@ impl Lowering<'_> {
         };
         let kind = self.text_literal(kind_name, &at)?;
         let mut activation = vec![GroupMember::Binding(Binding::new("kind", kind))];
+        let mut use_roots = Vec::new();
         if let HybridActivation::Each { parameter, guard } = &claim.activation {
             let trigger = self.parameter(parameter.as_str(), 1, input.lowered.key.clone(), &at)?;
             activation.push(GroupMember::Binding(Binding::new(
@@ -351,17 +363,25 @@ impl Lowering<'_> {
                 LeafTerm::reference(trigger),
             )));
             if let Some(guard) = guard {
-                let guard = self.hybrid_term(guard, &scope, &at)?;
-                activation.push(GroupMember::Binding(Binding::new("guard", guard)));
+                let guard = self.hybrid_term_captured(guard, &scope, &at)?;
+                use_roots.push((UseSlot::ActivationGuard, guard.edge));
+                activation.push(GroupMember::Binding(Binding::new("guard", guard.term)));
             }
         }
 
         let mut captures = Vec::with_capacity(claim.captures.len());
         for capture in &claim.captures {
-            let value = self.hybrid_term(&capture.value, &scope, &at)?;
+            let value = self.hybrid_term_captured(&capture.value, &scope, &at)?;
+            use_roots.push((
+                UseSlot::Capture {
+                    index: u64::try_from(captures.len())
+                        .map_err(|_| stage_fault(&at, "capture-index-fits"))?,
+                },
+                value.edge,
+            ));
             captures.push(GroupMember::Binding(Binding::new(
                 capture.name.as_str(),
-                value,
+                value.term,
             )));
         }
 
@@ -370,7 +390,8 @@ impl Lowering<'_> {
             fairness.push(self.hybrid_fairness(constraint, input, boolean.clone(), &at)?);
         }
 
-        let formula = self.hybrid_formula(&claim.formula, &scope, claim, boolean.clone(), &at)?;
+        let (formula, formula_capture) =
+            self.hybrid_formula(&claim.formula, &scope, claim, boolean.clone(), &at)?;
 
         let law = OperationLaw {
             role: LawRole::TemporalProfile,
@@ -400,7 +421,8 @@ impl Lowering<'_> {
                 ],
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, at);
+        let claim_record = self.selected_record(key.clone().into(), OccurrenceRole::Claim, &at)?;
+        self.capture_owner(claim_record, use_roots, Some(formula_capture), &at)?;
         Ok(LoweredHybridClaim { key, boolean })
     }
 
@@ -478,6 +500,7 @@ impl Lowering<'_> {
 
     /// Key every node of `root`, each operand before its operator, and
     /// return the root's key.
+    #[implements("FR-531-AC-65")]
     fn hybrid_formula(
         &mut self,
         root: &HybridFormula,
@@ -485,13 +508,13 @@ impl Lowering<'_> {
         claim: &CheckedHybridClaim,
         boolean: NodeKey,
         location: &Location,
-    ) -> Result<NodeKey, SemanticCheckRefusal> {
+    ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
         enum Step<'f> {
             Visit(&'f HybridFormula),
             Build(&'f HybridFormula),
         }
         let mut steps = vec![Step::Visit(root)];
-        let mut done: Vec<NodeKey> = Vec::new();
+        let mut done: Vec<(NodeKey, usize)> = Vec::new();
         while let Some(step) = steps.pop() {
             match step {
                 Step::Visit(formula) => match formula {
@@ -501,20 +524,28 @@ impl Lowering<'_> {
                         } else {
                             "filament.op.temporal.false"
                         };
-                        done.push(self.formula_node(
-                            identity,
-                            None,
-                            Vec::new(),
+                        done.push(self.captured_formula_node(
+                            CapturedFormulaNode {
+                                identity,
+                                member: None,
+                                arguments: Vec::new(),
+                                children: Vec::new(),
+                                parts: Vec::new(),
+                            },
                             boolean.clone(),
                             location,
                         )?);
                     }
                     HybridFormula::Holds(term) => {
-                        let operand = self.hybrid_term(term, scope, location)?;
-                        done.push(self.formula_node(
-                            "filament.op.temporal.holds",
-                            None,
-                            vec![MemberTerm::Leaf(operand)],
+                        let operand = self.hybrid_term_captured(term, scope, location)?;
+                        done.push(self.captured_formula_node(
+                            CapturedFormulaNode {
+                                identity: "filament.op.temporal.holds",
+                                member: None,
+                                arguments: vec![MemberTerm::Leaf(operand.term)],
+                                children: Vec::new(),
+                                parts: vec![(FormulaPart::Holds, operand.edge)],
+                            },
                             boolean.clone(),
                             location,
                         )?);
@@ -562,23 +593,30 @@ impl Lowering<'_> {
                         }
                     };
                     let mut arguments = Vec::with_capacity(operands);
+                    let mut children = Vec::with_capacity(operands);
                     for _ in 0..operands {
-                        let operand = done
+                        let (operand, child) = done
                             .pop()
                             .ok_or_else(|| stage_fault(location, "operand-keyed-first"))?;
+                        children.push(child);
                         arguments.push(MemberTerm::reference(operand));
                     }
                     arguments.reverse();
+                    children.reverse();
                     let member = match interval {
                         Some(interval) => {
                             Some(interval_member(claim.profile, interval.as_ref(), location)?)
                         }
                         None => None,
                     };
-                    done.push(self.formula_node(
-                        identity,
-                        member,
-                        arguments,
+                    done.push(self.captured_formula_node(
+                        CapturedFormulaNode {
+                            identity,
+                            member,
+                            arguments,
+                            children,
+                            parts: Vec::new(),
+                        },
                         boolean.clone(),
                         location,
                     )?);
@@ -586,20 +624,18 @@ impl Lowering<'_> {
             }
         }
         match done.as_slice() {
-            [root] => Ok(root.clone()),
+            [(root, capture)] => Ok((root.clone(), *capture)),
             _ => Err(stage_fault(location, "formula-root-keyed")),
         }
     }
 
-    /// One `temporal`/`formula` node.
-    fn formula_node(
+    #[implements("FR-531-AC-65")]
+    fn captured_formula_node(
         &mut self,
-        identity: &'static str,
-        member: Option<Member>,
-        arguments: Vec<MemberTerm>,
+        captured: CapturedFormulaNode,
         boolean: NodeKey,
         location: &Location,
-    ) -> Result<NodeKey, SemanticCheckRefusal> {
+    ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
         let key = self.insert(
             location,
             NodeTag::Temporal,
@@ -609,28 +645,54 @@ impl Lowering<'_> {
             BodyTerm::application(
                 Operator::TemporalFormula,
                 Operation {
-                    member,
-                    ..Operation::plain(identity)
+                    member: captured.member,
+                    ..Operation::plain(captured.identity)
                 },
                 boolean,
-                arguments,
+                captured.arguments,
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
-        Ok(key)
+        let selected =
+            self.selected_record(key.clone().into(), OccurrenceRole::Expression, location)?;
+        let edge =
+            self.captured_edge(Some(selected), captured.children, captured.parts, location)?;
+        Ok((key, edge))
     }
 
     /// Lower `root` to term nodes and return the term that names it. A
     /// variable, an activation read and a capture read are references to
     /// their `value`/`parameter` nodes; every other term is its own node.
+    #[implements("FR-531-AC-65")]
     fn hybrid_term(
         &mut self,
         root: &HybridTerm,
         scope: &TermScope<'_>,
         location: &Location,
     ) -> Result<LeafTerm, SemanticCheckRefusal> {
+        self.hybrid_term_with_capture(root, scope, location, false)
+            .map(|term| term.term)
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn hybrid_term_captured(
+        &mut self,
+        root: &HybridTerm,
+        scope: &TermScope<'_>,
+        location: &Location,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
+        self.hybrid_term_with_capture(root, scope, location, true)
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn hybrid_term_with_capture(
+        &mut self,
+        root: &HybridTerm,
+        scope: &TermScope<'_>,
+        location: &Location,
+        capture: bool,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
         let mut steps = vec![TermStep::Visit(root)];
-        let mut done: Vec<(LeafTerm, TermKind)> = Vec::new();
+        let mut done: Vec<(CapturedLeaf, TermKind)> = Vec::new();
         while let Some(step) = steps.pop() {
             match step {
                 TermStep::Visit(term) => match term {
@@ -639,7 +701,10 @@ impl Lowering<'_> {
                             .variables
                             .get(index.get())
                             .ok_or_else(|| stage_fault(location, "variable-lowered"))?;
-                        done.push((LeafTerm::reference(node.clone()), TermKind::Real));
+                        done.push((
+                            CapturedLeaf::atomic(LeafTerm::reference(node.clone())),
+                            TermKind::Real,
+                        ));
                     }
                     HybridTerm::ActivationVariable(index) => {
                         let name = scope
@@ -653,7 +718,10 @@ impl Lowering<'_> {
                             rational,
                             location,
                         )?;
-                        done.push((LeafTerm::reference(node), TermKind::Real));
+                        done.push((
+                            CapturedLeaf::atomic(LeafTerm::reference(node)),
+                            TermKind::Real,
+                        ));
                     }
                     HybridTerm::Capture(index) => {
                         let capture = scope
@@ -672,7 +740,7 @@ impl Lowering<'_> {
                         } else {
                             TermKind::Real
                         };
-                        done.push((LeafTerm::reference(node), kind));
+                        done.push((CapturedLeaf::atomic(LeafTerm::reference(node)), kind));
                     }
                     HybridTerm::Constant(value) => {
                         let ty = self.scalar("rational", location)?;
@@ -685,7 +753,8 @@ impl Lowering<'_> {
                             BodyTerm::literal(ty, LiteralValue::Rational(value.clone())),
                         )?;
                         self.record(key.clone(), OccurrenceRole::Expression, location.clone());
-                        done.push((LeafTerm::reference(key), TermKind::Real));
+                        let leaf = CapturedLeaf::atomic(LeafTerm::reference(key));
+                        done.push((leaf, TermKind::Real));
                     }
                     HybridTerm::Boolean(value) => {
                         let ty = self.type_node(&ValueType::Boolean, location)?;
@@ -698,7 +767,8 @@ impl Lowering<'_> {
                             BodyTerm::literal(ty, LiteralValue::Boolean(*value)),
                         )?;
                         self.record(key.clone(), OccurrenceRole::Expression, location.clone());
-                        done.push((LeafTerm::reference(key), TermKind::Boolean));
+                        let leaf = CapturedLeaf::atomic(LeafTerm::reference(key));
+                        done.push((leaf, TermKind::Boolean));
                     }
                     HybridTerm::Negate(operand) | HybridTerm::Not(operand) => {
                         steps.push(TermStep::Build(term));
@@ -749,15 +819,20 @@ impl Lowering<'_> {
                     };
                     let mut operand_terms = Vec::with_capacity(operands + 1);
                     let mut kinds = Vec::with_capacity(operands);
+                    let mut children = Vec::with_capacity(operands);
                     for _ in 0..operands {
                         let (term, kind) = done
                             .pop()
                             .ok_or_else(|| stage_fault(location, "operand-keyed-first"))?;
-                        operand_terms.push(term);
+                        if let Some(edge) = term.edge {
+                            children.push(edge);
+                        }
+                        operand_terms.push(term.term);
                         kinds.push(kind);
                     }
                     operand_terms.reverse();
                     kinds.reverse();
+                    children.reverse();
                     let result = match term {
                         HybridTerm::Negate(_) | HybridTerm::Arithmetic(..) => TermKind::Real,
                         HybridTerm::Not(_) | HybridTerm::Compare(..) | HybridTerm::Logic(..) => {
@@ -798,19 +873,34 @@ impl Lowering<'_> {
                         TermKind::Boolean => self.type_node(&ValueType::Boolean, location)?,
                         TermKind::Real => self.scalar("rational", location)?,
                     };
-                    let node = self.typed_application(
-                        location,
-                        result_type,
-                        operator,
-                        Operation::plain(identity),
-                        operand_terms.into_iter().map(MemberTerm::Leaf).collect(),
-                    )?;
+                    let arguments = operand_terms.into_iter().map(MemberTerm::Leaf).collect();
+                    let node = if capture {
+                        self.captured_typed_application(
+                            location,
+                            result_type,
+                            operator,
+                            Operation::plain(identity),
+                            arguments,
+                            children,
+                        )?
+                    } else {
+                        CapturedLeaf::atomic(self.typed_application(
+                            location,
+                            result_type,
+                            operator,
+                            Operation::plain(identity),
+                            arguments,
+                        )?)
+                    };
                     done.push((node, result));
                 }
             }
         }
         match done.as_slice() {
-            [(term, _)] => Ok(term.clone()),
+            [(term, _)] => Ok(CapturedLeaf {
+                term: term.term.clone(),
+                edge: term.edge,
+            }),
             _ => Err(stage_fault(location, "term-root-keyed")),
         }
     }

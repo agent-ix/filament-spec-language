@@ -964,6 +964,7 @@ pub fn check_and_settle_state_graph(
 
 /// The native item's local resource stop ends settlement immediately after
 /// the failing replay callback. No partial instance result escapes as success.
+#[implements("FR-621-AC-25")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -983,6 +984,7 @@ fn check_and_settle_state_graph_until(
     let proof_bounds = request.subject.proof_bounds.clone();
     let temporal_clock_selections = request.temporal_clock_selections.clone();
     let limits = request.limits;
+    let state_constraint = request.reductions.constraint.is_some();
     let run = check_state_graph(request, cancel)?;
     let subject = ModelSubject {
         simulation,
@@ -992,6 +994,7 @@ fn check_and_settle_state_graph_until(
         limits,
         max_depth,
         seed: run.seed,
+        state_constraint,
     };
     let mut records = Vec::new();
     for (claim, instances) in claims.into_iter().zip(&run.items) {

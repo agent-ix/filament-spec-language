@@ -913,7 +913,107 @@ fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
     }
 }
 
-#[trace("FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
+// The true phase lasts (1, 3] ms and the false phase lasts exactly 1 ms.
+// The extra ages and their presence do not affect either guard or phase post,
+// so the original initial lower envelope is inf(t / (t + 1)) = 1/2.
+fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
+    let record = settle(world, name);
+    assert_general_lower_half_record(world, name, fixture, &record);
+}
+
+fn assert_general_lower_half_record(
+    world: &World,
+    name: &str,
+    fixture: &str,
+    record: &AnalyzeRecord,
+) {
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved { .. })
+        ),
+        "{fixture}: expected an exact General proof, got {:?}",
+        record.terminal().map(|terminal| terminal.value())
+    );
+    assert_eq!(proved_value(record), ratio(1, 2), "{fixture}");
+    let proof = document(record);
+    assert_eq!(proof["objective"]["timed"]["route"], "region", "{fixture}");
+    assert_eq!(
+        proof["objective"]["timed"]["projection"], "region-corner-envelope/v1",
+        "{fixture}"
+    );
+    let checked = super::general_source_oracles::general_check(world, name, &proof);
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{fixture}: independent General acceptance, got {:?}",
+        checked.as_ref().err()
+    );
+
+    assert_restricted_r_requires_general(world, name, fixture);
+}
+
+fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str) {
+    // Supply a well-formed restricted-R candidate with this exact claim
+    // identity. The independent source premise scan must reject it before
+    // any transported numerical rows can establish an R reduction.
+    let reference = two_phase(
+        &["x"],
+        &[],
+        "",
+        &claim(name, "on origin", ">= rational(1, 2)"),
+    );
+    let reference = document(&settle(&reference, name));
+    let cancel = Cancel::new();
+    let original = request(world, name);
+    let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &original.limits,
+        original.subject.simulation.meter,
+    );
+    let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
+        &serde_json::to_vec(&reference).unwrap(),
+        document_limits,
+        &cancel,
+    )
+    .expect("the reference has an honest restricted-R document");
+    restricted.certificate.identity = claim_identity(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .expect("the original claim"),
+    )
+    .expect("the original claim identity");
+    for projection in [
+        fsl_replay::ResetLongRunProjection::Reset,
+        fsl_replay::ResetLongRunProjection::ObservedReset,
+    ] {
+        restricted.projection = projection;
+        let bytes = fsl_replay::write_reset_long_run_probability_certificate(
+            &restricted,
+            document_limits,
+            &cancel,
+        )
+        .expect("a closed restricted-R candidate");
+        let candidate = serde_json::from_slice(&bytes).expect("the native R writer emits JSON");
+        let checked = super::general_source_oracles::general_check(world, name, &candidate);
+        assert!(
+            matches!(checked.as_ref(), Err(ProbabilityDocumentError::Build(issue))
+                if matches!(issue.as_ref(), fsl_replay::ExactProbBuildIssue::RegionNotBuilt(
+                    fsl_eval::simulation::model::RegionCause::DelayWeightedFraction))),
+            "{fixture}: {projection:?} must require General, got {:?}",
+            checked.as_ref().err()
+        );
+    }
+}
+
+#[trace(
+    "FR-204-AC-48",
+    "FR-921-AC-30",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-10",
+    "FSpec-FR-725-AC-16"
+)]
 #[test]
 fn an_observed_surviving_clock_still_requires_the_general_route() {
     let world = two_phase(
@@ -922,10 +1022,10 @@ fn an_observed_surviving_clock_still_requires_the_general_route() {
         "pre ObserveY using v on M::Call::up { self.y >= 0 ms }",
         &claim("Observed", "on origin", ">= rational(1, 2)"),
     );
-    incomplete(&settle(&world, "Observed"));
+    assert_general_lower_half(&world, "Observed", "observed surviving y");
 }
 
-#[trace("FR-204-AC-45", "FR-921-AC-30")]
+#[trace("FR-204-AC-45", "FR-921-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 #[test]
 fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
     let base = two_phase(
@@ -967,9 +1067,29 @@ fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
         body,
         &json!({"ts":{"sequence":[timer]}}),
     );
-    for world in [optional, aggregate] {
-        incomplete(&settle(&world, "Lower"));
-    }
+    assert_general_lower_half(&optional, "Lower", "optional v");
+
+    // The complete aggregate source reaches its original working ceiling.
+    // A known hand-derived ratio must not turn that bounded run into a proof.
+    let working_ceiling = request(&aggregate, "Lower").limits.document.storage_bytes;
+    let record = settle(&aggregate, "Lower");
+    let terminal = record.terminal().expect("aggregate timer clock settles");
+    assert!(
+        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, ..
+        }) if *value == working_ceiling),
+        "aggregate timer clock: expected the original working-budget stop, got {:?}",
+        terminal.value()
+    );
+    assert!(
+        record.exact_probabilistic.is_none(),
+        "aggregate timer clock: no accepted exact value"
+    );
+    assert!(
+        terminal.exact_certificate_document().is_none(),
+        "aggregate timer clock: no completed certificate"
+    );
+    assert_restricted_r_requires_general(&aggregate, "Lower", "aggregate timer clock");
 }
 
 #[trace("FR-204-AC-42", "FR-921-AC-25")]
@@ -1245,7 +1365,8 @@ fn an_unreached_strict_boundary_is_not_a_flow_to_lock() {
         monitor: Some(
             fsl_replay::ResetLongRunControl::StopLock { held: true, source }
                 .to_json()
-                .expect("control"),
+                .expect("control")
+                .into(),
         ),
         accumulator: None,
         pending: None,

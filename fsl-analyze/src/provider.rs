@@ -418,6 +418,7 @@ pub struct CompositionTarget {
     premises: Vec<serde_json::Value>,
     assumptions: Vec<Vec<usize>>,
     components: fsl_semantics::check::ComponentPackages,
+    declared_mismatch: Option<InterfaceMismatch>,
 }
 
 impl CompositionTarget {
@@ -435,7 +436,18 @@ impl CompositionTarget {
             premises,
             assumptions,
             components,
+            declared_mismatch: None,
         }
+    }
+
+    /// Carries the mismatch independently derived from the admitted package
+    /// declaration to verdict settlement.
+    pub(crate) fn with_declared_mismatch(
+        mut self,
+        declared_mismatch: Option<InterfaceMismatch>,
+    ) -> Self {
+        self.declared_mismatch = declared_mismatch;
+        self
     }
 
     /// The derived `assumptions`: one array per `component-guarantee` entry
@@ -691,8 +703,9 @@ pub enum ProviderVerdict {
     /// cause `replay-refused`, one the replay does not reproduce
     /// `inconclusive` with cause `replay-parity`.
     RefutedContract {
-        /// The reported counterexample.
-        counterexample: Box<fsl_replay::contract_check::ContractCounterexample>,
+        /// The reported counterexample, as the FSpec FR-485 document the
+        /// provider wrote: FSL replays it from its state records.
+        counterexample: Box<fsl_replay::contract_check::ContractCounterexampleDocument>,
     },
     /// The provider refuted the claim, but its counterexample cannot be
     /// mapped to an assignment of the claim's parameters (FR-290
@@ -1130,6 +1143,42 @@ pub(crate) fn package_provider_item<'a>(
     )
 }
 
+/// The package route's `composition` item at its admitted package bytes,
+/// with the derived target and routed request. No source package is needed.
+#[implements("FR-940-AC-64")]
+pub(crate) fn package_composition_provider_item<'a>(
+    index: RequestIndex,
+    backend: &BackendId,
+    admitted: std::sync::Arc<AdmittedPackage>,
+    input: PackageCompositionProviderInput<'a>,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new_with_provider(
+        index,
+        input.family,
+        Capability::Composition,
+        backend.as_str(),
+        ProviderWork {
+            package: WorkPackage::Admitted(admitted),
+            shared: None,
+            packages: input.packages,
+            routed: input.routed,
+            emit: input.emit,
+            read: input.read,
+            selection: ProviderSelection::Composition(input.target),
+        },
+    )
+}
+
+/// What [`package_composition_provider_item`] builds an item from.
+pub(crate) struct PackageCompositionProviderInput<'a> {
+    pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
+    pub(crate) packages: &'a PackageInput,
+    pub(crate) routed: Option<RequirementItem>,
+    pub(crate) emit: EmitLimits,
+    pub(crate) read: fsl_package::V2ReadLimits,
+    pub(crate) target: CompositionTarget,
+}
+
 /// What [`package_provider_item`] builds an item from.
 pub(crate) struct PackageProviderInput<'a> {
     pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
@@ -1514,6 +1563,7 @@ pub(crate) fn settle_items(
 /// Settle a provider item from its verdict: a refusal of its target first,
 /// then the refusal its request settled, then the verdict, whose
 /// counterexample is replayed before it is anything but a candidate.
+#[implements("FR-1044-AC-14")]
 pub(crate) fn finish(
     work: ProviderWork<'_>,
     settled: Option<Result<ProviderVerdict, Refusal>>,
@@ -1529,7 +1579,7 @@ pub(crate) fn finish(
                 .iter()
                 .find(|composition| composition.node() == target.claim().node())
                 .and_then(interface_mismatch),
-            WorkPackage::Admitted(_) => None,
+            WorkPackage::Admitted(_) => target.declared_mismatch.clone(),
         },
         _ => None,
     };
@@ -1812,7 +1862,7 @@ fn component_premises(
 /// bound one `replay-refused`, any other `replay-parity` (FR-968 "Verdicts").
 fn read_contract(
     request: crate::contract_check::ContractRequest<'_>,
-    received: &fsl_replay::contract_check::ContractCounterexample,
+    received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> EngineReport {
     use crate::contract_check::ContractRefusal;
     use crate::contract_check::{read_received, ContractOutcome, ContractReport, ReceivedContract};

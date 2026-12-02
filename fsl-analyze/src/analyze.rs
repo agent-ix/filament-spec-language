@@ -329,6 +329,24 @@ impl Engine {
         })
     }
 
+    /// The linked value checker and reference hybrid solver as one opt-in
+    /// backend identity. This engine is not included by [`Engines::fsl`] or
+    /// [`Engines::fsl_with_reference_hybrid`].
+    ///
+    /// # Errors
+    ///
+    /// Only if the registry's admission rules refuse the combined descriptor.
+    #[implements("FR-075-AC-1", "FR-075-AC-19")]
+    pub fn combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
+        Ok(Self {
+            descriptor: combined_value_hybrid_descriptor()?,
+            tool: BackendTool::linked(),
+            provider: None,
+            hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
+            hybrid_exchange: None,
+        })
+    }
+
     /// An engine whose hybrid provider runs in a process of its own
     /// (FR-750): `descriptor` is its `Process` descriptor, `tool` its FSpec
     /// FR-331 tool record and `exchange` the transport of its request and
@@ -622,6 +640,53 @@ fn hybrid_reference_descriptor() -> Result<BackendDescriptor, RegistrationRefusa
                 .iter()
                 .map(|(name, default)| ((*name).to_owned(), (*default).to_owned())),
         )
+    })
+}
+
+const COMBINED_VALUE_HYBRID_BACKEND: &str = "fsl-value-hybrid-reference";
+
+fn combined_value_hybrid_descriptor() -> Result<BackendDescriptor, RegistrationRefusal> {
+    use fsl_hybrid_reference::{MAX_SOLVER_STEPS, MAX_SOLVER_TIME, OPTION_DEFAULTS};
+    use fsl_route::{DynamicsKind, DynamicsMember, FairnessKindsMember, SolverBounds};
+
+    fsl_route::descriptor_from_manifest_with_dynamics(
+        Candidate::new(BackendId::new(COMBINED_VALUE_HYBRID_BACKEND)),
+        ProviderOrigin::Linked,
+        [
+            (
+                Some(Capability::ValueValidity.to_wire()),
+                Some(Mode::Bounded.to_wire()),
+            ),
+            (
+                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(Mode::Bounded.to_wire()),
+            ),
+            (
+                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(Mode::Unbounded.to_wire()),
+            ),
+        ],
+        fsl_route::ManifestMembers {
+            domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
+            fairness_kinds: Some(FairnessKindsMember::List(&[])),
+            evidence_kinds: None,
+            memory_models: None,
+            reductions: None,
+        },
+        Some(DynamicsMember::List(&[DynamicsKind::Hybrid.to_wire()])),
+        Some(SolverBounds {
+            max_solver_steps: Some(MAX_SOLVER_STEPS),
+            max_solver_time: Some(MAX_SOLVER_TIME),
+        }),
+    )
+    .map(|descriptor| {
+        descriptor
+            .with_max_cases(value_check::manifest::DEFAULT_MAX_CASES)
+            .with_options(
+                OPTION_DEFAULTS
+                    .iter()
+                    .map(|(name, default)| ((*name).to_owned(), (*default).to_owned())),
+            )
     })
 }
 
@@ -1227,6 +1292,20 @@ pub struct AnalyzeLimits {
 }
 
 impl AnalyzeLimits {
+    /// The `stage_limits` a replay request carries so the replay re-read of
+    /// the package runs under the caller's `i2.*` limits and not the published
+    /// defaults (FR-255 "Lifecycle caller-limit coverage"). Only the `i2.*`
+    /// settings the replay route reads with are forwarded; `analysis.*` and the
+    /// other settings native replay refuses (FR-255-AC-52) never are.
+    #[implements("FR-255-AC-57")]
+    #[must_use]
+    pub fn replay_stage_limits(&self) -> std::collections::BTreeMap<String, u64> {
+        fsl_foundation::SettingLimits::bounds(&self.read)
+            .into_iter()
+            .map(|(setting, bound)| (setting.name().to_owned(), bound))
+            .collect()
+    }
+
     /// Semantic budgets at their published defaults and the caller's deadline.
     /// Diagnostic work has no default grant.
     #[implements("FR-281-AC-26")]
@@ -2228,6 +2307,25 @@ impl Engines {
     pub fn fsl_with_reference_hybrid() -> Result<Self, RegistrationRefusal> {
         let mut engines = Self::fsl()?;
         engines.engines.push(Engine::hybrid_reference()?);
+        Ok(engines)
+    }
+
+    /// [`Engines::fsl`] with the value checker and reference hybrid solver
+    /// composed as one linked backend. The default engine set and
+    /// [`Self::fsl_with_reference_hybrid`] keep their separate registrations.
+    ///
+    /// # Errors
+    ///
+    /// Only if the registry's admission rules refuse the combined descriptor.
+    #[implements("FR-075-AC-1", "FR-075-AC-19")]
+    pub fn fsl_with_combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
+        let mut engines = Self::fsl()?;
+        engines
+            .engines
+            .retain(|engine| engine.id().as_str() != value_check::manifest::BACKEND_ID);
+        engines
+            .engines
+            .push(Engine::combined_value_hybrid_reference()?);
         Ok(engines)
     }
 
@@ -5924,12 +6022,10 @@ mod proof_value_tests {
         CertificateLocus, CertificateRejection, CertificateRule, IncompleteCause,
         InconclusiveCause, ModelCheckLimit, ZoneCertificateVerdict,
     };
+    use ix_trace_rs::trace;
 
     fn proof(verdict: ProofVerdict) -> TaskProof {
-        TaskProof {
-            verdict,
-            certificate: None,
-        }
+        TaskProof::without_certificate(verdict)
     }
 
     /// The concrete search's outcome: closed (`RegionClosureRequired`), or
@@ -5957,6 +6053,7 @@ mod proof_value_tests {
 
     /// FR-418: `proved` only for an accepted certificate, whatever the
     /// concrete search did.
+    #[trace("FR-235-AC-1")]
     #[test]
     fn an_accepted_certificate_settles_proved() {
         for closed in [true, false] {
@@ -5972,6 +6069,7 @@ mod proof_value_tests {
 
     /// A rejected certificate settles `inconclusive` with the checker's rule
     /// and locus; the checker's own stop settles `incomplete` with its cause.
+    #[trace("FR-235-AC-1")]
     #[test]
     fn a_rejection_and_a_checker_stop_settle_with_the_checkers_cause() {
         let at = CertificateLocus::ZoneNode { node: 3 };
@@ -6007,6 +6105,7 @@ mod proof_value_tests {
     /// The symbolic pass's own stop (a work limit or a cancel) and its fault
     /// settle only once the concrete search has closed; before that the
     /// concrete search's own result stands.
+    #[trace("FR-235-AC-1")]
     #[test]
     fn a_pass_stop_or_fault_settles_only_when_the_search_closed() {
         let cancelled = IncompleteCause::Cancelled {
@@ -6034,6 +6133,7 @@ mod proof_value_tests {
 
     /// A set no certificate covers leaves the concrete search's result (the
     /// closed gate settles `certificate-unchecked` elsewhere).
+    #[trace("FR-235-AC-1")]
     #[test]
     fn an_uncertified_set_leaves_the_concrete_result() {
         for closed in [true, false] {

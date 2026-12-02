@@ -64,6 +64,7 @@ mod package_refinement_operation_contract;
 mod package_refusal_route;
 mod package_relation_operation_contract;
 mod package_simulation;
+mod package_dense_timed_clauses;
 mod package_step_relation_parity;
 mod plan;
 mod plan_search;

@@ -980,6 +980,42 @@ impl Restore<'_, '_, '_> {
     }
 }
 impl ModelSystem<'_> {
+    /// The value of the declared type `expected` that the FR-181 typed JSON
+    /// `value` spells, read by the same typed walk a state key's field values
+    /// are read by, on a heap stack (ADR-030).
+    pub(super) fn restore_typed_value(
+        &self,
+        value: &serde_json::Value,
+        expected: &ValueType,
+    ) -> Result<Value, ModelRestoreError> {
+        let identity = super::identity_limits();
+        let bytes =
+            quire_canonical::to_vec(value, quire_canonical::Limits::new(identity.input_bytes))
+                .map_err(|_| bad())?;
+        let mut budget = ReconstructionBudget {
+            meter: Meter::new(self.meter_limits()),
+        };
+        let cancel = filament_exact::Cancel::new();
+        let document = super::encode::bounded::with_reservation(
+            identity,
+            &mut budget,
+            &cancel,
+            |reservation| {
+                quire_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
+            },
+        )?
+        .map_err(|error| read_error(error, identity))?;
+        let mut restore = Restore {
+            system: self,
+            identity,
+            budget: &mut budget,
+            cancel: &cancel,
+            source_bytes: bytes.len(),
+            value_nodes: 0,
+        };
+        restore.value(document.root(), expected)
+    }
+
     /// Restore state retained by an in-process graph without invoking its
     /// transition or evaluation callbacks a second time. The values it
     /// rebuilds are metered under the limits each reading of this system

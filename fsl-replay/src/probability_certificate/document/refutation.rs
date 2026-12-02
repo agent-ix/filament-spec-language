@@ -1308,11 +1308,14 @@ pub(super) fn replay_exact_initial_value<'a>(
     >,
     values: &[ExactProbabilityValue],
     bound: &Bound,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    cx: &mut super::reset_long_run::ScaleAdmission<'_>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
+    let super::reset_long_run::ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    } = cx;
     let mut actual = false;
     for (key, binding, initial) in roots {
         super::timed::charge_work(meter, cancel, 1)?;

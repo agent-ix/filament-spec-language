@@ -374,12 +374,11 @@ pub(super) fn commit_fixed_race(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
-    timed: &TimedSystem<'_, '_>,
     original: &fsl_semantics::check::CheckedProbabilisticClaim,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    let super::SourceContext { timed, caps, scale } = *source;
     if crate::probability_certificate::document::timed::admission::delays_of(
         timed.system(),
         original,
@@ -453,13 +452,15 @@ pub(super) fn commit_fixed_race(
         },
         budget,
     )?;
-    graph.deterministic(
+    graph.action(
         key,
-        ProductAction::PostState(fire),
-        wait,
-        Rational::from_integer(Integer::from(0_u64)),
-        None,
-        false,
+        super::SourceAction::deterministic(
+            ProductAction::PostState(fire),
+            wait,
+            Rational::from_integer(Integer::from(0_u64)),
+            None,
+            false,
+        ),
         budget,
     )
 }
@@ -489,13 +490,15 @@ pub(super) fn wait(
         return Err(unavailable());
     }
     if current.frame.region == target.frame.region && current.frame.corner == target.frame.corner {
-        return graph.deterministic(
+        return graph.action(
             key,
-            ProductAction::PostState(fire.clone()),
-            fire.clone(),
-            Rational::from_integer(Integer::from(0_u64)),
-            None,
-            false,
+            super::SourceAction::deterministic(
+                ProductAction::PostState(fire.clone()),
+                fire.clone(),
+                Rational::from_integer(Integer::from(0_u64)),
+                None,
+                false,
+            ),
             budget,
         );
     }
@@ -530,7 +533,11 @@ pub(super) fn wait(
     } else {
         ProductAction::UnitDelay
     };
-    graph.deterministic(key, choice, next, elapsed, None, false, budget)
+    graph.action(
+        key,
+        super::SourceAction::deterministic(choice, next, elapsed, None, false),
+        budget,
+    )
 }
 
 /// Every original due identity offers its current random draw law. The
@@ -541,14 +548,19 @@ pub(super) fn dispatch(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
-    fire: &ProbabilityProductKey,
-    remaining: &[Schedule],
     choices: Vec<PhysicalChoice>,
-    timed: &TimedSystem<'_, '_>,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    let (fire, remaining) = match &current.control {
+        GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
+        GeneralLongRunControl::Tied {
+            fire, remaining, ..
+        } => (fire, remaining.as_slice()),
+        _ => return Err(unavailable()),
+    };
+
+    let super::SourceContext { timed, caps, scale } = *source;
     for choice in choices {
         if remaining.binary_search(&choice.schedule).is_err() {
             return Err(unavailable());
@@ -579,7 +591,6 @@ pub(super) fn dispatch(
                     pending: Some(draw.pending),
                     tail: DigitalTail::Running,
                     payload: Payload::Operation {
-                        schedule: choice.schedule.clone(),
                         continuation: continuation.clone(),
                         posts: draw.posts,
                     },
@@ -698,18 +709,25 @@ pub(super) fn tied(
             },
             budget,
         )?;
-        graph.deterministic(
+        graph.action(
             key,
-            ProductAction::PostState(target.clone()),
-            target,
-            Rational::from_integer(Integer::from(0_u64)),
-            None,
-            false,
+            super::SourceAction::deterministic(
+                ProductAction::PostState(target.clone()),
+                target,
+                Rational::from_integer(Integer::from(0_u64)),
+                None,
+                false,
+            ),
             budget,
         )?;
     }
     dispatch(
-        graph, key, current, fire, remaining, choices, timed, caps, scale, budget,
+        graph,
+        key,
+        current,
+        choices,
+        &super::SourceContext { timed, caps, scale },
+        budget,
     )
 }
 
@@ -844,7 +862,14 @@ fn fixed_law(
         .filter(|(_, delay)| *delay == bound)
         .map(|(schedule, _)| schedule.clone())
         .collect::<Vec<_>>();
-    if !ordered_tree(&mut cell, fire, &ages, &minimum, timed, caps, scale, budget)? {
+    if !ordered_tree(
+        &mut cell,
+        fire,
+        &ages,
+        &minimum,
+        &super::SourceContext { timed, caps, scale },
+        budget,
+    )? {
         return Ok(false);
     }
     if !cell.covers_ready(
@@ -872,11 +897,10 @@ pub(super) fn ordered_tree(
     prefire: &Frame,
     ages: &[law_cell::Age],
     original: &[Schedule],
-    timed: &TimedSystem<'_, '_>,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
+    let super::SourceContext { timed, caps, scale } = *source;
     budget.retain(std::mem::size_of::<(
         Frame,
         Vec<law_cell::Age>,

@@ -217,7 +217,7 @@ impl MeasureEvent {
         match value {
             MeasureValue::Value(value) if self.strict => *value < self.threshold,
             MeasureValue::Value(value) => *value <= self.threshold,
-            MeasureValue::Censored => false,
+            MeasureValue::Censored { .. } => false,
         }
     }
 }

@@ -126,3 +126,27 @@ fn an_element_refusal_names_its_index() {
         other => panic!("{other:?}"),
     }
 }
+
+/// FSpec FR-393-AC-7: the reader accepts a closure that borrows a local, so
+/// the reader's lifetime is not fixed to `'static`.
+#[trace("TC-335", "FSpec-FR-393-AC-7")]
+#[test]
+fn item_evidence_reader_accepts_a_borrowing_closure() {
+    let calls = std::cell::Cell::new(0_usize);
+    let counting = |bytes: &[u8]| {
+        calls.set(calls.get() + 1);
+        read_one(bytes)
+    };
+    let instances = [instance("p")];
+    let values = read_item_evidence(
+        P.as_bytes(),
+        &ItemEvidenceSubject {
+            single_existential: false,
+            outcome: ItemOutcome::Proved,
+            instances: &instances,
+        },
+        &counting,
+    )
+    .expect("a single value reads");
+    assert_eq!((values.len(), calls.get()), (1, 1));
+}

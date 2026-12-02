@@ -161,10 +161,16 @@ pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) limits: super::CheckingLimits,
 }
 
+/// The checked syntheses and the `s3.nodes` units their claim bodies used,
+/// which the package's running total starts from (NFR-011: the bound is per
+/// checked package).
+pub(crate) type CheckedForms = (Vec<CheckedSynthesis>, u64);
+
+#[implements("FR-255-AC-54")]
 pub(crate) fn check_forms(
     forms: &[fsl_forms::SynthesisForm],
     context: SynthesisCheckContext<'_>,
-) -> Result<Vec<CheckedSynthesis>, Vec<SemanticCheckRefusal>> {
+) -> Result<CheckedForms, Vec<SemanticCheckRefusal>> {
     let SynthesisCheckContext {
         scope,
         signatures,
@@ -177,6 +183,7 @@ pub(crate) fn check_forms(
         limits,
     } = context;
     let mut checked = Vec::with_capacity(forms.len());
+    let mut nodes_used = 0_u64;
     for (index, form) in forms.iter().enumerate() {
         let location = super::lowering::synthesis_location(index, &form.name.name);
         let satisfies_location =
@@ -293,25 +300,27 @@ pub(crate) fn check_forms(
         };
         let scope = plan.as_ref().map_or(scope, |plan| &plan.scope);
         let parameters = vec![(form.name.name.clone(), candidate_type)];
-        let (satisfies, slot_names) = check_expression(
+        let mut expression_context = ExpressionCheckContext {
             scope,
             signatures,
+            limits,
+            nodes: &mut nodes_used,
+        };
+        let (satisfies, slot_names) = check_expression(
+            &mut expression_context,
             &form.satisfies.expression,
             &parameters,
             Some(&ValueType::Boolean),
             &satisfies_location,
-            limits,
         )
         .map_err(|refusal| vec![refusal])?;
         let (objective, objective_slot_names) = if let Some(objective) = &form.objective {
             let (body, objective_slot_names) = check_expression(
-                scope,
-                signatures,
+                &mut expression_context,
                 &objective.expression.expression,
                 &parameters,
                 None,
                 &objective_location,
-                limits,
             )
             .map_err(|refusal| vec![refusal])?;
             if !is_numeric(body.root().value_type()) {
@@ -335,7 +344,7 @@ pub(crate) fn check_forms(
             plan,
         });
     }
-    Ok(checked)
+    Ok((checked, nodes_used))
 }
 
 /// The type `name` names in `unit`, which reads the package its own `model N`
@@ -366,32 +375,36 @@ fn is_numeric(value_type: &ValueType) -> bool {
     )
 }
 
-#[implements("FR-255-AC-41")]
+struct ExpressionCheckContext<'a> {
+    scope: &'a Scope,
+    signatures: &'a Signatures,
+    limits: super::CheckingLimits,
+    nodes: &'a mut u64,
+}
+
+#[implements("FR-255-AC-41", "FR-255-AC-54")]
 fn check_expression(
-    scope: &Scope,
-    signatures: &Signatures,
+    context: &mut ExpressionCheckContext<'_>,
     expression: &fsl_forms::Expression,
     parameters: &[(String, ValueType)],
     expected: Option<&ValueType>,
     location: &Location,
-    limits: super::CheckingLimits,
 ) -> Result<(CheckedBody, Vec<String>), SemanticCheckRefusal> {
-    let mut nodes = 0;
     let typer = Typer::new(
-        scope,
-        signatures,
-        limits,
-        &mut nodes,
+        context.scope,
+        context.signatures,
+        context.limits,
+        context.nodes,
         fsl_forms::ClauseKind::Body,
     );
     let mut meter = filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED);
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut typer = typer.with_context(CheckContext::new(
-        scope,
+        context.scope,
         StageLimits {
-            input_bytes: limits.input_bytes(),
-            node_count: limits.nodes(),
+            input_bytes: context.limits.input_bytes(),
+            node_count: context.limits.nodes(),
         },
         &mut meter,
         &mut diagnostics,

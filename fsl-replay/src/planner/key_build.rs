@@ -8,6 +8,7 @@ use filament_contract_model::{
 };
 use filament_exact::{NodeKey, NodePathIter};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Sink, Writer};
 
 use super::from_package::ItemKeyInput;
@@ -257,55 +258,13 @@ pub(super) fn node_display_text(
     String::from_utf8(projection.output.bytes).map_err(|_| KeyWireError.into())
 }
 
-struct NodeProjection<'w, 's, 'b, S: Sink + ?Sized> {
-    writer: &'w mut Writer<'s, S>,
-    scope: &'w Scope<'b>,
-}
-impl<S: Sink + ?Sized> NodeIdentitySink for NodeProjection<'_, '_, '_, S> {
-    type Error = quire_canonical::Error;
-    fn visit(&mut self) -> Result<(), Self::Error> {
-        self.scope.work(1)
-    }
-    fn begin_object(&mut self) -> Result<(), Self::Error> {
-        self.writer.begin_object()
-    }
-    fn name(&mut self, name: &'static str) -> Result<(), Self::Error> {
-        self.scope.text(name)?;
-        self.writer.name(name)
-    }
-    fn ordinal(&mut self, ordinal: u64) -> Result<(), Self::Error> {
-        self.scope.work(1)?;
-        self.writer.integer(i128::from(ordinal))
-    }
-    fn text(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.scope.text(text)?;
-        self.writer.string(text)
-    }
-    fn begin_array(&mut self) -> Result<(), Self::Error> {
-        self.writer.begin_array()
-    }
-    fn end_array(&mut self) -> Result<(), Self::Error> {
-        self.writer.end_array()
-    }
-    fn end_object(&mut self) -> Result<(), Self::Error> {
-        self.writer.end_object()
-    }
-    fn push_path<'a>(
-        &mut self,
-        stack: &mut Vec<NodePathIter<'a>>,
-        path: NodePathIter<'a>,
-    ) -> Result<(), Self::Error> {
-        self.writer.reserve_list(stack, 1)?;
-        stack.push(path);
-        Ok(())
-    }
-}
 struct Subject<'a, 'b> {
     identity: &'a str,
-    assumptions: &'a [NodeKey],
+    assumptions: &'a [u64],
     scope: &'a Scope<'b>,
 }
 impl Encode for Subject<'_, '_> {
+    #[implements("FSpec-FR-491-AC-9")]
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
@@ -315,14 +274,8 @@ impl Encode for Subject<'_, '_> {
         if !self.assumptions.is_empty() {
             writer.name("assumptions")?;
             writer.begin_array()?;
-            for node in self.assumptions {
-                project_node_key(
-                    node,
-                    &mut NodeProjection {
-                        writer,
-                        scope: self.scope,
-                    },
-                )?;
+            for index in self.assumptions {
+                writer.integer(i128::from(*index))?;
             }
             writer.end_array()?;
         }
@@ -358,10 +311,7 @@ fn encode(value: &impl Encode, scope: &Scope<'_>) -> Result<String, KeyBuildRefu
     String::from_utf8(output.bytes).map_err(|_| KeyWireError.into())
 }
 
-pub(super) fn subject_text(
-    identity: &str,
-    assumptions: &[NodeKey],
-) -> Result<String, KeyWireError> {
+pub(super) fn subject_text(identity: &str, assumptions: &[u64]) -> Result<String, KeyWireError> {
     let scope = Scope::new(None, locus()).map_err(|_| KeyWireError)?;
     encode(
         &Subject {
@@ -375,7 +325,7 @@ pub(super) fn subject_text(
 }
 pub(super) fn subject_text_with_budget(
     identity: &str,
-    assumptions: &[NodeKey],
+    assumptions: &[u64],
     budget: &mut NativeJoinBudget,
 ) -> Result<String, KeyBuildRefusal> {
     let scope = Scope::new(Some(budget), locus())?;
@@ -426,6 +376,7 @@ pub(super) fn item_key(
     let scope = Scope::new(budget, locus())?;
     item(input, &scope)
 }
+#[implements("FSpec-FR-491-AC-9")]
 fn item(mut input: ItemKeyInput<'_>, scope: &Scope<'_>) -> Result<ItemKey, KeyBuildRefusal> {
     scope.finish(scope.work(1))?;
     let temporal = if input.kind == ClaimKind::TemporalSatisfaction {
@@ -535,9 +486,9 @@ mod tests {
             FairnessConstraint::new(FairnessKind::Strong, operation, FairnessGranularity::Each),
         ]
     }
-    fn input<'a>(assumptions: &'a [NodeKey], fairness: Vec<FairnessKey>) -> ItemKeyInput<'a> {
+    fn input<'a>(assumptions: &'a [u64], fairness: Vec<FairnessKey>) -> ItemKeyInput<'a> {
         ItemKeyInput {
-            claim: OccurrenceKey::new(assumptions[0].clone(), Origin::new(Role::new("claim"), 0)),
+            claim: OccurrenceKey::new(assumption(), Origin::new(Role::new("claim"), 0)),
             kind: ClaimKind::TemporalSatisfaction,
             subject_identity: "library using model",
             assumptions,
@@ -653,8 +604,8 @@ mod tests {
             r#"{"identity":"lib using \"model\"\nα","initial_states":[],"proof_bounds":[],"universes":[]}"#
         );
         assert_eq!(
-            subject_text("library using model", &[assumption()]).expect("nested assumption"),
-            r#"{"assumptions":[{"ordinal":3,"package":"owner","path":["clause",{"ordinal":0,"package":"child","path":["μ"]}]}],"identity":"library using model","initial_states":[],"proof_bounds":[],"universes":[]}"#
+            subject_text("library using model", &[1, 3]).expect("slot assumptions"),
+            r#"{"assumptions":[1,3],"identity":"library using model","initial_states":[],"proof_bounds":[],"universes":[]}"#
         );
         let weak = FairnessConstraint::new(
             FairnessKind::Weak,
@@ -673,7 +624,7 @@ mod tests {
     /// Trace: FR-1044-AC-10, FR-251-AC-49
     #[test]
     fn paid_keys_preserve_order_duplicates_and_first_unpaid_native_metadata() {
-        let assumptions = [assumption()];
+        let assumptions = [1_u64, 3];
         let constraints = constraints();
         let project = |budget: &mut NativeJoinBudget| {
             let fairness = fairness_keys_with_budget(&constraints, budget)?;
@@ -709,7 +660,7 @@ mod tests {
         assert_eq!(temporal.fairness[0], temporal.fairness[1]);
         assert_eq!(
             temporal.subject,
-            r#"{"assumptions":[{"ordinal":3,"package":"owner","path":["clause",{"ordinal":0,"package":"child","path":["μ"]}]}],"identity":"library using model","initial_states":[],"proof_bounds":[],"universes":[]}"#
+            r#"{"assumptions":[1,3],"identity":"library using model","initial_states":[],"proof_bounds":[],"universes":[]}"#
         );
         let source =
             super::super::from_package::item_key_from_input(input(&assumptions, source_fairness))
@@ -755,7 +706,7 @@ mod tests {
     /// Trace: FR-251-AC-49
     #[test]
     fn ordering_refuses_before_the_first_unpaid_byte_or_movement() {
-        let assumptions = [assumption()];
+        let assumptions = [1_u64, 3];
         let constraints = constraints();
         let fairness = constraints[..2]
             .iter()

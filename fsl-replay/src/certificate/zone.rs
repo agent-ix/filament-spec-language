@@ -1688,6 +1688,7 @@ impl Zone<Integer> {
     /// integral cycle has slack at least one. Existing closure computes the
     /// resulting potentials; no second shortest-path kernel is introduced.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[cfg(test)]
     pub(crate) fn strict_witness<E>(
         &self,
         mut charge: impl FnMut(u64) -> Result<(), E>,

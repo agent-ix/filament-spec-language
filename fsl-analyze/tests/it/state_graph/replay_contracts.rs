@@ -206,6 +206,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             limits: no_samples(),
             max_depth: None,
             seed: DEFAULT_WITNESS_SEED,
+            state_constraint: false,
         },
         &world.subject(&["g"], UNLIMITED),
         world.claim("CanStillWin"),

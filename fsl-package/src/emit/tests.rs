@@ -1361,12 +1361,15 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
         })
         .collect();
     write_index_segments(
-        &StructuralIds::default(),
-        &mut nodes,
-        &mut [],
-        &mut [],
-        &mut [],
-        &ForeignNodes::default(),
+        IndexSegmentInput {
+            ids: &StructuralIds::default(),
+            nodes: &mut nodes,
+            source_map: &mut [],
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
         &mut NoopEmitProbe,
     )
     .expect("every operand is written");

@@ -10,10 +10,11 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay::statistical::MeasureValue;
+use fsl_replay::statistical::{MeasureHorizon, MeasureValue};
 use fsl_semantics::check::{
     CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
+use ix_trace_rs::implements;
 
 use super::{judged, MeasureJudge};
 use crate::statistical::Sample;
@@ -22,15 +23,21 @@ use crate::statistical::Sample;
 /// position where `B`, constant on the tail, holds or does not: the value 0
 /// where it holds (no time passes and no step is taken between `A` and `B`,
 /// and a stutter has reward 0), censored where it does not.
-pub(super) fn activated_reading(judge: &MeasureJudge, until: bool) -> Sample {
+#[implements("FSpec-FR-410-AC-7")]
+pub(super) fn activated_reading(
+    judge: &MeasureJudge,
+    until: bool,
+    horizon: Option<MeasureHorizon>,
+) -> Sample {
     if until {
         judged(
             judge,
             Some(MeasureValue::Value(Rational::from_integer(Integer::zero()))),
             true,
+            horizon,
         )
     } else {
-        judged(judge, None, true)
+        judged(judge, None, true, horizon)
     }
 }
 
@@ -38,8 +45,13 @@ pub(super) fn activated_reading(judge: &MeasureJudge, until: bool) -> Sample {
 /// reading `activated`, or activate it nowhere: the empty completion, which
 /// adds no stutter position, is always one of the latter. `None` where the
 /// two differ, so the sample is not stochastic on its idle tail.
-pub(super) fn settled_over(judge: &MeasureJudge, activated: Sample) -> Option<Sample> {
-    (judged(judge, None, false) == activated).then_some(activated)
+#[implements("FSpec-FR-410-AC-7")]
+pub(super) fn settled_over(
+    judge: &MeasureJudge,
+    activated: Sample,
+    horizon: Option<MeasureHorizon>,
+) -> Option<Sample> {
+    (judged(judge, None, false, horizon) == activated).then_some(activated)
 }
 
 /// Which way a formula's truth can move as positions are appended to a
@@ -157,6 +169,14 @@ mod tests {
         Rational::from_integer(Integer::from(value))
     }
 
+    fn three_halves_ms() -> Option<MeasureHorizon> {
+        Some(MeasureHorizon::Time {
+            value: Rational::new(Integer::from(3_i64), Integer::from(2_i64))
+                .expect("nonzero denominator"),
+            unit: "ms".to_owned(),
+        })
+    }
+
     /// `probability op 0.5 [M <= 1 ms]`.
     fn compare(claim: Comparison) -> MeasureJudge {
         MeasureJudge::Compare {
@@ -181,13 +201,22 @@ mod tests {
     fn a_quantile_activated_on_the_tail_is_not_stochastic() {
         let judge = quantile();
         assert_eq!(
-            activated_reading(&judge, false),
+            activated_reading(&judge, false, three_halves_ms()),
             Sample::Measured {
                 holds: false,
-                value: MeasureValue::Censored
+                value: MeasureValue::Censored {
+                    horizon: three_halves_ms(),
+                }
             }
         );
-        assert_eq!(settled_over(&judge, activated_reading(&judge, false)), None);
+        assert_eq!(
+            settled_over(
+                &judge,
+                activated_reading(&judge, false, three_halves_ms()),
+                three_halves_ms()
+            ),
+            None
+        );
     }
 
     /// The ticket's model, `probability >= 0.5 [elapsed from holds(c.x >=
@@ -199,7 +228,11 @@ mod tests {
     fn an_unconditioned_comparison_activated_and_censored_reads_false_on_every_completion() {
         let judge = compare(Comparison::AtLeast);
         assert_eq!(
-            settled_over(&judge, activated_reading(&judge, false)),
+            settled_over(
+                &judge,
+                activated_reading(&judge, false, three_halves_ms()),
+                three_halves_ms()
+            ),
             Some(Sample::Event(false))
         );
     }
@@ -213,12 +246,20 @@ mod tests {
     fn an_activated_value_decides_only_where_it_matches_the_unactivated_side() {
         let at_least = compare(Comparison::AtLeast);
         assert_eq!(
-            settled_over(&at_least, activated_reading(&at_least, true)),
+            settled_over(
+                &at_least,
+                activated_reading(&at_least, true, three_halves_ms()),
+                three_halves_ms()
+            ),
             None
         );
         let at_most = compare(Comparison::AtMost);
         assert_eq!(
-            settled_over(&at_most, activated_reading(&at_most, true)),
+            settled_over(
+                &at_most,
+                activated_reading(&at_most, true, three_halves_ms()),
+                three_halves_ms()
+            ),
             Some(Sample::Event(true))
         );
     }

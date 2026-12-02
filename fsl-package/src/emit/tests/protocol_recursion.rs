@@ -698,6 +698,7 @@ fn emitted_100000_member_cycle() -> (Emission, String) {
 /// below does.
 #[test]
 fn a_100000_member_function_protocol_cycle_is_budgeted_and_order_invariant() {
+    let _heavy = crate::heavy_test::heavy_test();
     emitted_100000_member_cycle();
 }
 
@@ -706,6 +707,7 @@ fn a_100000_member_function_protocol_cycle_is_budgeted_and_order_invariant() {
 #[trace("FR-383-AC-25")]
 #[test]
 fn a_100000_member_function_protocol_cycle_reads_back_at_i2() {
+    let _heavy = crate::heavy_test::heavy_test();
     let (emission, model_digest) = emitted_100000_member_cycle();
     let mut evidence = read_evidence(&emission);
     evidence

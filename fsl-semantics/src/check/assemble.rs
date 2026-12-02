@@ -4101,6 +4101,20 @@ pub fn model_operation_table<'v>(
 /// Assemble the data declarations of an already normalized selected model.
 /// The caller supplies the authenticated declaration span and retains its
 /// existing unit environment; this does not normalize the model again.
+fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeShape) -> bool {
+    let (CompositeShape::Union(held), CompositeShape::Union(declared)) = (held, declared) else {
+        return false;
+    };
+    held.len() == declared.len()
+        && held.iter().zip(declared).all(|(held, declared)| {
+            held.member().is_some()
+                && declared.member().is_none()
+                && held.identifier() == declared.identifier()
+                && held.positions() == declared.positions()
+        })
+}
+
+#[implements("FR-940-AC-29")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
@@ -4145,11 +4159,17 @@ pub(crate) fn dense_model_data_environment(
         .map(|declaration| (declaration.key(), declaration.clone()))
         .collect();
     for declaration in declared.composites {
-        if composites
-            .get(&declaration.key())
-            .is_some_and(|held| held.shape() != declaration.shape())
-        {
-            return Err(unread(declaration.name().to_owned()));
+        if let Some(held) = composites.get(&declaration.key()) {
+            if held.shape() != declaration.shape() {
+                if verified_union_matches_resolved(held.shape(), declaration.shape()) {
+                    // Dense-model assembly carries the same union topology
+                    // with resolved names. Retain the admitted package
+                    // declaration, whose verified members are required to
+                    // construct runtime union values.
+                    continue;
+                }
+                return Err(unread(declaration.name().to_owned()));
+            }
         }
         composites.insert(declaration.key(), declaration);
     }
@@ -5822,6 +5842,11 @@ impl PackageDeclarations {
             unit.objects
                 .iter()
                 .map(|object| (object.name.name.clone(), object.name.span)),
+        );
+        declared_type_spans.extend(
+            unit.aliases
+                .iter()
+                .map(|alias| (alias.name.name.clone(), alias.name.span)),
         );
         // FR-094: generated roots for selected model declarations are located
         // at the source `model` selection that admits their package.
