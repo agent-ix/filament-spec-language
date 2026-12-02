@@ -514,6 +514,14 @@ fn prepare(
                 targets[state.index()] = true;
             }
         }
+        if matches!(claim.scheduler, ProbScheduler::Every) {
+            for state in source.product.ids() {
+                tick(candidate)?;
+                if source.waiting_physical_end(state, &mut candidate.admission())? {
+                    resettable[state.index()] = true;
+                }
+            }
+        }
         let mask = source
             .product
             .ids()

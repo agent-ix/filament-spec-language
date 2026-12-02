@@ -281,19 +281,8 @@ fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper
         ],
     ))
     .expect("the native fixture package");
-    let parameter = |operation: &str, name: &str| {
-        let identity = ident(&format!("Call/{operation}/{name}"));
-        json!({
-            "identity": identity, "name": name,
-            "typeRef": "ix://filament/native/Boolean", "presence": "required",
-            "nullable": false, "defaultKind": "none",
-            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
-            "origin": {"source": {"sourceIdentity": ident("spec"),
-                "path": "spec.fspec", "startLine": 1, "startColumn": 1}}
-        })
-    };
-    package["types"][1]["operations"][0]["params"] = json!([parameter("a", "which")]);
-    package["types"][1]["operations"][1]["params"] = json!([parameter("b", "hit")]);
+    package["types"][1]["operations"][0]["params"] = json!([boolean_parameter("a", "which")]);
+    package["types"][1]["operations"][1]["params"] = json!([boolean_parameter("b", "hit")]);
     let activation = if each {
         "on each (q: M::Call) when (q.phase = 1)"
     } else {
@@ -1196,4 +1185,55 @@ pub(crate) fn family_world(
         &format!("{DENSE}{body}"),
         &Json::Object(holding),
     )
+}
+/// One stochastic root, with an active idle branch and a waiting global lock.
+/// Ending the latter before activation excludes that attempt, not its lawful
+/// continuing activation. This is the Every conditional optimum, not a chain.
+pub(crate) fn general_waiting_lock_world(lower: &str, upper: &str) -> World {
+    let mut package: Json = serde_json::from_slice(&document(
+        &["x"],
+        &[
+            ("branch", &["phase", "inflight", "x"]),
+            ("activate", &["phase"]),
+        ],
+    ))
+    .expect("native package");
+    package["types"][1]["operations"][0]["params"] = json!([boolean_parameter("branch", "hit")]);
+    let body = format!(
+        "{}\n\
+        pre BranchReady using v on M::Call::branch {{ self.phase = 0 and self.x = 1 ms }}\n\
+        post Branched using v on M::Call::branch {{ \
+        (if hit then self.phase = 1 else self.phase = 2) and \
+        self.inflight = hit and self.x = 0 ms }}\n\
+        pre ActivateReady using v on M::Call::activate {{ self.phase = 2 and self.x < 1 ms }}\n\
+        post Activated using v on M::Call::activate {{ self.phase = 3 }}\n\
+        random M::Call::branch(hit) ~ {{ true: 1, false: 1 }};\n\
+        time invariant BranchTime when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+        time invariant LockedTime when {{ self.phase >= 2 }} {{ self.x < 1 ms }}\n\
+        probabilistic Lower using inf on M over (c: M::Call) under every scheduler \
+        on each (q: M::Call) when (q.phase = 1 or q.phase = 3) {{ \
+        long_run_fraction holds(q.inflight) weighted by delay {lower} }}\n\
+        probabilistic Upper using inf on M over (c: M::Call) under every scheduler \
+        on each (q: M::Call) when (q.phase = 1 or q.phase = 3) {{ \
+        long_run_fraction holds(q.inflight) weighted by delay {upper} }}\n",
+        DENSE,
+    );
+    world(
+        &serde_json::to_vec(&package).unwrap(),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        &body,
+    )
+}
+
+/// The existing Boolean parameter schema shared by timed stochastic fixtures.
+pub(crate) fn boolean_parameter(operation: &str, name: &str) -> Json {
+    let identity = ident(&format!("Call/{operation}/{name}"));
+    json!({
+        "identity": identity, "name": name,
+        "typeRef": "ix://filament/native/Boolean", "presence": "required",
+        "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower":1,"upper":1,"ordered":false,"unique":true},
+        "origin": {"source": {"sourceIdentity":ident("spec"),
+            "path":"spec.fspec","startLine":1,"startColumn":1}}
+    })
 }

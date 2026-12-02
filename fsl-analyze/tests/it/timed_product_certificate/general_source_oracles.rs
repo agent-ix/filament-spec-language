@@ -1715,6 +1715,83 @@ fn general_each_zero_given_activation_keeps_original_history_and_lock_payoff() {
     ));
 }
 
+/// A single random branch supplies half Active idle1 and half Waiting lock0.
+/// Continuing to activate the latter gives1/2; ending that nonactivating
+/// attempt gives1. Neither two initial roots nor denominator0 models it.
+#[trace(
+    "FR-196-AC-15",
+    "FR-196-AC-16",
+    "FR-204-AC-44",
+    "FR-204-AC-46",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15"
+)]
+#[test]
+fn general_each_waiting_lock_can_end_or_continue_before_activation() {
+    let world = timed_world::general_waiting_lock_world(">= rational(3,4)", "<= rational(3,4)");
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").unwrap();
+    let initials = timed.initial();
+    assert_eq!(
+        initials.len(),
+        1,
+        "one canonical initial root, not a distribution over roots"
+    );
+    let before = timed.delay(&initials[0], &ratio(1, 1)).unwrap().unwrap();
+    let actions = timed.actions(before.discrete()).unwrap().unwrap();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].draws.len(), 2);
+    assert!(
+        actions[0]
+            .draws
+            .iter()
+            .all(|draw| draw.probability == ratio(1, 2)),
+        "the two alternatives are positive current draws of one original operation"
+    );
+    for (name, expected) in [("Lower", ratio(1, 2)), ("Upper", ratio(1, 1))] {
+        let (proof, root) = general_refutation_with_initial_key(&world, name);
+        assert_eq!(proof["conditional"]["mode"], "optimum");
+        let root = json!(URL_SAFE_NO_PAD.encode(root.as_bytes()));
+        let value = proof["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["state"] == root)
+            .unwrap();
+        assert_eq!(
+            value["value"],
+            json!({
+            "numerator":expected.numerator().to_string(),
+            "denominator":expected.denominator().to_string()})
+        );
+        if name == "Upper" {
+            assert!(
+                proof["conditional"]["reset"]["policy"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["choice"]["type"] == "reset"),
+                "the maximum excludes a genuine nonactivating physical end"
+            );
+        }
+        let mut vacuous = proof;
+        vacuous["conditional"] = json!({"mode":"vacuous"});
+        vacuous["values"] = json!([]);
+        assert!(
+            matches!(
+                general_check(&world, name, &vacuous),
+                Ok(ExactProbabilityCertificateCheck::Rejected(
+                    fsl_replay::ProbabilityCertificateRejection {
+                        rule: ProbabilityCertificateRule::InequalityFails,
+                        ..
+                    }
+                ))
+            ),
+            "a legal Waiting end never erases reachable original activation"
+        );
+    }
+}
+
 #[trace(
     "FR-204-AC-44",
     "FR-196-AC-31",

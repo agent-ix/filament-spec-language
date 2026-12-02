@@ -155,6 +155,70 @@ impl Source {
             .get(state.index())
             .is_some_and(|position| position.phase == Some(ActivationPhase::Active))
     }
+
+    /// A proved source lock may end a Waiting run at its original initial or
+    /// actual observed position. Virtual stages and a pending argument draw
+    /// never supply another opportunity to discard the run.
+    #[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-44", "FSpec-FR-725-AC-15")]
+    pub(crate) fn waiting_physical_end(
+        &self,
+        state: ProbStateId,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<bool, Error> {
+        let mut visit = || {
+            admission
+                .work(1)
+                .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))
+        };
+        visit()?;
+        let position = self
+            .positions
+            .get(state.index())
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+        if position.phase != Some(ActivationPhase::Waiting)
+            || position.tail != DigitalTail::Running
+            || position.pending.is_some()
+            || position.selected.is_some()
+            || !matches!(
+                position.control,
+                GeneralLongRunControl::Ready { .. } | GeneralLongRunControl::Tied { .. }
+            )
+        {
+            return Ok(false);
+        }
+        let mut locked = false;
+        for (original, verdict) in &self.product.decided {
+            visit()?;
+            if *original == state && *verdict == fsl_eval::probabilistic::MonitorVerdict::Reject {
+                locked = true;
+                break;
+            }
+        }
+        if !locked {
+            return Ok(false);
+        }
+        for (_, _, root) in &self.product.initial {
+            visit()?;
+            if *root == state {
+                return Ok(true);
+            }
+        }
+        for index in &self.observations {
+            visit()?;
+            let edge = self
+                .product
+                .edges
+                .get(*index)
+                .ok_or(ProbabilityDocumentError::MalformedMember("edge"))?;
+            if edge.to == state
+                && !edge.probability.is_zero()
+                && !edge.probability.numerator().is_negative()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
     #[implements("FR-921-AC-33")]
     pub(crate) fn model_at(&self, state: ProbStateId) -> Option<&ModelSimState> {
         self.positions
