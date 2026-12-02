@@ -11,6 +11,7 @@ use filament_contract_model::{
 
 use crate::native_row::{self, NativeRowError};
 use crate::occurrence_source::{self, OccurrenceSource, OccurrenceSourceRefusal};
+use ix_trace_rs::implements;
 
 /// Why an admitted node cannot supply the requested composition fact.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -561,6 +562,7 @@ impl<'p> CompositionView<'p> {
             name: None,
         })
     }
+    #[implements("IR-FR-038-AC-661")]
     fn resolve_reference(
         &self,
         target: &CheckedNodeId,

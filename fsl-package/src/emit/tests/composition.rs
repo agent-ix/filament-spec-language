@@ -674,6 +674,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
 /// actual source, including canonical sorting of every member array.
 #[trace(
     "FR-530-AC-1",
+    "IR-FR-038-AC-661",
     "FSpec-FR-322-AC-514",
     "FSpec-FR-491-AC-7",
     "FSpec-FR-491-AC-8"
