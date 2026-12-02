@@ -174,18 +174,27 @@ fn holds_claim_clock(
     Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
 }
 
-/// The walk at the subject's one initial state, whose key is `key`.
+/// The walk at the selected model initial, whose product key is `key`.
+#[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
 pub(super) fn initial_walk(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
+    selected: &ModelSimState,
 ) -> Option<Walk> {
     let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
-    let mut initial = timed.initial().into_iter();
-    let first = initial.next()?;
-    if initial.next().is_some() {
-        return None;
-    }
+    let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let selected_key = system.state_key(selected, limits).ok()?.0;
+    // Timed initial enumeration may expand and reorder collection counts;
+    // select by concrete identity rather than an ordinal in that enumeration.
+    let initial = timed.initial().into_iter().find(|initial| {
+        initial.discrete().anchor() == selected.anchor()
+            && initial.discrete().reached_by() == selected.reached_by()
+            && system
+                .state_key(initial.discrete(), limits)
+                .ok()
+                .is_some_and(|key| key.0 == selected_key)
+    })?;
     let window = match window_member(key) {
         Some(member) => {
             let places = region_key_places(system, claim, key)?;
@@ -200,7 +209,7 @@ pub(super) fn initial_walk(
         None => None,
     };
     Some(Walk {
-        clocks: first.clocks().clone(),
+        clocks: initial.clocks().clone(),
         z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
         window,
     })

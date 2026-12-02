@@ -6594,6 +6594,7 @@ fn replay_timed_refutation(
     "FR-204-AC-5"
 )]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6650,7 +6651,7 @@ fn replay_timed_paths(
         let mut previous_key = initial_key.clone();
         let mut state = initial_model.clone();
         let mut walk = if region {
-            match initial_walk(system, claim, &initial_key) {
+            match initial_walk(system, claim, &initial_key, &initial_model) {
                 Some(walk) => Some(walk),
                 None => return not_yet(),
             }
