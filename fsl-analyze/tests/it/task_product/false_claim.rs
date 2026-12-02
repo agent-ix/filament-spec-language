@@ -95,6 +95,15 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &native)
         .expect("the public checker reconstructs and replays the honest prefix");
+    assert!(
+        matches!(
+            fsl_replay::replay_task_product_counterexample(&subject, &claim, max_clocks, &native),
+            Ok(fsl_replay::ModelTraceSettlement::Inconclusive(
+                fsl_replay::DisagreementCause::Verdicts { .. }
+            ))
+        ),
+        "an executable finite prefix is not a schedulability refutation"
+    );
     native.prefix.push(fsl_replay::ModelStep {
         transition: fsl_replay::TaskProductTransition::Task(Box::new(miss.clone().into())),
         post_state: native
@@ -107,6 +116,29 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     });
     assert_eq!(
         fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &native),
+        Err(
+            fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
+                pointer: "/prefix/2/transition".to_owned(),
+                supplied: "DeadlineMiss".to_owned(),
+                recomputed: "no enabled step with this action".to_owned(),
+            }
+        )
+    );
+    // Give the forgery a continuation so claim settlement reaches the
+    // decisive miss's semantic rule, rather than its missing-lasso guard.
+    let mut proposed_refutation = native.clone();
+    proposed_refutation.lasso = Some(fsl_replay::Lasso {
+        entry: proposed_refutation.prefix.len(),
+        terminal_stutter: true,
+        terminal_stutter_delay: Some(exact(1, 1)),
+    });
+    assert_eq!(
+        fsl_replay::replay_task_product_counterexample(
+            &subject,
+            &claim,
+            max_clocks,
+            &proposed_refutation,
+        ),
         Err(
             fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
                 pointer: "/prefix/2/transition".to_owned(),

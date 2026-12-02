@@ -626,7 +626,6 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let envelope = |payload| {
         crate::model_settle_support::envelope_at(payload, node.clone(), occurrence.clone())
     };
-    let letters = crate::counter::Letters { atom: |_| None };
     let legitimate = replay_protocol_trace(
         wire.clone(),
         &trace_subject,
@@ -2658,7 +2657,6 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             max_messages: None,
             max_live_instances: None,
         };
-        let letters = crate::counter::Letters { atom: |_| None };
         let from_source = fsl_replay::replay_protocol_trace(
             wire.clone(),
             &subject,

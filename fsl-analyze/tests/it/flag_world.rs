@@ -505,7 +505,6 @@ impl World {
             },
             payload,
             Some(clause_identity(&self.package, 0)),
-            &self.letters(),
         )
     }
 }

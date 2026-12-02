@@ -13,7 +13,7 @@
 
 use crate::model_settle_support::{
     allocation_refusal, assert_allocation_outcome, case, counterexample, deadlock_freedom_clause,
-    envelope_at, kernel_case, replay, request, trace_subject, Case, NO_ATOMS,
+    envelope_at, kernel_case, replay, request, trace_subject, Case,
 };
 use filament_exact::{Cancel, CancelCause, Origin, Role};
 use filament_semantic_value::catalog::Category;

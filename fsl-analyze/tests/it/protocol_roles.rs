@@ -238,7 +238,7 @@ impl World {
             )
             .expect("the protocol item names its package"),
             &Cancel::new(),
-            |payload| self.replay(payload.clone(), letters, max_live_instances),
+            |payload| self.replay(payload.clone(), max_live_instances),
         )
     }
 
@@ -329,7 +329,6 @@ impl World {
     fn replay(
         &self,
         payload: TemporalCounterexample<ProtocolTransition>,
-        letters: &dyn ModelLetters,
         max_live_instances: Option<u64>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let unit =

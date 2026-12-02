@@ -26,15 +26,12 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
-use crate::counter::Letters;
 use crate::fill::{
     attempt, contracts, document, instance, json_of, model_subject, package_over, protocol,
     reachable, sc_system, source_memory, unit_text_with, universe, Documents, PACKAGE,
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 use crate::protocol_system::violated;
-
-const NO_ATOMS: Letters = Letters { atom: |_| None };
 
 /// `fill`'s model with the relationship `owns`, `Cell` to `Cell`.
 fn related_document() -> Vec<u8> {

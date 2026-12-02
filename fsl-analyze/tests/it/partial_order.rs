@@ -523,7 +523,7 @@ fn fairness_visibility_keeps_the_fair_violation() {
             ]
         );
         assert!(matches!(
-            fixture.replay(Some(0), done(), counterexample.as_ref().clone()),
+            fixture.replay(Some(0), counterexample.as_ref().clone()),
             ModelTraceSettlement::Reproduced { .. }
         ));
     }
@@ -728,7 +728,7 @@ fn with_no_fairness_the_arming_ample_sets_remain_and_the_violation_is_found() {
                 panic!("expected a violation, got {outcome:?}");
             };
             assert!(matches!(
-                fixture.replay(Some(1), done(), counterexample.as_ref().clone()),
+                fixture.replay(Some(1), counterexample.as_ref().clone()),
                 ModelTraceSettlement::Reproduced { .. }
             ));
             (
@@ -845,7 +845,7 @@ fn a_strong_constraint_makes_the_same_writes_visible() {
             panic!("expected a violation, got {outcome:?}");
         };
         assert!(matches!(
-            fixture.replay(Some(3), done(), counterexample.as_ref().clone()),
+            fixture.replay(Some(3), counterexample.as_ref().clone()),
             ModelTraceSettlement::Reproduced { .. }
         ));
     }
@@ -919,7 +919,7 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
         .collect();
     assert_eq!(names, ["step", "step", "bump", "step", "step", "bump"]);
     assert!(matches!(
-        fixture.replay(Some(0), below_two(), counterexample.as_ref().clone()),
+        fixture.replay(Some(0), counterexample.as_ref().clone()),
         ModelTraceSettlement::Reproduced { .. }
     ));
     let plain = fixture
@@ -964,7 +964,7 @@ fn vector(
                 );
             } else {
                 assert!(matches!(
-                    fixture.replay(Some(0), atoms(), counterexample.as_ref().clone()),
+                    fixture.replay(Some(0), counterexample.as_ref().clone()),
                     ModelTraceSettlement::Reproduced { .. }
                 ));
             }
@@ -1421,7 +1421,7 @@ fn a_read_free_pure_call_preserves_the_footprint_and_replayed_refutation() {
     };
     for counterexample in [plain, reduced] {
         assert!(matches!(
-            fixture.replay(Some(0), por_world::no_f(), *counterexample),
+            fixture.replay(Some(0), *counterexample),
             ModelTraceSettlement::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
@@ -1623,7 +1623,7 @@ fn assert_lasso_over(world: &World, reductions: Reductions, over: &str) {
         "{reductions:?}"
     );
     assert!(counterexample.lasso.is_some(), "{reductions:?}");
-    let replayed = world.replay_clause(0, atoms(), *counterexample);
+    let replayed = world.replay_clause(0, *counterexample);
     assert!(
         matches!(
             replayed,

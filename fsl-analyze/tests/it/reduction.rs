@@ -1091,7 +1091,7 @@ fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
     assert!(matches!(claimed.site.locus, UndefinedLocus::Atom(_)));
     assert_eq!(claimed.site.position, 2);
     assert_eq!(
-        world.replay_clause(0, undefined_at_two(), payload.clone()),
+        world.replay_clause(0, payload.clone()),
         ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Undefined(claimed.clone()),
             trace_position: payload.trace_position(),
@@ -1102,7 +1102,7 @@ fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
     constrained.site.locus = UndefinedLocus::Constraint("Odd".to_owned());
     at_constraint.kind = CounterexampleKind::UndefinedEvaluation(constrained);
     assert!(matches!(
-        world.replay_clause(0, undefined_at_two(), at_constraint),
+        world.replay_clause(0, at_constraint),
         ModelTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Verdicts { .. })
     ));
 }
@@ -1752,7 +1752,7 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
         let positions = world.positions(counterexample);
         assert_eq!(positions.last().map(|state| value(state, "a")), Some(2));
         assert_eq!(
-            world.replay_clause(0, undefined(), counterexample.clone()),
+            world.replay_clause(0, counterexample.clone()),
             ModelTraceSettlement::Reproduced {
                 value: ModelTraceValue::Undefined(evaluation.clone()),
                 trace_position: counterexample.trace_position(),

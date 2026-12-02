@@ -168,7 +168,7 @@ fn started_case(
             )
         }),
         replay: Box::new(move |payload| match clause {
-            Some(clause) => replay_world.replay_clause(clause, atoms(), payload),
+            Some(clause) => replay_world.replay_clause(clause, payload),
             None => replay_world.replay(payload),
         }),
     }
@@ -186,7 +186,7 @@ fn fixture_case(
         name,
         classes: Vec::new(),
         run: Box::new(move |selection| fixture.run(clause, atoms(), selection)),
-        replay: Box::new(move |payload| replay_fixture.replay(clause, atoms(), payload)),
+        replay: Box::new(move |payload| replay_fixture.replay(clause, payload)),
     }
 }
 
@@ -252,7 +252,7 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
     assert_eq!(reduced, plain, "all concrete witness members must agree");
     for witness in [plain, reduced] {
         assert!(matches!(
-            world.replay_clause(0, reaches_two(), witness),
+            world.replay_clause(0, witness),
             ModelTraceSettlement::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..

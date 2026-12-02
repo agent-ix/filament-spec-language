@@ -498,9 +498,6 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     let node = &world.package.graph().temporal_clauses()[0];
     let identity = node.identity().clone();
     let occurrence = OccurrenceKey::new(identity.clone(), node.claim().clone());
-    let system =
-        ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation).expect("the subject admits");
-    let letters = system.clause_letters(node).expect("the clause has letters");
     let subject = ModelTraceSubject {
         timed: None,
         initial: world.initial.clone(),

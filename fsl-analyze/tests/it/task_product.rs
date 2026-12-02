@@ -627,6 +627,19 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample)
         .expect("the typed task trace independently replays");
+    assert_eq!(
+        fsl_replay::replay_task_product_counterexample(
+            &subject,
+            &claim,
+            max_clocks,
+            &typed_counterexample,
+        )
+        .expect("the native claim's positive-time miss lasso settles"),
+        fsl_replay::ModelTraceSettlement::Reproduced {
+            value: fsl_replay::ModelTraceValue::Truth(false),
+            trace_position: Some(u64::try_from(miss).expect("the miss position fits")),
+        }
+    );
 
     // FR-128-AC-11: the task alphabet has no `closure-stutter` step, so the
     // typed entry refuses a listed one at its `/transition/type` before the
@@ -1641,7 +1654,6 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
     let envelope = crate::model_settle_support::envelope_at(payload, node, occurrence);
     let (identities, equality) = crate::state_graph::replay_route_rules::handoff(&world);
     let request = world.request();
-    let letters = crate::counter::Letters { atom: |_| None };
     for timed in [false, true] {
         let subject = fsl_replay::ModelTraceSubject {
             timed: timed.then(|| fsl_replay::TimedReplay {

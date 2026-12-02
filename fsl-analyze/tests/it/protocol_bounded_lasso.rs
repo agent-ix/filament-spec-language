@@ -65,17 +65,15 @@ fn is_zero(value: i64) -> bool {
 /// `payload` replayed as the first clause of `case`, a protocol `P` subject.
 fn replay(
     case: &Case,
-    letters: &dyn ModelLetters,
     payload: &TemporalCounterexample<ProtocolTransition>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    replay_selecting(case, letters, payload, false)
+    replay_selecting(case, payload, false)
 }
 
 /// [`replay`] with the item's `stutter_closure` as the request's subject
 /// carries it.
 fn replay_selecting(
     case: &Case,
-    letters: &dyn ModelLetters,
     payload: &TemporalCounterexample<ProtocolTransition>,
     stutter_closure: bool,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
@@ -279,14 +277,14 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
     );
 
     // `p` false at every position: no position at distance 1.
-    assert_reproduced_at(replay(&false_case, &CellV(is_one), &payload), 0);
+    assert_reproduced_at(replay(&false_case, &payload), 0);
 
     // `p` true at position 0 (and every position): `[0,1]` is met at distance
     // 0, `[1,1]` is not, since the loop never reaches distance 1.
     let met = fork_join("eventually[0,1] holds(k.v = 0)");
-    assert_clause_holds(replay(&met, &CellV(is_zero), &payload));
+    assert_clause_holds(replay(&met, &payload));
     let unreachable = fork_join("eventually[1,1] holds(k.v = 0)");
-    assert_reproduced_at(replay(&unreachable, &CellV(is_zero), &payload), 0);
+    assert_reproduced_at(replay(&unreachable, &payload), 0);
 
     // `p` true only at a loop position: positions of the replayed lasso, the
     // steps' real `counts` flags.
@@ -389,7 +387,7 @@ fn replaying_a_counted_protocol_lasso_under_a_bounded_clause_gives_no_value() {
 
     let bounded = counted_loop(false);
     // The bounded clause carries the package's scheduler set as the lasso does.
-    let result = replay(&bounded, &CellV(is_one), &payload).expect("the lasso replays");
+    let result = replay(&bounded, &payload).expect("the lasso replays");
     match result.settlement {
         ModelTraceSettlement::Inconclusive(DisagreementCause::NoValue { .. }) => {}
         other => panic!("expected no value, got {other:?}"),
@@ -431,7 +429,7 @@ fn replaying_a_counted_protocol_lasso_refuses_an_unfair_scheduler_loop() {
         "the loop takes one touch while the sibling waits"
     );
     let bounded = case(false, "scheduling adversarial;");
-    let result = replay(&bounded, &CellV(is_one), &payload).expect("the fair lasso replays");
+    let result = replay(&bounded, &payload).expect("the fair lasso replays");
     assert!(
         matches!(
             result.settlement,
@@ -451,7 +449,7 @@ fn assert_unfair_with_default_fairness(
     default: &Case,
     payload: &TemporalCounterexample<ProtocolTransition>,
 ) {
-    let stale = replay(default, &CellV(is_one), payload);
+    let stale = replay(default, payload);
     let Err(ReplayRefusal::ModelTrace(stale)) = stale else {
         panic!("expected a fairness set refusal, got {stale:?}");
     };
@@ -461,7 +459,7 @@ fn assert_unfair_with_default_fairness(
     assert!(!recompiled.is_empty());
     let mut carried = payload.clone();
     carried.fairness.clone_from(&recompiled);
-    let unfair = replay(default, &CellV(is_one), &carried);
+    let unfair = replay(default, &carried);
     let Err(error) = unfair else {
         panic!("expected an unfair lasso, got {unfair:?}");
     };
@@ -542,7 +540,7 @@ fn an_unfair_zero_counted_lasso_refuses_naming_the_scheduler_constraint() {
 
     // Against the adversarial package it is fair; `p` false throughout, the
     // distance-1 window holds no `p`.
-    assert_reproduced_at(replay(&adversarial, &CellV(is_one), &payload), 0);
+    assert_reproduced_at(replay(&adversarial, &payload), 0);
 }
 
 fn echo(scheduling: &str, formula: &str) -> Case {
@@ -1087,7 +1085,7 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
 fn echo_en1_counterexample_replays_with_concrete_delivery_indices() {
     let case = echo("scheduling adversarial;", "eventually[1,1] holds(k.v = 1)");
     let payload = refutation(&case, &CellV(is_one));
-    assert_reproduced_at(replay(&case, &CellV(is_one), &payload), 2);
+    assert_reproduced_at(replay(&case, &payload), 2);
 }
 
 #[trace("TC-650", "FR-205-AC-13")]
@@ -1143,7 +1141,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
         payload.lasso.is_some(),
         "the infinite-trace refutation is a lasso"
     );
-    assert_reproduced_at(replay(&failing, &CellV(is_one), &payload), 0);
+    assert_reproduced_at(replay(&failing, &payload), 0);
 }
 
 #[trace("TC-650", "FR-205-AC-10", "FR-205-AC-13")]
@@ -1198,11 +1196,10 @@ fn echo_cycle_edges_lift_to_never_reused_concrete_delivery_indices() {
         payload.prefix.first().unwrap().post_state,
         payload.prefix.last().unwrap().post_state
     );
-    assert_reproduced_at(replay(&case, &CellV(is_one), &payload), 0);
+    assert_reproduced_at(replay(&case, &payload), 0);
     let mut stale = payload.clone();
     stale.prefix[3].transition = stale.prefix[1].transition.clone();
-    let error = replay(&case, &CellV(is_one), &stale)
-        .expect_err("a reused duplicate identity is not enabled");
+    let error = replay(&case, &stale).expect_err("a reused duplicate identity is not enabled");
     assert_eq!(error.code(), Code::InvalidRuntimeInput);
     assert_eq!(error.cause(), Some("invalid-value"));
     assert!(
@@ -1359,8 +1356,7 @@ fn queue_delivery_indices(key: &fsl_eval::simulation::StateKey) -> Vec<u64> {
 fn a_protocol_subject_refuses_a_closure_step_before_executing_the_prefix() {
     let (case, mut payload) = zero_counted_lasso();
     payload.initial_state = 99;
-    let letters = CellV(is_one);
-    let control = replay(&case, &letters, &payload);
+    let control = replay(&case, &payload);
     assert!(
         matches!(
             control,
@@ -1375,8 +1371,7 @@ fn a_protocol_subject_refuses_a_closure_step_before_executing_the_prefix() {
         delay: None,
     }];
     for selected in [false, true] {
-        let Err(ReplayRefusal::ModelTrace(refusal)) =
-            replay_selecting(&case, &letters, &payload, selected)
+        let Err(ReplayRefusal::ModelTrace(refusal)) = replay_selecting(&case, &payload, selected)
         else {
             panic!("a protocol subject refuses the closure step");
         };
@@ -1575,5 +1570,5 @@ fn an_on_each_lasso_replays_at_the_activation_where_the_clause_is_false() {
         Some(0),
         "the record keeps the lasso origin"
     );
-    assert_reproduced_at(replay(&case, &letters, &payload), 1);
+    assert_reproduced_at(replay(&case, &payload), 1);
 }

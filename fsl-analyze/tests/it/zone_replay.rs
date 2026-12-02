@@ -310,9 +310,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
         post_state: counterexample.prefix[0].post_state.clone(),
         delay: None,
     }];
-    let system = world.system();
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     let request = world.request();
     for selected in [false, true] {
         let refused = fsl_replay::replay_model_trace(

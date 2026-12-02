@@ -731,7 +731,6 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let system =
         ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
     let (transition, _) = system
         .successors(&system.initial()[0])
         .expect("the initial state expands")

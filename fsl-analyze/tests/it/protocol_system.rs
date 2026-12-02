@@ -43,7 +43,6 @@ use ix_trace_rs::trace;
 use quire_canonical::{Encode, Error, Sink, Writer};
 use serde_json::{json, Value as Json};
 
-use crate::counter::Letters;
 use crate::derived_request_support::{derived_subjects, protocol_request};
 use crate::fill::{
     attempt, compiled, contracts, document, fill_unit, instance, json_of, package, package_with,
@@ -55,7 +54,6 @@ use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 mod replay_boundary_cases;
 
 /// A replay that reads no atom: the deadlock-freedom item has none.
-const NO_ATOMS: Letters = Letters { atom: |_| None };
 
 /// The root thread of instance 0.
 fn root() -> ThreadPath {

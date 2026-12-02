@@ -1080,7 +1080,6 @@ fn replay_both(
         max_messages: None,
         max_live_instances: None,
     };
-    let letters = crate::counter::Letters { atom: |_| None };
     let check = |result: Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal>| match (
         expected, result,
     ) {

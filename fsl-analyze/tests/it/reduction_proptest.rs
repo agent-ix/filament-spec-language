@@ -500,14 +500,12 @@ mod generated {
                 .into_iter()
                 .map(|(label, counterexample)| {
                     let world = &world;
-                    scope.spawn(move || {
-                        match world.replay_clause(0, subject.atoms(skew), counterexample) {
-                            ModelTraceSettlement::Reproduced { .. } => Ok(()),
-                            other => Err(format!(
-                                "{label} counterexample does not replay: {other:?}\n{}",
-                                subject.describe(skew)
-                            )),
-                        }
+                    scope.spawn(move || match world.replay_clause(0, counterexample) {
+                        ModelTraceSettlement::Reproduced { .. } => Ok(()),
+                        other => Err(format!(
+                            "{label} counterexample does not replay: {other:?}\n{}",
+                            subject.describe(skew)
+                        )),
                     })
                 })
                 .collect::<Vec<_>>()

@@ -562,7 +562,6 @@ impl World {
                     &trace_subject,
                     counterexample.clone(),
                     Some(identity),
-                    &letters,
                 )
             }),
         };
@@ -661,9 +660,8 @@ pub(crate) fn replay_unit(
     subject: &ModelTraceSubject,
     payload: TemporalCounterexample,
     clause: Option<(NodeKey, OccurrenceKey)>,
-    letters: &dyn ModelLetters,
 ) -> ModelTraceSettlement {
-    replay_unit_result(unit, subject, payload, clause, letters)
+    replay_unit_result(unit, subject, payload, clause)
         .expect("the counterexample replays")
         .settlement
 }
@@ -674,7 +672,6 @@ pub(crate) fn replay_unit_result(
     subject: &ModelTraceSubject,
     payload: TemporalCounterexample,
     clause: Option<(NodeKey, OccurrenceKey)>,
-    letters: &dyn ModelLetters,
 ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
     let source = unit.checked.graph().source();
     let byte_provision = vec![(
@@ -781,13 +778,7 @@ impl World {
 
     /// FR-128: replay `payload`, a deadlock-freedom counterexample.
     pub(crate) fn replay(&self, payload: TemporalCounterexample) -> ModelTraceSettlement {
-        replay_unit(
-            &self.replay_unit(),
-            &self.trace_subject(),
-            payload,
-            None,
-            &NoAtoms,
-        )
+        replay_unit(&self.replay_unit(), &self.trace_subject(), payload, None)
     }
 
     /// FR-127: settle a clause outcome and expose how many times its replay
@@ -829,7 +820,6 @@ impl World {
                     &self.trace_subject(),
                     counterexample.clone(),
                     Some(clause_identity(&self.package, clause)),
-                    &letters,
                 )
             },
         );
@@ -849,21 +839,17 @@ impl World {
             .0
     }
 
-    /// FR-128: replay `payload` as clause `clause`'s counterexample, its
-    /// atoms read by `atoms`.
+    /// FR-128: replay `payload` under the checked clause's own atoms.
     pub(crate) fn replay_clause(
         &self,
         clause: usize,
-        atoms: Vec<Atom>,
         payload: TemporalCounterexample,
     ) -> ModelTraceSettlement {
-        let letters = Letters::new(self, clause, atoms);
         replay_unit(
             &self.replay_unit(),
             &self.trace_subject(),
             payload,
             Some(clause_identity(&self.package, clause)),
-            &letters,
         )
     }
 }
@@ -1022,26 +1008,5 @@ impl ModelLetters for Letters {
                 filament_exact::Undefined::DivisionByZero,
             )),
         })
-    }
-}
-
-/// The letters of a deadlock-freedom replay, which reads no `holds` atom.
-struct NoAtoms;
-
-impl ModelLetters for NoAtoms {
-    crate::units::unguarded!();
-
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
-        crate::units::unread()
-    }
-
-    fn atom(
-        &self,
-        _atom: FormulaNodeId,
-        _instance: &ModelInstance,
-        _state: &ModelSimState,
-        _meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        Ok(AtomReading::False)
     }
 }
