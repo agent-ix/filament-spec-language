@@ -1498,6 +1498,7 @@ impl OutcomeItem {
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6")]
+    #[implements("FR-621-AC-15")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1735,10 +1736,14 @@ impl OutcomeItem {
         let measured = measured.filter(|_| verdict.is_some());
         let notes = match value {
             TerminalValue::Measured(measured_verdict) if verdict.is_some() => {
-                omitted_witnesses(measured_verdict)
+                let mut notes: Vec<ItemNote> = omitted_witnesses(measured_verdict)
                     .into_iter()
                     .map(ItemNote::WitnessOmitted)
-                    .collect()
+                    .collect();
+                if let Some(note) = witnesses_beyond_limit(measured_verdict) {
+                    notes.push(ItemNote::WitnessesBeyondLimit(note));
+                }
+                notes
             }
             _ => Vec::new(),
         };
@@ -2065,20 +2070,41 @@ fn statistical_decision_wire(
     })
 }
 
-/// FSpec FR-410's `estimate`. The backend-provider `Estimate` schema has no
-/// spelling for an absent estimate or a censored quantile, so neither is
-/// written: `None` for no estimate, and no `quantile` member for a censored one.
+/// FSpec FR-410's `estimate`: write the numeric estimate and, when present,
+/// the quantile. A censored quantile carries its finite horizon; an absent
+/// numeric estimate has no member in the backend-provider schema.
+#[implements("FSpec-FR-410-AC-7")]
 fn statistical_estimate_wire(
     estimate: Option<&filament_exact::Rational>,
     quantile: Option<&statistical::MeasureValue>,
 ) -> Option<serde_json::Value> {
     let mut value = serde_json::Map::new();
     value.insert("value".to_owned(), rational_wire(estimate?));
-    if let Some(statistical::MeasureValue::Value(quantile)) = quantile {
-        value.insert(
-            "quantile".to_owned(),
-            serde_json::json!({"value": rational_wire(quantile)}),
-        );
+    match quantile {
+        Some(statistical::MeasureValue::Value(quantile)) => {
+            value.insert(
+                "quantile".to_owned(),
+                serde_json::json!({"value": rational_wire(quantile)}),
+            );
+        }
+        Some(statistical::MeasureValue::Censored {
+            horizon: Some(horizon),
+        }) => {
+            let horizon = match horizon {
+                statistical::MeasureHorizon::Steps(value) => serde_json::json!({
+                    "value": {"numerator": value.to_string(), "denominator": "1"}
+                }),
+                statistical::MeasureHorizon::Time { value, unit } => serde_json::json!({
+                    "value": rational_wire(value),
+                    "unit": unit,
+                }),
+            };
+            value.insert(
+                "quantile".to_owned(),
+                serde_json::json!({"type": "censored", "horizon": horizon}),
+            );
+        }
+        Some(statistical::MeasureValue::Censored { horizon: None }) | None => {}
     }
     Some(serde_json::Value::Object(value))
 }
@@ -2130,6 +2156,31 @@ fn serialize_decimal<T: std::fmt::Display, S: Serializer>(
 #[serde(tag = "code", content = "details", rename_all = "kebab-case")]
 enum ItemNote {
     WitnessOmitted(OmittedWitness),
+    WitnessesBeyondLimit(WitnessesBeyondLimit),
+}
+
+/// The sampled and retained violating witnesses when the caller-set limit
+/// dropped some of them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct WitnessesBeyondLimit {
+    /// Violating witnesses retained in the verdict.
+    kept: String,
+    /// Violating witnesses sampled before the limit was applied.
+    found: String,
+}
+
+#[implements("FR-621-AC-15")]
+fn witnesses_beyond_limit(verdict: &StatisticalVerdict) -> Option<WitnessesBeyondLimit> {
+    let kept = verdict
+        .witnesses
+        .iter()
+        .filter(|witness| !matches!(&witness.value, statistical::WitnessValue::Undefined(_)))
+        .count();
+    let kept = u64::try_from(kept).unwrap_or(u64::MAX);
+    (verdict.witnesses_found > kept).then(|| WitnessesBeyondLimit {
+        kept: kept.to_string(),
+        found: verdict.witnesses_found.to_string(),
+    })
 }
 
 /// Every witness of `verdict` that is not written to its `witnesses`, in test
@@ -2167,6 +2218,7 @@ pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
 #[implements("FSpec-FR-410-AC-10")]
 #[implements("FSpec-FR-410-AC-11")]
 #[implements("FSpec-FR-410-AC-3")]
+#[implements("FSpec-FR-410-AC-7")]
 /// The one statistical verdict writer used by native and backend outcomes.
 /// Runtime-bound backend conversion follows this native spelling while its
 /// original model declarations and resource owners are still available.
@@ -4389,6 +4441,37 @@ mod tests {
     use super::*;
     use crate::identity::QualifiedName;
 
+    #[trace("TC-3136", "FR-621-AC-15")]
+    #[test]
+    fn witness_limit_note_writes_exact_kept_and_found_counts() {
+        let probability = filament_exact::Rational::new(
+            filament_exact::Integer::one(),
+            filament_exact::Integer::one(),
+        )
+        .expect("nonzero denominator");
+        let mut verdict = measured_verdict_for_reader(Decision::Rejected);
+        verdict.witnesses = (0..2)
+            .map(|trace| statistical::SampledWitness {
+                test: 0,
+                trace,
+                steps: Vec::new(),
+                end: None,
+                path_probability: probability.clone(),
+                value: statistical::WitnessValue::Event(false),
+                wire: None,
+            })
+            .collect();
+        verdict.witnesses_found = 5;
+
+        let note = witnesses_beyond_limit(&verdict).expect("three were dropped");
+        assert_eq!(
+            serde_json::to_value(ItemNote::WitnessesBeyondLimit(note))
+                .expect("the note is serializable"),
+            json!({"code": "witnesses-beyond-limit",
+                "details": {"kept": "2", "found": "5"}})
+        );
+    }
+
     fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {
         let ratio = |n: i64, d: i64| {
             filament_exact::Rational::new(
@@ -4460,6 +4543,7 @@ mod tests {
                 undefined: None,
             }],
             witnesses: Vec::new(),
+            witnesses_found: 0,
         }
     }
 

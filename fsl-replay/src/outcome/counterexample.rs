@@ -1301,21 +1301,34 @@ fn sampled_end_wire(
 /// # Errors
 ///
 /// [`super::UnspelledMember`] naming the first member with no spelling; a
-/// censored measure is one, since the witness does not keep its horizon.
+/// censored measure needs its finite horizon.
+#[implements("FSpec-FR-410-AC-7")]
 #[implements("FSpec-FR-410-AC-14")]
 pub fn sampled_witness_wire(
     witness: &crate::statistical::SampledWitness,
     declarations: &dyn WitnessDeclarations,
 ) -> Result<Json, super::UnspelledMember> {
-    use crate::statistical::{MeasureValue, WitnessValue};
+    use crate::statistical::{MeasureHorizon, MeasureValue, WitnessValue};
     let unspelled = |at: String| super::UnspelledMember { at };
     let value = match &witness.value {
         WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
         WitnessValue::Fraction(fraction) | WitnessValue::Measure(MeasureValue::Value(fraction)) => {
             json!({"type": "measure", "value": {"value": rational(fraction)}})
         }
-        WitnessValue::Measure(MeasureValue::Censored) => {
-            return Err(unspelled("/value".to_owned()));
+        WitnessValue::Measure(MeasureValue::Censored { horizon }) => {
+            let Some(horizon) = horizon else {
+                return Err(unspelled("/value/horizon".to_owned()));
+            };
+            let horizon = match horizon {
+                MeasureHorizon::Steps(value) => json!({
+                    "value": {"numerator": value.to_string(), "denominator": "1"}
+                }),
+                MeasureHorizon::Time { value, unit } => json!({
+                    "value": rational(value),
+                    "unit": unit,
+                }),
+            };
+            json!({"type": "censored", "horizon": horizon})
         }
         WitnessValue::Undefined(evaluation) => {
             sampled_undefined_wire(&crate::statistical::SampledUndefined {
@@ -4268,7 +4281,7 @@ mod tests {
     #[trace("FSpec-FR-410-AC-14")]
     #[test]
     fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
-        use crate::statistical::{SampledWitness, WitnessValue};
+        use crate::statistical::{MeasureValue, SampledWitness, WitnessValue};
         use filament_exact::{Identifier, Value};
         use fsl_eval::simulation::model::TransitionId;
         use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledStep};
@@ -4420,5 +4433,14 @@ mod tests {
             .expect("spelled")
             .get("end")
             .is_none());
+
+        let mut missing_horizon = witnesses[0].clone();
+        missing_horizon.value = WitnessValue::Measure(MeasureValue::Censored { horizon: None });
+        assert_eq!(
+            sampled_witness_wire(&missing_horizon, &types)
+                .expect_err("a censored measure without a finite horizon is unspelled")
+                .at,
+            "/value/horizon"
+        );
     }
 }
