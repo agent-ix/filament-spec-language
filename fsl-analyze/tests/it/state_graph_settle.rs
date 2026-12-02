@@ -198,6 +198,8 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         reductions: Default::default(),
         deadlock_freedom: false,
         max_depth: None,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         limits: no_samples(),
         workers: 1,
         seed: None,

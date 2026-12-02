@@ -86,7 +86,10 @@ fn read(bytes: &[u8], documents: &[Vec<u8>]) -> CheckedPackageV2ReadResult {
         package_input(documents.iter().map(Vec::as_slice)).expect("the vault documents")
     {
         evidence
-            .insert_domain_package_document(identity.as_str(), domain)
+            .insert_domain_package_document(
+                identity.as_str(),
+                domain.as_ref().clone().into_boxed_slice(),
+            )
             .expect("a fresh evidence key");
     }
     CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence)

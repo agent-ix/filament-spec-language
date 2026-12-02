@@ -660,6 +660,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     simulation: simulation.clone(), proof_bounds: Vec::new(),
                 },
                 item: ModelCheckItem::Clause { clause, letters }, max_depth: None,
+                fingerprint: None, spill_memory_ceiling_bytes: None,
                 limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
                 smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
                     partial_order: reduced, ..Default::default() },
