@@ -1232,11 +1232,42 @@ fn decode_key_with(
     decode_key_admitting(text, limits, |parts| key::admit_parts(parts, on_each))
 }
 
+struct KeyTransport {
+    bytes: Vec<u8>,
+    document: quire_canonical::Document,
+    parts: [quire_canonical::NodeId; 8],
+}
+
+impl KeyTransport {
+    fn parts(&self) -> [quire_canonical::NodeRef<'_>; 8] {
+        std::array::from_fn(|index| {
+            self.document
+                .node(self.parts[index])
+                .expect("transport parts name nodes in their own document")
+        })
+    }
+
+    fn into_key(self) -> ProbabilityProductKey {
+        ProbabilityProductKey::from_canonical_bytes(self.bytes)
+    }
+}
+
+#[implements("FR-920-AC-7")]
 fn decode_key_admitting(
     text: &str,
     limits: ProbabilityDocumentLimits,
     admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let transport = read_key_transport(text, limits)?;
+    admit(&transport.parts())?;
+    Ok(transport.into_key())
+}
+
+#[implements("FR-920-AC-7")]
+fn read_key_transport(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+) -> Result<KeyTransport, ProbabilityDocumentError> {
     let bytes = URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
@@ -1276,8 +1307,13 @@ fn decode_key_admitting(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    admit(&parts)?;
-    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+    let part_ids = std::array::from_fn(|index| parts[index].id());
+    drop(parts);
+    Ok(KeyTransport {
+        bytes,
+        document: key,
+        parts: part_ids,
+    })
 }
 
 fn ordered(
