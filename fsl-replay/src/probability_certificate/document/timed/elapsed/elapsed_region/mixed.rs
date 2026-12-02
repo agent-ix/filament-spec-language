@@ -1296,7 +1296,7 @@ pub(super) fn replay_paths(
     let mut value = zero();
     let mut activation = zero();
     let mut violating = zero();
-    let maximum = matches!(ctx.query.bound, Bound::AtLeast(_));
+    let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
     while let Some((at, paths, mass)) = pending.pop() {
         ctx.work(paths.len())?;
         if let Some((reward, within)) = &graph.rewards[at] {
