@@ -232,8 +232,8 @@ pub use certificate::product::{
     product_certificate, product_state_key, HyperExecutionEdges, HyperProductMember,
     HyperSubjectClosure, HyperTransitionEdge, HyperTransitionTuple, HyperTupleStop,
     ModelRelationClosureRequest, PackageHyperClosureRequest, ProductClosure,
-    ProductClosureCertificate, ProductClosureCheck, ProductClosureClause, ProductClosureRefusal,
-    ProductClosureRequest, ProductEvidence, ProductStateKey,
+    ProductClosureCertificate, ProductClosureCheck, ProductClosureRefusal, ProductClosureRequest,
+    ProductEvidence, ProductStateKey,
 };
 pub use certificate::scc::{Component, ComponentCertificate, ComponentWitness, ProofCertificate};
 pub use certificate::simulation::{
@@ -250,7 +250,8 @@ pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
 pub use certificate::subject::{
-    CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+    CheckedProductSubject, CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage,
+    SubjectRunLimits,
 };
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,

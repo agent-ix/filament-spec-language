@@ -183,10 +183,14 @@ pub(super) fn hyper_item<'a>(
                     })
                     .collect::<Vec<_>>();
                 let certificate = fsl_replay::ProductClosureRequest {
-                    package,
-                    clause: fsl_replay::ProductClosureClause::Hyper(clause),
-                    subjects: &super::subject_bindings(&subjects),
-                    limits: super::subject_run_limits(&simulation),
+                    subject: fsl_replay::CheckedProductSubject {
+                        subjects: match checked_hyper_subjects(&subjects) {
+                            Ok(subjects) => subjects,
+                            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                        },
+                        claim: replay_claim.clone(),
+                        position_limit: crate::plan::MODEL_BASED_POSITIONS,
+                    },
                     meter: limits.accounting,
                 };
                 let settled = settle_hyper_check(
@@ -198,10 +202,12 @@ pub(super) fn hyper_item<'a>(
                     |payload| {
                         replay_hyper_trace_tuple(
                             &HyperReplayRequest {
-                                subjects: checked_hyper_subjects(&subjects)?,
-                                claim: replay_claim.clone(),
+                                subject: fsl_replay::CheckedProductSubject {
+                                    subjects: checked_hyper_subjects(&subjects)?,
+                                    claim: replay_claim.clone(),
+                                    position_limit: crate::plan::MODEL_BASED_POSITIONS,
+                                },
                                 instance: payload.instance.clone(),
-                                position_limit: crate::plan::MODEL_BASED_POSITIONS,
                                 meter: limits.accounting,
                                 max_witness_set: form.limits.max_witness_set,
                                 max_states: u64::try_from(form.limits.limits.max_states)
@@ -290,10 +296,17 @@ fn single(
         proof_bounds: form.proof_bounds.clone(),
     }];
     let request = fsl_replay::ProductClosureRequest {
-        package,
-        clause: fsl_replay::ProductClosureClause::Hyper(clause),
-        subjects: &super::subject_bindings(&subjects),
-        limits: super::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: match checked_hyper_subjects(&subjects) {
+                Ok(subjects) => subjects,
+                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            },
+            claim: match clause.assembled_occurrence() {
+                Some(claim) => claim.clone(),
+                None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            },
+            position_limit: crate::plan::MODEL_BASED_POSITIONS,
+        },
         meter: limits.accounting,
     };
     let max_depth = match form.max_depth.map(u64::try_from).transpose() {
@@ -622,9 +635,14 @@ fn run_relation(
         }
     }
     let certificate = fsl_replay::ModelRelationClosureRequest {
-        evaluator: input.evaluator,
-        relation,
-        subjects: &subjects,
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: match checked_hyper_subjects(&subjects) {
+                Ok(subjects) => subjects,
+                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            },
+            claim: relation.occurrence().clone(),
+            position_limit: crate::plan::MODEL_BASED_POSITIONS,
+        },
         meter: limits.accounting,
     };
     let settled = fsl_replay::settle_model_relation_check(
@@ -636,10 +654,12 @@ fn run_relation(
         |payload| {
             fsl_replay::replay_model_relation_tuple(
                 &HyperReplayRequest {
-                    subjects: checked_hyper_subjects(&subjects)?,
-                    claim: relation.occurrence().clone(),
+                    subject: fsl_replay::CheckedProductSubject {
+                        subjects: checked_hyper_subjects(&subjects)?,
+                        claim: relation.occurrence().clone(),
+                        position_limit: crate::plan::MODEL_BASED_POSITIONS,
+                    },
                     instance: Vec::new(),
-                    position_limit: crate::plan::MODEL_BASED_POSITIONS,
                     meter: limits.accounting,
                     max_witness_set: form.limits.max_witness_set,
                     max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),

@@ -15,8 +15,8 @@ use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use super::{
-    ModelRelationClosureRequest, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
-    ProductClosureRefusal,
+    ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRefusal,
+    RelationOriginals,
 };
 use crate::shared_wire::{state_key_text, StateLocus, TransitionIdentity};
 use crate::{
@@ -204,7 +204,7 @@ impl Counts {
 
 fn reconstruct(
     system: &ModelSystem<'_>,
-    request: &ModelRelationClosureRequest<'_>,
+    request: &RelationOriginals<'_, '_>,
     alias_index: usize,
     limits: &ModelCheckLimits,
     counts: &mut Counts,
@@ -306,7 +306,7 @@ fn reconstruct(
 }
 
 pub(super) fn check(
-    request: &ModelRelationClosureRequest<'_>,
+    request: &RelationOriginals<'_, '_>,
     relation: &ModelRelationDescriptor,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,

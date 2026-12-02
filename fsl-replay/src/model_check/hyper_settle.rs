@@ -676,7 +676,7 @@ fn inductive_row(
     cancel: &Cancel,
 ) -> Row {
     let derived = with_hyper_replay(item, limits, cancel, |request| {
-        super::hyper_replay::subject::with_subjects(request, |clause, systems| {
+        super::hyper_replay::subject::with_subjects(&request.subject, |clause, systems| {
             if systems.iter().any(|system| system.initial().is_empty()) {
                 return Ok(Row::inconclusive(InconclusiveCause::NoInitialState));
             }
@@ -789,11 +789,13 @@ fn with_hyper_replay<T>(
         .ok_or_else(fault)?;
     let replay = HyperReplayRequest {
         meter: first.limits.meter,
-        subjects,
-        claim,
+        subject: crate::CheckedProductSubject {
+            subjects,
+            claim,
+            // Source clauses already carry their checked positions.
+            position_limit: 0,
+        },
         instance: item.instance.to_vec(),
-        // Source clauses already carry their checked positions.
-        position_limit: 0,
         max_witness_set: limits.max_witness_set,
         max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
         cancel,

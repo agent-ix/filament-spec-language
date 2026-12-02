@@ -17,9 +17,7 @@ use fsl_eval::simulation::model::{
     CheckedHyperLetters, ModelEvaluator, ModelRelationDescriptor, ModelSystem,
 };
 use fsl_eval::simulation::{StateKey, SymmetryGroup, TransitionSystem};
-use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, CopyGroup, HyperForm};
-use fsl_semantics::model::state::StateModel;
+use fsl_semantics::check::{CheckedHyperClause, CopyGroup, HyperForm};
 use ix_trace_rs::implements;
 
 mod relation;
@@ -30,7 +28,7 @@ pub use relation::{
 
 use super::closure::{CertificateRejection, TemporalCertificateCheck};
 use super::scc::{check_partition, CertificateState, Component, ComponentWitness, ProductGraph};
-use super::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
+use super::subject::CheckedSubject;
 use super::{CertificateLocus, CertificateRule};
 use crate::shared_wire::state_key_text;
 use crate::{IncompleteCause, ModelCheckLimit, ModelCheckLimits};
@@ -166,15 +164,6 @@ pub enum ProductClosure {
     Relation(Vec<HyperSubjectClosure>),
 }
 
-/// The checked declaration whose original inputs a certificate proves.
-#[derive(Clone, Copy)]
-pub enum ProductClosureClause<'a> {
-    /// A temporal hyper clause.
-    Hyper(&'a CheckedHyperClause),
-    /// A relation over labelled model transitions.
-    Relation(&'a CheckedModelRelation),
-}
-
 /// An independent product certificate check, with HP-1 tuple stop detail.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProductClosureCheck {
@@ -193,40 +182,65 @@ pub enum ProductClosureCheck {
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
-/// The original checked inputs that the core uses to reconstruct the product.
+/// Original native bindings of the item whose product is independently reconstructed.
 pub struct ProductClosureRequest<'a> {
-    /// The checked program that owns every atom and match.
-    pub package: &'a CheckedPackage,
-    /// The clause being proved.
-    pub clause: ProductClosureClause<'a>,
-    /// One subject binding per distinct alias, in clause alias order.
-    /// A unit that selects several models carries, per alias, the snapshot
-    /// provision reduced to that alias's model. The checker reads each
-    /// alias's model input from `package` itself (FR-1051 "No producer
-    /// objects").
-    pub subjects: &'a [SubjectBinding<'a>],
-    /// The limits every alias's model system runs under.
-    pub limits: SubjectRunLimits,
-    /// Atom and match accounting limits.
+    /// Authenticated checked owner, authored occurrence and original alias inputs.
+    pub subject: super::subject::CheckedProductSubject<'a>,
+    /// Original atom and match accounting limits.
     pub meter: ScalarLimits,
 }
 
-/// Source-free original inputs for the existing independent HP-1 checker.
-pub struct ModelRelationClosureRequest<'a> {
-    /// The admitted relation's ordered subject and execution facts.
-    pub relation: &'a ModelRelationDescriptor,
-    /// The evaluator that owns its claim occurrence.
-    pub evaluator: &'a dyn ModelEvaluator,
-    /// Original model subjects, independent of the engine's retained graph.
-    pub subjects: &'a [ModelSubject<'a>],
-    /// A fresh evaluation meter for each reconstructed tuple.
-    pub meter: ScalarLimits,
+/// The same native input shape used by the HP-1 check entry.
+pub type ModelRelationClosureRequest<'a> = ProductClosureRequest<'a>;
+/// The same native input shape used by the admitted-package hyper check entry.
+pub type PackageHyperClosureRequest<'a> = ProductClosureRequest<'a>;
+
+impl<'a> ProductClosureRequest<'a> {
+    pub(crate) fn model_subjects(&self) -> Vec<ModelSubject<'a>> {
+        self.subject
+            .subjects
+            .iter()
+            .map(CheckedSubject::model_subject)
+            .collect()
+    }
+
+    pub(crate) fn hyper_clause(
+        &self,
+    ) -> Result<std::borrow::Cow<'a, CheckedHyperClause>, ProductClosureRefusal> {
+        crate::model_check::hyper_replay::subject::hyper_clause(&self.subject)
+            .map_err(|_| ProductClosureRefusal::Input("checked-hyper-clause"))
+    }
+
+    fn with_hyper<T>(
+        &self,
+        read: impl FnOnce(&HyperOriginals<'_, 'a>) -> Result<T, ProductClosureRefusal>,
+    ) -> Result<T, ProductClosureRefusal> {
+        let clause = self.hyper_clause()?;
+        let subjects = self.model_subjects();
+        let first = self
+            .subject
+            .subjects
+            .first()
+            .ok_or(ProductClosureRefusal::Input("hyper-subject"))?;
+        read(&HyperOriginals {
+            clause: &clause,
+            evaluator_clause: clause.evaluator_view(),
+            evaluator: first.simulation().input.evaluator,
+            subjects: &subjects,
+            meter: self.meter,
+        })
+    }
 }
 
-/// Check HP-1 evidence without requiring a source package.
+struct RelationOriginals<'c, 'a> {
+    evaluator: &'a dyn ModelEvaluator,
+    subjects: &'c [ModelSubject<'a>],
+    meter: ScalarLimits,
+}
+
+/// Check HP-1 evidence against the selected checked occurrence.
 ///
 /// # Errors
-///
 /// Refuses invalid original inputs or a reconstruction invariant failure.
 #[implements("FR-163-AC-6")]
 pub fn check_model_relation_closure(
@@ -235,143 +249,25 @@ pub fn check_model_relation_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-    match relation::check(request, request.relation, certificate, limits, cancel) {
+    let descriptor =
+        crate::model_check::hyper_replay::subject::relation_descriptor(&request.subject)
+            .map_err(|_| ProductClosureRefusal::Input("checked-relation"))?;
+    let subjects = request.model_subjects();
+    let first = request
+        .subject
+        .subjects
+        .first()
+        .ok_or(ProductClosureRefusal::Input("relation-subject"))?;
+    let originals = RelationOriginals {
+        evaluator: first.simulation().input.evaluator,
+        subjects: &subjects,
+        meter: request.meter,
+    };
+    match relation::check(&originals, &descriptor, certificate, limits, cancel) {
         Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
         result => result,
-    }
-}
-
-impl<'a> ProductClosureRequest<'a> {
-    /// The checker's own model subject of each alias: its binding over the
-    /// model input the checker reads from `package`.
-    pub(crate) fn model_subjects(&self) -> Vec<ModelSubject<'a>> {
-        self.subjects
-            .iter()
-            .map(|binding| {
-                CheckedSubject {
-                    package: SubjectPackage::Source {
-                        package: self.package,
-                        read: None,
-                    },
-                    binding: binding.clone(),
-                    limits: self.limits,
-                    proof_bounds: Vec::new(),
-                    reference_budget: None,
-                }
-                .model_subject()
-            })
-            .collect()
-    }
-
-    /// Read the temporal owner, refusing a relation passed to a temporal operation.
-    pub(crate) fn hyper_clause(&self) -> Result<&'a CheckedHyperClause, ProductClosureRefusal> {
-        match self.clause {
-            ProductClosureClause::Hyper(clause) => Ok(clause),
-            ProductClosureClause::Relation(_) => {
-                Err(ProductClosureRefusal::Input("temporal-clause"))
-            }
-        }
-    }
-}
-
-/// Authenticated package originals for independent universal hyper checking.
-/// The clause is rebuilt from the admitted package, never supplied by the engine.
-pub struct PackageHyperClosureRequest<'a> {
-    clause: CheckedHyperClause,
-    evaluator: &'a dyn ModelEvaluator,
-    subjects: &'a [ModelSubject<'a>],
-    meter: ScalarLimits,
-}
-
-impl<'a> PackageHyperClosureRequest<'a> {
-    /// Re-read the selected admitted universal clause and bind its original subjects.
-    ///
-    /// # Errors
-    /// Refuses unsupported forms or a malformed occurrence or subject-model join.
-    pub fn new(
-        package: &'a fsl_package::BarePackage<'_>,
-        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
-        subjects: &'a [ModelSubject<'a>],
-        meter: ScalarLimits,
-        position_limit: u64,
-    ) -> Result<Self, ProductClosureRefusal> {
-        let mut form = package
-            .hyper_clause_form(occurrence)
-            .map_err(|_| ProductClosureRefusal::Input("package-hyper-form"))?;
-        let world = package
-            .world()
-            .map_err(|_| ProductClosureRefusal::Input("package-world"))?;
-        if !form.parameters.is_empty() {
-            // Every subject of a package clause names the package's one set
-            // of model selections.
-            let simulation = &subjects
-                .first()
-                .ok_or(ProductClosureRefusal::Input("package-hyper-subject"))?
-                .simulation;
-            let selections = simulation.input.model_inputs();
-            let selections = match simulation.input.clock_declarations {
-                Some(table) => selections.with_clock_declaration_table(table),
-                None => selections,
-            };
-            let model = StateModel::new(
-                selections,
-                simulation.input.types,
-                simulation.packages,
-                simulation.normalization,
-            )
-            .map_err(|failure| ProductClosureRefusal::Admission(Box::new(failure)))?;
-            form.bind_populations(&model);
-        }
-        let clause = CheckedHyperClause::of_package_form(form, world.types(), position_limit)
-            .map_err(|_| ProductClosureRefusal::Input("package-hyper-clause"))?;
-        let evaluator_clause = clause.evaluator_view();
-        package
-            .hyper_reference_literals(&evaluator_clause)
-            .map_err(|_| ProductClosureRefusal::Input("package-hyper-reference-bindings"))?;
-        Ok(Self {
-            clause,
-            evaluator: package,
-            subjects,
-            meter,
-        })
-    }
-
-    /// The independently reconstructed clause.
-    pub fn clause(&self) -> &CheckedHyperClause {
-        &self.clause
-    }
-
-    pub(crate) fn evaluator(&self) -> &'a dyn ModelEvaluator {
-        self.evaluator
-    }
-
-    pub(crate) fn subjects(&self) -> &'a [ModelSubject<'a>] {
-        self.subjects
-    }
-
-    pub(crate) fn meter(&self) -> ScalarLimits {
-        self.meter
-    }
-
-    pub(crate) fn check_certificate(
-        &self,
-        certificate: &ProductClosureCertificate,
-        limits: &ModelCheckLimits,
-        cancel: &Cancel,
-    ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-        check_package_hyper_closure(self, certificate, limits, cancel)
-    }
-
-    fn originals(&self) -> HyperOriginals<'_, 'a> {
-        HyperOriginals {
-            clause: &self.clause,
-            evaluator_clause: self.clause.evaluator_view(),
-            evaluator: self.evaluator,
-            subjects: self.subjects,
-            meter: self.meter,
-        }
     }
 }
 
@@ -400,14 +296,14 @@ pub fn check_package_hyper_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-    checked_hyper(&request.originals(), certificate, limits, cancel)
+    request.with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel))
 }
 
 pub(crate) fn complete_package_hyper_scope(
     request: &PackageHyperClosureRequest<'_>,
     certificates: &[ProductClosureCertificate],
 ) -> Result<(), ProductClosureRefusal> {
-    complete_hyper_scope(&request.originals(), certificates)
+    request.with_hyper(|originals| complete_hyper_scope(originals, certificates))
 }
 
 /// A malformed original input or an invariant failure while reconstructing.
@@ -492,24 +388,19 @@ pub(crate) fn complete_scope(
     request: &ProductClosureRequest<'_>,
     certificates: &[ProductClosureCertificate],
 ) -> Result<(), ProductClosureRefusal> {
-    if let ProductClosureClause::Relation(_) = request.clause {
+    if certificates
+        .first()
+        .is_some_and(|certificate| certificate.form == HyperForm::StepRelation)
+    {
+        crate::model_check::hyper_replay::subject::relation_descriptor(&request.subject)
+            .map_err(|_| ProductClosureRefusal::Input("checked-relation"))?;
         return if certificates.len() == 1 && certificates[0].instance.is_empty() {
             Ok(())
         } else {
             Err(ProductClosureRefusal::Input("certificate-scope"))
         };
     }
-    let subjects = request.model_subjects();
-    complete_hyper_scope(
-        &HyperOriginals {
-            clause: request.hyper_clause()?,
-            evaluator_clause: request.hyper_clause()?.evaluator_view(),
-            evaluator: request.package,
-            subjects: &subjects,
-            meter: request.meter,
-        },
-        certificates,
-    )
+    request.with_hyper(|originals| complete_hyper_scope(originals, certificates))
 }
 
 /// One object parameter of a hyper clause: its name, its object type and the
@@ -621,35 +512,10 @@ pub fn check_product_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-    let subjects = request.model_subjects();
-    let result = match request.clause {
-        ProductClosureClause::Relation(clause) => {
-            let relation = ModelRelationDescriptor::of_source(request.package, clause)
-                .map_err(|_| ProductClosureRefusal::Input("relation-descriptor"))?;
-            check_model_relation_closure(
-                &ModelRelationClosureRequest {
-                    relation: &relation,
-                    evaluator: request.package,
-                    subjects: &subjects,
-                    meter: request.meter,
-                },
-                certificate,
-                limits,
-                cancel,
-            )
-        }
-        ProductClosureClause::Hyper(clause) => checked_hyper(
-            &HyperOriginals {
-                clause,
-                evaluator_clause: clause.evaluator_view(),
-                evaluator: request.package,
-                subjects: &subjects,
-                meter: request.meter,
-            },
-            certificate,
-            limits,
-            cancel,
-        ),
+    let result = if certificate.form == HyperForm::StepRelation {
+        check_model_relation_closure(request, certificate, limits, cancel)
+    } else {
+        request.with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel))
     };
     match result {
         Err(ProductClosureRefusal::Stopped(cause)) => {

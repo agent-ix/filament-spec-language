@@ -118,6 +118,18 @@ pub struct CheckedSubject<'a> {
     pub reference_budget: Option<ReferenceBudget>,
 }
 
+/// The native checked owner and per-alias bindings of a hyper or relation item.
+/// The checker resolves semantic clause and alias facts from `claim`.
+#[derive(Clone)]
+pub struct CheckedProductSubject<'a> {
+    /// Original model inputs, one per alias in declaration order.
+    pub subjects: Vec<CheckedSubject<'a>>,
+    /// The authored occurrence within their common checked owner.
+    pub claim: OccurrenceKey,
+    /// Original bound for rebuilding admitted package temporal positions.
+    pub position_limit: u64,
+}
+
 impl<'a> CheckedSubject<'a> {
     /// FR-120's simulation request over the checker's own model input.
     #[implements("FR-1051-AC-4", "FR-531-AC-69")]

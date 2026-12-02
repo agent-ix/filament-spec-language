@@ -63,7 +63,7 @@ pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
 };
-pub(crate) use hyper::{claim_instance_tuples, parameter_instances, ParameterRequest};
+pub(crate) use hyper::{parameter_instances, ParameterRequest};
 #[cfg(feature = "test-support")]
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]

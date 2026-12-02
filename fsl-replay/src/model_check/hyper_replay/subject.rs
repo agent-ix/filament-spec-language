@@ -4,13 +4,12 @@
 use std::borrow::Cow;
 
 use filament_exact::{Cancel, ScalarLimits, ValueType};
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::hyper::{CheckedStepMatch, ParameterBinding};
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelSystem};
 use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
-use crate::certificate::subject::{CheckedSubject, SubjectPackage};
+use crate::certificate::subject::{CheckedProductSubject, SubjectPackage};
 use crate::execute::ReplayRefusal;
 
 use super::{shape_error, HyperReplay};
@@ -18,14 +17,10 @@ use super::{shape_error, HyperReplay};
 /// The checked owner and native per-alias bindings of one hyper claim.
 /// Alias order and semantic readers are reconstructed from `claim`.
 pub struct HyperReplayRequest<'p, 'r> {
-    /// Original checked inputs, one per alias in declaration order.
-    pub subjects: Vec<CheckedSubject<'p>>,
-    /// The authored claim occurrence within the checked owner.
-    pub claim: OccurrenceKey,
+    /// Original checked owner, claim occurrence and per-alias inputs.
+    pub subject: CheckedProductSubject<'p>,
     /// The selected native parameter names and universe keys, in declaration order.
     pub instance: Vec<(String, String)>,
-    /// Original bound for rebuilding the checked temporal positions.
-    pub position_limit: u64,
     /// Original per-expression accounting limits.
     pub meter: ScalarLimits,
     /// Original witness-set bound.
@@ -56,17 +51,14 @@ pub(super) fn with_replay<T>(
     request: &HyperReplayRequest<'_, '_>,
     read: impl FnOnce(&HyperReplay<'_, '_>) -> Result<T, ReplayRefusal>,
 ) -> Result<T, ReplayRefusal> {
-    with_subjects(request, |clause, owned| {
+    with_subjects(&request.subject, |clause, owned| {
         read_instance(request, clause, owned, read)
     })
 }
 
-/// Reconstruct the authored clause and its alias systems before instance admission.
-#[implements("FR-1051-AC-4")]
-pub(crate) fn with_subjects<T>(
-    request: &HyperReplayRequest<'_, '_>,
-    read: impl FnOnce(&CheckedHyperClause, &[ModelSystem<'_>]) -> Result<T, ReplayRefusal>,
-) -> Result<T, ReplayRefusal> {
+pub(crate) fn hyper_clause<'a>(
+    request: &CheckedProductSubject<'a>,
+) -> Result<Cow<'a, CheckedHyperClause>, ReplayRefusal> {
     let first = request
         .subjects
         .first()
@@ -110,6 +102,16 @@ pub(crate) fn with_subjects<T>(
             "hyper subject count differs from its checked aliases",
         ));
     }
+    Ok(clause)
+}
+
+/// Reconstruct the authored clause and its alias systems before instance admission.
+#[implements("FR-1051-AC-4")]
+pub(crate) fn with_subjects<T>(
+    request: &CheckedProductSubject<'_>,
+    read: impl FnOnce(&CheckedHyperClause, &[ModelSystem<'_>]) -> Result<T, ReplayRefusal>,
+) -> Result<T, ReplayRefusal> {
+    let clause = hyper_clause(request)?;
     let evaluator_clause = clause.evaluator_view();
     let owned = request
         .subjects
@@ -223,7 +225,7 @@ fn read_instance<T>(
             })
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
-    let input = request.subjects[0].simulation().input;
+    let input = request.subject.subjects[0].simulation().input;
     let letters =
         CheckedHyperLetters::for_evaluator(input.evaluator, &evaluator_clause, systems.clone())
             .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;
@@ -242,20 +244,11 @@ fn read_instance<T>(
     })
 }
 
-/// Build the execution descriptor and systems from the checked HP-1 occurrence.
-#[implements("FR-1051-AC-4", "FR-179-AC-2")]
-pub(super) fn with_relation<T>(
-    request: &HyperReplayRequest<'_, '_>,
-    read: impl FnOnce(&super::ModelRelationReplayInput<'_, '_>) -> Result<T, ReplayRefusal>,
-) -> Result<T, ReplayRefusal> {
+pub(crate) fn relation_descriptor(
+    request: &CheckedProductSubject<'_>,
+) -> Result<fsl_eval::simulation::model::ModelRelationDescriptor, ReplayRefusal> {
     use fsl_eval::simulation::model::ModelRelationDescriptor;
     use fsl_package::AnalysisView;
-
-    if !request.instance.is_empty() {
-        return Err(shape_error(
-            "a checked relation has no hyper parameter instance",
-        ));
-    }
     let first = request
         .subjects
         .first()
@@ -306,7 +299,24 @@ pub(super) fn with_relation<T>(
             "relation subject count differs from its checked aliases",
         ));
     }
+    Ok(relation)
+}
+
+/// Build the execution descriptor and systems from the checked HP-1 occurrence.
+#[implements("FR-1051-AC-4", "FR-179-AC-2")]
+pub(super) fn with_relation<T>(
+    request: &HyperReplayRequest<'_, '_>,
+    read: impl FnOnce(&super::ModelRelationReplayInput<'_, '_>) -> Result<T, ReplayRefusal>,
+) -> Result<T, ReplayRefusal> {
+    if !request.instance.is_empty() {
+        return Err(shape_error(
+            "a checked relation has no hyper parameter instance",
+        ));
+    }
+    let relation = relation_descriptor(&request.subject)?;
+    let first = &request.subject.subjects[0];
     let owned = request
+        .subject
         .subjects
         .iter()
         .zip(relation.aliases())
