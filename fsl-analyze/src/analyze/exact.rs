@@ -6449,7 +6449,7 @@ fn timed_step_for(
     use fsl_eval::simulation::model::{TimedState, TimedSystem};
     let valuation = match threaded {
         Some(threaded) => threaded.clone(),
-        None => fsl_replay::digital_key_clocks(system, claim, previous)
+        None => crate::exact_probabilistic::digital_clock_valuation(system, claim, previous)
             .ok_or(TimedStepFailure::Unbuilt)?,
     };
     let timed =

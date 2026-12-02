@@ -1482,6 +1482,67 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
         .expect("no overflow or panic on a 512 KiB stack");
 }
 
+/// The analyzer's own key encoders (`product_key`) take a 100,000-deep
+/// residual's monitor member on a 512 KiB stack, as the checker's do: the
+/// member moves into the key array and is released from a heap stack.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn the_analyzer_key_encoders_take_a_deep_monitor_on_a_small_stack() {
+    use fsl_replay::{DigitalProductKeyInput, DigitalTail, RegionKey};
+
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(|| {
+            let residual = pending_chain(DEPTH, true);
+            let mut wrapped = b"[\"window\",".to_vec();
+            wrapped.extend(encode_bytes(&residual));
+            wrapped.push(b']');
+
+            let digital = super::super::product_key::digital(DigitalProductKeyInput {
+                binding: None,
+                discrete: json!([]),
+                unit: json!(["unit", "second"]),
+                scale: 1,
+                clocks: Vec::new(),
+                deadline: None,
+                tail: DigitalTail::Running,
+                monitor: Some(monitor_key(&residual).into()),
+                accumulator: None,
+                pending: None,
+                elapsed: None,
+                window: None,
+            })
+            .expect("the digital key encodes");
+            assert!(digital
+                .as_bytes()
+                .windows(wrapped.len())
+                .any(|part| part == wrapped.as_slice()));
+
+            let region = super::super::product_key::region(RegionKey {
+                binding: None,
+                discrete: json!([]),
+                unit: json!(["unit", "second"]),
+                scale: 1,
+                clocks: Vec::new(),
+                claim_clocks: Vec::new(),
+                tail: DigitalTail::Running,
+                monitor: Some(monitor_key(&residual).into()),
+                accumulator: None,
+                pending: None,
+                corner: None,
+            })
+            .expect("the region key encodes");
+            assert!(region
+                .as_bytes()
+                .windows(wrapped.len())
+                .any(|part| part == wrapped.as_slice()));
+            drop(residual);
+        })
+        .expect("the thread starts")
+        .join()
+        .expect("no overflow or panic on a 512 KiB stack");
+}
+
 /// The idle tail's state key is the JCS bytes of `[tag, model, member]`, as
 /// the `Value` form wrote them, and a 100,000-deep state is keyed on a
 /// 512 KiB stack.
