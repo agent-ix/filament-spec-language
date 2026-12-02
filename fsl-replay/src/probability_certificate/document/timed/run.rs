@@ -204,8 +204,6 @@ struct Keyed {
 impl Keyed {
     #[implements("FR-204-AC-30")]
     fn read(key: &ProbabilityProductKey) -> Option<Self> {
-        let normalized = super::window::checker_measure_key(key).ok();
-        let key = normalized.as_ref().unwrap_or(key);
         let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
         let members = root.get(4)?.get(1)?.as_array()?.clone();
         let window = root

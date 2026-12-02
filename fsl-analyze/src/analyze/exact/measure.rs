@@ -24,6 +24,7 @@ use ix_trace_rs::implements;
     "FR-203-AC-32"
 )]
 #[implements("FR-940-AC-39")]
+#[implements("FR-920-AC-13")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -345,6 +346,11 @@ pub(super) fn run(
         let Some(sums) = state.accumulator.as_ref() else {
             return broken();
         };
+        // A timed product's state already carries its FR-920 key, written by
+        // the one digital key type; no untimed measure key is written around it.
+        if state.certificate_state.is_some() {
+            continue;
+        }
         let pending = state
             .pending
             .as_ref()
