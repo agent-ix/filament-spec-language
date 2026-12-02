@@ -490,6 +490,25 @@ the bytes carry, and the in-process routes spell them the same way:
 
 ### Capability inventory
 
+For the analysis families in
+[FR-940 "Single front-end completion"](./FR-940-analyze-through-one-sealed-package-read-view.md),
+this inventory distinguishes the existing source entry's argument type from
+the package facts required by the shared front end. A source-only argument
+is not a permanent second analysis implementation. When the shared analysis
+front end evaluates that capability, its package producer and reader SHALL
+carry the corresponding facts under their owning contract. An unmet entry
+is unfinished producer/reader work, not permission to retain a second
+analysis front end or narrow an existing source capability.
+
+When an analysis entry adapts a checked-source argument to admitted package
+facts, that adapter SHALL preserve the original frame, binding order,
+prepared model and reference owners, semantic charge log and original
+cancellation or denial. Admission and projection retain their existing
+native-join charges; they acquire no semantic meter or fresh grant. A
+source declaration that has no admitted representation is not reconstructed
+from empty or invented package rows. The source-availability exception and
+typed whole-read refusal remain as FR-940 states.
+
 Every capability of `EvidencePackage` and of `evaluate_protocol_slot` is available
 from the bare package, or is listed here with the reason it needs source:
 
@@ -505,8 +524,8 @@ from the bare package, or is listed here with the reason it needs source:
 | `call_requirements` (the items of a called function, FR-395) | available as `BarePackage::call_requirements(function)`: the `value-validity` rows whose record's `owner` is the function node `declaration.qualified_name` resolves (FR-945), each with its row index as request index, in package order; the empty list for a function that owns none; never rebuilt from the graph |
 | `evaluate`, `evaluate_with_session_limits`, `evaluate_execute_expression_with_session_limits` (a `CheckedExpression`) | unmet parity: their argument is a source-checked value a bytes-only consumer cannot hold; the slot call is its package form |
 | `evaluate_package_capture` | available; evaluates the selected temporal clause's capture initializer at its index with the supplied `over` value and earlier captures |
-| `evaluate_holds`, `evaluate_model_holds`, `evaluate_holds_traced`, `evaluate_guard`, `evaluate_model_guard`, `evaluate_hyper_holds`, `evaluate_step_predicate`, `evaluate_model_relation_transitions`, `evaluate_clause`, `evaluate_clause_observed`, `evaluate_clause_with_observation`, `evaluate_clause_set`, `evaluate_value_invariants`, `check_separation`, `evaluate_frame`, `evaluate_collection_write`, `evaluate_state_predicate`, `evaluate_state_predicate_at_absent_key` | required in a package form for analysis of a selected package (FR-940 "Package forms of the source-checked evaluators"): each source form takes a source-checked clause, node or state clause, which analysis from source keeps reading from its `CheckedGraph`; the two model variants additionally take the reference bindings for FR-107 model-read accounting; the evidence route takes the `holds` valuations as request facts (FR-516) |
-| `evaluate_current_value_invariants`, `evaluate_value_invariant_selection` (FR-652: the type invariants over one admitted current snapshot, or over a no-clause request's snapshot and optional invocation values) | unmet parity: the type invariants are read from the source declarations, which the bytes do not carry; the bare package refuses at the `Package` locus with `unknown_required_feature`/`unsupported-feature`, reason `needs-source-declaration`, and charges nothing; their package form is not part of this inventory |
+| `evaluate_holds`, `evaluate_model_holds`, `evaluate_holds_traced`, `evaluate_guard`, `evaluate_model_guard`, `evaluate_hyper_holds`, `evaluate_step_predicate`, `evaluate_model_relation_transitions`, `evaluate_clause`, `evaluate_clause_observed`, `evaluate_clause_with_observation`, `evaluate_clause_set`, `evaluate_value_invariants`, `check_separation`, `evaluate_frame`, `evaluate_collection_write`, `evaluate_state_predicate`, `evaluate_state_predicate_at_absent_key` | required in a package form for analysis of a selected package (FR-940 "Package forms of the source-checked evaluators"): each source form takes a source-checked clause, node or state clause, whose package facts feed the shared analysis front end under FR-940; the source entry is an adapter to that input; the two model variants additionally take the reference bindings for FR-107 model-read accounting; the evidence route takes the `holds` valuations as request facts (FR-516) |
+| `evaluate_current_value_invariants`, `evaluate_value_invariant_selection` (FR-652: the type invariants over one admitted current snapshot, or over a no-clause request's snapshot and optional invocation values) | unmet parity: the type invariants are read from the source declarations, which the bytes do not carry; the bare package refuses at the `Package` locus with `unknown_required_feature`/`unsupported-feature`, reason `needs-source-declaration`, and charges nothing; their package form is a required producer/reader prerequisite for FR-940's shared analysis front end, not a permanent exclusion |
 
 ### The identity file
 
