@@ -5737,17 +5737,27 @@ fn replay_produced_witness(
 }
 
 /// Compare a concrete model successor with the model projection in its timed
-/// digital certificate key, or with the stored model key for an untimed state.
+/// digital certificate key (a digital key whose projection cannot be decoded
+/// matches nothing), or with the stored model key for any other state.
 #[implements("FR-204-AC-56")]
 fn replay_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
-    let Some(certificate_state) = &key.certificate_state else {
-        return key.model == actual;
-    };
-    // The checker's own decoder of the key's model projection (ADR-038 RL-5).
-    let Some(model) = fsl_replay::timed_certificate_model_state(certificate_state) else {
-        return false;
-    };
-    serde_json::from_slice::<serde_json::Value>(actual).is_ok_and(|actual| actual == model)
+    match &key.certificate_state {
+        Some(certificate_state) if fsl_replay::is_digital_timed_key(certificate_state) => {
+            // The checker's own decoder of the key's model projection (ADR-038 RL-5).
+            fsl_replay::timed_certificate_model_state(certificate_state).is_some_and(|model| {
+                serde_json::from_slice::<serde_json::Value>(actual)
+                    .is_ok_and(|actual| actual == model)
+            })
+        }
+        _ => untimed_model_state_matches(key, actual),
+    }
+}
+
+/// An untimed or region product state names its model successor by the stored
+/// model bytes (a refuted untimed measure replays by them, FR-1043-AC-2).
+#[implements("FR-1043-AC-2")]
+fn untimed_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
+    key.model == actual
 }
 
 /// The checker's own subject over the package `simulation` is over
@@ -6837,5 +6847,50 @@ mod threshold_tests {
         );
         assert!(terminal.exact_certificate_document().is_none());
         assert!(evidence.is_none() && counterexample.is_none());
+    }
+}
+
+#[cfg(test)]
+mod model_state_match_tests {
+    use super::*;
+    use crate::exact_probabilistic::ProbKey;
+    use ix_trace_rs::trace;
+
+    fn key(model: &[u8], certificate: Option<&str>) -> ProbKey {
+        ProbKey {
+            binding: None,
+            activation_binding: None,
+            model: model.to_vec(),
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: certificate.map(|text| {
+                fsl_replay::ProbabilityProductKey::from_canonical_bytes(text.as_bytes().to_vec())
+            }),
+        }
+    }
+
+    /// An untimed key carries a certificate state whose model member is a plain
+    /// state key; it matches its own bytes and no other.
+    #[trace("FR-1043-AC-2")]
+    #[test]
+    fn an_untimed_key_with_a_certificate_state_matches_equal_bytes_only() {
+        let untimed = r#"["v1",null,null,null,["state-key",{"a":1}]]"#;
+        let state = key(b"state-bytes", Some(untimed));
+        assert!(replay_model_state_matches(&state, b"state-bytes"));
+        assert!(!replay_model_state_matches(&state, b"other-bytes"));
+    }
+
+    /// A digital key whose model projection cannot be decoded matches nothing,
+    /// even a successor equal to its stored bytes.
+    #[trace("FR-204-AC-56")]
+    #[test]
+    fn a_digital_key_with_an_undecodable_state_is_rejected() {
+        let digital = r#"["v1",null,null,null,[0,["digital",{"a":1}]]]"#;
+        let state = key(b"{\"a\":1}", Some(digital));
+        assert!(fsl_replay::is_digital_timed_key(
+            state.certificate_state.as_ref().unwrap()
+        ));
+        assert!(!replay_model_state_matches(&state, b"{\"a\":1}"));
     }
 }
