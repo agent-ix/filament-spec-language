@@ -1441,7 +1441,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
 
 /// A node's own identity resolves operand slots in its graph and never names
 /// an operand with a dependency position.
-#[trace("FSpec-FR-322-AC-137")]
+#[trace("FSpec-FR-322-AC-278")]
 #[test]
 fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
     use filament_contract_model::CheckedNodePathSegment as Segment;

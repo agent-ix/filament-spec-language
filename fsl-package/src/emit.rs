@@ -13491,7 +13491,7 @@ fn component_target_packages(
 /// comparing two ids that share a deep operand chain costs the chain's depth.
 ///
 /// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
-#[implements("FSpec-FR-322-AC-137", "FR-869-AC-11")]
+#[implements("FSpec-FR-322-AC-278", "FR-869-AC-11")]
 fn write_index_segments(
     input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
@@ -13614,7 +13614,7 @@ fn write_index_segments(
                             &holder,
                             id,
                             target_packages.get(&id_key).map(|package| package.as_ref()),
-                            holder != *id,
+                            key != &id_key,
                         )?;
                         if seen.insert(keys.key(id).map_err(invariant)?) {
                             changes.push((id.clone(), new.clone()));
@@ -13688,7 +13688,7 @@ fn write_index_segments(
                     &holder,
                     id,
                     target_packages.get(&id_key).map(|package| package.as_ref()),
-                    holder != *id,
+                    key != &id_key,
                 ) {
                     Ok(replacement) => {
                         #[cfg(feature = "test-support")]
