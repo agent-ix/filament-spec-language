@@ -2,7 +2,7 @@
 //! Cumulative candidate identity admission shared by quantitative proof profiles.
 
 use super::*;
-use crate::exact_probabilistic::{action_steps, policy_action};
+use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use std::collections::VecDeque;
@@ -243,7 +243,7 @@ pub(super) fn ranks_where(
     candidate: &mut CandidateBudget<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     let count = product.states.len();
-    if committed.len() != count || policy.len() != count {
+    if committed.len() != count {
         return Err(ProbabilityDocumentError::Malformed);
     }
     candidate.reserve(count.saturating_mul(
@@ -254,6 +254,11 @@ pub(super) fn ranks_where(
     let mut reverse = vec![Vec::new(); count];
     let mut rank: Vec<Option<u64>> = vec![None; count];
     let mut queue = VecDeque::new();
+    queue.try_reserve_exact(count).map_err(|_| {
+        ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+            requested: count.saturating_mul(std::mem::size_of::<usize>()),
+        })
+    })?;
     for state in product.ids() {
         tick(candidate)?;
         if !included(state) {
@@ -308,17 +313,18 @@ pub(super) fn ranks_where(
             .checked_add(1)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         for previous in &reverse[next] {
+            tick(candidate)?;
             if rank[*previous].is_none() {
                 rank[*previous] = Some(following);
                 queue.push_back(*previous);
             }
         }
     }
-    if product
-        .ids()
-        .any(|state| included(state) && rank[state.index()].is_none())
-    {
-        return Err(ProbabilityDocumentError::Malformed);
+    for state in product.ids() {
+        tick(candidate)?;
+        if included(state) && rank[state.index()].is_none() {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
     }
     Ok(rank)
 }
