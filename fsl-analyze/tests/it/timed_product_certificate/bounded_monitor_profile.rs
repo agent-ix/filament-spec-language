@@ -1192,7 +1192,7 @@ fn a_workload_refutes_a_window_through_the_step_inside_it() {
 }
 
 /// The mixed half of the test above: `b` draws its delay while `a` is free,
-/// which no route builds yet (a mixed-delay workload window).
+/// so the window refutation uses the region race kernel.
 #[trace("FR-204-AC-5", "FR-204-AC-21")]
 #[test]
 fn a_workload_refutes_a_window_through_the_step_inside_it_with_a_drawn_delay() {
