@@ -5901,7 +5901,7 @@ fn schedule_failure(error: fsl_replay::ProductActionError) -> ProbabilityDocumen
     }
 }
 
-#[implements("FR-196-AC-16", "FR-202-AC-3")]
+#[implements("FR-196-AC-16", "FR-202-AC-3", "FR-204-AC-57")]
 fn canonical_action(
     system: &ModelSystem<'_>,
     product: &ProbProduct,
@@ -5913,7 +5913,6 @@ fn canonical_action(
     let unscheduled = schedule_failure;
     use crate::exact_probabilistic::ProductAction as AnalyzerAction;
     Ok(match choice {
-        AnalyzerAction::Reset => return Err(ProbabilityDocumentError::MalformedMember("policy")),
         AnalyzerAction::Identity(identity) => fsl_replay::ProductAction::Identity(
             fsl_replay::Schedule::of(system, identity).map_err(unscheduled)?,
         ),

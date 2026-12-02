@@ -1054,7 +1054,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         let packed = self.packed_representative(state)?;
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
-        let target = self.state_in(&region, state);
+        let target = self.state_in(&region, state)?;
         Ok(vec![self.delay_move(DelayMove {
             at,
             state,
@@ -1081,7 +1081,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         let packed = self.packed_representative(state)?;
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
-        let target = self.state_in(&region, state);
+        let target = self.state_in(&region, state)?;
         let mut moved = self.delay_move(DelayMove {
             at,
             state,
