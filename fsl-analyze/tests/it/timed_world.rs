@@ -296,7 +296,7 @@ fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper
          self.retried = (pre(self.retried) or which) }}\n\
          pre B using v on M::Call::b {{ self.phase = 0 and {guard} }}\n\
          post TookB using v on M::Call::b {{ \
-         self.phase = (if hit then 1 else 2) and \
+         (if hit then self.phase = 1 else self.phase = 2) and \
          self.inflight = (self.late and self.retried) }}\n\
          random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
          {delays}\
