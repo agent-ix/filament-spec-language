@@ -21,13 +21,14 @@
 use std::borrow::Cow;
 
 use filament_exact::Rational;
+use ix_trace_rs::implements;
 
 use super::{
     ActionChoice, FreeDelayRow, ProbEdge, ProbProduct, ProbStateId, ProductAction, SchedulerChoice,
 };
 
 /// The product's `FreeDelays` edges do not form rows: a row-choice edge
-/// beside another kind of choice, a body without exactly one row, a repeated
+/// with a body without exactly one row, a repeated
 /// row, or row choices of one row with different given-vector masses.
 #[derive(Debug)]
 pub(super) struct MalformedRows;
@@ -39,21 +40,11 @@ type Row<'p> = Vec<(&'p FreeDelayRow, Vec<&'p ProbEdge>)>;
 /// The rows of the `FreeDelays` state whose edges are `edges`, in canonical
 /// order; `None` when the state is not a `FreeDelays` state.
 fn rows_of(edges: &[ProbEdge]) -> Result<Option<Vec<Row<'_>>>, MalformedRows> {
-    let Some(first) = edges.first() else {
-        return Ok(None);
-    };
-    if row_choice(first)?.is_none() {
-        if edges
-            .iter()
-            .any(|edge| matches!(edge.choice, ProductAction::FreeDelays(_)))
-        {
-            return Err(MalformedRows);
-        }
-        return Ok(None);
-    }
     let mut rows: Vec<Row<'_>> = Vec::new();
     for edge in edges {
-        let body = row_choice(edge)?.ok_or(MalformedRows)?;
+        let Some(body) = row_choice(edge)? else {
+            continue;
+        };
         let same_choice = rows
             .last()
             .and_then(|row| row.last())
@@ -82,7 +73,29 @@ fn rows_of(edges: &[ProbEdge]) -> Result<Option<Vec<Row<'_>>>, MalformedRows> {
         }
         rows.push(vec![(body, vec![edge])]);
     }
-    Ok(Some(rows))
+    Ok((!rows.is_empty()).then_some(rows))
+}
+
+/// Whether the state has unexpanded row choices, possibly beside ordinary
+/// source-control or objective-tail choices.
+pub(super) fn has_rows(product: &ProbProduct, state: ProbStateId) -> bool {
+    product
+        .outgoing(state)
+        .iter()
+        .any(|edge| matches!(&edge.choice, ProductAction::FreeDelays(rows) if !rows.is_empty()))
+}
+
+/// Ordinary root choices in evaluator order; its row dispatch follows them.
+pub(super) fn ordinary_choices(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
+    let mut choices = Vec::new();
+    for edge in product.outgoing(state) {
+        if !matches!(edge.choice, ProductAction::FreeDelays(_))
+            && !choices.iter().any(|known| *known == &edge.choice)
+        {
+            choices.push(&edge.choice);
+        }
+    }
+    choices
 }
 
 /// The one-row body of a row-choice edge; `None` for another kind of
@@ -133,6 +146,7 @@ pub(super) struct Evaluation<'p> {
 
 impl<'p> Evaluation<'p> {
     /// The evaluation of `product`.
+    #[implements("FR-877-AC-21", "FR-204-AC-9")]
     pub(super) fn of(product: &'p ProbProduct) -> Result<Self, MalformedRows> {
         let states = product.states.len();
         // A product without row choices, or one that already carries its row
@@ -161,6 +175,12 @@ impl<'p> Evaluation<'p> {
                 edges.extend(outgoing.iter().cloned());
                 continue;
             };
+            edges.extend(
+                outgoing
+                    .iter()
+                    .filter(|edge| !matches!(edge.choice, ProductAction::FreeDelays(_)))
+                    .cloned(),
+            );
             for row in &rows {
                 let mass = given_mass(row)?;
                 let node = ProbStateId(states + parents.len());
@@ -266,12 +286,17 @@ fn rows_at(product: &ProbProduct, state: ProbStateId) -> Option<(usize, Vec<Row<
 /// product's states select, row by row in state order, a row choice by its
 /// index. `None` when `state` is not a `FreeDelays` state or the policy does
 /// not select a choice for every row.
+#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-21")]
 pub fn free_delays_choice(
     product: &ProbProduct,
     state: ProbStateId,
     policy: &[Option<usize>],
 ) -> Option<ProductAction> {
     let (node, rows) = rows_at(product, state)?;
+    let ordinary = ordinary_choices(product, state).len();
+    if ordinary > 0 && policy.get(state.index()).copied().flatten() != Some(ordinary) {
+        return None;
+    }
     let mut chosen = Vec::with_capacity(rows.len());
     for (offset, row) in rows.iter().enumerate() {
         let index = (*policy.get(node + offset)?)?;
@@ -304,6 +329,7 @@ pub(super) enum DistributionFault {
 /// [`DistributionFault`] when `state` is not a `FreeDelays` state, the policy
 /// does not select a choice for every row, a row's distribution is refused
 /// by [`scheduler_distribution`], or the product has too many alternatives.
+#[implements("FR-202-AC-3", "FR-877-AC-21")]
 pub(super) fn free_delays_distribution(
     product: &ProbProduct,
     state: ProbStateId,
@@ -313,6 +339,31 @@ pub(super) fn free_delays_distribution(
 ) -> Result<Vec<(ProductAction, Rational)>, DistributionFault> {
     let fault = DistributionFault::NoChoice;
     let (node, rows) = rows_at(product, state).ok_or(fault)?;
+    let ordinary = ordinary_choices(product, state);
+    let root = if ordinary.is_empty() {
+        vec![(0, one())]
+    } else {
+        scheduler_distribution(
+            policy
+                .get(state.index())
+                .and_then(Option::as_ref)
+                .ok_or(fault)?,
+        )
+        .ok_or(fault)?
+    };
+    if root.iter().any(|(index, _)| *index > ordinary.len()) {
+        return Err(fault);
+    }
+    let root_ordinary: Vec<_> = root
+        .iter()
+        .filter(|(index, _)| *index < ordinary.len())
+        .map(|(index, mass)| ((*ordinary[*index]).clone(), mass.clone()))
+        .collect();
+    let Some((_, dispatch_mass)) = root.iter().find(|(index, _)| *index == ordinary.len()) else {
+        return (root_ordinary.len() <= max_alternatives)
+            .then_some(root_ordinary)
+            .ok_or(DistributionFault::TooMany);
+    };
     // Preflight the entire product before constructing any whole-action
     // vectors. The caller's transition limit is not a safe allocation bound
     // for this Cartesian representation.
@@ -336,7 +387,9 @@ pub(super) fn free_delays_distribution(
         let Some(total_row_copies) = expanded_row_copies.checked_add(row_copies) else {
             return Err(DistributionFault::TooMany);
         };
-        if next_alternatives > max_alternatives || total_row_copies > max_row_copies {
+        if next_alternatives.saturating_add(root_ordinary.len()) > max_alternatives
+            || total_row_copies > max_row_copies
+        {
             return Err(DistributionFault::TooMany);
         }
         alternatives = next_alternatives;
@@ -366,10 +419,13 @@ pub(super) fn free_delays_distribution(
         }
         actions = next;
     }
-    Ok(actions
-        .into_iter()
-        .map(|(rows, mass)| (ProductAction::FreeDelays(rows), mass))
-        .collect())
+    let mut combined = root_ordinary;
+    combined.extend(
+        actions
+            .into_iter()
+            .map(|(rows, mass)| (ProductAction::FreeDelays(rows), mass.mul(dispatch_mass))),
+    );
+    Ok(combined)
 }
 
 /// The alternatives of a scheduler choice by action index, ascending

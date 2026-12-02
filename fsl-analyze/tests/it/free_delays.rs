@@ -322,6 +322,87 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
     }
 }
 
+#[trace("FR-877-AC-21", "FR-202-AC-3")]
+#[test]
+fn ordinary_root_choices_and_the_row_dispatch_keep_their_own_policies() {
+    let world = race(
+        "1 ms: 1, 3 ms: 1",
+        1,
+        "",
+        &["A", "B"],
+        &extrema_claims(5, "0.7", "0.3"),
+    );
+    let mut product = build(&world, "Max");
+    let start = product.initial[0].2;
+    let rejected = product
+        .decided
+        .iter()
+        .find(|(_, verdict)| *verdict == MonitorVerdict::Reject)
+        .expect("a non-late terminal")
+        .0;
+    product
+        .edges
+        .push(fsl_analyze::exact_probabilistic::ProbEdge {
+            from: start,
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            to: rejected,
+            probability: ratio(1, 1),
+            elapsed: ratio(0, 1),
+            rewards: Vec::new(),
+        });
+    let solve = |bound| {
+        let FhResult::Exact { values, policy } = decide_bounded_event(
+            &product,
+            &bound,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("a bounded row graph") else {
+            panic!("exact values")
+        };
+        (values[start.index()].clone(), policy)
+    };
+    let (min, min_policy) = solve(Bound::AtLeast(ratio(1, 2)));
+    assert_eq!(min, ratio(0, 1));
+    assert_eq!(
+        fsl_analyze::exact_probabilistic::policy_action(&product, start, &min_policy),
+        Some(ProductAction::TerminalStutter)
+    );
+    assert!(free_delays_choice(&product, start, &min_policy).is_none());
+    let (max, max_policy) = solve(Bound::AtMost(ratio(1, 2)));
+    assert_eq!(max, ratio(3, 4));
+    assert!(
+        matches!(fsl_analyze::exact_probabilistic::policy_action(&product, start, &max_policy), Some(ProductAction::FreeDelays(rows)) if rows.len() == 2)
+    );
+    let mut randomized: Vec<_> = max_policy
+        .iter()
+        .map(|choice| choice.map(|index| SchedulerChoice::Deterministic(ActionChoice(index))))
+        .collect();
+    randomized[start.index()] = Some(SchedulerChoice::Randomized(vec![
+        (ActionChoice(0), ratio(1, 2)),
+        (ActionChoice(1), ratio(1, 2)),
+    ]));
+    let entry = fsl_analyze::exact_probabilistic::entry_choice(
+        &product,
+        start,
+        &randomized,
+        &ExactProbLimits::default(),
+    )
+    .expect("root and row randomizations compose");
+    let EntryChoice::Randomized(alternatives) = entry else {
+        panic!("two root alternatives")
+    };
+    assert_eq!(alternatives.len(), 2);
+    assert!(
+        matches!(&alternatives[0], (ProductAction::TerminalStutter, mass) if mass == &ratio(1, 2))
+    );
+    assert!(
+        matches!(&alternatives[1], (ProductAction::FreeDelays(rows), mass) if rows.len() == 2 && mass == &ratio(1, 2))
+    );
+}
+
 fn row(given: &[(&str, u64)], free: &[(&str, u64)]) -> Named {
     let owned = |list: &[(&str, u64)]| {
         list.iter()
