@@ -984,7 +984,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
         )
         .unwrap();
         let seed = ExactProbabilityCertificate {
-            values: numeric_document.values,
+            values: numeric_document.values.clone(),
         };
         for name in ["Le", "Ge"] {
             let record = settle(&world, name, ModelCheckLimits::default());

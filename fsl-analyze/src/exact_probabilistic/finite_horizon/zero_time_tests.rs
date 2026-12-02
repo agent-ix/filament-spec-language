@@ -196,6 +196,7 @@ fn rational(numerator: u64, denominator: u64) -> Rational {
 fn key(model: usize) -> ProbKey {
     ProbKey {
         binding: None,
+        activation_binding: None,
         model: model.to_le_bytes().to_vec(),
         monitor: None,
         accumulator: None,
