@@ -44,27 +44,37 @@ build the settlement request from those results. Then:
    slot 3 with an `absent` at slot 4; two `absent` slots; and, with the
    interface declared and not weaker, a peer result absent, `tested`,
    `inconclusive`, of another subject and of another clause (FR-530-AC-9).
-9. Compile a selected two-guarantee assume-guarantee cycle and settle it
-   through native `fsl-replay::planner`. Supply each candidate result through
-   the existing component-guarantee result family, beginning with an empty
-   prior set; assert that a peer proved in a round is available only in the
-   next round, each result key carries its exact prior-round assumption
-   subset, only `proved` guarantees enter the next set, and the complete set
-   plus equality round settles `proved` with the exact
-   `discharge.composition_profile` and `{round, assumptions, results}` entries
-   (FR-530-AC-12, FR-530-AC-13).
-10. Change a round result to name a foreign guarantee, an undeclared peer, or
-    a declared peer absent from the prior round; change an ordinary acyclic
-    result to use a subset or superset instead of its exact source-derived
-    assumptions; and change the profile reference or a recorded component
-    identity. Each invalid key or record is refused, and the unrelated clause
-    remains unchanged (FR-530-AC-11, FR-530-AC-12).
-11. Make a selected cycle stabilize at a proper subset with only valid
-    nonterminal results, then repeat it with a valid refutation, typed
-    `unsupported`/`incomplete` result, cancellation, malformed evidence and
-    `planner.max_work` exhaustion. The stable subset is `unsupported`; the
-    other cases preserve their typed outcome, and growth rounds do not exceed
-    the guarantee count (FR-530-AC-13).
+9. Compile a selected assume-guarantee graph with two cyclic SCCs, the second
+   depending on the first, plus a downstream acyclic singleton. Settle it
+   through native `fsl-replay::planner`, supplying only exact values through
+   the existing component-guarantee result family. Assert dependency-first
+   group order, exact `scc` markers, kinds, slot vectors, local round numbers,
+   and result slots. For the second SCC, verify exact provider request keys
+   retain proved first-SCC peers while local assumptions contain only the
+   second SCC's preceding-round proved slots. Verify the acyclic singleton has
+   one round, empty local assumptions, and its full source-derived key. The
+   completed groups carry the exact `discharge.composition_profile` and
+   settle `proved` (FR-530-AC-12).
+10. Build two independent cyclic SCCs and supply results in reversed and
+    canonical pool order; assert the same dependency-ready lexicographic
+    group order. Change a result's SCC marker, slot, foreign guarantee,
+    undeclared peer or peer absent from the prior local round; change an
+    ordinary acyclic result to use a subset or superset instead of its exact
+    source-derived assumptions; and change the profile reference or recorded
+    component identity. Each invalid key or record is refused at its first
+    differing entry, and the unrelated clause remains unchanged
+    (FR-530-AC-11, FR-530-AC-12).
+11. Make a cyclic group stabilize at a proper subset with only valid
+    nonterminal results. Then provide a terminal round with multiple valid
+    refutations and an `unsupported` result, verifying the lowest refuted
+    slot wins and carries its exact counterexample; provide another round with
+    `proved`, `incomplete`/cancelled and `unsupported`, verifying the first
+    typed non-refutation result by slot wins. Make an acyclic singleton before
+    a later SCC settle as `tested`, `refuted`, `inconclusive`, `absent`,
+    `unsupported` and `incomplete`/cancelled. Verify typed outcomes, the
+    `inconclusive` mapping for other non-proved values, stopping before later
+    groups, malformed evidence refusal and `planner.max_work` exhaustion
+    (FR-530-AC-13).
 
 Compile an unrelated supported clause in the composing package and settle it
 in every run. The TL-9 algorithm, FR-348 negotiation and FR-380 transfer are
@@ -94,18 +104,24 @@ the tests `#[trace("TC-1330", "<AC id>")]` and `#[trace("FSpec-TC-983")]` or
    not-weaker case `inconclusive`, `premise-unproved`, never `refuted`.
 9. The selected exact DefinitionRef in the body and one matching locked
    `composition_profile` selection; absent profile references stay null and do
-   not authorize cycles. The completed fixed point's composition `discharge`
-   carries that DefinitionRef and its `iterations`: round 0 with empty
-   assumptions, each round's sorted prior-round proved slot indices and one
-   exact component request/result per slot in declaration order, and the final
-   equality round. The checker derives each next set from the results. No result
-   from a round is used as a same-round assumption.
-10. The foreign, undeclared, or not-yet-available assumption and the changed
-    ordinary acyclic key or recorded identity are each refused. The unrelated
-    clause settles unchanged.
-11. A valid stable proper subset is `unsupported`; valid `refuted`, typed
-    `unsupported` and `incomplete`, cancellation, malformed evidence and
-    `planner.max_work` exhaustion retain their own specified precedence. The
-    growth-round count is bounded by the number of guarantees.
+   not authorize cycles. The composition `discharge` carries one
+   dependency-first group per SCC, including the acyclic singleton, and each
+   exact marker, kind and slot vector. Cyclic groups carry their own local
+   rounds and equality round. Every result carries its group marker, slot and
+   exact request/result; predecessor proofs remain in later component request
+   keys but not in the later SCC's local assumptions. The acyclic singleton
+   keeps the full source-derived key.
+10. Reversed and canonical guarantee-pool order produce identical SCC group
+    order. A changed marker, slot, foreign/undeclared/not-yet-proved
+    assumption, ordinary acyclic key or recorded identity is refused at the
+    first difference. The unrelated clause settles unchanged.
+11. A stable proper subset is `unsupported`. In a terminal cyclic round, a
+    valid refutation wins and the lowest refuted slot's exact counterexample
+    is retained; absent refutation, the first typed unsupported/incomplete
+    result by slot supplies the outcome. An acyclic singleton proceeds only
+    when proved; typed unsupported/incomplete and cancellation are preserved,
+    and other non-proved labels settle inconclusive at that slot. Terminal
+    outcomes stop later groups. Malformed evidence and `planner.max_work`
+    exhaustion retain their specified precedence.
 
 The unrelated clause settles unchanged in every run.

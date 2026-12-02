@@ -156,40 +156,60 @@ guarantees in edge order. Each eligible SCC SHALL use its own powerset of that
 SCC's qualified guarantee identities, ordered by subset, with the empty set as
 bottom and the complete set as top.
 
-The planner SHALL check every guarantee in a synchronous round using only its
-source-authorized peer guarantees present in the preceding round. Each
-component-guarantee result key SHALL carry exactly that subset of its
-source-derived assumption set; a foreign peer, unauthorized peer or peer not
-present in the preceding round SHALL be refused `invalid_runtime_input`/
-`invalid-value` at the first differing iteration entry. Results from the current
+For an eligible declaration, the planner SHALL condense the complete
+component-guarantee dependency graph into strongly connected components
+(SCCs), including acyclic singleton SCCs. It SHALL process SCCs dependency
+first. Among ready independent SCCs it SHALL choose the ascending lexicographic
+order of each SCC's strictly ascending component-guarantee slot vector. Each
+group SHALL carry its zero-based `scc` marker in that complete order, its
+`kind` (`cyclic` or `acyclic`), and its strictly ascending
+`component_guarantees` slot vector. A self-edge is cyclic. Every component
+guarantee slot SHALL occur in exactly one group.
+
+For a cyclic group, the planner SHALL check every guarantee in a synchronous
+round using only its source-authorized peers in this SCC that were proved in
+the preceding local round. A request key SHALL retain the exact source-derived
+indices of peers proved outside this SCC, and include only the current-SCC
+peers proved before this round. A foreign peer, unauthorized peer or peer not
+present in the preceding local round SHALL be refused `invalid_runtime_input`/
+`invalid-value` at the first differing result entry. Results from the current
 round SHALL NOT become assumptions until the next round. Only a `proved`
-result SHALL add its guarantee to the next round; every exact assumption
-subset, result, and derived set SHALL be retained in the iteration record.
-After each round, the new set SHALL be the prior set union its proved results.
-The set SHALL therefore grow monotonically, and a result under an authorized
-subset SHALL remain valid under an authorized superset.
+result SHALL add its guarantee to the next local set; after each round the set
+SHALL be the prior local set union its proved results.
 
 The planner result's existing composition `discharge` record SHALL carry the
-exact `composition_profile` DefinitionRef and an `iterations` array. Each
-iteration SHALL record its zero-based `round`, the strictly ascending
-component-guarantee slot indices proved before that round as `assumptions`,
-and one exact `{request, result}` entry per component-guarantee slot in
-declaration order. Each entry's request key SHALL carry the intersection of
-that round's proved set and the guarantee's source-declared peer set. Round 0
-has an empty `assumptions`; the final entry is the equality round. The planner
-SHALL derive each next set from the checked results, never from a supplied set
-or summary, and SHALL refuse an omitted, duplicated, reordered or changed
-entry at the first differing iteration location.
+exact `composition_profile` DefinitionRef and an `iterations` array containing
+one group per SCC. Each group SHALL contain its marker, kind, slot vector, and
+`rounds`. Each cyclic group's local rounds SHALL start at zero; each round
+SHALL record the strictly ascending current-SCC slot indices proved before
+that round as `assumptions`, and exactly one `{scc, slot, request, result}`
+entry for each group slot in slot order. Each result request key SHALL carry
+the exact outside-peer indices plus the intersection of the local proved set
+and that guarantee's source-declared peers within the SCC. Round 0 has an empty
+local `assumptions`; the final round is the equality round. The planner SHALL
+derive each next set from checked results, never from a supplied set or
+summary, and SHALL refuse omitted, duplicated, reordered or changed group,
+round or result entries at the first differing location. An acyclic singleton
+group SHALL contain one round numbered zero with empty local assumptions and
+one result for its slot; its request SHALL retain the complete source-derived
+assumption key.
 
-The composition SHALL settle `proved` only when the set reaches all guarantees
-and an equality round confirms the least fixed point. A stable proper subset
-after valid non-refuting, nonterminal results SHALL keep the existing typed
-`unsupported` result. A valid `refuted` result, a provider `unsupported` or
-`incomplete` result, cancellation, malformed evidence, and exhaustion of
-`planner.max_work` or an applicable item limit SHALL retain the precedence and
-typed outcome FSpec FR-489 and FR-492 specify; a stable subset SHALL NOT
-overwrite them. Planner work SHALL allow at most the number of guarantees in
-strict growth rounds and one equality round. A routed analyze item SHALL
+The planner SHALL validate all member results in a cyclic round before
+settlement. A valid `refuted` result SHALL win over other valid outcomes, with
+the lowest refuted slot supplying the counterexample. Without a refutation,
+the first `unsupported` or `incomplete` result by slot index SHALL supply its
+typed outcome and cause, including cancellation. Planner cancellation SHALL
+retain its typed incomplete outcome and cause. Otherwise, only `proved` results
+add guarantees. A cyclic group SHALL settle `proved` only when its local set
+reaches all guarantees and an equality round confirms the least fixed point; a
+stable proper subset after valid nonterminal results SHALL keep the existing
+typed `unsupported` result. An acyclic singleton SHALL proceed only when its
+result is `proved`; `unsupported`, `incomplete` or cancellation retains its
+typed outcome and cause, while any other non-proved result settles
+`inconclusive`/`premise-unproved` at that slot. Every terminal outcome stops
+later groups. Malformed evidence, applicable item limits, and exhaustion of
+`planner.max_work` SHALL retain FSpec FR-489 and FR-492 precedence and typed
+outcomes; a stable subset SHALL NOT overwrite them. A routed analyze item SHALL
 remain the separate FR-348 provider route: this planner-local profile does not
 replace or add an analyze result family. A declaration that is not well formed
 keeps its located refusal, distinct from these outcomes, and other package
@@ -242,8 +262,8 @@ and Quoin consumes the result without validating the theorem anew.
 | FR-530-AC-9 | A composition whose `rely` slot names a peer clause that no declared `guarantee` covers, and one whose peer guarantee is conditional on a fairness constraint no `supplies` constraint implies, settle `refuted`, `decisive-counterexample`, with `mismatch` `{component, interface, premise, reason}` naming the peer component, its clause node, the slot and `absent` or `weaker`, no `cause`, certification or conclusion, and, when the work limit suffices, `slots` listing every slot outcome in slot order (an exhausted `max_work` settles `incomplete` instead). A `weaker` mismatch at slot 3 and an `absent` one at slot 4 settle with the slot 4 `absent` mismatch; two `absent` slots, the lower; a supplied result that is absent, `tested`, `inconclusive`, over another subject or of another clause, with the interface declared and not weaker, settles `inconclusive`, `premise-unproved`, never `refuted`. | Test (TC-1330) |
 | FR-530-AC-10 | A `component-guarantee` slot key carries `assumptions`, the strictly ascending peer slot indices from the declaration (empty under every rule but `assume-guarantee`), and a premise result for the same guarantee checked under other assumptions or none is refused `invalid_runtime_input`/`invalid-value` at `/slots/<i>/result`. | Test (TC-1330) |
 | FR-530-AC-11 | A source `compose` declaration whose `using` alias selects `filament.composition.guarantee-powerset/v1` retains that exact DefinitionRef in the checked composition body and exactly one matching `composition_profile` lock selection; no selection emits null and authorizes no cycle, while a missing alias, wrong selection role, absent lock row, or mismatched body/lock identity cannot authorize fixed-point settlement. | Test (TC-1330) |
-| FR-530-AC-12 | For each selected cyclic assume-guarantee SCC, the existing composition `discharge` record carries the exact profile DefinitionRef and one iteration entry per zero-based round: prior-round proved guarantee slot indices, one exact `{request, result}` per component-guarantee slot in declaration order, and no caller-supplied derived set; the first round's assumptions are empty and the final entry is the equality round. Each key carries only the source-authorized peers proved in the prior round; only proved results enter the next set, same-round results are unavailable, malformed/foreign/undeclared/not-yet-proved assumptions or a missing, duplicate, reordered or changed result entry are refused `invalid_runtime_input`/`invalid-value` at the first differing iteration entry. Ordinary acyclic settlement continues to require FR-492's exact source-derived assumption key. | Test (TC-1330) |
-| FR-530-AC-13 | A selected cycle settles `proved` only after all guarantees enter the set and the following equality round confirms the least fixed point; a stable proper subset after valid nonterminal results remains `unsupported`. A valid refutation, typed provider or item limit outcome, cancellation, or `planner.max_work` exhaustion retains FR-489/FR-492 precedence and is never replaced by stable-subset settlement; malformed evidence is refused at its iteration entry and cannot produce a planner result; strict growth rounds do not exceed the guarantee count. | Test (TC-1330) |
+| FR-530-AC-12 | For each selected cyclic assume-guarantee composition, the existing composition `discharge` record carries the exact profile DefinitionRef and one dependency-first group per SCC, including acyclic singleton groups, with deterministic lexicographic slot-vector tie-breaking. Each cyclic group records its local zero-based rounds and exact prior-round local assumption set; each result entry names its `scc` and slot. Request keys retain already-proved source-authorized peers outside the SCC and only prior-round proved peers inside it. Acyclic singleton groups have one round with empty local assumptions and retain the complete exact source-derived key. The planner derives sets and group order from the declaration and checked results, not caller summaries; malformed or changed group, round, slot or request evidence is refused at the first differing entry. | Test (TC-1330) |
+| FR-530-AC-13 | Each cyclic SCC settles `proved` only after all its guarantees enter the local set and the following equality round confirms the least fixed point; a stable proper subset after valid nonterminal results remains `unsupported`. The planner validates the complete cyclic round before settlement; any valid refutation wins, with the lowest refuted slot supplying its counterexample. Without refutation the first typed `unsupported`/`incomplete` outcome by slot wins; cancellation retains its typed incomplete result. An acyclic singleton proceeds only when proved; unsupported/incomplete or cancellation retains its type, and every other non-proved result settles inconclusive at that slot. Terminal outcomes stop later SCC groups. Applicable limits and malformed evidence retain FR-489/FR-492 precedence. | Test (TC-1330) |
 
 ## Dependencies
 
