@@ -160,7 +160,7 @@ pub(super) fn enumerate(
     claim: &CheckedProbabilisticClaim,
     name: &Identifier,
     until: &CheckedPredicate,
-    binding: Option<&ObjectReference>,
+    bindings: &[Option<&ObjectReference>],
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -194,7 +194,7 @@ pub(super) fn enumerate(
     let issue = std::cell::RefCell::new(None);
     let mut remaining_edges = limits.edges;
     let meter = std::cell::RefCell::new(meter);
-    let key_of = |state: &ModelSimState| {
+    let key_of = |state: &ModelSimState, binding: Option<&ObjectReference>| {
         control
             .phase(RewardProbabilityPhase::Key)
             .map_err(|error| {
@@ -225,10 +225,10 @@ pub(super) fn enumerate(
     };
     let collect_costs = std::cell::Cell::new(profile == RewardProfile::Acyclic);
     let mut explore = |target: Option<&CheckedPredicate>, stop_at_target: bool| {
-        enumerate_model_graph_visiting(
+        enumerate_model_graph_visiting_bindings(
             system,
             target,
-            binding,
+            bindings,
             limits.states,
             limits.edges,
             cancel,
@@ -393,8 +393,8 @@ pub(super) fn enumerate(
             .saturating_add(std::mem::size_of::<(ProbabilityProductKey, CheckerState)>() as u64);
         charge(&mut storage.borrow_mut(), limits.storage_bytes, bytes)?;
     }
-    let mut pending = VecDeque::from([graph.initial.clone()]);
-    let mut queued = BTreeSet::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initial_states.clone());
+    let mut queued = graph.initial_states.iter().cloned().collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
         poll_cancel(cancel)?;
@@ -460,6 +460,43 @@ pub(super) fn enumerate(
         ranks.insert(key, rank);
     }
     Ok((graph, ranks, RewardGraph { objective, costs }))
+}
+
+/// [`enumerate`] over every admitted `over` binding, retaining separate
+/// complete product keys for each binding's initial vector.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn enumerate_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    name: &Identifier,
+    until: &CheckedPredicate,
+    bindings: &[ObjectReference],
+    workload: Option<&Workload>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    profile: RewardProfile,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
+    meter: &mut filament_exact::Meter,
+    used: &mut u64,
+    control: &RewardControl<'_>,
+) -> Result<
+    (
+        CheckerGraph,
+        BTreeMap<ProbabilityProductKey, u64>,
+        RewardGraph,
+    ),
+    ProbabilityDocumentError,
+> {
+    let bindings: Vec<Option<&ObjectReference>> = if bindings.is_empty() {
+        vec![None]
+    } else {
+        bindings.iter().map(Some).collect()
+    };
+    enumerate(
+        system, claim, name, until, &bindings, workload, limits, cancel, identity, profile, expand,
+        meter, used, control,
+    )
 }
 
 fn finish_graph(

@@ -1103,35 +1103,89 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
     undefined: &mut impl FnMut(fsl_eval::temporal::UndefinedCause),
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
 ) -> Result<CheckerGraph, ExactProbabilityGraphError> {
+    let bindings = [binding];
+    enumerate_model_graph_visiting_bindings(
+        system,
+        target,
+        &bindings,
+        max_states,
+        max_edges,
+        cancel,
+        stop_at_target,
+        expand,
+        &|state, _| key_of(state),
+        reserve,
+        distributions,
+        visit_phase,
+        visit,
+        undefined,
+        failure,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-24")]
+fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
+    system: &ModelSystem<'_>,
+    target: Option<&P>,
+    bindings: &[Option<&ObjectReference>],
+    max_states: usize,
+    max_edges: usize,
+    cancel: &Cancel,
+    stop_at_target: bool,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
+    key_of: &impl Fn(
+        &ModelSimState,
+        Option<&ObjectReference>,
+    ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
+    reserve: &mut impl FnMut(usize) -> Result<(), ExactProbabilityGraphError>,
+    distributions: &mut impl FnMut(
+        &ModelSimState,
+        &mut dyn FnMut(crate::ExactProbBuildIssue),
+    ) -> Result<Vec<ModelDistribution>, ExactProbabilityGraphError>,
+    visit_phase: ModelVisitPhase,
+    visit: &mut impl FnMut(
+        &ProbabilityProductKey,
+        &ModelSimState,
+        Option<bool>,
+    ) -> Result<(), ExactProbabilityGraphError>,
+    undefined: &mut impl FnMut(fsl_eval::temporal::UndefinedCause),
+    failure: &mut impl FnMut(crate::ExactProbBuildIssue),
+) -> Result<CheckerGraph, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
     let initial = system.initial();
-    if initial.len() != 1 {
-        return Err(ExactProbabilityGraphError::UnsupportedInitial);
+    if initial.is_empty() {
+        return Err(ExactProbabilityGraphError::NoInitialState);
     }
     if max_states == 0 {
         return Err(ExactProbabilityGraphError::LimitReached);
     }
-    let first = initial
-        .into_iter()
-        .next()
-        .ok_or(ExactProbabilityGraphError::UnsupportedInitial)?;
-    let root = key_of(&first)?;
-    let bytes = root
-        .as_bytes()
-        .len()
-        .checked_mul(2)
-        .and_then(|bytes| {
-            bytes.checked_add(std::mem::size_of::<(ProbabilityProductKey, ModelSimState)>())
-        })
-        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ProbabilityProductKey>()))
-        .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
-    reserve(bytes)?;
-    let mut pending = VecDeque::from([(root.clone(), first)]);
+    let mut roots = Vec::with_capacity(initial.len().saturating_mul(bindings.len()));
+    let mut pending = VecDeque::new();
+    let mut seen = BTreeSet::new();
+    for binding in bindings {
+        for first in &initial {
+            let root = key_of(first, *binding)?;
+            let bytes = root
+                .as_bytes()
+                .len()
+                .checked_mul(2)
+                .and_then(|bytes| {
+                    bytes.checked_add(std::mem::size_of::<(ProbabilityProductKey, ModelSimState)>())
+                })
+                .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ProbabilityProductKey>()))
+                .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
+            reserve(bytes)?;
+            if seen.insert(root.clone()) {
+                roots.push(root.clone());
+                pending.push_back((root, first.clone(), *binding));
+            }
+        }
+    }
     let mut states = BTreeMap::new();
     let mut actions_by_state = BTreeMap::new();
-    let mut seen = BTreeSet::from([root.clone()]);
     let mut edge_count = 0usize;
-    while let Some((key, state)) = pending.pop_front() {
+    while let Some((key, state, binding)) = pending.pop_front() {
         poll_cancel(cancel)?;
         let expanded = expand.is_none_or(|named| named.contains(&key));
         if expanded && visit_phase == ModelVisitPhase::BeforeTarget {
@@ -1199,7 +1253,7 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
                     if probability == rational(0) {
                         continue;
                     }
-                    let target_key = key_of(&successor)?;
+                    let target_key = key_of(&successor, binding)?;
                     edge_count = edge_count
                         .checked_add(1)
                         .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
@@ -1235,7 +1289,7 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
                                 .ok_or(ExactProbabilityGraphError::TooManyEdges)?,
                         )?;
                         seen.insert(target_key.clone());
-                        pending.push_back((target_key, successor));
+                        pending.push_back((target_key, successor, binding));
                     }
                 }
                 choices.push(choice);
@@ -1261,8 +1315,13 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
             actions_by_state.insert(key, action_hints);
         }
     }
+    let root = roots
+        .first()
+        .cloned()
+        .ok_or(ExactProbabilityGraphError::NoInitialState)?;
     Ok(CheckerGraph {
         initial: root,
+        initial_states: roots,
         states,
         scheduler_actions: Default::default(),
         actions_by_state: Some(actions_by_state),
@@ -1636,8 +1695,23 @@ pub fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
+    let mut bindings = claim_bindings(system, claim)?;
+    match bindings.len() {
+        0 => Ok(None),
+        1 => Ok(bindings.pop()),
+        _ => Err(ExactProbabilityGraphError::UnsupportedBinding),
+    }
+}
+
+/// Every admitted object instance for unconditional exact product documents.
+/// Conditional quantile paths retain [`claim_binding`]'s singular contract.
+#[implements("FR-196-AC-10", "FR-196-AC-15", "FR-203-AC-23", "FR-203-AC-27")]
+pub(crate) fn claim_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
     let Some(over) = &claim.over else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
@@ -1655,16 +1729,19 @@ pub fn claim_binding(
                 ExactProbabilityGraphError::NoInstance
             }
         })?;
-    let [instance] = instances.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedBinding);
-    };
-    let reference = system
-        .written_reference(object.clone(), instance)
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    Ok(Some(ClaimBinding {
-        instance: instance.clone(),
-        reference,
-    }))
+    instances
+        .as_slice()
+        .iter()
+        .map(|instance| {
+            let reference = system
+                .written_reference(object.clone(), instance)
+                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            Ok(ClaimBinding {
+                instance: instance.clone(),
+                reference,
+            })
+        })
+        .collect()
 }
 
 /// The checker's refusal for an instance set the subject could not list.
@@ -1775,6 +1852,7 @@ struct CheckerState {
 #[derive(Clone, Debug)]
 struct CheckerGraph {
     initial: ProbabilityProductKey,
+    initial_states: Vec<ProbabilityProductKey>,
     states: BTreeMap<ProbabilityProductKey, CheckerState>,
     /// Canonical action aliases for choices at timed mixed given/free races.
     /// Other checker graphs leave this empty.
@@ -2400,12 +2478,28 @@ fn check_reachability_values(
         }
     }
 
-    let Some(initial) = values.get(&graph.initial) else {
-        return Ok(rejected(
-            ProbabilityCertificateRule::InequalityFails,
-            graph.initial.clone(),
-        ));
-    };
+    let initial_key = graph
+        .initial_states
+        .iter()
+        .filter_map(|key| values.get(key).map(|value| (key, value)))
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        })
+        .ok_or(ExactProbabilityGraphError::NoInitialState)?;
+    let (initial_key, initial) = initial_key;
     let meets_bound = !relation.tests_threshold()
         || match bound {
             Bound::AtLeast(threshold) => initial >= threshold,
@@ -2414,7 +2508,7 @@ fn check_reachability_values(
     if !meets_bound {
         return Ok(rejected(
             ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial.clone(),
+            initial_key.clone(),
         ));
     }
     poll_cancel(cancel)?;
@@ -2567,12 +2661,28 @@ fn check_exact_terminal_rewards(
             ));
         }
     }
-    let Some(initial) = values.get(&graph.initial) else {
-        return Ok(rejected(
-            ProbabilityCertificateRule::InequalityFails,
-            graph.initial.clone(),
-        ));
-    };
+    let (initial_key, initial) = graph
+        .initial_states
+        .iter()
+        .filter_map(|key| values.get(key).map(|value| (key, value)))
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        })
+        .ok_or(ExactProbabilityGraphError::NoInitialState)?;
+    let initial_key = initial_key.clone();
     let meets_bound = match (bound, reading) {
         (Bound::AtLeast(threshold), RewardValues::Exact) => initial >= threshold,
         (Bound::AtMost(threshold), RewardValues::Exact) => initial <= threshold,
@@ -2602,15 +2712,19 @@ fn check_exact_terminal_rewards(
     if reading != RewardValues::StrictUpper || !at_threshold {
         return Ok(rejected(
             ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial.clone(),
+            initial_key,
         ));
     }
     // FR-201's tight actions: the actions that attain each state's value,
     // followed breadth-first from the initial state, each layer in canonical
     // order. Reaching an activated state rejects at the first one; reaching
     // none accepts, since no scheduler then meets equality while activating.
-    let mut seen = BTreeSet::from([graph.initial.clone()]);
-    let mut layer = BTreeSet::from([graph.initial.clone()]);
+    let mut seen = graph
+        .initial_states
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut layer = seen.clone();
     while !layer.is_empty() {
         poll_cancel(cancel)?;
         if let Some(key) = layer.iter().find(|key| activated.contains(*key)) {
@@ -3223,11 +3337,95 @@ mod tests {
             },
         );
         CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states,
             scheduler_actions: Default::default(),
             actions_by_state: None,
         }
+    }
+
+    #[trace("FR-203-AC-23")]
+    #[test]
+    fn exact_reachability_checks_every_initial_root_and_its_claim_extremum() {
+        let mut graph = graph();
+        let second_initial = key(3);
+        graph.states.insert(
+            second_initial.clone(),
+            CheckerState {
+                terminal: Some(true),
+                choices: Vec::new(),
+            },
+        );
+        graph.initial_states.push(second_initial.clone());
+        let fraction = |numerator: i64, denominator: i64| {
+            Rational::new(Integer::from(numerator), Integer::from(denominator))
+                .expect("nonzero denominator")
+        };
+        let certificate = |first: i64| ExactProbabilityCertificate {
+            values: vec![
+                ExactProbabilityValue {
+                    state: key(0),
+                    value: fraction(first, if first == 4 { 5 } else { 10 }),
+                },
+                ExactProbabilityValue {
+                    state: key(1),
+                    value: rational(1),
+                },
+                ExactProbabilityValue {
+                    state: key(2),
+                    value: rational(0),
+                },
+                ExactProbabilityValue {
+                    state: second_initial.clone(),
+                    value: rational(1),
+                },
+            ],
+        };
+        let check = |objective, bound, values| {
+            check_exact_reachability(
+                &graph,
+                &values,
+                objective,
+                &bound,
+                GraphCycles::Reject,
+                &Cancel::new(),
+            )
+            .expect("the checker evaluates every root")
+        };
+        assert!(matches!(
+            check(
+                ProbabilityObjective::Minimum,
+                Bound::AtLeast(fraction(4, 5)),
+                certificate(4),
+            ),
+            ExactProbabilityCertificateCheck::Accepted(_)
+        ));
+        assert!(matches!(
+            check(
+                ProbabilityObjective::Maximum,
+                Bound::AtMost(rational(1)),
+                certificate(9),
+            ),
+            ExactProbabilityCertificateCheck::Accepted(_)
+        ));
+        assert!(matches!(
+            check(
+                ProbabilityObjective::Minimum,
+                Bound::AtLeast(fraction(9, 10)),
+                certificate(4),
+            ),
+            ExactProbabilityCertificateCheck::Rejected(_)
+        ));
+        assert!(matches!(
+            check(
+                ProbabilityObjective::Maximum,
+                Bound::AtMost(fraction(9, 10)),
+                certificate(9),
+            ),
+            ExactProbabilityCertificateCheck::Rejected(rejection)
+                if rejection.at == ProbabilityCertificateLocus::ProductState(second_initial)
+        ));
     }
 
     fn zero_time_mec_graph() -> CheckerGraph {
@@ -3261,6 +3459,7 @@ mod tests {
             },
         );
         CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states,
             scheduler_actions: Default::default(),
@@ -3351,6 +3550,7 @@ mod tests {
             },
         );
         let graph = CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states,
             scheduler_actions: Default::default(),
@@ -3537,6 +3737,7 @@ mod tests {
         .expect("clocked timed key is valid");
         let graph = |state: ProbabilityProductKey| CheckerGraph {
             initial: state.clone(),
+            initial_states: vec![state.clone()],
             actions_by_state: None,
             states: BTreeMap::from([(
                 state.clone(),
@@ -3751,6 +3952,7 @@ mod tests {
             },
         );
         let graph = CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states,
             scheduler_actions: Default::default(),
@@ -4001,6 +4203,7 @@ mod tests {
             }
             CheckerGraph {
                 initial: key(0),
+                initial_states: vec![key(0)],
                 states,
                 scheduler_actions: Default::default(),
                 actions_by_state: None,
@@ -4073,6 +4276,88 @@ mod tests {
                 assert_eq!(rejection.rule, ProbabilityCertificateRule::InequalityFails);
             }
             other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    /// FR-203-AC-24: the independent checker combines expected-reward values
+    /// across every initial root using the claim's adverse direction.
+    #[trace("FR-203-AC-24")]
+    #[test]
+    fn exact_terminal_reward_checks_every_initial_root() {
+        let ratio = |numerator: i64, denominator: i64| {
+            Rational::new(Integer::from(numerator), Integer::from(denominator))
+                .expect("nonzero denominator")
+        };
+        let roots = [key(0), key(1)];
+        let graph = CheckerGraph {
+            initial: roots[0].clone(),
+            initial_states: roots.to_vec(),
+            states: BTreeMap::from([
+                (
+                    roots[0].clone(),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    roots[1].clone(),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+            ]),
+            scheduler_actions: Default::default(),
+            actions_by_state: None,
+        };
+        let rewards = BTreeMap::from([
+            (roots[0].clone(), ratio(1, 1)),
+            (roots[1].clone(), ratio(0, 1)),
+        ]);
+        let certificate = ExactProbabilityCertificate {
+            values: vec![
+                ExactProbabilityValue {
+                    state: roots[0].clone(),
+                    value: ratio(1, 1),
+                },
+                ExactProbabilityValue {
+                    state: roots[1].clone(),
+                    value: ratio(0, 1),
+                },
+            ],
+        };
+        let check = |bound, objective| {
+            check_exact_terminal_rewards(
+                &graph,
+                &rewards,
+                &certificate,
+                objective,
+                &bound,
+                RewardValues::Exact,
+                ProbabilityBoundSide::AtLeast,
+                &BTreeSet::new(),
+                TerminalOrder::Topological,
+                &Cancel::new(),
+                &mut GraphWork::default(),
+            )
+            .expect("the check settles")
+        };
+        match check(Bound::AtLeast(ratio(1, 2)), ProbabilityObjective::Minimum) {
+            ExactProbabilityCertificateCheck::Rejected(rejection) => {
+                assert_eq!(rejection.rule, ProbabilityCertificateRule::ThresholdMissed);
+                assert_eq!(
+                    rejection.at,
+                    ProbabilityCertificateLocus::ProductState(roots[1].clone())
+                );
+            }
+            other => panic!("expected the lower bound to fail at the adverse root, got {other:?}"),
+        }
+        match check(Bound::AtMost(ratio(1, 1)), ProbabilityObjective::Maximum) {
+            ExactProbabilityCertificateCheck::Accepted(accepted) => {
+                assert_eq!(accepted.value, ratio(1, 1));
+            }
+            other => panic!("expected the upper bound to pass across both roots, got {other:?}"),
         }
     }
 
@@ -4156,6 +4441,7 @@ mod tests {
         }
         CheckerGraph {
             initial: key(0),
+            initial_states: vec![key(0)],
             states,
             scheduler_actions: Default::default(),
             actions_by_state: None,
