@@ -173,12 +173,12 @@ fn an_invariant_among_refused_names_is_preserved() {
 fn the_floor_is_decided_before_the_text_is_charged() {
     let mut member = tla(json!(["SlowEnough"]));
     member["limits"] = json!({"export.output_bytes": 1});
-    let (exit, value) = export(BRAKING, false, member.clone());
+    let (exit, value) = export(BRAKING, false, member);
     assert_eq!(exit, 21, "{value}");
     names(&value["export"], "below-fidelity-floor");
     let mut member = tla(json!(["SlowEnough"]));
     member["limits"] = json!({"export.nodes": 1});
-    let (exit, value) = export(BRAKING, false, member);
+    let (exit, value) = export(BRAKING, false, member.clone());
     assert_eq!(exit, 22, "{value}");
     names(&value["export"], "export.nodes");
 }
@@ -740,7 +740,7 @@ fn a_cause_names_its_node_by_canonical_text() {
 fn an_unrepresented_claim_still_exports_its_model() {
     let mut member = tla(json!(["SlowEnough"]));
     member["minimum_fidelity"] = json!("any");
-    let (exit, value) = export(BRAKING, false, member);
+    let (exit, value) = export(BRAKING, false, member.clone());
     assert_eq!(exit, 0, "{value}");
     assert_eq!(
         value["export"]["records"][0]["disposition"], "unrepresented",
