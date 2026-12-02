@@ -3506,7 +3506,7 @@ where
                         return Err(fault("loop-proof-failure-names-requested-repeat").into());
                     }
                     use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
-                    let failure = match violation.failure {
+                    let failure = match &violation.failure {
                         Failure::InvariantFalse => fsl_replay::LoopProofFailure::InvariantFalse,
                         Failure::Undefined => fsl_replay::LoopProofFailure::Undefined,
                         Failure::VariantDidNotDecrease => {
@@ -3522,7 +3522,7 @@ where
                         }
                         Failure::FamilyIncomplete(cause) => {
                             return Err(Finish::Stopped(
-                                IncompleteCause::FamilySemanticIncomplete(cause),
+                                IncompleteCause::FamilySemanticIncomplete(cause.clone()),
                                 None,
                             )
                             .into());

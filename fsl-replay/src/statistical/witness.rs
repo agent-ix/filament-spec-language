@@ -60,6 +60,8 @@ pub enum RecordedReading {
 pub enum WitnessReadStop {
     /// The sampler stopped.
     Sample(Box<SampleStop>),
+    /// A semantic family stopped while reading the recomputed claim.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The bounded event's automaton would exceed its state limit, at the
     /// value it was set to (FR-126 `ResourceExhausted`).
     AutomatonStates {
@@ -229,6 +231,7 @@ impl SampledWitnessRefusal {
             Self::Draw(refusal) => refusal_code(refusal),
             Self::Read(WitnessReadStop::Record(refusal)) => refusal_code(refusal),
             Self::Read(WitnessReadStop::Sample(stop)) => stop_code(stop),
+            Self::Read(WitnessReadStop::FamilyIncomplete(cause)) => cause.code,
             Self::Read(WitnessReadStop::AutomatonStates { .. }) => AUTOMATON_STATES,
             Self::Read(WitnessReadStop::PredicateRefused(_)) => BROKEN,
             Self::Read(WitnessReadStop::TimedUnsupported) => UNSUPPORTED,

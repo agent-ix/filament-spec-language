@@ -2457,6 +2457,9 @@ impl From<SampleHalt> for WitnessReadStop {
                 SampleStop::TotalAboveDrawRange(TotalAboveDrawRange { total })
             }
             SampleHalt::Expansion(stop) => SampleStop::Expansion(stop),
+            SampleHalt::FamilyIncomplete(cause) => {
+                return Self::FamilyIncomplete(cause);
+            }
             SampleHalt::GeneratorMismatch { supplied } => {
                 SampleStop::GeneratorMismatch { supplied }
             }
