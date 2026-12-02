@@ -2378,6 +2378,7 @@ impl<'c> Builder<'_, '_, 'c> {
             .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
     }
 
+    #[implements("FR-196-AC-21")]
     fn local(&mut self, model: &ModelSimState) -> Step<Rc<Local>> {
         let (key, _) = self
             .system
