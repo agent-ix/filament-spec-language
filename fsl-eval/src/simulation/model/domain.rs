@@ -2387,13 +2387,13 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
     while remaining != 0 {
         let mut numerator = pool - step;
         let mut denominator = step + 1;
-        let (reduced_numerator, common) =
-            gcd_step_impl::divide_numerator_by_gcd(numerator, denominator);
+        let (reduced_numerator, reduced_denominator, common) =
+            gcd_step_impl::divide_gcd_factors(numerator, denominator);
         numerator = reduced_numerator;
+        denominator = reduced_denominator;
         if common == 0 {
             return u128::MAX;
         }
-        denominator /= common;
 
         let common = greatest_common_divisor(total, denominator);
         if common == 0 {

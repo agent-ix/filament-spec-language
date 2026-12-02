@@ -92,16 +92,18 @@ pub(crate) fn greatest_common_divisor(initial_left: u128, initial_right: u128) -
 #[cfg_attr(
     verus_keep_ghost,
     verus_spec(result => ensures
-        result.1 as nat == gcd_verus::euclidean_gcd(value as nat, other as nat)
-            && (result.1 == 0 ==> result.0 == value)
-            && (result.1 > 0 ==> result.0 * result.1 == value
-                && result.0 <= u128::MAX / result.1),
+        result.2 as nat == gcd_verus::euclidean_gcd(value as nat, other as nat)
+            && (result.2 == 0 ==> result.0 == value && result.1 == other)
+            && (result.2 > 0 ==> result.0 * result.2 == value
+                && result.0 <= u128::MAX / result.2
+                && result.1 * result.2 == other
+                && result.1 <= u128::MAX / result.2),
     )
 )]
-pub(crate) fn divide_numerator_by_gcd(value: u128, other: u128) -> (u128, u128) {
+pub(crate) fn divide_gcd_factors(value: u128, other: u128) -> (u128, u128, u128) {
     let common = greatest_common_divisor(value, other);
     if common == 0 {
-        return (value, common);
+        return (value, other, common);
     }
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -114,20 +116,32 @@ pub(crate) fn divide_numerator_by_gcd(value: u128, other: u128) -> (u128, u128) 
         gcd_verus::euclidean_gcd_positive_if_input_positive(value as nat, other as nat);
         gcd_verus::euclidean_gcd_divides_inputs(value as nat, other as nat);
         assert(common as nat == gcd_verus::euclidean_gcd(value as nat, other as nat));
-        let quotient = choose|quotient: nat|
+        let value_quotient = choose|quotient: nat|
             value as nat == #[trigger] (common as nat * quotient);
-        assert(value as nat == common as nat * quotient);
-        assert(value as int == (common as int) * (quotient as int));
+        let other_quotient = choose|quotient: nat|
+            other as nat == #[trigger] (common as nat * quotient);
+        assert(value as nat == common as nat * value_quotient);
+        assert(other as nat == common as nat * other_quotient);
+        assert(value as int == (common as int) * (value_quotient as int));
+        assert(other as int == (common as int) * (other_quotient as int));
         gcd_verus::u128_remainder_cast(value, common);
-        lemma_mod_multiples_basic(quotient as int, common as int);
-        lemma_mul_is_commutative(common as int, quotient as int);
+        lemma_mod_multiples_basic(value_quotient as int, common as int);
+        lemma_mul_is_commutative(common as int, value_quotient as int);
         assert((value as int) % (common as int) == 0);
         assert((value % common) as int == 0);
+        gcd_verus::u128_remainder_cast(other, common);
+        lemma_mod_multiples_basic(other_quotient as int, common as int);
+        lemma_mul_is_commutative(common as int, other_quotient as int);
+        assert((other as int) % (common as int) == 0);
+        assert((other % common) as int == 0);
     }
     #[cfg(any(kani, verus_keep_ghost))]
     assert!(common > 0 && value % common == 0);
-    let reduced = exact_division_impl::divide_exact_u128(value, common);
-    (reduced, common)
+    let reduced_value = exact_division_impl::divide_exact_u128(value, common);
+    #[cfg(any(kani, verus_keep_ghost))]
+    assert!(common > 0 && other % common == 0);
+    let reduced_other = exact_division_impl::divide_exact_u128(other, common);
+    (reduced_value, reduced_other, common)
 }
 
 #[cfg(verus_keep_ghost)]
