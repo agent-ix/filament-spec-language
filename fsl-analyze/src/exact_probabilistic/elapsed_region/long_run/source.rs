@@ -958,7 +958,10 @@ where
                     let full = selected_draw(self.system, &draw.transition, &selected)?;
                     let mut posts = Vec::new();
                     let mut distinct = BTreeSet::new();
-                    let mut first_physical = None;
+                    self.reserve(expansion.steps.len().saturating_mul(std::mem::size_of::<
+                        &fsl_eval::simulation::model::GuardedStep,
+                    >()))?;
+                    let mut physical_classes = Vec::with_capacity(expansion.steps.len());
                     for step in expansion
                         .steps
                         .iter()
@@ -971,7 +974,7 @@ where
                         }) {
                             continue;
                         }
-                        let geometry = if geometry.region.caps().len() > geometry.live.len() {
+                        let post_geometry = if geometry.region.caps().len() > geometry.live.len() {
                             geometry.post_committed(
                                 self.timed,
                                 step,
@@ -989,39 +992,29 @@ where
                             )?
                         }
                         .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
-                        let post = self.representative_of(step.post(), &geometry)?;
+                        let post = self.representative_of(step.post(), &post_geometry)?;
                         if self.timed.broken_invariant(&post)?.is_some() {
                             continue;
                         }
                         if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
-                            if let Some(first) = first_physical {
+                            let mut equivalent = false;
+                            for first in &physical_classes {
                                 match self.workload_same_post(geometry, first, step)? {
-                                    Some(true) => {}
-                                    Some(false) => {
-                                        let raw = self.system.state_key_bytes_with_budget(
-                                            physical.discrete(), IdentityLimits::default(),
-                                            &mut self.admission, self.cancel,
-                                        ).map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                                        return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
-                                            fsl_eval::simulation::model::NotMarkov {
-                                                state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
-                                                transition: action.identity.clone(), drawn_transition: draw.transition.clone(),
-                                                random: draw.random.clone(), post_states: 2, post_state_examples: Vec::new(),
-                                            }
-                                        ))));
-                                    }
+                                    Some(true) => { equivalent = true; break; }
+                                    Some(false) => {},
                                     None => return Err(Error::Kernel(
                                         crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage,
                                     )),
                                 }
-                            } else {
-                                first_physical = Some(step);
+                            }
+                            if !equivalent {
+                                physical_classes.push(step);
                             }
                         }
                         let (phase, held) = self.observe(&post, phase)?;
                         let position = Position {
                             model: Rc::new(step.post().clone()),
-                            geometry,
+                            geometry: post_geometry,
                             phase,
                             control: GeneralLongRunControl::Ready { held },
                             tail: DigitalTail::Running,
@@ -1033,6 +1026,30 @@ where
                         if distinct.insert(key.as_bytes().to_vec()) {
                             posts.push(position);
                         }
+                    }
+                    if matches!(self.claim.scheduler, ProbScheduler::Workload(_))
+                        && physical_classes.len() > 1
+                    {
+                        let raw = self
+                            .system
+                            .state_key_bytes_with_budget(
+                                physical.discrete(),
+                                IdentityLimits::default(),
+                                &mut self.admission,
+                                self.cancel,
+                            )
+                            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                        return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
+                            fsl_eval::simulation::model::NotMarkov {
+                                state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
+                                transition: action.identity.clone(),
+                                drawn_transition: draw.transition.clone(),
+                                random: draw.random.clone(),
+                                post_states: u64::try_from(physical_classes.len())
+                                    .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
+                                post_state_examples: Vec::new(),
+                            },
+                        ))));
                     }
                     any_post |= !posts.is_empty();
                     self.reserve(

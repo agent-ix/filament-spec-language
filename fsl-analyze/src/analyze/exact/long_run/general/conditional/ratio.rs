@@ -230,7 +230,11 @@ pub(super) fn prepare(
             ) {
                 filament_exact::Outcome::Completed(value) => value,
                 filament_exact::Outcome::Incomplete(error) => {
-                    return Err(ProbabilityDocumentError::Accounting(Box::new(error)).into())
+                    return Err(match cancel.tripped() {
+                        Some(cause) => ProbabilityDocumentError::Cancelled(cause),
+                        None => ProbabilityDocumentError::Accounting(Box::new(error)),
+                    }
+                    .into());
                 }
                 filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
                     return Err(ProbabilityDocumentError::Malformed.into())
