@@ -273,6 +273,7 @@ enum CertificateInputs<'a, 'p> {
     Relation(&'a crate::ModelRelationClosureRequest<'p>),
 }
 
+#[implements("FR-090-AC-27")]
 fn settle_hyper_check_with(
     outcome: &HyperOutcome,
     limits: &ModelCheckLimits,
@@ -366,6 +367,13 @@ fn settle_hyper_check_with(
                             _ => None,
                         };
                         stopped = Some(Row::stopped_run(cause, reached));
+                        break;
+                    }
+                    crate::ProductClosureCheck::FamilyIncomplete(cause) => {
+                        stopped = Some(Row::stopped_run(
+                            IncompleteCause::FamilySemanticIncomplete(cause),
+                            None,
+                        ));
                         break;
                     }
                 }

@@ -532,7 +532,7 @@ impl ClauseLetters<'_, '_> {
 
     /// Evaluate a clause's captures at an activation and return their typed
     /// values for the following `holds` reads.
-    #[implements("FR-1000-AC-5", "FR-337-AC-11")]
+    #[implements("FR-1000-AC-5", "FR-337-AC-11", "FR-090-AC-27")]
     pub(super) fn captures_with_values(
         &self,
         instance: &ModelInstance,
@@ -626,6 +626,8 @@ impl ClauseLetters<'_, '_> {
                         }
                     } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
                         return Err(AtomStop::Incomplete(incomplete));
+                    } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
+                        return Err(AtomStop::FamilyIncomplete(cause));
                     } else {
                         return Err(AtomStop::Refused(outcome));
                     }
@@ -780,6 +782,7 @@ fn fault(invariant: &'static str) -> AtomStop {
 }
 
 /// The reading of a condition's clause `outcome`.
+#[implements("FR-090-AC-27")]
 fn reading(outcome: &FamilyOutcome<Value>) -> Result<AtomReading, AtomStop> {
     match verdict(outcome) {
         Verdict::True => Ok(AtomReading::True),
@@ -789,10 +792,74 @@ fn reading(outcome: &FamilyOutcome<Value>) -> Result<AtomReading, AtomStop> {
                 Ok(AtomReading::Undefined(cause))
             } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
                 Err(AtomStop::Incomplete(incomplete))
+            } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
+                Err(AtomStop::FamilyIncomplete(cause))
             } else {
                 Err(AtomStop::Refused(outcome))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod family_incomplete_atom_tests {
+    use super::reading;
+    use crate::model_subject::AtomStop;
+    use crate::temporal::LetterStop;
+    use filament_eval::{FamilyOutcome, FamilyResult};
+    use filament_exact::{ChargePoint, Incomplete, LimitKind, Outcome};
+    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+    use filament_semantic_value::incomplete::UnavailableObservation;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[derive(Debug)]
+    struct RefusedCause;
+
+    impl CatalogCoded for RefusedCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("unsupported_projection", "not-markov")
+        }
+
+        fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+            None
+        }
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn reading_preserves_semantic_incomplete_at_the_atom_boundary() {
+        let outcome = FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
+            UnavailableObservation::new(2),
+        )));
+        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome) else {
+            panic!("a semantic incomplete remains distinct at the atom boundary")
+        };
+
+        assert_eq!(cause.code, "unavailable_observation");
+        assert_eq!(cause.cause, "missing-required-valuation");
+        assert_eq!(cause.occurrence_index, Some(2));
+        assert_eq!(cause.fields, None);
+        assert_eq!(
+            LetterStop::from(AtomStop::FamilyIncomplete(cause.clone())),
+            LetterStop::FamilyIncomplete(cause)
+        );
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn meter_and_refusal_siblings_keep_their_atom_stop_kinds() {
+        let meter = FamilyOutcome::Evaluated(Outcome::Incomplete(Incomplete {
+            limit_kind: LimitKind::WorkUnits,
+            limit: 1,
+            consumed: 1,
+            next_charge: filament_exact::Integer::from(1_u64),
+            charge_point: ChargePoint::FunctionCall,
+        }));
+        assert!(matches!(reading(&meter), Err(AtomStop::Incomplete(_))));
+
+        let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
+        assert!(matches!(reading(&refused), Err(AtomStop::Refused(_))));
     }
 }
 
@@ -804,6 +871,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     /// [`AtomStop::Unobservable`] when `state` is no state of the system; and
     /// [`AtomStop::Fault`] when `atom` is no `holds` atom of the clause,
     /// `instance`'s key names no reference, or the evaluator faults.
+    #[implements("FR-090-AC-27")]
     fn atom(
         &self,
         atom: FormulaNodeId,

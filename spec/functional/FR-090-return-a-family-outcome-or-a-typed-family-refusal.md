@@ -48,9 +48,13 @@ not redefine the Meter's charge points or counter semantics.
 `Evaluated(filament_exact::Outcome<T>)`, which carries the kernel evaluation
 outcome unchanged, and `FamilyEvaluated(FamilyResult)`, which carries a
 family-owned evaluation-time result. `FamilyResult` is a layer-E type with
-exactly two variants: `Refused(Box<dyn CatalogCoded>)`, category
-`refusal`, and `Undefined(Box<dyn UndefinedCoded>)`, category `undefined`.
-`CatalogCoded` and `UndefinedCoded` are SV `catalog` traits. `InternalFault`
+exactly three variants: `Refused(Box<dyn CatalogCoded>)`, category
+`refusal`; `Undefined(Box<dyn UndefinedCoded>)`, category `undefined`; and
+`Incomplete(Box<dyn IncompleteCoded>)`, category `incomplete`. The incomplete
+cause retains its shared catalog code and fields plus its optional source
+occurrence index, and remains distinct from kernel meter exhaustion.
+`CatalogCoded` and `UndefinedCoded` are SV `catalog` traits; `IncompleteCoded`
+is the SV `incomplete` trait. `InternalFault`
 is ADR-013 T-4's type in SV `catalog`
 (`filament_semantic_value::catalog::InternalFault`). A family's `evaluate` hook
 returns `Result<EvalOutcome<T>, InternalFault>`, where `EvalOutcome` is a
@@ -85,8 +89,8 @@ the code `incomplete_population` and the cause `unclosed-subtypes`: the record
 exposes them as a projection of its reason `incomplete-closure`, derived and not
 stored, so a consumer that reads a catalog code reads these and a consumer that
 reads the family result reads the reason. This is
-a family-owned undefined result, not a third `FamilyResult` or `FamilyOutcome`
-variant, and it carries no partial collection. Object closure is established
+a family-owned undefined result, not `FamilyResult::Incomplete`, and it carries
+no partial collection. Object closure is established
 at admission under FR-084; an object-closure failure admits no binding and
 is not an S6a query result.
 
@@ -116,7 +120,7 @@ This requirement carries testable criteria for decisions already taken:
   implements `ReferenceEvaluation`, whose hook returns
   `Result<EvalOutcome<Observed>, InternalFault>`; a kernel `Outcome`'s
   category follows O-16's evaluation column, and a `FamilyResult` is
-  `refusal` or `undefined`; S6a dispatches over the families that implement
+  `refusal`, `undefined` or `incomplete`; S6a dispatches over the families that implement
   `ReferenceEvaluation`, so `Relation` has no S6a arm.
 
 ## Inputs
@@ -152,7 +156,12 @@ This requirement carries testable criteria for decisions already taken:
     `cause.catalog_code()` is the family cause's catalog code;
   - `FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))`, where
     `cause.undefined_record()` is the family cause's `UndefinedRecord`: its
-    undefined reason and that reason's catalog payload.
+    undefined reason and that reason's catalog payload;
+  - `FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause))`, where
+    `cause` retains its `IncompleteCoded` catalog code, catalog fields and
+    optional occurrence index. This is distinct from
+    `FamilyOutcome::Evaluated(Outcome::Incomplete(_))`, which represents meter
+    exhaustion.
 - `e.location`, the `filament_semantic_value::location::ExpressionLocation` of the node at which an evaluation that
   did not complete stopped. A root `function.call` charge denied or cancelled
   after successful Begin carries the checked body root location
@@ -191,7 +200,7 @@ fn evaluate(checked: &Self::Checked, env: &mut EvalEnv, meter: &mut Meter)
 
 enum EvalOutcome<T> {
     Kernel(Outcome<T>),     // the kernel evaluation outcome
-    Family(FamilyResult),   // a family-owned refusal or undefined result
+    Family(FamilyResult),   // a family-owned refusal, undefined or incomplete result
 }
 ```
 
@@ -638,7 +647,8 @@ undefined cause type.
 | FR-090-AC-10 | Given a checked `Value` function with a `Population<T>[N]` parameter, `CheckedPackage::call` with an argument whose `PopulationId` names no recorded binding, or whose resolved binding's declared maximum differs from `N`, returns `Err(CallFailure::Input(_))` before S6a runs. Given the same argument passed directly to the S6a seam, bypassing admission, S6a returns `Err(InternalFault)`, not a kernel or family refusal. | Test |
 | FR-090-AC-11 | Given an FR-151 dispatched call `receiver.member(args)` whose selected method's effective precondition evaluates to `false` (FSpec TC-196 D06), evaluated through `CheckedPackage::evaluate`, the result is `Ok(e)` with `e.outcome` equal to `FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))`, where `cause.undefined_record()` has `reason` `precondition-false` and `fields` naming the called effective operation, the selected method's effective identity and the receiver reference, and `e.location` is the location of the dispatched call node, not of the evaluated expression's root. The result is not `FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_))`, not `FamilyOutcome::Evaluated(Outcome::Undefined(_))` and not a panic. | Test |
 | FR-090-AC-12 | Given a `lookup<T>(p, r) absent undefined` query whose reference `r` names no member of the population bound to `p`, evaluated through `CheckedPackage::evaluate`, the result is `Ok(e)` with `e.outcome` equal to `FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))`, where `cause.undefined_record()` has `reason` `absent-key` and `fields` naming the population binding and the requested reference key. The result is not `FamilyOutcome::Evaluated(Outcome::Undefined(_))`, not `FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_))` and not a panic. The same query with `absent refused` returns `Ok(e)` with `e.outcome` equal to `FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause))` and `cause.catalog_code()` equal to `invalid_runtime_input`/`absent-key`. | Test |
-| FR-090-AC-21 | Given an admitted population with no declared member type to which queried type `T` conforms, an `allInstances<T>` query evaluated through `CheckedPackage::evaluate` returns `Ok(e)` with `e.outcome` exactly `FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))`; `cause.undefined_record()` has reason `incomplete-closure`, names queried type `T`, and has `uncovered_subtypes` equal to `[T]` as the minimal witness, with no member collection, and projects to the code `incomplete_population` and cause `unclosed-subtypes`. Declaring `T` itself or any supertype of `T` as a member type resolves this subtype-closure incompleteness. `FamilyResult` and `FamilyOutcome` retain exactly their two variants. | Test (TC-227) |
+| FR-090-AC-21 | Given an admitted population with no declared member type to which queried type `T` conforms, an `allInstances<T>` query evaluated through `CheckedPackage::evaluate` returns `Ok(e)` with `e.outcome` exactly `FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))`; `cause.undefined_record()` has reason `incomplete-closure`, names queried type `T`, and has `uncovered_subtypes` equal to `[T]` as the minimal witness, with no member collection, and projects to the code `incomplete_population` and cause `unclosed-subtypes`. Declaring `T` itself or any supertype of `T` as a member type resolves this subtype-closure incompleteness. `FamilyOutcome` retains exactly its two variants; `FamilyResult` has the three
+variants specified above. | Test (TC-227) |
 | FR-090-AC-13 | For an admitted population binding containing a selected member with empty object identity, public `allInstances` evaluation returns `CallFailure::Fault` with stage `S6a` and invariant `model-query-object-identity-empty`. The fault has no synthetic kernel cause. | Test |
 | FR-090-AC-14 | Each model-query shape producer in the table returns the table's `S6a` fault when its stated condition is supplied through a private seam, including option wrapping after a successful query. | Test |
 | FR-090-AC-15 | Each production evaluator producer in the table other than `record-present-value-missing`, exercised at the detecting site with its stated malformed state, returns the table's `S6a` fault rather than a manufactured kernel CheckedInvariant. | Test |
@@ -651,6 +661,7 @@ undefined cause type.
 | FR-090-AC-24 | Given explicit whole-call event and size-request capacities, an observing call that exceeds either capacity returns a typed admitted-prefix ledger with explicitly partial interval amounts; its evaluation and final global meter totals match an adequately sized capture of the same call. | Test |
 | FR-090-AC-25 | Given an unread caller capture, the observing report returns that capture intact as displaced evidence, including when it was truncated or the observing call fails. | Test |
 | FR-090-AC-26 | After any observing-call return, event capture is disabled until the caller explicitly enables a new capture. | Test |
+| FR-090-AC-27 | Given an S6a evaluation whose model atom or temporal certificate clause returns `FamilyResult::Incomplete`, FSL preserves the semantic family cause as an incomplete result with the same catalog code, cause fields and optional occurrence index through atom evaluation, temporal closure checking and the native temporal/call result readers. The result has no fabricated meter limit. A kernel meter `Outcome::Incomplete` remains a meter incomplete, and a typed family refusal remains a refusal. | Test |
 
 The observing API SHALL return one owned report containing the actual evaluation
 or call failure, completed applications, import availability and function-case

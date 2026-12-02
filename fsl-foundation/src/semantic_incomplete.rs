@@ -3,15 +3,15 @@
 
 use alloc::{collections::BTreeMap, string::String};
 
-use crate::diagnostic::CatalogCode;
-
 /// Shared code, catalog fields, and occurrence identity retained by FSL.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct SemanticIncomplete {
-    /// The shared catalog code and cause pair.
-    pub code: CatalogCode,
+    /// The shared catalog code.
+    pub code: String,
+    /// The shared catalog cause.
+    pub cause: String,
     /// The shared catalog-defined cause fields.
-    pub fields: Option<BTreeMap<&'static str, String>>,
+    pub fields: Option<BTreeMap<String, String>>,
     /// The source occurrence index, when the cause exposes one.
     pub occurrence_index: Option<usize>,
 }

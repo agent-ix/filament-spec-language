@@ -781,11 +781,15 @@ impl IncompleteCause {
     #[implements("FR-069-AC-4")]
     fn measured_bytes(&self) -> usize {
         match self {
-            Self::FamilySemanticIncomplete(cause) => cause.fields.as_ref().map_or(0, |fields| {
-                fields.iter().fold(0usize, |bytes, (key, value)| {
-                    bytes.saturating_add(key.len()).saturating_add(value.len())
-                })
-            }),
+            Self::FamilySemanticIncomplete(cause) => cause
+                .code
+                .len()
+                .saturating_add(cause.cause.len())
+                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
+                    fields.iter().fold(0usize, |bytes, (key, value)| {
+                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                    })
+                })),
             Self::TimedOut
             | Self::Cancelled { .. }
             | Self::ResourceExhausted
@@ -3408,12 +3412,13 @@ mod tests {
     fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
 
-        let terminal = |fields: Option<std::collections::BTreeMap<&'static str, String>>| {
+        let terminal = |fields: Option<std::collections::BTreeMap<String, String>>| {
             TerminalRecord::incomplete(
                 RequestIndex::new(0),
                 BackendId::new("kani-backend-1"),
                 IncompleteCause::FamilySemanticIncomplete(SemanticIncomplete {
-                    code: CatalogCode::new("semantic_incomplete", "missing-value"),
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
                     fields,
                     occurrence_index: Some(2),
                 }),
@@ -3421,14 +3426,15 @@ mod tests {
         };
         let bare = source(vec![terminal(None)]);
         let result = source(vec![terminal(Some(std::collections::BTreeMap::from([(
-            "field",
+            "field".to_owned(),
             "Aλ".to_owned(),
         )])))]);
         let measured = measured_encoded_bytes(&result);
-        let expected_field_bytes = "field".len() + "Aλ".len();
+        let expected_owned_bytes =
+            "semantic_incomplete".len() + "missing-value".len() + "field".len() + "Aλ".len();
         assert_eq!(
             measured - measured_encoded_bytes(&bare),
-            u128::try_from(expected_field_bytes).expect("small field payload")
+            u128::try_from(expected_owned_bytes).expect("small semantic payload")
         );
 
         let exact = ReplayLimits::default()

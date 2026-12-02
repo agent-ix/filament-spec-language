@@ -1152,11 +1152,16 @@ fn drops_a_member(finding: &HyperFinding) -> bool {
 /// The replay of a witness product that halted: a set that would pass
 /// `max_witness_set` stops it at that limit and states the count it reached
 /// (FR-183, FR-184), any other halt completes no value.
+#[implements("FR-090-AC-27")]
 fn halted(
     replay: &HyperReplay<'_, '_>,
     product: &WitnessProduct<'_, '_>,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     match product.take_halt() {
+        Some(Halt::Atom(AtomStop::FamilyIncomplete(cause)))
+        | Some(Halt::ConstraintFamilyIncomplete(cause)) => {
+            Ok(ModelTraceSettlement::FamilyIncomplete(cause))
+        }
         Some(Halt::WitnessSet(count)) => Ok(ModelTraceSettlement::Stopped {
             reached: ReachedLimit {
                 limit: ModelCheckLimit::MaxWitnessSet,

@@ -2525,9 +2525,12 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 Some("resource_exhausted"),
             ))
         }
-        ClauseDisposition::Evaluate(CallOutcome::FamilyIncomplete(cause)) => {
-            Some(ItemCause::kind(cause.code.cause()))
-        }
+        ClauseDisposition::Evaluate(CallOutcome::FamilyIncomplete(cause)) => Some(ItemCause {
+            kind: Some("family-semantic-incomplete"),
+            code: Some(cause.code.clone()),
+            cause: Some(cause.cause.clone()),
+            ..ItemCause::kind("family-semantic-incomplete")
+        }),
         ClauseDisposition::Evaluate(
             CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_),
         ) => Some(ItemCause::kind("incomplete")),
@@ -3074,11 +3077,15 @@ pub enum ExecuteResult {
     /// A semantic family incomplete cause, distinct from meter exhaustion.
     #[serde(rename = "incomplete")]
     FamilyIncomplete {
-        code: &'static str,
-        cause: &'static str,
+        /// The shared family catalog code.
+        code: String,
+        /// The shared family catalog cause.
+        cause: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        fields: Option<std::collections::BTreeMap<&'static str, String>>,
+        /// The optional shared catalog fields.
+        fields: Option<std::collections::BTreeMap<String, String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        /// The source occurrence index when the cause exposes one.
         occurrence_index: Option<usize>,
     },
     /// A typed relationship-correlation incompleteness (FR-1045).
@@ -4100,8 +4107,8 @@ impl OutcomeDocument {
             }
             CallOutcome::FamilyIncomplete(cause) => {
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
-                    code: cause.code.code(),
-                    cause: cause.code.cause(),
+                    code: cause.code.clone(),
+                    cause: cause.cause.clone(),
                     fields: cause.fields.clone(),
                     occurrence_index: cause.occurrence_index,
                 }));

@@ -220,6 +220,27 @@ pub(super) enum Outcome {
         )]
         setting: Option<String>,
     },
+    /// A semantic family result, distinct from a meter limit.
+    FamilyIncomplete {
+        /// The family catalog code.
+        code: String,
+        /// The catalog cause assigned to the code.
+        cause: String,
+        /// Catalog-defined cause fields.
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        fields: Option<BTreeMap<String, String>>,
+        /// The source occurrence index, when one is provided by the cause.
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        occurrence_index: Option<usize>,
+    },
 }
 
 impl Outcome {

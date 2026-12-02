@@ -99,8 +99,8 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::certificate::check::{
-    admit, admit_read_identities, expansion_halt, finish, poll, stopped, widen, Budgets, Checker,
-    Halt, Step,
+    admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll, stopped, widen,
+    Budgets, Checker, Halt, Step,
 };
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
@@ -170,6 +170,8 @@ pub enum TemporalCertificateCheck {
     /// A budget or a cancellation stopped the check before it completed:
     /// `LimitReached{limit, value}` or `Cancelled{source}`.
     Stopped(IncompleteCause),
+    /// A clause evaluation produced a semantic family incomplete result.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The check closed, but at `states` distinct reached model states the
     /// memory model cut a step at `bound` (ADR-025 MB-3, MB-4): the reached
     /// set is closed only under the bound, so it is never an acceptance.
@@ -1534,6 +1536,7 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// Read a clause's letter, activation and captures at one model
     /// state. `counted` describes the step into this position.
+    #[implements("FR-090-AC-27")]
     #[allow(clippy::too_many_arguments)]
     fn property_letter(
         &self,
@@ -1567,6 +1570,9 @@ impl<S: SubjectSystem> Check<'_, S> {
                         crate::meter_bound(&self.meter, incomplete.limit_kind),
                     ));
                 }
+                Err(AtomStop::FamilyIncomplete(cause)) => {
+                    return Err(family_incomplete(cause));
+                }
                 Err(AtomStop::Fault(internal)) => {
                     return Err(ClosureRefusal::Fault(internal).into());
                 }
@@ -1595,6 +1601,9 @@ impl<S: SubjectSystem> Check<'_, S> {
                         },
                         crate::meter_bound(&self.meter, incomplete.limit_kind),
                     ));
+                }
+                Err(AtomStop::FamilyIncomplete(cause)) => {
+                    return Err(family_incomplete(cause));
                 }
                 Err(AtomStop::Fault(internal)) => {
                     return Err(ClosureRefusal::Fault(internal).into());
@@ -1914,6 +1923,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                     crate::meter_bound(&self.meter, incomplete.limit_kind),
                 ));
             }
+            Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(cause)),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => {
                 return Err(fault(refused_invariant(&outcome)).into());
@@ -2281,6 +2291,7 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The `holds` atom `atom` for the bound `instance` at `state`: `None`
     /// when it is undefined.
+    #[implements("FR-090-AC-27")]
     fn atom(
         &self,
         letters: &dyn ModelLetters,
@@ -2300,6 +2311,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 },
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
+            Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
@@ -2310,6 +2322,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// value at `state`, where the clause fixes them: position 0 of an `on
     /// origin` clause (`initial`), each position of an `on each` clause. A
     /// capture with no value is a bad state, as an undefined atom is.
+    #[implements("FR-090-AC-27")]
     fn captured(
         &self,
         letters: &dyn ModelLetters,
@@ -2338,6 +2351,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 },
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
+            Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),

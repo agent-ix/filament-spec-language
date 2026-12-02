@@ -712,7 +712,7 @@ impl ReplayRefusal {
     pub fn code(&self) -> Code {
         match self {
             Self::FamilyIncomplete(cause) => {
-                Code::from_code(cause.code.code()).unwrap_or(Code::RuntimeInvariant)
+                Code::from_code(&cause.code).unwrap_or(Code::RuntimeInvariant)
             }
             Self::ConsumingUse { failure, .. } => {
                 Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
@@ -823,7 +823,7 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn cause(&self) -> Option<&str> {
         match self {
-            Self::FamilyIncomplete(cause) => Some(cause.code.cause()),
+            Self::FamilyIncomplete(cause) => Some(&cause.cause),
             Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
             Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. } => {

@@ -23,6 +23,7 @@ use filament_exact::{Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
+use ix_trace_rs::implements;
 
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::ResolvedMemory;
@@ -100,6 +101,9 @@ pub enum AtomStop {
     /// The evaluation meter ran out, in the state's observation or in the
     /// evaluation (ADR-014 TR-5).
     Incomplete(Incomplete),
+    /// The clause produced a semantic incomplete result rather than a meter
+    /// denial (FR-090-AC-27).
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// The `holds` evaluation was refused, or completed no Boolean, with
     /// none undefined: for example an authored population bound exceeded
     /// (FR-380) or a population a snapshot does not list complete.
@@ -119,6 +123,7 @@ impl From<Incomplete> for AtomStop {
 
 /// The invariant a refused `holds` atom breaks where the atom may not be
 /// refused, named by the kind of outcome so that the diagnostic keeps it.
+#[implements("FR-090-AC-27")]
 pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
     match outcome {
         ClauseOutcome::KernelRefused(_) => "a-holds-atom-is-not-kernel-refused",
@@ -127,17 +132,19 @@ pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
         ClauseOutcome::Stopped(_) => "a-holds-atom-evaluation-completes",
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
-        | ClauseOutcome::FamilyIncomplete(_)
         | ClauseOutcome::Incomplete(_) => "a-holds-atom-refusal-is-a-refusal",
+        ClauseOutcome::FamilyIncomplete(_) => "a-holds-atom-is-semantically-incomplete",
     }
 }
 
 impl From<AtomStop> for LetterStop {
     /// A trace letter has no refusal, so a refused or unobservable atom is a
     /// fault of the letter.
+    #[implements("FR-090-AC-27")]
     fn from(stop: AtomStop) -> Self {
         match stop {
             AtomStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            AtomStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             AtomStop::Fault(fault) => Self::Fault(fault),
             AtomStop::Refused(outcome) => Self::Fault(InternalFault::new(
                 "model-letters",

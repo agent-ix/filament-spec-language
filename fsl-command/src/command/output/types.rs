@@ -248,10 +248,13 @@ pub(super) enum SpineOutcome {
     /// relationship incompleteness.
     #[serde(rename = "incomplete")]
     FamilyIncomplete {
-        code: &'static str,
-        cause: &'static str,
+        /// The shared family catalog code.
+        code: String,
+        /// The shared family catalog cause.
+        cause: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        fields: Option<std::collections::BTreeMap<&'static str, String>>,
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        /// The source occurrence index, when supplied by the cause.
         #[serde(skip_serializing_if = "Option::is_none")]
         occurrence_index: Option<usize>,
     },
