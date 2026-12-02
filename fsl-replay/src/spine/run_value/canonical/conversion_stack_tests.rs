@@ -220,6 +220,71 @@ fn canonical_map_stops_before_later_entry_validation_and_disposes_completed_chil
     }
 }
 
+#[test]
+#[trace("FR-650-AC-11", "FR-650-AC-20")]
+fn record_children_refuse_before_later_field_descriptors_are_validated() {
+    let (types, cases) = super::super::read_stack_tests::fixtures();
+    let forms = Forms::new(&types, &[]);
+    let (ty, _, mut form) = cases.into_iter().next().expect("record fixture");
+    form["fields"][0]["value"]["elements"][0] = json!({"type":"boolean","value":true});
+    form["fields"][1]["name"] = Json::Bool(false);
+    let expected = convert(&forms, &form, &ty, u64::MAX, false, true);
+    assert!(expected.0.is_err(), "the first child's kind is invalid");
+    assert_eq!(
+        convert(&forms, &form, &ty, u64::MAX, false, false),
+        expected
+    );
+    for limit in 0..=expected.1 {
+        assert_eq!(
+            convert(&forms, &form, &ty, limit, false, false),
+            convert(&forms, &form, &ty, limit, false, true),
+            "record child/descriptor boundary {limit}",
+        );
+    }
+    form["fields"][0]["value"]["elements"][0] = json!({"type":"integer","value":"7"});
+    let expected = convert(&forms, &form, &ty, u64::MAX, false, true);
+    assert!(expected.0.is_err(), "the later field descriptor is invalid");
+    assert_eq!(
+        convert(&forms, &form, &ty, u64::MAX, false, false),
+        expected
+    );
+}
+
+#[test]
+#[trace("FR-650-AC-11", "FR-650-AC-13", "FR-650-AC-20")]
+fn a_later_map_refusal_releases_actual_completed_deep_conversion_children() {
+    std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+        let types = TypeEnvironment::new([], []).unwrap();
+        let forms = Forms::new(&types, &[]);
+        let map_type = |value| ValueType::Map(Arc::new(MapType::new(ValueType::String, value, None).unwrap()));
+        let shallow_type = map_type(ValueType::Boolean);
+        let native_shallow = json!({"map":[{"key":{"kind":"string","text":"a"},"value":{"boolean":true}},{"extra":true}]});
+        let canonical_shallow = json!({"type":"map","entries":[{"key":{"type":"string","value":"a"},"value":{"type":"boolean","value":true}},{"extra":true}]});
+        let expected_native = forms.oracle_read_at(&native_shallow, &shallow_type, &mut Path::new())
+            .expect_err("the later native entry is malformed");
+        let expected_canonical = convert(&forms, &canonical_shallow, &shallow_type, u64::MAX, false, true).0
+            .expect_err("the later canonical entry is malformed");
+        let mut ty = ValueType::Boolean;
+        let mut native = ConvertedJson(single("boolean", Json::Bool(true)));
+        let mut canonical = ConvertedJson(pair([("type", Json::String("boolean".into())), ("value", Json::Bool(true))]));
+        for _ in 0..100_000 {
+            ty = ValueType::option(ty);
+            native.0 = single("present", native.take());
+            canonical.0 = pair([("type", Json::String("option".into())), ("value", canonical.take())]);
+        }
+        let ty = map_type(ty);
+        let mut native_parent = ConvertedJson(native_shallow);
+        native_parent.0["map"][0]["value"] = native.take();
+        let actual = forms.read(&native_parent.0, &ty).expect_err("later native entry refuses after the completed child");
+        assert_eq!(format!("{actual:?}"), format!("{expected_native:?}"));
+        let mut canonical_parent = ConvertedJson(canonical_shallow);
+        canonical_parent.0["entries"][0]["value"] = canonical.take();
+        let actual = convert(&forms, &canonical_parent.0, &ty, u64::MAX, false, false).0
+            .expect_err("later canonical entry refuses after the completed child");
+        assert_eq!(actual, expected_canonical);
+    }).expect("small-stack worker starts").join().expect("pending deep owners release normally on the later refusal");
+}
+
 fn deepest_boolean(value: &Value) -> bool {
     let mut value = value;
     let mut depth = 0;
