@@ -104,6 +104,80 @@ fn assembly_refusals(document: &[u8], body: &str) -> Vec<AssemblyError> {
         .errors
 }
 
+#[trace("FR-104-AC-7", "FR-104-AC-8", "TC-902")]
+#[test]
+fn nested_pre_preserves_each_node_and_its_read_anchor() {
+    let document = config_version_document(
+        attempt_update_modifies_version_number(),
+        Vec::new(),
+        Vec::new(),
+        json!([]),
+    );
+    for depth in [1, 2, 12] {
+        let body = format!(
+            "post P using v on Config::ConfigVersion::attemptUpdate {{ {}self.versionNumber{} = 1 }}\n",
+            "pre(".repeat(depth),
+            ")".repeat(depth),
+        );
+        let graph = check(&document, &body).expect("nested historical reads check");
+        let clause = graph.state_clause("P").expect("P checked");
+        assert_eq!(
+            descendants(clause.body())
+                .iter()
+                .filter(|node| matches!(node.kind(), NodeKind::Pre(_)))
+                .count(),
+            depth,
+        );
+        let reads: Vec<_> = clause.reads().collect();
+        assert!(!reads.is_empty());
+        assert!(reads
+            .iter()
+            .all(|(_, observation)| *observation == Observation::Pre));
+    }
+}
+
+#[trace("FR-104-AC-7", "FR-104-AC-8", "TC-902")]
+#[test]
+fn nested_pre_keeps_ineligible_leaf_and_binding_refusal_locations() {
+    let document = config_version_document(
+        attempt_update_modifies_version_number(),
+        Vec::new(),
+        Vec::new(),
+        json!([]),
+    );
+    for depth in [1, 2, 12] {
+        for (prefix, leaf, path_prefix) in [
+            ("", "1", vec![0]),
+            ("let s = self in ", "s.versionNumber", vec![1, 0]),
+        ] {
+            let body = format!(
+                "post P using v on Config::ConfigVersion::attemptUpdate {{ {prefix}{}{leaf}{} = 1 }}\n",
+                "pre(".repeat(depth),
+                ")".repeat(depth),
+            );
+            let refusals = check_refusals(&document, &body).expect_err("the leaf is ineligible");
+            assert_eq!(refusals.len(), 1, "{body}");
+            assert_eq!(
+                refusals[0].cause.as_ref(),
+                &CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
+                "{body}",
+            );
+            let mut expected = path_prefix;
+            expected.extend(std::iter::repeat_n(0, depth - 1));
+            assert_eq!(refusals[0].location.path(), expected, "{body}");
+        }
+    }
+    let body = "post P using v on Config::ConfigVersion::attemptUpdate { \
+        pre(let s = self in pre(s.versionNumber)) = 1 }\n";
+    let refusals = check_refusals(&document, body).expect_err("a let changes the boundary");
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(
+        refusals[0].cause.as_ref(),
+        &CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
+    );
+    assert_eq!(refusals[0].location.path(), vec![0, 0, 1]);
+}
+
 /// Every node of `root`'s subtree, root included. `CheckedNode::descendants`
 /// is crate-private; `CheckedNode::children` is public, so this walks with
 /// it.
