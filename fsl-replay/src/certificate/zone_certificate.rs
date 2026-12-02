@@ -664,12 +664,16 @@ pub enum ItemIdentity {
 
 mod obligation_identity {
     use super::{ItemIdentity, ItemObligation, ObligationKind, OccurrenceKey};
+    use ix_trace_rs::implements;
 
+    /// The supported native obligation encodings, sealed to this module.
     pub trait Read {
+        /// The item named by this obligation's stored members.
         fn identity(&self) -> ItemIdentity;
     }
 
     impl<S> Read for ItemObligation<S> {
+        #[implements("FR-245-AC-1", "FR-1051-AC-4")]
         fn identity(&self) -> ItemIdentity {
             match &self.kind {
                 ObligationKind::Authored(claim) => ItemIdentity::Clause(claim.clone()),
@@ -695,6 +699,7 @@ mod obligation_identity {
     }
 
     impl Read for OccurrenceKey {
+        #[implements("FR-245-AC-1", "FR-1051-AC-4")]
         fn identity(&self) -> ItemIdentity {
             ItemIdentity::Schedulability(self.clone())
         }
@@ -914,6 +919,7 @@ struct Refined<'c, 'a> {
 /// reading does not build, the item is not supported, or a reading has no
 /// value.
 #[implements("FR-245-AC-1")]
+#[implements("FR-1051-AC-4")]
 pub fn check_zone_certificate<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -991,6 +997,7 @@ fn package_state_graph_identity(
 /// FR-245: check a refinement certificate whose concrete subject admits
 /// arbitrary free delays and has no concrete clock placements (FR-900-AC-5).
 #[implements("FR-900-AC-5")]
+#[implements("FR-1051-AC-4")]
 pub fn check_free_delay_zone_certificate<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -1023,6 +1030,7 @@ pub enum StateGraphCertificateDecision {
 /// since the graph-coverage checks share those rules: an invalid or unfinished
 /// certificate has no decision.
 #[implements("FSpec-FR-712-AC-1", "FSpec-FR-712-AC-2", "FSpec-FR-712-AC-3")]
+#[implements("FR-1051-AC-4")]
 pub fn check_state_graph_certificate<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -1049,6 +1057,7 @@ pub fn check_state_graph_certificate<O: Clone + Eq + ZoneObligation>(
 }
 
 #[implements("FR-125-AC-7")]
+#[implements("FR-245-AC-1", "FR-1051-AC-4")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
