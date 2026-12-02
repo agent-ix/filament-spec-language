@@ -17,6 +17,7 @@
 //! `NodeKey::cmp`'s.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use filament_contract_model::NativeJoinChargeKind;
@@ -61,6 +62,7 @@ impl<'k> SourceUseKeyOrder<'k> {
         if let Some(first) = self.failed {
             return Err(SourceUseRefusal::Inconsistent(first));
         }
+        self.failed = Some(locus);
         let result = self.ranking.class_using(
             key.view(),
             &mut Payment {
@@ -68,8 +70,8 @@ impl<'k> SourceUseKeyOrder<'k> {
                 locus,
             },
         );
-        if result.is_err() {
-            self.failed = Some(locus);
+        if result.is_ok() {
+            self.failed = None;
         }
         result
     }
@@ -90,6 +92,7 @@ impl<'k> SourceUseKeyOrder<'k> {
             self.failed = Some(locus);
             return Err(SourceUseRefusal::Inconsistent(locus));
         }
+        self.failed = Some(locus);
         let result = self.ranking.rank_using(
             class,
             &mut Payment {
@@ -97,8 +100,8 @@ impl<'k> SourceUseKeyOrder<'k> {
                 locus,
             },
         );
-        if result.is_err() {
-            self.failed = Some(locus);
+        if result.is_ok() {
+            self.failed = None;
         }
         result
     }
@@ -265,7 +268,7 @@ struct Shape<'k> {
 /// position is its rank; two classes are ordered by walking each to the root.
 struct Ranking<'k> {
     /// Each key allocation reached, by [`identity`], and its shape.
-    ids: Addresses,
+    ids: HashMap<usize, usize, BuildHasherDefault<IdentityHasher>>,
     shapes: Vec<Shape<'k>>,
     /// Each shape's class.
     class_of: Vec<usize>,
@@ -321,109 +324,10 @@ impl Hasher for IdentityHasher {
     }
 }
 
-/// Allocation memo only; equality classes are still decided by the existing
-/// structural ranking. Empty slots and rehash probes are explicit paid work.
-#[derive(Default)]
-struct Addresses {
-    slots: Vec<Option<(usize, usize)>>,
-    used: usize,
-}
-
-impl Addresses {
-    #[implements("FR-531-AC-67", "FR-531-AC-68")]
-    fn position<B: SourceUseBudget>(
-        slots: &[Option<(usize, usize)>],
-        address: usize,
-        payment: &mut Payment<'_, B>,
-    ) -> Result<usize, SourceUseRefusal<B::Error>> {
-        payment.work(1)?;
-        let mask = slots
-            .len()
-            .checked_sub(1)
-            .ok_or(SourceUseRefusal::Inconsistent(payment.locus))?;
-        // This private table starts at eight and doubles; its mask fits usize.
-        let mask64 =
-            u64::try_from(mask).map_err(|_| SourceUseRefusal::SizeOverflow(payment.locus))?;
-        let address64 =
-            u64::try_from(address).map_err(|_| SourceUseRefusal::SizeOverflow(payment.locus))?;
-        let mut at = usize::try_from(mix(address64) & mask64)
-            .map_err(|_| SourceUseRefusal::SizeOverflow(payment.locus))?;
-        for _ in 0..slots.len() {
-            payment.work(1)?;
-            match slots[at] {
-                None => return Ok(at),
-                Some((held, _)) if held == address => return Ok(at),
-                Some(_) => at = (at + 1) & mask,
-            }
-        }
-        Err(SourceUseRefusal::Inconsistent(payment.locus))
-    }
-
-    #[implements("FR-531-AC-67", "FR-531-AC-68")]
-    fn get<B: SourceUseBudget>(
-        &self,
-        address: usize,
-        payment: &mut Payment<'_, B>,
-    ) -> Result<Option<usize>, SourceUseRefusal<B::Error>> {
-        payment.work(1)?;
-        if self.slots.is_empty() {
-            return Ok(None);
-        }
-        let at = Self::position(&self.slots, address, payment)?;
-        Ok(self.slots[at].map(|(_, shape)| shape))
-    }
-
-    #[implements("FR-531-AC-67", "FR-531-AC-68")]
-    fn insert<B: SourceUseBudget>(
-        &mut self,
-        address: usize,
-        shape: usize,
-        payment: &mut Payment<'_, B>,
-    ) -> Result<(), SourceUseRefusal<B::Error>> {
-        if self.used >= self.slots.len() / 2 {
-            let capacity = if self.slots.is_empty() {
-                8
-            } else {
-                self.slots
-                    .len()
-                    .checked_mul(2)
-                    .ok_or(SourceUseRefusal::SizeOverflow(payment.locus))?
-            };
-            let requested = capacity
-                .checked_mul(std::mem::size_of::<Option<(usize, usize)>>())
-                .ok_or(SourceUseRefusal::SizeOverflow(payment.locus))?;
-            payment.charge(NativeJoinChargeKind::Storage, 1 + capacity as u128)?;
-            payment.work(capacity as u128)?;
-            let mut replacement = Vec::new();
-            replacement
-                .try_reserve_exact(capacity)
-                .map_err(|_| SourceUseRefusal::Allocation {
-                    requested: requested as u128,
-                    locus: payment.locus,
-                })?;
-            replacement.resize(capacity, None);
-            for slot in &self.slots {
-                payment.work(1)?;
-                if let Some((key, value)) = slot {
-                    let at = Self::position(&replacement, *key, payment)?;
-                    replacement[at] = Some((*key, *value));
-                }
-            }
-            self.slots = replacement;
-        }
-        let at = Self::position(&self.slots, address, payment)?;
-        if self.slots[at].is_none() {
-            self.used += 1;
-        }
-        self.slots[at] = Some((address, shape));
-        Ok(())
-    }
-}
-
 impl<'k> Ranking<'k> {
     fn new() -> Self {
         Self {
-            ids: Addresses::default(),
+            ids: HashMap::with_hasher(BuildHasherDefault::default()),
             shapes: Vec::new(),
             class_of: Vec::new(),
             representative: Vec::new(),
@@ -446,7 +350,45 @@ impl<'k> Ranking<'k> {
         key: NodeKeyView<'k>,
         payment: &mut Payment<'_, B>,
     ) -> Result<Option<usize>, SourceUseRefusal<B::Error>> {
-        self.ids.get(identity(key), payment)
+        // A fixed-width bookkeeping lookup, as in the source path interner.
+        // Semantic identity is decided separately by the paid shape comparison.
+        payment.work(1)?;
+        Ok(self.ids.get(&identity(key)).copied())
+    }
+
+    /// Retain a new allocation memo entry. Growth moves the existing entries;
+    /// pointer bucket layout is not part of the logical source-work schedule.
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    fn remember_using<B: SourceUseBudget>(
+        &mut self,
+        key: NodeKeyView<'k>,
+        shape: usize,
+        payment: &mut Payment<'_, B>,
+    ) -> Result<(), SourceUseRefusal<B::Error>> {
+        payment.work(1)?;
+        if self.ids.capacity() == 0 {
+            payment.charge(NativeJoinChargeKind::Storage, 1)?;
+        }
+        payment.charge(NativeJoinChargeKind::Storage, 1)?;
+        if payment.budget.is_some() {
+            self.ids
+                .len()
+                .checked_add(1)
+                .and_then(|len| len.checked_mul(std::mem::size_of::<(usize, usize)>()))
+                .ok_or(SourceUseRefusal::SizeOverflow(payment.locus))?;
+            if self.ids.len() == self.ids.capacity() && !self.ids.is_empty() {
+                payment.work(self.ids.len() as u128)?;
+            }
+            self.ids
+                .try_reserve(1)
+                .map_err(|source| SourceUseRefusal::EntryAllocation {
+                    additional: 1,
+                    source,
+                    locus: payment.locus,
+                })?;
+        }
+        self.ids.insert(identity(key), shape);
+        Ok(())
     }
 
     /// The class of `key`, retaining the existing unmetered helper contract.
@@ -505,7 +447,7 @@ impl<'k> Ranking<'k> {
                 key: frame.key,
                 children: frame.built,
             });
-            self.ids.insert(identity(frame.key), id, payment)?;
+            self.remember_using(frame.key, id, payment)?;
             let class = self.insert_using(id, payment)?;
             payment.reserve(&mut self.class_of)?;
             self.class_of.push(class);
@@ -678,7 +620,7 @@ impl<'k> Ranking<'k> {
                 (Some(PathSegmentView::Node(_)), Some(PathSegmentView::Node(_))) => {
                     match (left_children.next(), right_children.next()) {
                         (Some(&a), Some(&b)) => self.compare_classes_using(a, b, payment)?,
-                        _ => Ordering::Equal,
+                        _ => return Err(SourceUseRefusal::Inconsistent(payment.locus)),
                     }
                 }
             };
@@ -862,6 +804,54 @@ mod tests {
             assert_eq!(bound, exact.limits[at] - 1);
             assert!(attempted > bound);
             assert_eq!(locus, SourceUseLocus::Root(3));
+        }
+    }
+
+    #[trace("FR-531-AC-67", "FR-531-AC-68")]
+    #[test]
+    fn paid_key_ranking_spend_is_independent_of_fresh_allocation_addresses() {
+        let make = || {
+            let shared = chain(200, "shared");
+            [
+                NodeKey::new(
+                    "p",
+                    vec![text("left"), PathSegment::Node(shared.clone())],
+                    0,
+                )
+                .unwrap(),
+                NodeKey::new("p", vec![text("right"), PathSegment::Node(shared)], 0).unwrap(),
+            ]
+        };
+        let measure = |keys: &[NodeKey]| {
+            let mut budget = Allowance {
+                limits: [u128::MAX; 2],
+                spent: [0; 2],
+            };
+            let mut order = SourceUseKeyOrder::new();
+            let classes = keys
+                .iter()
+                .map(|key| {
+                    order
+                        .class(key, &mut budget, SourceUseLocus::Root(0))
+                        .expect("native key class")
+                })
+                .collect::<Vec<_>>();
+            for class in classes {
+                order
+                    .rank(class, &mut budget, SourceUseLocus::Root(0))
+                    .expect("native structural rank");
+            }
+            budget.spent
+        };
+        let original = make();
+        let expected = measure(&original);
+        for _ in 0..8 {
+            let fresh = make();
+            assert_eq!(
+                measure(&fresh),
+                expected,
+                "same native values and sharing use the same logical allowance"
+            );
         }
     }
 
