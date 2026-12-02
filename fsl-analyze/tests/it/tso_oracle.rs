@@ -222,7 +222,7 @@ fn mutant_outcomes(system: &ProtocolSystem<'_, NoForwarding>) -> BTreeSet<Vec<i6
         let key = system
             .canonical_state_key(&state)
             .expect("canonical state key");
-        if !seen.insert(key) {
+        if !seen.insert(key.as_bytes().to_vec()) {
             continue;
         }
         assert!(seen.len() < 1_000, "finite forwarding fixture stays small");
