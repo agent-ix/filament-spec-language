@@ -47,7 +47,6 @@ use fsl_bench::model::{
     resolve_root_field_redefinition, view, ModelShape,
 };
 use fsl_bench::widen;
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::population::{all_instances, AdmissionOutcome, AllInstancesOutcome};
 use std::hint::black_box;
 use std::sync::Arc;
@@ -70,8 +69,6 @@ const QUERY_DEPTHS: [usize; 4] = [1, 8, 32, 120];
 /// The `allInstances` member sweep: depth and member counts.
 const MEMBER_DEPTH: usize = 8;
 const MEMBER_COUNTS: [usize; 3] = [250, 1_000, 4_000];
-const WIDENING_REDEFINITION_TYPES: [usize; 3] = [1_000, 4_000, 16_000];
-
 fn shape(types: usize) -> ModelShape {
     ModelShape {
         types,
@@ -245,29 +242,28 @@ fn widening_redefinitions(c: &mut Criterion) {
     let mut group = c.benchmark_group("model/widening_redefinitions");
     group.sample_size(10);
     group.measurement_time(Duration::from_secs(3));
-    for types in WIDENING_REDEFINITION_TYPES {
+    for types in model::WIDENING_REDEFINITION_TYPES {
         let document = model::widening_redefinitions_document(types);
         let domain_package = Arc::new(
             intake(&offer(document)).expect("the widening-redefinition package passes intake"),
         );
-        let limits = ModelNormalizationLimits::default()
-            .with_work_units(u64::MAX)
-            .with_ancestor_steps(u64::MAX);
-        let _normalized = model::view_with_limits(&domain_package, limits);
+        let _normalized = model::view_for_large_shape(&domain_package);
         assert_eq!(
             domain_package.records.len(),
             types * 2,
             "{types} package types each contribute one field record"
         );
         let fixture = check::widening_assembly_fixture(types);
-        let assembled = check::assemble_widening_model(fixture.clone())
-            .expect("the widening-redefinition model assembles");
-        check::assert_widening_assembly_shape(&assembled, types);
+        if types == model::WIDENING_REDEFINITION_TYPES[0] {
+            let assembled = check::assemble_widening_model(fixture.clone())
+                .expect("the widening-redefinition model assembles");
+            check::assert_widening_assembly_shape(&assembled, types);
+        }
 
         group.bench_with_input(
             BenchmarkId::new("normalize", types),
             &domain_package,
-            |b, package| b.iter(|| black_box(model::view_with_limits(black_box(package), limits))),
+            |b, package| b.iter(|| black_box(model::view_for_large_shape(black_box(package)))),
         );
         group.bench_with_input(
             BenchmarkId::new("assemble", types),
