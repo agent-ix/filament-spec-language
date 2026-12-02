@@ -442,7 +442,7 @@ where
             action: identity,
             draw: None,
             probability: one(),
-            elapsed: elapsed,
+            elapsed,
             rewards: Vec::new(),
         })
     }
@@ -644,7 +644,7 @@ where
                 self.edge(target, false, |to| ProbEdge {
                     from: ProbStateId(at),
                     to,
-                    choice: choice,
+                    choice,
                     action: None,
                     draw: Some(draw.random.clone()),
                     probability: draw.probability.clone(),
@@ -1099,7 +1099,7 @@ where
                 action: None,
                 draw: None,
                 probability: one(),
-                elapsed: elapsed,
+                elapsed,
                 rewards: Vec::new(),
             })
         } else {

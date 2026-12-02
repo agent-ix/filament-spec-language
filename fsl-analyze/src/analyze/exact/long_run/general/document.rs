@@ -11,6 +11,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
+/// Authenticated claim identity and original timed document metadata.
 pub(super) struct Subject<'a> {
     pub(super) identity: fsl_package::ObligationIdentity,
     pub(super) claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
