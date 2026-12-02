@@ -94,6 +94,46 @@ impl CheckedSynthesis {
         self.plan.as_ref().is_some_and(|plan| plan.shape.hybrid)
     }
 
+    /// The terminal mode named by a hybrid plan's checked goal, when the
+    /// goal contains a qualified `Model::Mode::Case` member.
+    #[implements("FR-1021-AC-3")]
+    pub fn hybrid_goal_mode(&self) -> Option<&str> {
+        if !self.is_hybrid_plan() {
+            return None;
+        }
+        let expression = &self.form.satisfies.expression.expression;
+        let fsl_forms::ExprNode::Binary {
+            operator: fsl_forms::BinaryOperator::Equal,
+            left,
+            right,
+        } = expression.root().node()
+        else {
+            return None;
+        };
+        let fsl_forms::ExprNode::Field { operand, field, .. } = expression.at(*left).node() else {
+            return None;
+        };
+        if field != "mode" {
+            return None;
+        }
+        let fsl_forms::ExprNode::Field { field, .. } = expression.at(*operand).node() else {
+            return None;
+        };
+        if field != "final" {
+            return None;
+        }
+        let fsl_forms::ExprNode::Name(name) = expression.at(*right).node() else {
+            return None;
+        };
+        (name.segments.len() >= 3
+            && name
+                .segments
+                .get(name.segments.len() - 2)
+                .is_some_and(|part| part == "Mode"))
+        .then(|| name.segments.last().map(String::as_str))
+        .flatten()
+    }
+
     /// The checked finite domain type.
     pub fn domain(&self) -> &ValueType {
         &self.domain
@@ -106,6 +146,11 @@ impl CheckedSynthesis {
             .name
             .rsplit_once("::")
             .map(|(alias, _)| alias)
+    }
+
+    /// The authored grammar name of this synthesis.
+    pub fn grammar_name(&self) -> &str {
+        &self.form.grammar.name
     }
 
     /// The checked grammar type.

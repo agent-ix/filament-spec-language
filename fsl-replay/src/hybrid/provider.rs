@@ -6,9 +6,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Integer, NodeKey, Rational};
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, ModeIndex, VariableIndex};
+use fsl_semantics::check::{
+    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, ModeIndex, VariableIndex,
+};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -54,6 +56,412 @@ pub struct HybridSolveRequest<'a> {
     pub plan_schedule: Option<&'a HybridPlanSchedule>,
 }
 
+/// A plan-specific hybrid request (FSpec FR-819). Unlike an ordinary
+/// temporal claim, its goal is the frozen terminal mode of the generated
+/// elapsed-time/step monitor.
+#[derive(Clone, Debug)]
+pub struct HybridPlanSolveRequest<'a> {
+    /// The checked package graph the provider reads.
+    pub graph: &'a CheckedGraph,
+    /// The package wire identities for the same graph.
+    pub wire: &'a WireGraph,
+    /// The hybrid model selected by the synthesis grammar.
+    pub model: &'a CheckedHybridModel,
+    /// The checked synthesis request whose satisfaction expression is the
+    /// generated plan goal/policy.
+    pub synthesis: &'a NodeKey,
+    /// The exact dwell and target-mode sequence being validated.
+    pub schedule: &'a HybridPlanSchedule,
+    /// The terminal mode required by the checked plan goal.
+    pub goal_mode: ModeIndex,
+    /// The limits published by the selected engine, resolved for this run.
+    pub budget: SolverBudget,
+    /// The engine defaults or request values for its declared options.
+    pub options: BTreeMap<String, String>,
+    /// The request's deadline in milliseconds.
+    pub deadline_ms: Option<u64>,
+}
+
+/// What a provider established about one hybrid plan candidate.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HybridPlanVerdict {
+    /// A sound enclosure or exact execution certificate validates the plan.
+    Validated,
+    /// A sound proof establishes that no execution can satisfy the plan goal.
+    Infeasible,
+    /// The provider could not decide within its admitted class or bounds.
+    Inconclusive,
+    /// The request uses a construct outside the provider's admitted class.
+    Unsupported(String),
+}
+
+/// A plan-specific provider response. `trace` is raw FSpec FR-193 wire so
+/// FSL can reject malformed exact-time bounds before it considers the
+/// candidate.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HybridPlanAnswer {
+    /// The provider's disposition.
+    pub verdict: HybridPlanVerdict,
+    /// The witness trace, if the provider reports one.
+    pub trace: Option<Value>,
+    /// The exact schedule proof, when the provider claims validation.
+    pub exact_certificate: Option<HybridPlanCertificate>,
+}
+
+/// A proof path through a singleton-initial exact schedule. Continuous
+/// states are recomputed from the checked model during admission, not trusted
+/// from provider-supplied boxes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HybridPlanCertificate {
+    /// The initial entry whose exact singleton state starts the path.
+    pub initial_entry: usize,
+    /// The transition index taken at each dwell boundary.
+    pub transitions: Vec<usize>,
+}
+
+impl HybridPlanAnswer {
+    /// An inconclusive plan response with no trace.
+    pub const fn inconclusive() -> Self {
+        Self {
+            verdict: HybridPlanVerdict::Inconclusive,
+            trace: None,
+            exact_certificate: None,
+        }
+    }
+
+    /// Read every exact-time rational bound in an FR-193 trace before any
+    /// candidate validation. A malformed bound is `invalid_result` at its
+    /// member, including a JSON string where a Rational object is required.
+    #[implements("FR-1021-AC-3")]
+    pub fn check_trace_bounds(&self) -> Result<(), CertificateRefusal> {
+        let Some(trace) = &self.trace else {
+            return Ok(());
+        };
+        check_plan_trace_bounds(trace)
+    }
+
+    /// Verify the exact schedule certificate against the request's checked
+    /// model, goal and schedule. A `Validated` result without this proof is
+    /// never accepted by FSL.
+    #[implements("FR-1021-AC-3")]
+    pub fn check_exact_certificate(
+        &self,
+        request: &HybridPlanSolveRequest<'_>,
+    ) -> Result<(), CertificateRefusal> {
+        let certificate = self
+            .exact_certificate
+            .as_ref()
+            .ok_or_else(|| trace_refusal("/certificate".to_owned(), RefusalCode::MissingMember))?;
+        check_exact_plan_certificate(request, certificate)
+    }
+}
+
+/// Choose a deterministic exact point from one admitted initial entry.
+/// Unbounded dimensions use zero; bounded dimensions use the lower endpoint.
+/// The choice is admitted only when the independent model reader confirms the
+/// point satisfies the entry and its invariant.
+#[implements("FR-1021-AC-3")]
+pub fn exact_hybrid_plan_initial_state(
+    graph: &CheckedGraph,
+    model: &CheckedHybridModel,
+    entry: usize,
+) -> Option<Vec<Rational>> {
+    use crate::hybrid_replay::{HybridModelReader, HybridReplayMeter};
+
+    let mut meter = HybridReplayMeter::new(100_000);
+    let mut reader = HybridModelReader::new(graph, model, &mut meter).ok()?;
+    if entry >= reader.initial_entries() {
+        return None;
+    }
+    let initial = reader.initial_hull(entry).ok()??;
+    if !initial.defined {
+        return None;
+    }
+    let zero = Rational::new(Integer::from(0_i64), Integer::from(1_i64)).ok()?;
+    let point = initial
+        .hull
+        .iter()
+        .map(|interval| {
+            let contains_zero = interval.lower.as_ref().is_none_or(|lower| lower <= &zero)
+                && interval.upper.as_ref().is_none_or(|upper| upper >= &zero);
+            if contains_zero {
+                Some(zero.clone())
+            } else if let Some(lower) = &interval.lower {
+                Some(lower.clone())
+            } else if let Some(upper) = &interval.upper {
+                Some(upper.clone())
+            } else {
+                Some(zero.clone())
+            }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    reader
+        .satisfies_initial(entry, &point)
+        .ok()?
+        .then_some(point)
+}
+
+fn trace_refusal(pointer: String, code: RefusalCode) -> CertificateRefusal {
+    CertificateRefusal { pointer, code }
+}
+
+fn trace_member<'a>(
+    value: &'a Value,
+    member: &str,
+    pointer: &str,
+) -> Result<&'a Value, CertificateRefusal> {
+    let Value::Object(object) = value else {
+        return Err(trace_refusal(
+            pointer.to_owned(),
+            RefusalCode::WrongValueKind,
+        ));
+    };
+    object
+        .get(member)
+        .ok_or_else(|| trace_refusal(format!("{pointer}/{member}"), RefusalCode::MissingMember))
+}
+
+fn check_trace_rational(value: &Value, pointer: &str) -> Result<(), CertificateRefusal> {
+    let Value::Object(object) = value else {
+        return Err(trace_refusal(
+            pointer.to_owned(),
+            RefusalCode::WrongValueKind,
+        ));
+    };
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "numerator" | "denominator"))
+    {
+        return Err(trace_refusal(
+            pointer.to_owned(),
+            RefusalCode::UnknownMember,
+        ));
+    }
+    let integer = |member: &str| -> Result<Integer, CertificateRefusal> {
+        let member_pointer = format!("{pointer}/{member}");
+        match object.get(member) {
+            None => Err(trace_refusal(member_pointer, RefusalCode::MissingMember)),
+            Some(Value::String(text)) => text
+                .parse::<Integer>()
+                .map_err(|_| trace_refusal(member_pointer, RefusalCode::InvalidValue)),
+            Some(_) => Err(trace_refusal(member_pointer, RefusalCode::WrongValueKind)),
+        }
+    };
+    let numerator = integer("numerator")?;
+    let denominator = integer("denominator")?;
+    Rational::new(numerator, denominator)
+        .map(|_| ())
+        .map_err(|_| trace_refusal(pointer.to_owned(), RefusalCode::InvalidValue))
+}
+
+fn check_trace_interval(value: &Value, pointer: &str) -> Result<(), CertificateRefusal> {
+    let lower = trace_member(value, "lower", pointer)?;
+    check_trace_rational(lower, &format!("{pointer}/lower"))?;
+    let upper = trace_member(value, "upper", pointer)?;
+    check_trace_rational(upper, &format!("{pointer}/upper"))
+}
+
+fn check_trace_time(value: &Value, pointer: &str) -> Result<(), CertificateRefusal> {
+    let time = trace_member(value, "time", pointer)?;
+    check_trace_interval(time, &format!("{pointer}/time"))
+}
+
+fn check_plan_trace_bounds(trace: &Value) -> Result<(), CertificateRefusal> {
+    let start = trace_member(trace, "start", "/trace")?;
+    check_trace_time(start, "/trace/start")?;
+    if let Some(jumps) = trace.get("jumps") {
+        let Value::Array(jumps) = jumps else {
+            return Err(trace_refusal(
+                "/trace/jumps".to_owned(),
+                RefusalCode::WrongValueKind,
+            ));
+        };
+        for (index, jump) in jumps.iter().enumerate() {
+            let pointer = format!("/trace/jumps/{index}");
+            if let Some(before) = jump.get("before") {
+                check_trace_time(before, &format!("{pointer}/before"))?;
+            }
+            let state = trace_member(jump, "state", &pointer)?;
+            check_trace_time(state, &format!("{pointer}/state"))?;
+        }
+    }
+    if let Some(end) = trace.get("end") {
+        check_trace_time(end, "/trace/end")?;
+    }
+    if let Some(delta) = trace.get("delta") {
+        check_trace_rational(delta, "/trace/delta")?;
+    }
+    Ok(())
+}
+
+fn certificate_refusal(pointer: &str) -> CertificateRefusal {
+    trace_refusal(pointer.to_owned(), RefusalCode::InvalidValue)
+}
+
+fn point(value: &crate::hybrid_replay::Interval) -> Option<&Rational> {
+    match (&value.lower, &value.upper) {
+        (Some(lower), Some(upper)) if lower == upper => Some(lower),
+        _ => None,
+    }
+}
+
+fn mode_at_boundary(
+    guard: &HybridTerm,
+    before: &crate::hybrid_replay::HybridBox,
+    after: &crate::hybrid_replay::HybridBox,
+    rates: &[Rational],
+    dwell: &Rational,
+) -> bool {
+    let HybridTerm::Compare(operator, left, right) = guard else {
+        return false;
+    };
+    let (variable, constant, operator) = match (left.as_ref(), right.as_ref()) {
+        (HybridTerm::Variable(variable), HybridTerm::Constant(constant)) => {
+            (*variable, constant, *operator)
+        }
+        (HybridTerm::Constant(constant), HybridTerm::Variable(variable)) => {
+            let operator = match operator {
+                CompareOp::Eq => CompareOp::Eq,
+                CompareOp::Ne => CompareOp::Ne,
+                CompareOp::Lt => CompareOp::Gt,
+                CompareOp::Le => CompareOp::Ge,
+                CompareOp::Ge => CompareOp::Le,
+                CompareOp::Gt => CompareOp::Lt,
+            };
+            (*variable, constant, operator)
+        }
+        _ => return false,
+    };
+    let index = variable.get();
+    let (Some(start), Some(end), Some(rate)) = (
+        before.get(index).and_then(point),
+        after.get(index).and_then(point),
+        rates.get(index),
+    ) else {
+        return false;
+    };
+    if dwell.numerator().is_negative() || dwell.numerator().is_zero() {
+        return false;
+    }
+    let integrated = start.add(&rate.mul(dwell));
+    if &integrated != end {
+        return false;
+    }
+    match operator {
+        CompareOp::Ge => rate.numerator().is_positive() && start < constant && end == constant,
+        CompareOp::Le => rate.numerator().is_negative() && start > constant && end == constant,
+        CompareOp::Eq => end == constant && start != constant && !rate.numerator().is_zero(),
+        CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
+    }
+}
+
+#[implements("FR-1021-AC-3")]
+fn check_exact_plan_certificate(
+    request: &HybridPlanSolveRequest<'_>,
+    certificate: &HybridPlanCertificate,
+) -> Result<(), CertificateRefusal> {
+    use crate::hybrid_replay::{box_advance, box_tube, HybridModelReader, HybridReplayMeter, Tri};
+
+    if request.schedule.dwells.len() != request.schedule.target_modes.len()
+        || request.schedule.dwells.len() != certificate.transitions.len()
+        || request.schedule.elapsed().is_none()
+    {
+        return Err(certificate_refusal("/certificate/schedule"));
+    }
+    let mut meter = HybridReplayMeter::new(1_000_000);
+    let mut reader = HybridModelReader::new(request.graph, request.model, &mut meter)
+        .map_err(|_| certificate_refusal("/certificate/model"))?;
+    if reader.initial_entries() != 1 {
+        return Err(certificate_refusal("/certificate/initial_entry"));
+    }
+    if certificate.initial_entry >= reader.initial_entries() {
+        return Err(certificate_refusal("/certificate/initial_entry"));
+    }
+    let mut state =
+        exact_hybrid_plan_initial_state(request.graph, request.model, certificate.initial_entry)
+            .ok_or_else(|| certificate_refusal("/certificate/initial_entry"))?
+            .into_iter()
+            .map(crate::hybrid_replay::Interval::point)
+            .collect::<Vec<_>>();
+    let mut mode = reader.initial_mode(certificate.initial_entry);
+
+    for (step, (&dwell, &transition)) in request
+        .schedule
+        .dwells
+        .iter()
+        .zip(&certificate.transitions)
+        .enumerate()
+    {
+        let target = request.schedule.target_modes[step].get();
+        if reader.target(mode, transition) != target {
+            return Err(certificate_refusal(&format!(
+                "/certificate/transitions/{step}"
+            )));
+        }
+        let rates = reader
+            .rates(mode, &state)
+            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+        let exact_rates = rates
+            .iter()
+            .map(|rate| point(rate).cloned())
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+        let tube = box_tube(&state, dwell, &rates);
+        if !reader
+            .flow_defined(mode, &tube)
+            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+            || reader
+                .invariant(mode, &tube)
+                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+                != (Tri::True, true)
+            || !reader
+                .picard_holds(mode, &state, &tube, dwell)
+                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+        {
+            return Err(certificate_refusal(&format!(
+                "/certificate/transitions/{step}"
+            )));
+        }
+        let before = state.clone();
+        state = box_advance(&state, dwell, &rates);
+        for other in 0..reader.transitions(mode) {
+            if other == transition {
+                continue;
+            }
+            if reader
+                .guard_reading(mode, other, &tube)
+                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+                != Tri::False
+            {
+                return Err(certificate_refusal(&format!(
+                    "/certificate/transitions/{step}"
+                )));
+            }
+        }
+        let guard = &request.model.modes[mode].transitions[transition].guard;
+        if !mode_at_boundary(guard, &before, &state, &exact_rates, dwell)
+            || reader
+                .guard_reading(mode, transition, &state)
+                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+                != Tri::True
+        {
+            return Err(certificate_refusal(&format!(
+                "/certificate/transitions/{step}"
+            )));
+        }
+        let fired = reader
+            .fire(mode, transition, &state)
+            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+            .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+        mode = target;
+        state = fired.post;
+    }
+    if mode != request.goal_mode.get() {
+        return Err(certificate_refusal("/certificate/final_mode"));
+    }
+    Ok(())
+}
+
 /// One candidate schedule for FSpec FR-819 hybrid plan synthesis.
 ///
 /// Each target is the index of the transition's target mode in the checked
@@ -71,7 +479,7 @@ impl HybridPlanSchedule {
     /// Exact elapsed time of this candidate, if the schedule is well formed.
     #[implements("FR-1021-AC-3")]
     pub fn elapsed(&self) -> Option<Rational> {
-        if self.dwells.is_empty() || self.dwells.len() != self.target_modes.len() {
+        if self.dwells.len() != self.target_modes.len() {
             return None;
         }
         self.dwells.iter().try_fold(
@@ -121,7 +529,7 @@ mod plan_schedule_tests {
     use filament_exact::{Integer, Rational};
     use ix_trace_rs::trace;
 
-    use super::{HybridPlanSchedule, ModeIndex};
+    use super::{HybridPlanAnswer, HybridPlanSchedule, HybridPlanVerdict, ModeIndex, RefusalCode};
 
     #[test]
     #[trace("FR-1021-AC-3")]
@@ -142,6 +550,25 @@ mod plan_schedule_tests {
                 "elapsed": {"numerator": "8", "denominator": "1"},
             })
         );
+    }
+
+    #[test]
+    #[trace("FR-1021-AC-3")]
+    fn a_plan_witness_rejects_a_string_time_bound() {
+        let answer = HybridPlanAnswer {
+            verdict: HybridPlanVerdict::Inconclusive,
+            trace: Some(serde_json::json!({
+                "start": {"time": {
+                    "lower": "8",
+                    "upper": {"numerator": "8", "denominator": "1"}
+                }},
+                "jumps": []
+            })),
+            exact_certificate: None,
+        };
+        let refusal = answer.check_trace_bounds().unwrap_err();
+        assert_eq!(refusal.pointer, "/trace/start/time/lower");
+        assert_eq!(refusal.code, RefusalCode::WrongValueKind);
     }
 }
 
@@ -195,6 +622,18 @@ pub struct UnsupportedConstruct {
 pub trait HybridProvider: fmt::Debug + Send + Sync {
     /// Decide one request.
     fn solve(&self, request: &HybridSolveRequest<'_>, cancel: &Cancel) -> HybridAnswer;
+
+    /// Decide one generated plan request (FSpec FR-819). Providers that have
+    /// not implemented the plan monitor remain inconclusive; ordinary claim
+    /// dispatch continues through [`Self::solve`].
+    #[implements("FR-1021-AC-3")]
+    fn solve_plan(
+        &self,
+        _request: &HybridPlanSolveRequest<'_>,
+        _cancel: &Cancel,
+    ) -> HybridPlanAnswer {
+        HybridPlanAnswer::inconclusive()
+    }
 
     /// Refuse an item's `options` whose value lies outside the domain of an
     /// option the provider publishes (FR-750, FSpec FR-779). `analyze` calls

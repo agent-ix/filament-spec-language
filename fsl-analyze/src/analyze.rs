@@ -2390,6 +2390,21 @@ impl Engines {
         Ok(())
     }
 
+    /// Ask the first registered in-process hybrid engine to validate one
+    /// FR-819 plan candidate. Engines that only support ordinary hybrid
+    /// claims are skipped until they implement the plan request.
+    #[implements("FR-1021-AC-3")]
+    pub fn solve_hybrid_plan(
+        &self,
+        request: &fsl_replay::HybridPlanSolveRequest<'_>,
+        cancel: &Cancel,
+    ) -> Option<fsl_replay::HybridPlanAnswer> {
+        self.engines
+            .iter()
+            .find_map(|engine| engine.hybrid_provider())
+            .map(|provider| provider.solve_plan(request, cancel))
+    }
+
     pub(crate) fn get(&self, backend: &BackendId) -> Option<&Engine> {
         self.engines.iter().find(|engine| engine.id() == backend)
     }

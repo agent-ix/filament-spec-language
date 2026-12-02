@@ -2445,6 +2445,7 @@ fn run_configured(
                     bytes,
                     limits,
                     overrides,
+                    &settle.engines,
                     #[cfg(feature = "test-support")]
                     plan_fault,
                 )? {

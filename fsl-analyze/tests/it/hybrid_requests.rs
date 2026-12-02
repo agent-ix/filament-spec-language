@@ -1244,7 +1244,9 @@ synthesis Reach using p grammar Tank domain Lengths
                 "identity": "tc-3035-hybrid-plan", "document": "HybridPlan", "formal_revision": 1}},
             "synthesis": {"declaration": "Reach", "dwell_grid": {
                 "type": "rational", "numerator": "1", "denominator": "1"}}
-        }}).to_string().as_bytes(),
+        }})
+        .to_string()
+        .as_bytes(),
     );
 
     assert_eq!(program, workspace.path("unit.native"));
@@ -1256,10 +1258,18 @@ synthesis Reach using p grammar Tank domain Lengths
         &filament_exact::Cancel::new(),
     )
     .expect("the hybrid plan runs through its registered provider");
-    let outcome: Value = serde_json::from_str(&result.value.to_string())
-        .expect("the native-run result is JSON");
+    let outcome: Value =
+        serde_json::from_str(&result.value.to_string()).expect("the native-run result is JSON");
     assert_eq!(result.exit_code, 0, "{outcome}");
     assert_eq!(outcome["synthesis"]["status"], "feasible", "{outcome}");
+    assert_eq!(outcome["synthesis"]["plan"]["length"], 1, "{outcome}");
+    assert_eq!(
+        outcome["synthesis"]["plan"]["steps"][0]["delay"],
+        json!({"type": "rational", "numerator": "8", "denominator": "1"}),
+        "the selected dwell preserves exact rational wire values: {outcome}"
+    );
+    assert_eq!(outcome["synthesis"]["plan"]["states"][0]["mode"], "Fill");
+    assert_eq!(outcome["synthesis"]["plan"]["states"][1]["mode"], "Drain");
 }
 
 /// `Shuttle` of FR-750-AC-12, its `Moving -> Stopped` reset `reset`, with
