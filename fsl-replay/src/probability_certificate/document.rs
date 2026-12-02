@@ -1821,9 +1821,11 @@ fn read_document_profile(
     }
     let mut values = Vec::new();
     let mut infinity_keys = Vec::new();
+    let mut value_keys = Vec::new();
     for row in wire.values {
         poll(cancel)?;
         let state = decode_key(&row.state, limits)?;
+        value_keys.push(state.clone());
         match row.value {
             WireExpectedValue::Rational(value) => values.push(ExactProbabilityValue {
                 state,
@@ -1855,12 +1857,6 @@ fn read_document_profile(
             }
         }
     }
-    let mut value_keys = values
-        .iter()
-        .map(|row| row.state.clone())
-        .chain(infinity_keys.iter().cloned())
-        .collect::<Vec<_>>();
-    value_keys.sort();
     ordered(value_keys.into_iter()).map_err(|error| {
         if cyclic_mdp {
             ProbabilityDocumentError::MalformedMember("values")
@@ -3358,7 +3354,11 @@ fn check_dtmc_expected_reward_exact(
             },
         ));
     }
-    check_threshold_at(&root, &values, bound, true, limits, cancel)
+    let mut check = check_threshold_at(&root, &values, bound, true, limits, cancel)?;
+    if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
+        accepted.document = Some(bytes.into());
+    }
+    Ok(check)
 }
 
 fn check_document_equalities(

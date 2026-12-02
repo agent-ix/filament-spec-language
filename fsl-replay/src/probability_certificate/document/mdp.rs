@@ -1002,11 +1002,22 @@ fn check_expected_reward_exact(
     reward: &super::super::reward::RewardGraph,
     finite_rows: &[ExactProbabilityValue],
     infinity_rows: &[ProbabilityProductKey],
+    ranking_rows: &[(ProbabilityProductKey, u64)],
     bytes: &[u8],
     cx: &mut Context<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let infinite = expected_reward_infinite_states(graph, objective, reward, cx)?;
     let markers = infinity_rows.iter().cloned().collect::<BTreeSet<_>>();
+    let mut ranks = BTreeMap::new();
+    for (key, rank) in ranking_rows {
+        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+        if !graph.states.contains_key(key) || ranks.insert(key.clone(), *rank).is_some() {
+            return Ok(super::malformed_ranking());
+        }
+    }
+    if ranks.len() != graph.states.len() {
+        return Ok(super::malformed_ranking());
+    }
     let mut values = BTreeMap::new();
     for row in finite_rows {
         cx.tick(CyclicMdpProbabilityPhase::Rows)?;
@@ -1043,22 +1054,43 @@ fn check_expected_reward_exact(
         if infinite.contains(key) {
             continue;
         }
+        let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        if state.terminal == Some(true) {
+            if *rank != 0 {
+                return Ok(rejected(
+                    ProbabilityCertificateRule::RankBroken,
+                    key.clone(),
+                ));
+            }
+        } else if *rank == 0 || state.choices.is_empty() {
+            return Ok(rejected(
+                ProbabilityCertificateRule::RankBroken,
+                key.clone(),
+            ));
+        }
         let offered = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         let expected = if state.terminal == Some(true) {
             rational(0)
         } else {
             let mut selected: Option<ExtendedRewardValue> = None;
+            let mut selected_progress = false;
+            let mut every_choice_progresses = true;
             for (choice_index, choice) in state.choices.iter().enumerate() {
                 let mut sum = rational(0);
                 let mut infinite_sum = false;
+                let mut progresses = false;
                 for (edge_index, edge) in choice.iter().enumerate() {
+                    cx.tick(CyclicMdpProbabilityPhase::Progress)?;
                     if edge.probability == rational(0) {
                         continue;
                     }
                     if infinite.contains(&edge.target) {
                         infinite_sum = true;
-                        break;
+                        continue;
                     }
+                    progresses |= ranks
+                        .get(&edge.target)
+                        .is_some_and(|successor| successor < rank);
                     let continuation = values
                         .get(&edge.target)
                         .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -1082,31 +1114,53 @@ fn check_expected_reward_exact(
                 } else {
                     ExtendedRewardValue::Finite(sum)
                 };
-                selected = Some(match selected {
-                    None => value,
-                    Some(previous) => match objective {
-                        ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
-                            if extended_reward_cmp(&value, &previous).is_lt() {
-                                value
-                            } else {
-                                previous
+                every_choice_progresses &= progresses;
+                match selected.as_ref() {
+                    None => {
+                        selected = Some(value);
+                        selected_progress = progresses;
+                    }
+                    Some(previous) => {
+                        let ordering = extended_reward_cmp(&value, previous);
+                        let replace = match objective {
+                            ProbabilityObjective::Minimum
+                            | ProbabilityObjective::WorkloadMinimum => ordering.is_lt(),
+                            ProbabilityObjective::Maximum
+                            | ProbabilityObjective::WorkloadMaximum => ordering.is_gt(),
+                            ProbabilityObjective::Workload if state.choices.len() == 1 => false,
+                            ProbabilityObjective::Workload => {
+                                return Err(ProbabilityDocumentError::Unsupported)
                             }
+                        };
+                        if replace {
+                            selected = Some(value);
+                            selected_progress = progresses;
+                        } else if ordering.is_eq() {
+                            selected_progress |= progresses;
                         }
-                        ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
-                            if extended_reward_cmp(&value, &previous).is_gt() {
-                                value
-                            } else {
-                                previous
-                            }
-                        }
-                        ProbabilityObjective::Workload if state.choices.len() == 1 => value,
-                        ProbabilityObjective::Workload => {
-                            return Err(ProbabilityDocumentError::Unsupported)
-                        }
-                    },
-                });
+                    }
+                }
             }
-            match selected.ok_or(ProbabilityDocumentError::Malformed)? {
+            let selected = selected.ok_or(ProbabilityDocumentError::Malformed)?;
+            let progress = match objective {
+                ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
+                    selected_progress
+                }
+                ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
+                    every_choice_progresses
+                }
+                ProbabilityObjective::Workload if state.choices.len() == 1 => selected_progress,
+                ProbabilityObjective::Workload => {
+                    return Err(ProbabilityDocumentError::Unsupported)
+                }
+            };
+            if !progress {
+                return Ok(rejected(
+                    ProbabilityCertificateRule::RankBroken,
+                    key.clone(),
+                ));
+            }
+            match selected {
                 ExtendedRewardValue::Finite(value) => value,
                 ExtendedRewardValue::PositiveInfinity => {
                     return Ok(rejected(
@@ -1787,6 +1841,7 @@ fn check_with_context(
             reward,
             &document.values,
             &positive_infinity_values,
+            &document.ranking,
             bytes,
             &mut cx,
         );
@@ -2638,11 +2693,11 @@ mod tests {
         ProbabilityProductKey(vec![n])
     }
 
-    /// FR-203-AC-24: replay accepts a finite maximum expected-reward proof
-    /// when the only closed selectable component earns zero reward.
+    /// FSpec-FR-412-AC-45: a zero-cost non-target closed component cannot
+    /// support a finite maximum expected-reward proof, even with a positive rank.
     #[trace("FR-203-AC-24", "FSpec-FR-412-AC-45")]
     #[test]
-    fn maximum_expected_reward_zero_reward_self_loop_is_finite() {
+    fn maximum_expected_reward_zero_reward_self_loop_breaks_progress_rank() {
         let key = key(0);
         let graph = CheckerGraph {
             initial: key.clone(),
@@ -2669,7 +2724,7 @@ mod tests {
             costs: BTreeMap::from([(key.clone(), vec![vec![rational(0)]])]),
         };
         let finite_rows = [ExactProbabilityValue {
-            state: key,
+            state: key.clone(),
             value: rational(0),
         }];
         let cancel = Cancel::new();
@@ -2682,10 +2737,13 @@ mod tests {
                 &reward,
                 &finite_rows,
                 &[],
+                &[(key.clone(), 1)],
                 b"finite-zero-reward-proof",
                 &mut cx,
             ),
-            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if rejection.rule == ProbabilityCertificateRule::RankBroken
+                    && rejection.at == ProbabilityCertificateLocus::ProductState(key)
         ));
     }
 

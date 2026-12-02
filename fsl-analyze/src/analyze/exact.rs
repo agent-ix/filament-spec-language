@@ -4316,6 +4316,9 @@ fn run(
         Vec::new()
     };
     let checked = (|| {
+        if expected_reward && !positive_infinity_values.is_empty() {
+            return Err(ProbabilityDocumentError::MixedInfiniteCoverage);
+        }
         let claims = source_probabilistic.claims();
         let document = match qualified.as_ref() {
             Some(monitor) => proof_document::bounded_proof_document(
