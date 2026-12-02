@@ -16,6 +16,7 @@ use fsl_eval::simulation::protocol::{Capacities, ResolvedMemory};
 use fsl_eval::simulation::{ExpansionStop, InitialStateRefusal, SubjectSystem};
 use fsl_replay::{RefinementRead, RefinementWorld};
 use fsl_semantics::check::AbstractSide;
+use ix_trace_rs::implements;
 
 use fsl_semantics::model::observation::SelectedAnchor;
 use fsl_semantics::model::state::ModelState;
@@ -200,6 +201,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
     Ok(systems)
 }
 
+#[implements("FR-940-AC-61")]
 fn open_systems_inner<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,

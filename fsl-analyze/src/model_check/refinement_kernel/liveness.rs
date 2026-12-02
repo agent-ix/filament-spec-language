@@ -6,6 +6,7 @@
 //! The producer derives enabled and taken classes while exploring its own
 //! retained candidate graph.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::Cancel;
@@ -304,6 +305,7 @@ impl AbstractClass {
 ///
 /// [`InternalFault`] when a constraint names an operation the abstract
 /// subject does not declare, which the checked refinement rules out.
+#[implements("FR-143-AC-3")]
 pub fn abstract_classes(
     system: &ModelSystem<'_>,
     fairness: &[FairnessConstraint],

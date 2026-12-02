@@ -10,6 +10,7 @@ use fsl_replay::{
 use fsl_semantics::check::{
     AbstractSide, AbstractStepClass, HistoryRow, RefinementFairness, StepTarget,
 };
+use ix_trace_rs::implements;
 
 pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[HistoryRow] {
     match refinement.member_view() {
@@ -133,6 +134,7 @@ pub(super) fn field_mappings(
     }
 }
 
+#[implements("FR-940-AC-54")]
 pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
     match row.member_view() {
         StepMappingView::Source(owner) => match &owner.target {

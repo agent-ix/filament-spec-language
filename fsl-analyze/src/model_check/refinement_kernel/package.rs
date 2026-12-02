@@ -6,6 +6,7 @@ use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, RefinementView};
 use fsl_semantics::check::StepClass;
+use ix_trace_rs::implements;
 
 use fsl_replay::refinement_data::{
     PackageExpression as Expression, PackageField as Field, PackageObject as Object,
@@ -114,6 +115,7 @@ fn operation<'a>(
 ///
 /// # Errors
 /// Names unsupported row forms, unavailable original identities or projection failures.
+#[implements("FR-940-AC-54")]
 pub fn read_package_refinement<'a>(
     view: RefinementView<'a>,
     package: &BarePackage<'_>,

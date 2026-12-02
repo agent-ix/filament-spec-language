@@ -15,6 +15,7 @@
 //! An update that reads a history field outside `pre(..)` reads the value the
 //! pre-state holds: the post-state's value is what the update computes.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{ObjectReference, Value};
@@ -58,6 +59,7 @@ pub(super) fn history_environment(
 
 /// The history values `state` starts with: every object of a type with a
 /// history row holds the row's initial literal.
+#[implements("FR-138-AC-3")]
 pub fn initial_history(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -148,6 +150,7 @@ pub(super) fn has_update(
     clippy::result_large_err,
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
+#[implements("FR-138-AC-8")]
 pub(super) fn advance(
     refinement: &dyn RefinementRead,
     system: &ModelSystem<'_>,
@@ -267,6 +270,7 @@ pub(super) fn advance(
     clippy::result_large_err,
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
+#[implements("FR-138-AC-3")]
 pub fn step_history(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,

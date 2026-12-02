@@ -16,6 +16,7 @@ use fsl_eval::simulation::{
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_semantics::check::CheckedProtocol;
+use ix_trace_rs::implements;
 
 use fsl_replay::{ModelCheckLimit, ReachedLimit};
 
@@ -67,6 +68,7 @@ fn fresh_retained(bound: Option<u64>) -> Budget {
     )
 }
 
+#[implements("FR-255-AC-47")]
 fn fresh_replay_transitions() -> ReplayTransitions {
     ReplayTransitions {
         max: std::cell::Cell::new(
@@ -88,6 +90,7 @@ type ExpandedAndClassified = (
 impl<'a> AbstractProtocolSystem<'a> {
     /// Open the selected protocol system using the model and bindings already
     /// admitted for the refinement's abstract subject.
+    #[implements("FR-148-AC-1")]
     pub fn new(
         model: ModelSystem<'a>,
         subject: &ProtocolSubject<'a>,
@@ -156,6 +159,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// item allowance `retained` instead of a fresh one: a clone shares its
     /// counters, so the check and the replay spend one allowance
     /// (FR-255-AC-28). Call after [`Self::bound_replay_transitions`].
+    #[implements("FR-255-AC-47")]
     pub fn share_replay_retained(&self, retained: &Budget) {
         *self.0.replay_transitions.retained.borrow_mut() = retained.clone();
     }
@@ -163,6 +167,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// Bound the bytes the closure paths of one replay retain to `bytes`
     /// (`analysis.retained_bytes`), counting from none used. Call after
     /// [`Self::bound_replay_transitions`], which restores the default.
+    #[implements("FR-255-AC-47")]
     pub fn bound_replay_retained(&self, bytes: u64) {
         *self.0.replay_transitions.retained.borrow_mut() = fresh_retained(Some(bytes));
     }
@@ -180,6 +185,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// # Errors
     ///
     /// The limit reached: `max_transitions` or `analysis.retained_bytes`.
+    #[implements("FR-255-AC-47")]
     pub(crate) fn charge_replay(&self, expanded: u64, bytes: u64) -> Result<(), ReplayStop> {
         let (max, consumed) = self.replay_transitions();
         let total = consumed.saturating_add(expanded);
@@ -332,6 +338,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// FR-148's specification assumptions, including only operation-class
     /// fairness rows on clauses directly required by the selected protocol.
+    #[implements("FR-148-AC-8")]
     pub fn assumption_fairness(
         &self,
     ) -> Result<Vec<ProtocolAssumptionFairness>, ProtocolFairnessError> {

@@ -13,6 +13,7 @@
 //! replicated role are returned as [`UnsteppedConstruct`]s with no steps, and
 //! a state a method bound cut, or the caller's state limit, refuses the view.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_contract_model::CheckedNodeId;
@@ -39,6 +40,10 @@ pub use fsl_replay::{
 /// [`StepViewRefusal`] when the subject does not admit, an expansion stops,
 /// a state is undetermined or cut, a step's node has no unique name, or the
 /// protocol reaches more than `max_states` states.
+#[implements("FR-578-AC-1")]
+#[implements("FR-578-AC-2")]
+#[implements("FR-578-AC-4")]
+#[implements("FR-578-AC-7")]
 pub fn step_view_over(
     mut unstepped: Vec<UnsteppedConstruct>,
     names: &ArenaNames,

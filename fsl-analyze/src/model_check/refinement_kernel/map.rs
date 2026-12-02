@@ -18,6 +18,7 @@
 //! outranks every row outcome; of the row outcomes the first undefined one
 //! outranks the first undetermined one (FSpec FR-377 "Failure precedence").
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -101,6 +102,7 @@ impl Outcomes {
     clippy::result_large_err,
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
+#[implements("FR-140-AC-1")]
 pub fn map_state(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -251,6 +253,7 @@ pub(crate) fn subject_models(refinement: &dyn RefinementRead) -> Option<(&str, &
     clippy::result_large_err,
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
+#[implements("FR-140-AC-8")]
 fn check_systems(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,

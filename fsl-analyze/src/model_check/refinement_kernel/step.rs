@@ -29,6 +29,7 @@ use fsl_foundation::Setting;
 use fsl_replay::{MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping};
 use fsl_semantics::check::StepClass;
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 
 use super::expression::read_expression;
 use super::history::{advance, has_update, history_environment, initial_history, HistoryValues};
@@ -214,6 +215,7 @@ fn assign_post_candidates(
 /// state when no field is hidden).
 ///
 /// `Passes` carries `Taken::Stutter`: an initial state takes no step.
+#[implements("FR-141-AC-1")]
 pub fn check_initial(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -270,6 +272,7 @@ pub fn check_initial(
 ///
 /// The outcome also counts every abstract transition identity the check
 /// judged or expanded, which FR-142 adds to the run's `max_transitions`.
+#[implements("FR-141-AC-1")]
 pub fn check_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -295,6 +298,7 @@ pub fn check_step(
 /// Equal hidden abstract states are one candidate in this product. Candidate
 /// step rows still retain every source-to-target path. Timed refinement uses
 /// [`check_step`] so equal states with distinct clock blocks remain separate.
+#[implements("FR-141-AC-1")]
 pub fn check_step_for_model(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -385,6 +389,7 @@ pub fn check_protocol_initial(
     clippy::too_many_arguments,
     reason = "the bounded initial check uses both admitted systems and product accounting"
 )]
+#[implements("FR-148-AC-15")]
 pub fn check_protocol_initial_with_transition_limit(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -513,6 +518,7 @@ pub fn check_protocol_step(
     clippy::too_many_arguments,
     reason = "the bounded step check uses both admitted systems and product accounting"
 )]
+#[implements("FR-148-AC-15")]
 pub fn check_protocol_step_with_transition_limit(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -1272,6 +1278,7 @@ pub(crate) fn closure_path_node_bytes(candidate_key: &[u8]) -> u64 {
 /// bytes"). Shared predecessor prefixes are charged when their node is first
 /// inserted, and callers do not charge them again. A caller with no allowance
 /// (`None`) charges nothing.
+#[implements("FR-255-AC-29")]
 fn charge_closure_path(
     retained: Option<&Budget>,
     candidate_key: &[u8],
@@ -1297,6 +1304,8 @@ fn charge_closure_path(
     }
 }
 
+#[implements("FR-148-AC-15")]
+#[implements("FR-148-AC-8")]
 fn protocol_closure_traces(
     refinement: &dyn RefinementRead,
     system: &AbstractProtocolSystem<'_>,
@@ -1572,6 +1581,7 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> Ste
     })
 }
 
+#[implements("FR-142-AC-9")]
 fn decide_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -2440,6 +2450,7 @@ fn evaluate_arguments(
 /// does not map, its objects are lifted by key through the refinement object
 /// row selected by the parameter's declared type. `None` when the row applies
 /// no abstract operation or an argument has no value.
+#[implements("FSpec-FR-485-AC-21")]
 pub fn abstract_step_arguments(
     refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
@@ -2715,6 +2726,7 @@ fn completions(
 /// judged against each completion of the mapped post-state from each member
 /// of `pre_states`, with the calls the abstract system makes when it expands
 /// the member. The members after the step are the accepted completions.
+#[implements("FR-142-AC-9")]
 fn judge_operation(
     abstract_system: &ModelSystem<'_>,
     (pre_states, mapped): (&[ModelState], &MappedState),
