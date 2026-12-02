@@ -93,7 +93,12 @@ fn binding_owned_operations_preserve_the_one_anchor_contract_and_formatting() {
 }
 
 fn index(depth: usize, leaf: &str) -> Arc<ModelIndex> {
-    let mut index = ModelIndex::build(DomainPackage::new(DomainPackageRef::fixture(leaf), vec![]));
+    let mut index = ModelIndex::build(DomainPackage::new(
+        DomainPackageRef {
+            identity: leaf.to_owned(),
+        },
+        vec![],
+    ));
     for _ in 0..depth {
         index = ModelIndex::build(DomainPackage::new(
             DomainPackageRef::fixture("bundle.qsl204"),
@@ -123,15 +128,24 @@ fn binding_operations_delegate_through_deep_models_without_chaining_pre_anchors(
         left.index = index(DEPTH, "bundle.qsl204");
         right.index = index(DEPTH, "bundle.qsl204");
         assert!(!Arc::ptr_eq(&left.index, &right.index));
-        assert_eq!(left, right);
+        assert!(
+            left == right,
+            "independent deep models retain equal payloads"
+        );
         let clone = left.clone();
         assert!(Arc::ptr_eq(&clone.index, &left.index));
-        assert_eq!(clone, right);
+        assert!(
+            clone == right,
+            "the shallow owner clone retains deep equality"
+        );
         let mut count = Count(0);
         write!(count, "{left:?}").expect("counting sink");
         assert_eq!(count.0, DEPTH + 2); // The root chain and the one pre binding's model.
         right.index = index(DEPTH, "bundle.other");
-        assert_ne!(left, right);
+        assert!(
+            left != right,
+            "the different deepest model identity remains unequal"
+        );
         let survivor = left.index.clone();
         drop(left);
         drop(clone);
