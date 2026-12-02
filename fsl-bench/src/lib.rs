@@ -28,8 +28,9 @@
 //! - [`text_cluster`]: N mutually referencing, Text-reachable records and
 //!   one structural equality, for FR-093's text-leaf walk.
 //!
-//! No generator panics on a refusal from the layer it feeds: a refusal is a
-//! measured result, reported by the probe, not a harness failure.
+//! Benchmark generators report refusals as measured results. The
+//! [`parse_bytes`] and [`format_idempotent`] fuzz oracles assert located
+//! refusals and formatting invariants; an oracle failure fails the fuzz run.
 
 #![forbid(unsafe_code)]
 

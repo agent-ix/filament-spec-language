@@ -13,6 +13,9 @@ mod seed_corpus;
 
 /// Format every admitted raw or keyword-spliced input and a valid whitespace
 /// variant. Check idempotence and the complete significant token/tree shape.
+///
+/// # Panics
+/// Panics when parsing, formatting or its output violates an oracle.
 #[trace("FR-003-AC-14")]
 pub fn fuzz_fr_003_ac_14(data: &[u8]) {
     let data = &data[..data.len().min(MAX_INPUT_BYTES)];

@@ -17,6 +17,9 @@ thread_local! {
 
 /// Exercise raw (lossy UTF-8 when necessary) and token-aware splice modes.
 /// A recovered CST is a refusal, not an admitted unit.
+///
+/// # Panics
+/// Panics when a parser result violates the diagnostic-location oracle.
 #[trace("FR-002-AC-6")]
 pub fn fuzz_fr_002_ac_6(data: &[u8]) {
     let data = &data[..data.len().min(MAX_INPUT_BYTES)];
