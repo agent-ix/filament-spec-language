@@ -213,6 +213,9 @@ pub(crate) fn check_forms(
                 cause: Box::new(CheckCause::MissingQualifiedName(form.grammar.clone())),
             }]);
         };
+        let model_name = form.grammar.name.rsplit_once("::").map(|(model, _)| model);
+        let time_source =
+            model_name.and_then(|model| time_sources.iter().find(|source| source.model == model));
 
         // FSpec FR-800: a grammar that is a model object type selects plan
         // synthesis, whose candidate is the plan and whose domain is the
@@ -242,9 +245,7 @@ pub(crate) fn check_forms(
                         &named,
                         form,
                         object,
-                        alias.as_deref().and_then(|alias| {
-                            time_sources.iter().find(|source| source.model == alias)
-                        }),
+                        time_source,
                         source_owners.get(&form.name.name).unwrap_or(source),
                         package_name,
                         &location,
