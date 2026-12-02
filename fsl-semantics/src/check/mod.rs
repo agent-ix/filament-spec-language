@@ -150,6 +150,7 @@ pub use lowering::{protocol_site, ProtocolSite, RelatedSide};
 mod extension;
 mod hybrid;
 mod hybrid_locus;
+mod hybrid_synthesis;
 mod hyper_clause;
 mod node_key;
 pub mod node_path;
@@ -209,6 +210,7 @@ mod state_model;
 mod step_simulation;
 mod sum_case;
 mod synthesis;
+pub use hybrid_synthesis::{CheckedHybridSynthesis, HybridPlanGoal};
 pub use synthesis::{
     CheckedPlan, CheckedSynthesis, CheckedSynthesisClaim, PlanOperation, PlanPopulation, PlanShape,
 };
@@ -1271,6 +1273,9 @@ pub struct FslCheckedGraph {
     synthesis_claims: Vec<CheckedSynthesisClaim>,
     /// FR-754: checked synthesis expressions retained for the bounded runner.
     syntheses: Vec<CheckedSynthesis>,
+    /// FSpec FR-819: checked hybrid plan declarations, kept outside the
+    /// finite-value synthesis request contract.
+    hybrid_syntheses: Vec<CheckedHybridSynthesis>,
     /// FR-447: every checked hybrid model, in declaration order.
     hybrid_models: Vec<CheckedHybridModel>,
     /// FR-447: every checked hybrid claim, in declaration order.
@@ -1444,6 +1449,7 @@ impl DebugWith for FslCheckedGraph {
             state_graph_claims,
             synthesis_claims,
             syntheses,
+            hybrid_syntheses,
             hybrid_models,
             hybrid_claims,
             hybrid_claim_sites,
@@ -1601,6 +1607,7 @@ impl DebugWith for FslCheckedGraph {
             .field("state_graph_claims", &state_graph_claims)
             .field("synthesis_claims", &synthesis_claims)
             .field("syntheses", &syntheses)
+            .field("hybrid_syntheses", &hybrid_syntheses)
             .field("hybrid_models", &hybrid_models)
             .field("hybrid_claims", &hybrid_claims)
             .field("hybrid_claim_sites", &hybrid_claim_sites)
@@ -3541,6 +3548,11 @@ impl PackageDeclarations {
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
                 models: &self.models,
+                hybrid_models: &self
+                    .hybrids
+                    .iter()
+                    .map(|declaration| declaration.form.name.name.clone())
+                    .collect(),
                 probabilistic: &self.probabilistic,
                 time_sources: &self.time_sources,
                 dispatch_tables: &dispatch_tables,
@@ -5865,6 +5877,16 @@ impl PackageDeclarations {
         if hybrid_exhausted {
             return Err(refusals);
         }
+        let checked_hybrid_syntheses = hybrid_synthesis::check_forms(
+            &self.synthesis_forms,
+            &self.hybrids,
+            &checked_hybrid.models,
+            &checked_hybrid.index,
+            &scope,
+            &self.source_owners,
+            &mut nodes_used,
+            limits.nodes(),
+        )?;
         let checked_hybrid_models = checked_hybrid.models;
         let checked_hybrid_claim_list = checked_hybrid_claims.claims;
         // FR-172: each `hyper` clause and `relation`, checked through the
@@ -7204,7 +7226,8 @@ impl PackageDeclarations {
             }
         }
         let mut lowered_syntheses = Vec::with_capacity(checked_syntheses.len());
-        for (index, checked) in checked_syntheses.iter().enumerate() {
+        for checked in &checked_syntheses {
+            let index = checked.source_index();
             let location = lowering::synthesis_location(index, &checked.form.name.name);
             let Origin::TypeDeclaration { name } = &location.origin else {
                 continue;
@@ -9156,6 +9179,7 @@ impl PackageDeclarations {
                 })
                 .collect(),
             syntheses: checked_syntheses.clone(),
+            hybrid_syntheses: checked_hybrid_syntheses,
             hybrid_models: checked_hybrid_models,
             hybrid_claims: checked_hybrid_claim_list,
             hybrid_claim_sites,
@@ -10796,6 +10820,12 @@ impl FslCheckedGraph {
     /// FR-754: the checked expressions and domain for each synthesis claim.
     pub fn syntheses(&self) -> &[CheckedSynthesis] {
         &self.syntheses
+    }
+
+    /// FSpec FR-819: the checked hybrid plan declarations, whose real-valued
+    /// goals do not use the finite-value synthesis request projection.
+    pub fn hybrid_syntheses(&self) -> &[CheckedHybridSynthesis] {
+        &self.hybrid_syntheses
     }
 
     /// FR-447: every checked hybrid model, in declaration order.

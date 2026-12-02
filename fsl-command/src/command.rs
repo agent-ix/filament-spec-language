@@ -7,6 +7,7 @@ mod dependency_manifest;
 mod export;
 mod flow;
 mod handoff;
+mod hybrid_plan_synthesis;
 mod items;
 pub mod limits;
 mod model_based_test;

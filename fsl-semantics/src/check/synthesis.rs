@@ -52,6 +52,8 @@ impl CheckedSynthesisClaim {
 /// One synthesis declaration after its names and expressions pass S3.
 #[derive(Clone, Debug)]
 pub struct CheckedSynthesis {
+    /// The declaration's position in the source synthesis list.
+    pub(crate) source_index: usize,
     /// The S2 declaration and its authored spans.
     pub(crate) form: fsl_forms::SynthesisForm,
     /// The resolved candidate grammar type.
@@ -72,6 +74,11 @@ pub struct CheckedSynthesis {
 }
 
 impl CheckedSynthesis {
+    /// The source-order position used by S4 locations for this declaration.
+    pub fn source_index(&self) -> usize {
+        self.source_index
+    }
+
     /// The authored declaration name used by checked-package claim selection.
     pub fn name(&self) -> &str {
         &self.form.name.name
@@ -154,6 +161,9 @@ pub(crate) struct SynthesisCheckContext<'a> {
         &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
     pub(crate) package_name: &'a str,
     pub(crate) models: &'a [super::lowering::AdmittedModel],
+    /// Names of hybrid declarations; their plan syntheses use the separate
+    /// FSpec FR-819 checked representation.
+    pub(crate) hybrid_models: &'a std::collections::BTreeSet<String>,
     pub(crate) probabilistic: &'a [super::ProbabilisticDeclaration],
     pub(crate) time_sources: &'a [super::temporal_clause::ModelTimeSource],
     pub(crate) dispatch_tables: &'a [super::DispatchTable],
@@ -181,6 +191,7 @@ pub(crate) fn check_forms(
         source_owners,
         package_name,
         models,
+        hybrid_models,
         probabilistic,
         time_sources,
         dispatch_tables,
@@ -190,6 +201,9 @@ pub(crate) fn check_forms(
     let mut checked = Vec::with_capacity(forms.len());
     let mut nodes_used = 0_u64;
     for (index, form) in forms.iter().enumerate() {
+        if hybrid_models.contains(&form.grammar.name) {
+            continue;
+        }
         let location = super::lowering::synthesis_location(index, &form.name.name);
         let satisfies_location =
             super::lowering::synthesis_satisfies_location(index, &form.name.name);
@@ -348,6 +362,7 @@ pub(crate) fn check_forms(
             (None, Vec::new())
         };
         checked.push(CheckedSynthesis {
+            source_index: index,
             form: form.clone(),
             grammar,
             domain,

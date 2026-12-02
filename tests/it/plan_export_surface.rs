@@ -1536,11 +1536,10 @@ const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 /// The reference hybrid provider (FR-1019) to register beside
 /// `Engines::fsl()` through `run_with_providers` (FR-1021: the engine set is
-/// a library parameter, never a request member). Until FR-1019's
-/// `Engine::hybrid` reference descriptor exists this registers none, so the
-/// provider-backed assertions below fail as they should.
+/// a library parameter, never a request member).
 fn reference_hybrid_providers() -> Vec<fsl_analyze::analyze::Engine> {
-    Vec::new()
+    vec![fsl_analyze::analyze::Engine::hybrid_reference()
+        .expect("the reference hybrid provider is registered")]
 }
 
 /// Runs `unit` with the `synthesis` member through `run_with_providers`
@@ -1598,7 +1597,6 @@ fn tank_member(grid: Option<Value>) -> Value {
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-2")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-3")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-4")]
-#[ignore = "QSL-2874: hybrid plan synthesis is not implemented yet"]
 fn a_hybrid_model_plans_through_its_provider() {
     let grid = || Some(rational("1", "1"));
     let (_, value) = run_with_providers(
@@ -1640,7 +1638,6 @@ fn a_hybrid_model_plans_through_its_provider() {
 #[trace("TC-2871", "FR-1021-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-8")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
-#[ignore = "QSL-2874: the hybrid plan request reader is not implemented yet"]
 fn a_hybrid_plan_request_reads_an_exact_grid_and_no_engine_member() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
     for (grid, cause) in [
