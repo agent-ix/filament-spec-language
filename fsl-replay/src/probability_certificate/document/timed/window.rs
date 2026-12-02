@@ -1031,12 +1031,10 @@ pub(super) fn check_measure_values(
     ProbabilityDocumentError,
 > {
     let malformed = || {
-        Err(ExactProbabilityCertificateCheck::Rejected(
-            ProbabilityCertificateRejection {
-                rule: ProbabilityCertificateRule::Malformed,
-                at: ProbabilityCertificateLocus::Member("values"),
-            },
-        ))
+        ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            rule: ProbabilityCertificateRule::Malformed,
+            at: ProbabilityCertificateLocus::Member("values"),
+        })
     };
     // Each row's key is compared as written with the rebuilt graph's own
     // FR-920 key, in canonical key order (FR-920-AC-13).
@@ -1058,7 +1056,7 @@ pub(super) fn check_measure_values(
         || !ranking_keys_match
         || !ranks_zero
     {
-        return Ok(malformed());
+        return Ok(Err(malformed()));
     }
     for row in &document.values {
         super::super::measure::check_value_bits(&row.value, limits.scalar_bits)?;
@@ -1353,36 +1351,6 @@ pub(super) fn check_with(
         storage, None, None,
     )
     .map(|checked| checked.map(|(checked, _)| checked))
-}
-
-/// Check an inner timed-window certificate from an independently rebuilt
-/// activation root and the `on each` instance reference.
-#[implements("FR-204-AC-57")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
-)]
-pub(super) fn check_with_starts(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-    document: ProbabilityCertificateDocument,
-    timed: &TimedSystem<'_, '_>,
-    route: TimedProbabilityRoute,
-    scale: u64,
-    bound: Option<&Bound>,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
-    binding: Option<&filament_exact::ObjectReference>,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_with_options(
-        system, claim, document, timed, route, scale, bound, None, limits, cancel, meter, storage,
-        starts, binding,
-    )?
-    .map(|(checked, _)| checked)
-    .ok_or(ProbabilityDocumentError::ObjectiveMismatch)
 }
 
 /// Check the timed-window document and return the independently rebuilt

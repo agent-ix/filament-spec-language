@@ -437,7 +437,7 @@ fn reset_certificate(
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<OnEachWindowReset, fsl_replay::ProbabilityDocumentError> {
-    use crate::exact_probabilistic::{ProductAction, UnboundedObjective};
+    use crate::exact_probabilistic::UnboundedObjective;
     let Some((product, terminal)) = crate::exact_probabilistic::build_reset_process(prefix, active)
         .map_err(|_| fsl_replay::ProbabilityDocumentError::Unsupported)?
     else {

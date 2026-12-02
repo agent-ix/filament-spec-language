@@ -714,6 +714,7 @@ fn a_combination_of_windows_needs_regions_and_a_window_over_a_combination_is_dec
 ///   it) setting `inflight`; that position has `not late` and needs `late`
 ///   within [1, 2]; `right` fires at `t + 2`, so `t = 0`. Value 1 iff
 ///   `t = 0`, else 0.
+///
 /// So `t = 0` gives 1/2, `t = 1` gives 1/2, `t` in (0, 1) gives 0: minimum 0
 /// and maximum 1/2.
 #[trace("TC-2490", "FR-921-AC-5")]
