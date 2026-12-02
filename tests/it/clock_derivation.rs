@@ -619,7 +619,6 @@ fn a_finite_domain_hyper_clause_emits_one_row_per_trace_on_its_domain_binder() {
 #[trace("TC-3007", "FR-488-AC-27")]
 #[trace("FSpec-TC-346", "FSpec-FR-402-AC-10")]
 #[test]
-#[ignore = "QSL-2497: a repeated quantifier variable is not refused at the hyperproperty Shape step yet"]
 fn a_repeated_quantifier_variable_is_refused_at_the_hyperproperty_shape() {
     use filament_contract_model::{
         CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCause,
