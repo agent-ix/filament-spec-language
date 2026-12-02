@@ -138,7 +138,7 @@ fn rewrite(depth: usize, repeated: bool) -> (u64, Vec<u8>) {
 }
 
 #[test]
-#[trace("FSpec-FR-322-AC-137", "FR-869-AC-11")]
+#[trace("FSpec-FR-322-AC-137")]
 fn structural_index_rewrite_keeps_allocation_linear_in_chain_depth() {
     let (small, _) = rewrite(256, false);
     let (large, _) = rewrite(512, false);
@@ -147,7 +147,7 @@ fn structural_index_rewrite_keeps_allocation_linear_in_chain_depth() {
 }
 
 #[test]
-#[trace("FSpec-FR-322-AC-137", "FR-869-AC-11")]
+#[trace("FSpec-FR-322-AC-137")]
 fn structural_index_rewrite_reference_and_one_pass_preserve_the_same_identity_bytes() {
     let (_, one_pass) = rewrite(32, false);
     let (_, repeated) = rewrite(32, true);
