@@ -101,7 +101,7 @@ impl CheckedSynthesis {
         if !self.is_hybrid_plan() {
             return None;
         }
-        let expression = &self.form.satisfies.expression.expression;
+        let expression = &self.form.satisfies.expression;
         let fsl_forms::ExprNode::Binary {
             operator: fsl_forms::BinaryOperator::Equal,
             left,
@@ -110,19 +110,19 @@ impl CheckedSynthesis {
         else {
             return None;
         };
-        let fsl_forms::ExprNode::Field { operand, field, .. } = expression.at(*left).node() else {
+        let fsl_forms::ExprNode::Field { operand, field, .. } = expression.at(left).node() else {
             return None;
         };
         if field != "mode" {
             return None;
         }
-        let fsl_forms::ExprNode::Field { field, .. } = expression.at(*operand).node() else {
+        let fsl_forms::ExprNode::Field { field, .. } = expression.at(operand).node() else {
             return None;
         };
         if field != "final" {
             return None;
         }
-        let fsl_forms::ExprNode::Name(name) = expression.at(*right).node() else {
+        let fsl_forms::ExprNode::Name(name) = expression.at(right).node() else {
             return None;
         };
         (name.segments.len() >= 3
