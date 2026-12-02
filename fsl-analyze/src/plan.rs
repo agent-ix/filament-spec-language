@@ -434,17 +434,15 @@ fn consumes_initial(package: &CheckedPackage, node: &VerificationPlanNode) -> bo
 
 #[implements("FSpec-FR-192-AC-14")]
 fn selected_frame(package: &CheckedPackage, node: &VerificationPlanNode) -> bool {
-    let Ok(requested) = serde_json::to_value(&node.claim.node) else {
-        return false;
-    };
     std::iter::once(package)
         .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
         .flat_map(|candidate| candidate.graph().semantic_graph().nodes())
         .any(|selected| {
-            serde_json::to_value(fsl_semantics::check::wire_id::structural_id(
-                &selected.key(),
-            ))
-            .is_ok_and(|identity| identity == requested)
+            node.claim
+                .node
+                .matches_structural(&fsl_semantics::check::wire_id::structural_id(
+                    &selected.key(),
+                ))
                 && selected.node_tag() == fsl_semantics::check::NodeTag::State
                 && selected.semantic_form() == "frame"
         })
