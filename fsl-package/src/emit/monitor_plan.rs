@@ -1423,9 +1423,7 @@ pub(super) fn finish(
         .map(|data| use_budget.copy_term_data(data))
         .transpose()?;
     if let Some(data) = &mut checked_term_data {
-        for (old, new) in changes {
-            super::replace_term_data_node(data, old, new, use_budget)?;
-        }
+        super::replace_term_data_node(data, changes, Some(&mut *use_budget))?;
         super::value_validity_requirements::ordinals::relabel_term_data_with_budget(
             &renumbered,
             &synthetics,

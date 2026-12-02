@@ -709,6 +709,16 @@ fn settle<T: SubjectTransition>(
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
         ),
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         ModelCheckOutcome::Reduction { cause, .. } => match cause {
             ReductionCause::Unsupported { reduction } => {
                 Row::unsupported(UnavailabilityCause::UnsupportedReduction {
@@ -807,7 +817,10 @@ fn settle<T: SubjectTransition>(
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::FamilyIncomplete(cause),
                 ..
-            }) => Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None),
+            }) => Row::stopped_run(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
@@ -1021,9 +1034,10 @@ impl Row {
                 };
                 Self::incomplete(cause, limit_reached)
             }
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
-                Self::incomplete(IncompleteCause::FamilySemanticIncomplete(cause), None)
-            }
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => Self::incomplete(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
                 Self::inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
             }
@@ -1152,7 +1166,7 @@ mod family_incomplete_settlement_tests {
         assert!(matches!(
             row.value,
             TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
-                if actual == cause
+                if actual.as_ref() == &cause
         ));
     }
 }

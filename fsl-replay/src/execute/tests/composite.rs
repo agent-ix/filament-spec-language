@@ -23,7 +23,7 @@ struct Fixture {
 
 fn fixture(body: &str) -> Fixture {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{body}");
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     Fixture {
         source,
         compiled,
@@ -55,7 +55,7 @@ fn fixture_with_raised_limits(body: &str) -> Fixture {
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &crate::spine::DependencyInput::default(),
         raised,
     )

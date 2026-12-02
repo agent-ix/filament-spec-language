@@ -4215,7 +4215,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             UNIT.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits {
                 checking: CheckingLimits::new(4),
@@ -4262,7 +4262,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4296,7 +4296,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4328,7 +4328,7 @@ mod tests {
                 SourceIdentity::new("a", "u"),
                 "unit.native",
                 unit.as_bytes(),
-                &BTreeMap::new(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
             )
@@ -4484,7 +4484,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4519,7 +4519,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4666,7 +4666,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )

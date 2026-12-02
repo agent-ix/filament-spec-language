@@ -14,6 +14,8 @@ use fsl_analyze::analyze::{
 };
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     CertificateRule, Certification, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
@@ -2188,6 +2190,66 @@ fn elapsed_quantile_at_most_is_certified() {
     assert_eq!(proved_value(&record), ratio(2, 5));
     assert_eq!(doc["kind"], "exact");
     assert!(accepted(&world, "AtMostTwo", &doc));
+}
+
+/// FR-203-AC-27: an elapsed quantile keeps one checked value for every
+/// admitted model initial state, and replay accepts the complete document.
+#[trace("FR-203-AC-27")]
+#[test]
+fn elapsed_quantile_checks_every_initial_product_root() {
+    let world =
+        quantiles().with_initial_states(&[(0, false, false, false), (1, false, false, false)]);
+    let record = settle(&world, "AtMostTwo");
+    assert!(matches!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Proved { .. })
+    ));
+    let doc = document(&record);
+    assert!(accepted(&world, "AtMostTwo", &doc));
+
+    let system = ModelSystem::new(world.request()).expect("the timed subject admits");
+    let initial_semantics = system
+        .initial()
+        .into_iter()
+        .map(|state| {
+            let bytes = system
+                .state_key(&state, Default::default())
+                .expect("the initial model state has a key")
+                .0;
+            let value: Value = serde_json::from_slice(&bytes).expect("model key JSON");
+            value["semantic"].clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(initial_semantics.len(), 2);
+    assert_ne!(initial_semantics[0], initial_semantics[1]);
+
+    fn contains_json(root: &Value, wanted: &Value) -> bool {
+        root == wanted
+            || match root {
+                Value::Array(values) => values.iter().any(|value| contains_json(value, wanted)),
+                Value::Object(values) => values.values().any(|value| contains_json(value, wanted)),
+                _ => false,
+            }
+    }
+
+    let value_rows = doc["values"].as_array().expect("document value rows");
+    let represented_model_keys = value_rows
+        .iter()
+        .map(|row| {
+            let encoded = row["state"].as_str().expect("product key text");
+            let bytes = URL_SAFE_NO_PAD.decode(encoded).expect("product key base64");
+            let key: Value = serde_json::from_slice(&bytes).expect("product key JSON");
+            key
+        })
+        .collect::<Vec<_>>();
+    for initial in initial_semantics {
+        assert!(
+            represented_model_keys
+                .iter()
+                .any(|key| contains_json(key, &initial)),
+            "elapsed document omitted initial semantic state: {initial}"
+        );
+    }
 }
 
 /// FR-877-AC-2 (certificate half): AC-1's item with its initial value set to

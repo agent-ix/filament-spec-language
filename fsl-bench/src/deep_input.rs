@@ -15,7 +15,6 @@
 
 use ix_trace_rs::implements;
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use filament_exact::Cancel;
@@ -241,7 +240,13 @@ impl DeepInput {
             parser,
         )?
         .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)?.into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &cancel,
+        )?
+        .into_value();
         let checked = check(
             &parsed,
             String::from("fsl-bench"),

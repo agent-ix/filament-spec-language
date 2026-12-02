@@ -772,7 +772,11 @@ pub fn checked_model_subject<'a>(
 fn replay_documents(
     binding: &SubjectBinding<'_>,
 ) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-    let mut documents: Vec<_> = binding.packages.values().cloned().collect();
+    let mut documents: Vec<Vec<u8>> = binding
+        .packages
+        .values()
+        .map(|bytes| bytes.as_ref().clone())
+        .collect();
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)
             .map_err(document::effect_decision::ReceiptError::into_replay_error)?
@@ -1289,6 +1293,19 @@ pub struct AnalyzeLimits {
     /// coverage"), each over the published default and each refused when an
     /// item states the same limit itself.
     pub engines: EngineBounds,
+    /// Search identity and spill strategy forwarded to each exact state-key
+    /// EN-1 route (FR-126-AC-33, FR-126-AC-34).
+    pub model_check_search: ModelCheckSearchOptions,
+}
+
+/// Opt-in search settings shared by EN-1 analysis routes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ModelCheckSearchOptions {
+    /// Use inexact fingerprints for state coalescing; found evidence is still
+    /// replayed through its route's ordinary path.
+    pub fingerprint: Option<crate::model_check::FingerprintOptions>,
+    /// Positive resident-memory ceiling for frontier and seen-set storage.
+    pub spill_memory_ceiling_bytes: Option<u64>,
 }
 
 impl AnalyzeLimits {
@@ -1338,6 +1355,7 @@ impl AnalyzeLimits {
             read,
             replay: fsl_replay::ReplayLimits::default(),
             engines: EngineBounds::default(),
+            model_check_search: ModelCheckSearchOptions::default(),
         }
     }
 }
@@ -2390,6 +2408,21 @@ impl Engines {
         Ok(())
     }
 
+    /// Ask the first registered in-process hybrid engine to validate one
+    /// FR-819 plan candidate. Engines that only support ordinary hybrid
+    /// claims are skipped until they implement the plan request.
+    #[implements("FR-1021-AC-3")]
+    pub fn solve_hybrid_plan(
+        &self,
+        request: &fsl_replay::HybridPlanSolveRequest<'_>,
+        cancel: &Cancel,
+    ) -> Option<fsl_replay::HybridPlanAnswer> {
+        self.engines
+            .iter()
+            .find_map(|engine| engine.hybrid_provider())
+            .map(|provider| provider.solve_plan(request, cancel))
+    }
+
     pub(crate) fn get(&self, backend: &BackendId) -> Option<&Engine> {
         self.engines.iter().find(|engine| engine.id() == backend)
     }
@@ -2733,6 +2766,8 @@ pub(crate) enum Refusal {
     /// `failed` with the refusal's diagnostic and its detail (FR-750
     /// "Replay refusals": the invariant a checked package broke).
     FailedWithDetail(CatalogCode, Box<serde_json::Map<String, serde_json::Value>>),
+    /// FR-331 provider-defined EN-1 spill storage failure.
+    SpillStorage(fsl_replay::SpillStorageFailure),
     /// FR-750: `unsupported`, `unsupported_construct`/`expression-form`, the
     /// detail of a hybrid provider's construct outside its class, which the
     /// record completes with the backend.
@@ -4029,7 +4064,7 @@ fn claim_terminal(
         Ok(Outcome::FamilyIncomplete(cause)) => TerminalRecord::incomplete(
             index,
             backend,
-            IncompleteCause::FamilySemanticIncomplete(cause.clone()),
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
         ),
         Err(refusal) => TerminalRecord::declined_with(
             index,
@@ -4502,6 +4537,10 @@ fn settle(
         ),
         EngineReport::Refused(Refusal::Failed(code)) => record(
             terminal(TerminalRecord::failed_with(index, backend, code)),
+            None,
+        ),
+        EngineReport::Refused(Refusal::SpillStorage(cause)) => record(
+            terminal(TerminalRecord::spill_storage_failed(index, backend, cause)),
             None,
         ),
         EngineReport::Refused(Refusal::FailedWithDetail(code, detail)) => record(

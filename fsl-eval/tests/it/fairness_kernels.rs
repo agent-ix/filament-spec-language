@@ -18,6 +18,7 @@ use fsl_eval::fairness::{
     FairnessError, Graph, Identity, LassoFairness, LoopStep, Outcome, Strength, Vertex,
     VisibilityPair,
 };
+use ix_trace_rs::trace;
 
 use crate::support::automata::{letter, negated_liveness};
 
@@ -856,17 +857,14 @@ fn first_passing(graph: &Graph, constraints: &[Constraint]) -> Option<Vec<usize>
 
 /// FR-228-AC-5: on `p`, `q`, `r` with `p -> q`, `q -> p`, `r -> q` (thread
 /// `a`, identity 20 to 22) and `q -> r` (a stale load by `b`, 10), `p`
-/// accepting, the filter removes `q -> r`, decomposes into `{p, q}` and
+/// accepting, the filter removes `q -> r`, decomposes into `{p, q}` then
 /// `{r}`, and passes `{p, q}`, whose loop meets the lasso form.
-#[ix_trace_rs::trace("TC-673", "FR-228-AC-5")]
+#[trace("TC-673", "FR-228-AC-5")]
 #[test]
 fn a_load_free_sub_loop_of_a_stale_scc_passes() {
-    let (graph, _) = synthesized(
-        3,
-        &[(0, 1, 20), (1, 0, 21), (2, 1, 22), (1, 2, STALE)],
-        &[0],
-        &[],
-    );
+    let edges = [(0, 1, 20), (1, 0, 21), (2, 1, 22), (1, 2, STALE)];
+    let edge_ids: BTreeSet<_> = edges.iter().map(|(_, _, edge)| id(*edge)).collect();
+    let (graph, _) = synthesized(3, &edges, &[0], &[]);
     let analyses = analyze(
         &graph,
         &graph.vertices().collect(),
@@ -878,8 +876,11 @@ fn a_load_free_sub_loop_of_a_stale_scc_passes() {
         panic!("a visibility refinement, got {:?}", analyses[0].outcome());
     };
     assert_eq!(constraints, &[0]);
-    let mut parts: Vec<Vec<usize>> = sub.iter().map(indices).collect();
-    parts.sort();
+    for part in sub {
+        let removed: BTreeSet<_> = part.removed().intersection(&edge_ids).copied().collect();
+        assert_eq!(removed, BTreeSet::from([id(10)]));
+    }
+    let parts: Vec<Vec<usize>> = sub.iter().map(indices).collect();
     assert_eq!(parts, [vec![0, 1], vec![2]]);
     assert_eq!(first_passing(&graph, &[visibility()]), Some(vec![0, 1]));
     let pq = [
@@ -915,7 +916,7 @@ fn the_passing_component_keeps_only_the_edges_the_decomposition_kept() {
 /// `s -> r`; `{p, q}` passes. With `p` the only accepting state, ADR-019
 /// FS-2 (a) rejects `{r, s}` for its missing acceptance before any
 /// fairness rule; with `s` accepting too the second level's removal shows.
-#[ix_trace_rs::trace("TC-673", "FR-228-AC-7")]
+#[trace("TC-673", "FR-228-AC-7")]
 #[test]
 fn a_second_pair_fails_only_at_the_second_level() {
     let edges = [
@@ -926,6 +927,14 @@ fn a_second_pair_fails_only_at_the_second_level() {
         (1, 2, 30),
         (3, 2, 40),
     ];
+    let edge_ids: BTreeSet<_> = edges.iter().map(|(_, _, edge)| id(*edge)).collect();
+    // The child mask also carries the already-removed parent edge.
+    let second_scope: BTreeSet<_> = edges
+        .iter()
+        .filter(|(from, to, _)| (2..=3).contains(from) && (2..=3).contains(to))
+        .map(|(_, _, edge)| id(*edge))
+        .chain([id(30)])
+        .collect();
     let constraints = [
         Constraint::visibility([id(30)], [id(31)]),
         Constraint::visibility([id(40), id(41)], [id(41)]),
@@ -947,6 +956,10 @@ fn a_second_pair_fails_only_at_the_second_level() {
             panic!("a first-level refinement, got {:?}", analyses[0].outcome());
         };
         assert_eq!(first, &[0]);
+        for part in sub {
+            let removed: BTreeSet<_> = part.removed().intersection(&edge_ids).copied().collect();
+            assert_eq!(removed, BTreeSet::from([id(30)]));
+        }
         let rs = sub
             .iter()
             .find(|analysis| indices(analysis) == [2, 3])
@@ -956,11 +969,23 @@ fn a_second_pair_fails_only_at_the_second_level() {
             (
                 Outcome::UnfairVisibility {
                     constraints: second,
-                    ..
+                    sub: second_sub,
                 },
                 Some(expected),
             ) => {
                 assert_eq!(second, &expected);
+                assert_eq!(
+                    second_sub.iter().map(indices).collect::<Vec<_>>(),
+                    [vec![2], vec![3]]
+                );
+                for part in second_sub {
+                    let removed: BTreeSet<_> = part
+                        .removed()
+                        .intersection(&second_scope)
+                        .copied()
+                        .collect();
+                    assert_eq!(removed, BTreeSet::from([id(30), id(40)]));
+                }
             }
             (other, expected) => panic!("{{r, s}}: {other:?}, expected {expected:?}"),
         }
@@ -1034,7 +1059,7 @@ fn a_strong_constraint_and_a_visibility_pair_refine_in_one_step() {
 /// stale on `e5`, `e6`, `e7` and pair B on `e4`, `e5`, `e6`, neither fresh.
 /// The one step removes both pairs' edges, components rank by their
 /// earliest-discovered state, and the first passing component is `{1}`.
-#[ix_trace_rs::trace("TC-673", "FR-228-AC-9")]
+#[trace("TC-673", "FR-228-AC-9")]
 #[test]
 fn both_pairs_refine_in_one_step_and_components_rank_by_discovery() {
     let pair_a = Constraint::visibility([id(105), id(106), id(107)], []);
@@ -1070,6 +1095,12 @@ fn both_pairs_refine_in_one_step_and_components_rank_by_discovery() {
         panic!("one refinement step, got {:?}", analyses[0].outcome());
     };
     assert_eq!(failing, &[0, 1]);
+    for part in sub {
+        assert_eq!(
+            part.removed(),
+            &BTreeSet::from([id(104), id(105), id(106), id(107)])
+        );
+    }
     let parts: Vec<Vec<usize>> = sub.iter().map(indices).collect();
     assert_eq!(parts, [vec![0], vec![1], vec![2]]);
     assert_eq!(first_passing(&graph, &constraints), Some(vec![1]));

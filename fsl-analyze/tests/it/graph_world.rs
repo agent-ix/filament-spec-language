@@ -644,6 +644,8 @@ impl World {
         limits: ModelCheckLimits,
     ) -> StateGraphRequest<'w> {
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: self.subject(keys, UNLIMITED),
             temporal_clock_selections: crate::fill::tcb_01_event_position_selection(&self.package),
             items,

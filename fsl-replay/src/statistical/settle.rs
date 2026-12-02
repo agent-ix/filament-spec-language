@@ -82,6 +82,7 @@ impl StatisticalRecord {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => None,
         }
     }
@@ -192,9 +193,11 @@ pub fn settle_statistical(
                 required: Some(required.clone()),
             })),
             StatisticalStop::Expansion(stop) => expansion_stop(stop, subject),
-            StatisticalStop::FamilyIncomplete(cause) => StatisticalRecord::of(
-                TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause.clone())),
-            ),
+            StatisticalStop::FamilyIncomplete(cause) => {
+                StatisticalRecord::of(TerminalValue::Incomplete(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+                ))
+            }
             StatisticalStop::IdleTailUndecided(stop) => StatisticalRecord::of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop.clone())),
             ),
@@ -223,7 +226,7 @@ pub fn settle_statistical(
                 }
                 StatisticalUnsupported::NotStochastic { state, identity } => {
                     UnavailabilityCause::NotStochastic {
-                        state: state.clone(),
+                        state: crate::proof_result::NotStochasticState::Model(state.clone()),
                         identity: identity.clone(),
                     }
                 }
@@ -392,7 +395,7 @@ fn predicate_refused(outcome: &ClauseOutcome) -> StatisticalRecord {
             }))
         }
         ClauseOutcome::FamilyIncomplete(cause) => StatisticalRecord::of(TerminalValue::Incomplete(
-            IncompleteCause::FamilySemanticIncomplete(cause.clone()),
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
         )),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)

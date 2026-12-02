@@ -399,6 +399,7 @@ fn enumerate_controlled(
     }
     Ok((
         CheckerGraph {
+            initial_states: vec![root.clone()],
             initial: root,
             states,
             scheduler_actions: Default::default(),

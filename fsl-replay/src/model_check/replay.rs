@@ -1327,9 +1327,10 @@ pub fn replay_model_trace_from_package(
             .iter()
             .map(|artifact| artifact.bytes.len()),
     )?;
-    let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
-            .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
+    let packages = fsl_semantics::model::intake::package_input_shared(
+        request.byte_provision().package_documents(),
+    )
+    .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = limits.spine.imports;
     let mut budget = read_limits
@@ -1830,9 +1831,10 @@ pub fn replay_protocol_trace_from_package(
             .iter()
             .map(|artifact| artifact.bytes.len()),
     )?;
-    let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
-            .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
+    let packages = fsl_semantics::model::intake::package_input_shared(
+        request.byte_provision().package_documents(),
+    )
+    .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = limits.spine.imports;
     let mut budget = read_limits

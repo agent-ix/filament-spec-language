@@ -122,7 +122,10 @@ pub fn package_input_from_sources<'a>(
     }
     let mut packages = super::PackageInput::new();
     for (identity, bytes) in documents {
-        if packages.insert(identity.clone(), bytes).is_some() {
+        if packages
+            .insert(identity.clone(), std::sync::Arc::new(bytes))
+            .is_some()
+        {
             return Err(super::ModelRefusal {
                 code: fsl_foundation::Code::InvalidPackage,
                 cause: super::ModelRefusalCause::ConflictingPackage {

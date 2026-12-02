@@ -19,6 +19,7 @@ pub(crate) mod digitisable;
 pub(crate) mod fair_summary;
 pub(crate) mod fair_walk;
 pub(crate) mod false_extension;
+mod fingerprint;
 mod graph;
 mod hyper;
 mod initial;
@@ -37,6 +38,7 @@ mod scc;
 #[cfg(test)]
 pub(crate) mod scripted;
 pub mod smt;
+mod spill;
 mod state_graph;
 mod state_key_index;
 
@@ -50,6 +52,7 @@ pub use check::{
 pub(crate) use check::{
     check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
 };
+pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
@@ -83,6 +86,9 @@ pub use relation::{
 };
 pub use request::{RequestRefusal, SubjectContext};
 pub use scc::Component;
+#[cfg(feature = "test-support")]
+pub use spill::inject_failure_once as inject_spill_failure_once;
+pub use spill::SpillStorageError;
 pub use state_graph::{
     check_and_settle_state_graph, check_state_graph, ExploredStateGraph, GraphEdge, GraphNode,
     GraphStats, NodeIndex, PredicateLabel, SettledStateGraphRun, StateGraphItem,

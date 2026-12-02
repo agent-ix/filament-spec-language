@@ -70,7 +70,7 @@ fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 
         .edges
         .iter()
         .flat_map(|edge| &edge.rewards)
-        .map(|(name, value)| {
+        .filter_map(|(name, value)| {
             assert!(
                 allowed.contains(&name.as_str()),
                 "{claim}: reward {}",
@@ -82,7 +82,6 @@ fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 
             };
             (name.as_str() == reward).then_some(cost)
         })
-        .flatten()
         .filter(|cost| *cost != 0)
         .collect();
     let [cost] = costs[..] else {

@@ -5899,7 +5899,7 @@ impl<'c> Builder<'_, '_, 'c> {
             racers.push((window, conditioned));
         }
         if free && !matches!(self.form, Form::MeanTime { .. }) {
-            self.refuse_undecided_free_delays(state, local, &windows, reached)?;
+            self.refuse_undecided_free_delays(at, state, local, &windows, reached)?;
         }
         if racers.is_empty() && free {
             if !matches!(self.form, Form::MeanTime { .. }) {
@@ -5985,6 +5985,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-203-AC-17")]
     fn refuse_undecided_free_delays(
         &mut self,
+        at: usize,
         state: &DState,
         local: &Rc<Local>,
         windows: &[Window],
@@ -5993,10 +5994,12 @@ impl<'c> Builder<'_, '_, 'c> {
         let mut enabled = self.enabled(local, &state.model, &state.clocks)?;
         enabled.retain(|action| self.given(&action.identity.operation).is_none());
         if enabled.len() >= 2 {
-            return Err(ProductRefusal::WorkloadFreeDelays(
-                fsl_replay::WorkloadFreeDelayRefusal::ManyFreeEnabled,
-            )
-            .into());
+            let transition = enabled
+                .first()
+                .and_then(|action| action.draws.first())
+                .ok_or_else(|| fault("a-free-delay-refusal-has-an-enabled-transition"))?
+                .transition;
+            return self.not_stochastic(at, transition);
         }
         if reached >= 1 {
             for action in &enabled {
@@ -6005,14 +6008,34 @@ impl<'c> Builder<'_, '_, 'c> {
                     .find(|window| window.identity == action.identity)
                     .is_some_and(|window| !window.contains(1, reached));
                 if closes {
-                    return Err(ProductRefusal::WorkloadFreeDelays(
-                        fsl_replay::WorkloadFreeDelayRefusal::ClosesBeforeFiring,
-                    )
-                    .into());
+                    let transition = action
+                        .draws
+                        .first()
+                        .ok_or_else(|| fault("a-free-delay-refusal-has-an-enabled-transition"))?
+                        .transition;
+                    return self.not_stochastic(at, transition);
                 }
             }
         }
         Ok(())
+    }
+
+    #[implements("FR-203-AC-17")]
+    fn not_stochastic(
+        &self,
+        at: usize,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+    ) -> Step<()> {
+        let state = self.nodes[at]
+            .key
+            .certificate_state
+            .clone()
+            .ok_or_else(|| fault("a-digital-not-stochastic-refusal-has-a-product-key"))?;
+        Err(ProductRefusal::NotStochastic {
+            state,
+            identity: transition.clone(),
+        }
+        .into())
     }
 
     /// A single unambiguous free identity retains FR-204's existing workload

@@ -15,7 +15,9 @@ use crate::hyper_projected_support::{aligned, AGREE, IDLE, MID_OPERATION};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{Cancel, Charge, ChargePoint, Identifier, Meter, Undefined};
-use fsl_analyze::model_check::ModelCheckRefusal;
+use fsl_analyze::model_check::{
+    FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal,
+};
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::Limits;
@@ -135,6 +137,34 @@ fn a_projected_body_with_a_state_test_disjunct_keeps_the_other_disjunct() {
     let counterexample = refuted(run(&leaky));
     assert_eq!(counterexample.kind, HyperCounterexampleKind::Projected);
     assert_eq!(counterexample.trace_position, 1);
+}
+
+/// FR-126-AC-33: HP-6's clean fingerprint completion does not produce an
+/// exhaustive hold or closure certificate.
+#[trace("TC-3244", "FR-126-AC-33")]
+#[test]
+fn a_clean_projected_fingerprint_run_reports_collision_bound_metadata() {
+    let held = World::busy(Vault::Busy, &IDLE, &aligned_over(OR_BODY, &[]));
+    let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
+    let outcome = held
+        .run_fingerprinted(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed,
+        })
+        .expect("the fingerprint run completes");
+
+    assert!(
+        matches!(
+            outcome,
+            HyperOutcome::FingerprintComplete {
+            fingerprint_bits: 64,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+            } if fingerprint_seed == [0x11; 32] && fingerprint_key_inputs > 0
+        ),
+        "{outcome:?}"
+    );
 }
 
 /// QSL-923: a body whose first disjunct is itself a disjunction of two state

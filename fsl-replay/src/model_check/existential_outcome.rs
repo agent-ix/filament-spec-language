@@ -50,6 +50,15 @@ pub enum ExistentialOutcome {
         /// The empty path from the initial state.
         stem: ModelPath,
     },
+    /// The inexact product completed without a witness or decisive replay.
+    FingerprintComplete {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact 32-byte HMAC seed.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+    },
     /// A letter of the body has no value at a reachable product state.
     Undefined {
         /// The canonical breadth-first path to the first such product state.

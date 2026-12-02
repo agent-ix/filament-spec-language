@@ -2168,7 +2168,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                     }
                     ConstraintValue::FamilyIncomplete(cause) => {
                         return Err(Halt::Check(TemporalCertificateCheck::Stopped(
-                            IncompleteCause::FamilySemanticIncomplete(cause),
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                         )));
                     }
                 }

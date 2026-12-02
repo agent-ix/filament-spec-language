@@ -63,6 +63,7 @@ its source text; this is the span the tests read.
 ```rust
 pub struct TimeSourceForm {             // time-decl
     pub model: Spanned<Identifier>,
+    pub owner: Option<Spanned<MemberName>>, // optional ::T, shared grammar member-name
     pub source: TimeSourceSyntax,
     pub unit: Spanned<QualifiedName>,
     pub span: Span,
@@ -148,6 +149,12 @@ the type reference `Clock` to `TypeForm::Clock{span}`. `TemporalOperatorForm`
 
 ## Behavior
 
+- S2 SHALL retain the optional `::T` of a time member as its `owner`, with
+  the original member-name spelling and span separate from the model alias.
+  `MemberName` follows the shared grammar's model-owned member-name lexical
+  contract, including reserved word spellings. Neither the alias nor owner
+  is resolved by S1/S2; a missing owner in a bare form is `None`, not an
+  inferred declaration.
 - `time`, `urgent`, `dense`, `tick` and `period` SHALL be contextual words:
   `time` and `urgent` are keywords only at a declaration head, and `dense`,
   `tick` and `period` only inside a `time-decl`. Everywhere else they lex as
@@ -197,6 +204,7 @@ the type reference `Clock` to `TypeForm::Clock{span}`. `TemporalOperatorForm`
 | FR-393-AC-7 | `x: Clock` builds `TypeForm::Clock`; `x: M::Clock` builds a named type form for the qualified name and no `TypeForm::Clock`; a unit that declares an unqualified type named `Clock` fails at S1 with a parse diagnostic at the declared name. | Test (TC-1078) |
 | FR-393-AC-8 | `Clock` and `Quantity<ms>` each build their type form (`TypeForm::Clock` and the `Quantity` type form over `ms`) in every type position: a function parameter and result (`function f(c: Clock): Clock`), a predicate parameter, an operation parameter, a record field, a tuple element, a union payload, a `type Alias = Clock;` target and the argument of `Option`, `Set`, `Sequence`, `Bag`, `OrderedSet` and a map, each with the span of the word; the forms are the same under every facet selection. | Test (TC-1078) |
 | FR-393-AC-9 | In `time invariant All when { true } { forall(e in self.ts: e.x <= 9 ms) and self.x < 12 ms }`, S2 builds the ordinary and quantified bounds in source order; the quantified item is `QuantifiedClockBoundForm{quantifier: ForAll, binder: e, collection: self.ts, clock: e.x, strict: false, bound: 9 ms}` and each form carries its source span. The corresponding `exists(e in self.ts: e.x <= 9 ms)` builds `quantifier: Exists` without an S1/S2 diagnostic so S3 can report its semantic refusal. | Test |
+| FR-393-AC-10 | `time M::Pair dense unit ms;` and `time M::Pair tick M::Pair::step period 1 ms unit ms;` each build a TimeSourceForm with model M, owner Some(Pair), separate original-byte spans for M and Pair, the unchanged unit/source form and whole-form span. Bare `time M dense unit ms;` and the source-object form build owner None. The owner accepts the shared grammar's member-name spellings, including reserved model-owned words; a third name segment is a syntax error. S1/S2 build the same forms under every facet selection and do not resolve either segment. | Test (TC-1078) |
 
 ## Dependencies
 

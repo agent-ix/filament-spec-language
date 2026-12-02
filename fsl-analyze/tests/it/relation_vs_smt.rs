@@ -53,6 +53,8 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
     };
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: vec![ModelSubject {

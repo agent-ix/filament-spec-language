@@ -64,6 +64,8 @@ fn run_over(
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
             subject,
@@ -324,6 +326,8 @@ fn a_capture_initializer_joins_the_activation_footprint() {
     let letters = system.clause_letters(node).expect("the clause has letters");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(&["c"], UNLIMITED),
@@ -656,6 +660,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     simulation: simulation.clone(), proof_bounds: Vec::new(),
                 },
                 item: ModelCheckItem::Clause { clause, letters }, max_depth: None,
+                fingerprint: None, spill_memory_ceiling_bytes: None,
                 limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
                 smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
                     partial_order: reduced, ..Default::default() },

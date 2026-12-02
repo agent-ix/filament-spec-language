@@ -500,7 +500,7 @@ impl Run<'_, '_> {
                 Ok(Reading::Ended(self.meter_stop(counter, totals)))
             }
             ClosedVerdict::FamilyIncomplete(cause) => Ok(Reading::Ended(stopped(
-                IncompleteCause::FamilySemanticIncomplete(cause),
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 None,
                 None,
                 totals,
