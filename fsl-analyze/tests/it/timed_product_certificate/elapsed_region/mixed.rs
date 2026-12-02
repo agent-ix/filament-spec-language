@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Mixed class kernels, complete given support and source-only progress.
 
-use super::super::{
-    is_refuted, objective_mismatch, relabelled, settle_limited, settle_witness_tampered,
-};
+use super::super::{is_refuted, relabelled, settle_limited, settle_witness_tampered};
 use super::{
     document_limits, key, model, parity, quantile, ratio, refutation, set_key, settle,
     skew_with_prefix, structural_refusal, subsystem,
@@ -292,11 +290,11 @@ fn mixed_elapsed_workload_retains_residual_transform_optimization() {
         assert!(accepted(&world, name, &written));
         public_keys(&written);
         for spelling in ["workload", other] {
-            assert!(objective_mismatch(
-                &world,
-                name,
-                &relabelled(&doc, spelling)
-            ));
+            let checked = check(&world, name, &relabelled(&doc, spelling));
+            assert!(
+                matches!(checked, Err(ProbabilityDocumentError::OptimizationMismatch)),
+                "{spelling}: {checked:?}"
+            );
         }
     }
 }
