@@ -95,6 +95,20 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
         let identities = emission
             .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
             .expect("identity rows include the model-union join");
+        let clock_union = emission
+            .selected_model_union_rows()
+            .iter()
+            .find(|row| {
+                row.cases.iter().any(|case| {
+                    matches!(
+                        &case.payload,
+                        filament_contract_model::SelectedModelUnionPayload::Clock {
+                            payload_type
+                        } if payload_type.as_ref() == "ix://filament/native/Clock"
+                    )
+                })
+            })
+            .expect("the emitted identity table retains the union's Clock case");
         let equality = emission
             .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
             .expect("equality witness");
@@ -104,6 +118,16 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             equality,
         };
         let package = bare(&handoff);
+        let package_world = package
+            .world()
+            .expect("the admitted Clock union is reconstructed in the package type world");
+        assert!(
+            package_world
+                .types()
+                .composite(clock_union.type_handle.clone())
+                .is_some(),
+            "the model-union identity row reconstructs Phase"
+        );
         let input = PackageModelInput::of(
             &package,
             request.packages,
