@@ -6680,6 +6680,7 @@ impl<'a> Typer<'a> {
     }
 
     /// The map type a literal takes: its unique expected map type.
+    #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
     fn map_type(
         hint: Option<&ValueType>,
         location: &Location,

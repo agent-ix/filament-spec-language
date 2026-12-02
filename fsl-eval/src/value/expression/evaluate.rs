@@ -78,7 +78,8 @@ use filament_exact::{FloatType, Rational};
 use filament_exact::{Outcome, Refusal, Undefined};
 use filament_semantic_value::catalog::{render_identity, InternalFault};
 use filament_semantic_value::declaration::{
-    operand_value, CompositeShape, EqualityOperator, FieldDeclaration, FieldRef, TypeEnvironment,
+    operand_value, Component, CompositeShape, ConstructionCause, EqualityOperator,
+    FieldDeclaration, FieldRef, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::{compare_enum, EnumMemberIndex};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -91,6 +92,7 @@ use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::stop::{outcome_from_stop, outcome_into_stop, Stop};
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
 use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
@@ -395,6 +397,14 @@ fn size_of(operand: Value) -> Result<Integer, Halt> {
 fn unsupported_construct(what: &'static str) -> Halt {
     Halt::Family(FamilyResult::Refused(Box::new(UnsupportedConstruct {
         what,
+    })))
+}
+
+#[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+fn duplicate_map_key_refusal(location: Location) -> Halt {
+    Halt::Family(FamilyResult::Refused(Box::new(SemanticCheckRefusal {
+        location,
+        cause: Box::new(CheckCause::DuplicateMapKey),
     })))
 }
 
@@ -3201,6 +3211,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-755-AC-2")]
     #[implements("FR-107-AC-21", "FR-107-AC-23")]
     #[implements("FR-262-AC-14")]
+    #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
         if matches!(node.kind(), NodeKind::Case { .. }) {
             if let Some(observation) = self.consequent_observer() {
@@ -3420,6 +3431,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// (or expressed as a refutable `let ... else`, which this lint does not
     /// reach) rather than left to this `deny` -- see each site's own note.
     #[implements("FR-063-AC-7", "FSpec-FR-322-AC-659")]
+    #[implements("FSpec-FR-144-AC-35")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_as(
         &mut self,
@@ -4475,8 +4487,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .chunks_exact(2)
                     .map(|pair| (pair[0].clone(), pair[1].clone()))
                     .collect();
-                let value = filament_exact::from_admitted_map(map_type.clone(), values)
-                    .map_err(|_| invariant("map-construction-rejected"))?;
+                let value = match filament_exact::from_admitted_map(map_type.clone(), values) {
+                    Ok(value) => value,
+                    Err(refusal) => match (refusal.component, refusal.cause) {
+                        (Component::Element(index), ConstructionCause::DuplicateMember) => {
+                            let Some((key, _)) = entries.get(index) else {
+                                return Err(invariant("map-duplicate-refusal-index-invalid"));
+                            };
+                            return Err(duplicate_map_key_refusal(
+                                node.at(*key).location().clone(),
+                            ));
+                        }
+                        _ => return Err(invariant("map-construction-rejected")),
+                    },
+                };
                 self.note_built(node, &value);
                 value
             }

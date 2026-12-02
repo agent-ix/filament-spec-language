@@ -653,6 +653,7 @@ fn formed_occurrences_outside_the_element_type_refuse_at_their_index() {
 mod checked {
     use super::*;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use filament_semantic_value::incomplete::IncompleteCoded;
     use filament_semantic_value::object_closure::ObjectClosure;
     use filament_semantic_value::semantic_node::SemanticGraphCause;
     use fsl_eval::value::CheckedPackageEvaluation;
@@ -1170,7 +1171,7 @@ mod checked {
 /// `contains(m, k)` and `size(m)`, evaluated against supplied map values.
 mod map_source {
     use super::UNLIMITED;
-    use filament_eval::FamilyOutcome;
+    use filament_eval::{FamilyOutcome, FamilyResult};
     use filament_exact::{
         from_admitted_map, CardinalityBound, Integer, IntegerInterval, LimitKind, MapType, Meter,
         Outcome, Undefined, Value, ValueType,
@@ -1319,6 +1320,32 @@ mod map_source {
         assert!(!truth(call(&linked, "has", vec![held(), integer(0)])));
         assert_eq!(whole(call(&linked, "entries", vec![held()])), 2);
         assert_eq!(whole(call(&linked, "entries", vec![map(&[])])), 0);
+    }
+
+    #[trace("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+    #[test]
+    fn evaluated_duplicate_map_keys_refuse_as_duplicate_member() {
+        let linked = package(
+            CheckMode::Linked,
+            "function duplicate using v(): Map<Integer, Integer> pure { map[1 + 1 -> 10, 2 -> 20] }",
+        );
+        let evaluation = linked
+            .call(
+                &QualifiedName::unqualified("duplicate").expect("an identifier"),
+                vec![],
+                &ObjectEnvironment::default(),
+                &mut Meter::new(UNLIMITED),
+            )
+            .expect("the function evaluation is delivered");
+        let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = evaluation.outcome
+        else {
+            panic!("expected the duplicate key to be a family refusal");
+        };
+        let code = cause.catalog_code();
+        assert_eq!(
+            (code.code(), code.cause()),
+            ("ill_typed", "duplicate-member")
+        );
     }
 
     #[trace("FSpec-FR-144-AC-35")]
