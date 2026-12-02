@@ -8,7 +8,9 @@
 //!   (the one parse intake makes), `intake::admit` (which
 //!   includes that parse) and `intake::read_records` (FCD's validator and
 //!   the per-node reader, over the parsed document).
-//! - `model/normalize/<n>`: FR-150 normalization under the default limits (NFR-012).
+//! - `model/normalize/<n>`: FR-150 normalization; the widening fixture raises
+//!   work and ancestry ceilings so the benchmark measures its scaling rather
+//!   than the production refusal boundary.
 //! - `model/admit_binding/<n>` and `model/admit_invocation/<n>`: FR-153
 //!   admission of a fixed 100-member population, directly and as one
 //!   unchanged invocation (pre and post). Admission reads its object
@@ -38,12 +40,14 @@ use criterion::{
     criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, SamplingMode, Throughput,
 };
 use filament_exact::Meter;
+use fsl_bench::check;
 use fsl_bench::model::{
     self, admit_offer, admit_population, admit_unchanged_invocation, admitted, chain_type, intake,
     offer, parse_document, population_document, query_all_instances_of_root, read,
     resolve_root_field_redefinition, view, ModelShape,
 };
 use fsl_bench::widen;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::population::{all_instances, AdmissionOutcome, AllInstancesOutcome};
 use std::hint::black_box;
 use std::sync::Arc;
@@ -66,6 +70,7 @@ const QUERY_DEPTHS: [usize; 4] = [1, 8, 32, 120];
 /// The `allInstances` member sweep: depth and member counts.
 const MEMBER_DEPTH: usize = 8;
 const MEMBER_COUNTS: [usize; 3] = [250, 1_000, 4_000];
+const WIDENING_REDEFINITION_TYPES: [usize; 3] = [1_000, 4_000, 16_000];
 
 fn shape(types: usize) -> ModelShape {
     ModelShape {
@@ -236,12 +241,61 @@ fn conformance_members(c: &mut Criterion) {
     group.finish();
 }
 
+fn widening_redefinitions(c: &mut Criterion) {
+    let mut group = c.benchmark_group("model/widening_redefinitions");
+    group.sample_size(10);
+    group.measurement_time(Duration::from_secs(3));
+    for types in WIDENING_REDEFINITION_TYPES {
+        let document = model::widening_redefinitions_document(types);
+        let domain_package = Arc::new(
+            intake(&offer(document)).expect("the widening-redefinition package passes intake"),
+        );
+        let limits = ModelNormalizationLimits::default()
+            .with_work_units(u64::MAX)
+            .with_ancestor_steps(u64::MAX);
+        let _normalized = model::view_with_limits(&domain_package, limits);
+        assert_eq!(
+            domain_package.records.len(),
+            types * 2,
+            "{types} package types each contribute one field record"
+        );
+        let fixture = check::widening_assembly_fixture(types);
+        let assembled = check::assemble_widening_model(fixture.clone())
+            .expect("the widening-redefinition model assembles");
+        check::assert_widening_assembly_shape(&assembled, types);
+
+        group.bench_with_input(
+            BenchmarkId::new("normalize", types),
+            &domain_package,
+            |b, package| b.iter(|| black_box(model::view_with_limits(black_box(package), limits))),
+        );
+        group.bench_with_input(
+            BenchmarkId::new("assemble", types),
+            &fixture,
+            |b, fixture| {
+                b.iter_batched(
+                    || fixture.clone(),
+                    |fixture| {
+                        black_box(
+                            check::assemble_widening_model(fixture)
+                                .expect("the widening-redefinition model assembles"),
+                        )
+                    },
+                    BatchSize::LargeInput,
+                );
+            },
+        );
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     intake_stages,
     normalization_and_admission,
     cold_admission,
     conformance_depth,
-    conformance_members
+    conformance_members,
+    widening_redefinitions
 );
 criterion_main!(benches);

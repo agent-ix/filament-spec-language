@@ -193,7 +193,10 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             .expect("the clock remains in dense time");
         assert_eq!(source_delayed.clocks(), package_delayed.clocks());
         if should_enable {
-            assert_eq!(source_delayed.clocks().values(), &[delay.clone()]);
+            assert_eq!(
+                source_delayed.clocks().values(),
+                std::slice::from_ref(&delay)
+            );
         }
 
         let arm = |timed: &TimedSystem<'_, '_>,
@@ -1174,6 +1177,8 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     ) -> Result<String, String> {
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: fsl_eval::model_subject::ModelSubject {
@@ -1256,6 +1261,8 @@ fn the_model_checker_decides_deadlock_freedom_over_the_package_route_as_over_sou
         let run = |simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>| {
             check_model(
                 ModelCheckRequest {
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject: fsl_eval::model_subject::ModelSubject {

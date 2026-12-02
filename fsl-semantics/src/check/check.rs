@@ -7290,6 +7290,7 @@ impl Typer<'_> {
 
 /// Whether a well-typed step is in the FR-145 set-and-bag catalog: arithmetic
 /// and Boolean operators, or scalar min/max over an ordered accumulator.
+#[implements("NFR-141-AC-6")]
 fn catalogued_step(
     body: &BodyBuilder,
     step: &Node,
@@ -7378,7 +7379,7 @@ fn catalogued_step(
         ) -> ControlFlow<(), ()> {
             match self.body.get(id) {
                 Some(node) if !(self.is_accumulator)(node) => {
-                    children.extend(super::ir::node_children(&node.kind));
+                    children.extend(super::ir::NodeChildIds::new(&node.kind));
                     ControlFlow::Continue(())
                 }
                 _ => ControlFlow::Break(()),

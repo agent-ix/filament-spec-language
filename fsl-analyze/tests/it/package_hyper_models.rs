@@ -327,6 +327,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let matcher = CheckedStepMatch::for_evaluator(&bare, &clause);
     let outcome = check_hyper(
         HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause: &package_source_clause,
             evaluator_clause: &clause,
             subjects: subjects

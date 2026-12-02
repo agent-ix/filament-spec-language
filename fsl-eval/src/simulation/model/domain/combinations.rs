@@ -577,7 +577,11 @@ pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
         }
         2 => {
             let predecessor = pool - 1;
-            if pool % 2 == 0 {
+            #[cfg(not(verus_keep_ghost))]
+            let even = pool.is_multiple_of(2);
+            #[cfg(verus_keep_ghost)]
+            let even = pool % 2 == 0;
+            if even {
                 #[cfg(kani)]
                 assert!(2_u128 > 0 && pool % 2 == 0);
                 #[cfg(verus_keep_ghost)]
@@ -625,7 +629,15 @@ pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
         }
         3 => {
             let factors = [pool, pool - 1, pool - 2];
-            let (a, b, c) = if factors[0] % 2 == 0 {
+            #[cfg(not(verus_keep_ghost))]
+            let first_even = factors[0].is_multiple_of(2);
+            #[cfg(verus_keep_ghost)]
+            let first_even = factors[0] % 2 == 0;
+            #[cfg(not(verus_keep_ghost))]
+            let second_even = factors[1].is_multiple_of(2);
+            #[cfg(verus_keep_ghost)]
+            let second_even = factors[1] % 2 == 0;
+            let (a, b, c) = if first_even {
                 #[cfg(kani)]
                 assert!(2_u128 > 0 && factors[0] % 2 == 0);
                 #[cfg(verus_keep_ghost)]
@@ -638,7 +650,7 @@ pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
                     factors[1],
                     factors[2],
                 )
-            } else if factors[1] % 2 == 0 {
+            } else if second_even {
                 #[cfg(kani)]
                 assert!(2_u128 > 0 && factors[1] % 2 == 0);
                 #[cfg(verus_keep_ghost)]

@@ -77,6 +77,10 @@ impl DeclIdx {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct DeclFlags {
     object_type: bool,
+    /// Some `ObjectType` record under this key is not an interface.
+    ordinary_object_type: bool,
+    /// Some process record declares this key.
+    process: bool,
     /// Some `ObjectType` record under this key is `abstract`.
     abstract_type: bool,
     /// Some `ObjectType` record under this key declares a supertype.
@@ -842,6 +846,7 @@ impl RecordIndex {
                 DomainPackageRecord::ObjectType(object) => {
                     let flags = &mut index.flags[own.0];
                     flags.object_type = true;
+                    flags.ordinary_object_type |= object.interface_features.is_none();
                     flags.abstract_type |= object.abstract_type;
                     flags.non_root |= !object.supertypes.is_empty();
                     index.generals[own.0].extend(object.supertypes.iter().map(at));
@@ -907,6 +912,7 @@ impl RecordIndex {
                 }
                 DomainPackageRecord::Process(process) => {
                     index.flags[own.0].object_type = true;
+                    index.flags[own.0].process = true;
                     index.flags[own.0].non_root |= !process.supertypes.is_empty();
                     index.generals[own.0].extend(process.supertypes.iter().map(at));
                 }
@@ -1072,6 +1078,22 @@ impl RecordIndex {
     /// Whether some `ObjectType` record declares `key`.
     pub(crate) fn is_object_type(&self, key: &DeclarationKey) -> bool {
         self.flags(key).object_type
+    }
+
+    /// Whether an ordinary (non-interface) `ObjectType` record declares `key`.
+    pub(crate) fn is_ordinary_object_type(&self, key: &DeclarationKey) -> bool {
+        self.flags(key).ordinary_object_type
+    }
+
+    /// Whether a process record declares `key`.
+    pub(crate) fn is_process(&self, key: &DeclarationKey) -> bool {
+        self.flags(key).process
+    }
+
+    /// Whether a record declares `key`, rather than merely referencing it.
+    pub(crate) fn declares(&self, key: &DeclarationKey) -> bool {
+        self.position(key)
+            .is_some_and(|position| self.declarations.contains_key(&position))
     }
 
     /// Whether some `ObjectType` record declares `key` abstract (D05,

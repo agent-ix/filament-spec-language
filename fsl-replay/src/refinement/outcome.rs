@@ -63,6 +63,17 @@ pub enum SafetyOutcome {
         /// The run's counts.
         stats: RunStats,
     },
+    /// The inexact fingerprint search completed without decisive evidence.
+    FingerprintComplete {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact 32-byte HMAC seed.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+        /// The run's counts.
+        stats: RunStats,
+    },
     /// The canonical counterexample, to be replayed before it counts (V-4):
     /// a failed initial state or step, or an undefined mapping.
     Violated {

@@ -12,8 +12,7 @@
 //! `simulation_facts` lifts the parameter type (`lift`) and classifies the
 //! operation's type extent.
 
-#[path = "../../../tests/support/refinement_cas.rs"]
-mod refinement_fixture;
+use crate::refinement_fixture;
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

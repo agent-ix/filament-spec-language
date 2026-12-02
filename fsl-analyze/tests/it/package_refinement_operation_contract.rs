@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940: generated refinement operation-contract inputs on the package route.
 
-#[path = "../../../tests/support/refinement_cas.rs"]
-mod refinement_fixture;
+use crate::refinement_fixture;
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

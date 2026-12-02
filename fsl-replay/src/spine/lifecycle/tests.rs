@@ -2729,7 +2729,7 @@ fn chain_of(
 fn fixture_chain() -> Chain {
     chain_of(
         FIXTURE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -2938,7 +2938,7 @@ fn arbitrary_source_bytes_never_panic_an_operation() {
         }
         if let Ok(chain) = chain_of(
             &bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         ) {
@@ -3074,7 +3074,7 @@ fn a_handle_cancelled_before_the_call_stops_every_operation() {
     ));
     assert_requested(select(
         &chain.parsed,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         limits.model,
         &cancelled,
     ));
@@ -3178,7 +3178,7 @@ fn parsed_declarations(count: usize) -> (ParsedUnitSource, AdmittedModels, Spine
     let parsed = parse(&request(source.as_bytes()), limits.source, &live)
         .expect("the generated unit parses")
         .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
         .expect("a unit with no model selects nothing")
         .into_value();
     (parsed, models, limits)
@@ -3270,7 +3270,7 @@ fn a_cancel_inside_one_large_body_stops_within_one_charge() {
     let parsed = parse(&request(source.as_bytes()), limits.source, &live)
         .expect("the sum parses")
         .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
         .expect("a unit with no model selects nothing")
         .into_value();
     let unit = (parsed, models, limits);
@@ -3426,7 +3426,7 @@ fn an_execute_cancelled_from_another_thread_returns_no_value() {
     let source = doubling(24);
     let chain = chain_of(
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -3476,7 +3476,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &crate::spine::Call {
@@ -3498,7 +3498,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
     let front_end = charges_of(|cancel| {
         let limits = SpineLimits::default();
         let parsed = parse(&request(FIXTURE.as_bytes()), limits.source, cancel)?.into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, cancel)?.into_value();
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, cancel)?.into_value();
         let checked = check(
             &parsed,
             "fixture".to_owned(),
@@ -3555,7 +3555,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
 fn the_composition_emits_packages_the_i2_reader_reads_back() {
     // The compile fixture.
     let fixture = fixture_chain();
-    read_back(&fixture, &BTreeMap::new(), "fixture");
+    read_back(&fixture, &fsl_semantics::model::intake::PackageInput::new(), "fixture");
 
     // A domain-package request: the unit's `model` names the document by
     // its `sha256-jcs` digest.
@@ -3587,13 +3587,13 @@ fn the_composition_emits_packages_the_i2_reader_reads_back() {
     );
     let importing = chain_of(
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &dependencies,
         SpineLimits::default(),
     )
     .unwrap_or_else(|failure| panic!("the importing unit compiles: {failure:?}"));
     assert_eq!(importing.checked.libraries().len(), 1);
-    read_back(&importing, &BTreeMap::new(), "fixture");
+    read_back(&importing, &fsl_semantics::model::intake::PackageInput::new(), "fixture");
 }
 
 /// FR-147-AC-10 (TC-552): a supplied library's malformed internal-list
@@ -3614,7 +3614,7 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
     let parsed = parse(&request(FIXTURE.as_bytes()), limits.source, &cancel)
         .expect("the root unit parses")
         .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
         .expect("the root unit has no model selections")
         .into_value();
     let failure = check_with_refinement_internals(
@@ -3702,7 +3702,7 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
     .expect("the model fixture parses")
     .into_value();
     let missing = refusal(
-        select(&parsed, &BTreeMap::new(), limits.model, &live)
+        select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
             .expect_err("no document is supplied"),
     );
     assert_eq!(missing.stage(), SpineStage::Compile);
@@ -3722,7 +3722,7 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
     let parsed = parse(&request(ill_typed.as_bytes()), limits.source, &live)
         .expect("the ill-typed unit parses")
         .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
         .expect("a unit with no model selects nothing")
         .into_value();
     let refused = refusal(
@@ -3768,7 +3768,7 @@ fn the_provision_names_every_source_the_package_was_compiled_from() {
     );
     let chain = chain_of(
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::new(vec![geometry.clone()]).expect("admissible"),
         SpineLimits::default(),
     )
@@ -3797,7 +3797,7 @@ fn each_operation_reports_the_work_of_its_own_stages() {
     assert_eq!(parse_work.s3, 0);
     let parsed = parsed.into_value();
 
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
         .expect("a unit with no model selects nothing");
     assert_eq!(models.work().s1, 0);
     let models = models.into_value();
@@ -4445,7 +4445,7 @@ fn check_names_the_dependency_limit_field_it_reached() {
     .into_value();
     let models = select(
         &parsed,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         SpineLimits::default().model,
         &cancel,
     )

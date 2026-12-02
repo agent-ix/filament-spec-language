@@ -41,7 +41,7 @@ fn timestamp(text: &str) -> WitnessValue {
 
 /// A request replaying `function(a, b)` over the unit through the real spine.
 fn call(function: &str, a: WitnessValue, b: WitnessValue) -> ReplayRequestWire {
-    let compiled = spine(UNIT, &BTreeMap::new());
+    let compiled = spine(UNIT, &fsl_semantics::model::intake::PackageInput::new());
     let assignments = [a, b]
         .into_iter()
         .enumerate()
@@ -179,7 +179,7 @@ fn string(text: &str) -> WitnessValue {
 /// position, the entries in ascending parameter node id as FR-070 requires,
 /// each the value's escaped JCS text.
 fn witness_call(function: &str, values: &[WitnessValue]) -> ReplayRequestWire {
-    let compiled = spine(UNIT, &BTreeMap::new());
+    let compiled = spine(UNIT, &fsl_semantics::model::intake::PackageInput::new());
     let mut entries: Vec<String> = values
         .iter()
         .enumerate()
@@ -288,7 +288,7 @@ fn tc_1028_a_wrong_native_kind_is_refused_before_the_call() {
                 })
                 .collect::<Vec<_>>()
         };
-        let compiled = spine(UNIT, &BTreeMap::new());
+        let compiled = spine(UNIT, &fsl_semantics::model::intake::PackageInput::new());
         let from_input = request(
             UNIT.as_bytes(),
             &compiled,
@@ -323,7 +323,7 @@ fn pairs(n: usize) -> String {
 /// arm and from the `Witness` arm.
 fn text_calls(function: &str, text: &str) -> [(&'static str, ReplayRequestWire); 2] {
     let value = WitnessValue::Text(text.to_owned());
-    let compiled = spine(UNIT, &BTreeMap::new());
+    let compiled = spine(UNIT, &fsl_semantics::model::intake::PackageInput::new());
     let from_input = request(
         UNIT.as_bytes(),
         &compiled,
@@ -409,7 +409,7 @@ fn tc_1044_the_length_is_measured_in_the_slots_profile() {
 fn tc_1052_a_string_literal_comparison_runs_through_replay() {
     for (text, equal) in [("abc", true), ("ABC", false), ("", false)] {
         for (function, expected) in [("s", equal), ("ns", !equal)] {
-            let compiled = spine(UNIT, &BTreeMap::new());
+            let compiled = spine(UNIT, &fsl_semantics::model::intake::PackageInput::new());
             let request = request(
                 UNIT.as_bytes(),
                 &compiled,

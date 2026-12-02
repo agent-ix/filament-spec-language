@@ -158,6 +158,8 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate_on_main() {
         ModelCheckRequest {
             workers: 1,
             temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject,
             item,
             max_depth: None,

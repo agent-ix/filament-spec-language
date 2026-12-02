@@ -867,6 +867,8 @@ impl Library {
 
     fn state_graph<'a>(&'a self, claim: &'a CheckedStateGraphClaim) -> StateGraphRequest<'a> {
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: self.subject(),
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],
@@ -944,6 +946,8 @@ fn prove_and_check(
     let limits = ModelCheckLimits::default();
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject.subject(),

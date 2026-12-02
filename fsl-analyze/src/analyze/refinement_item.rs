@@ -105,6 +105,7 @@ pub(super) fn refinement_item<'a>(
                     &concrete,
                     abstract_initial,
                     &form,
+                    limits.model_check_search,
                     &retained,
                     cancel,
                 )
@@ -127,6 +128,7 @@ fn run(
     concrete: &ModelSimulationRequest<'_>,
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
+    search: super::ModelCheckSearchOptions,
     retained: &Budget,
     cancel: &Cancel,
 ) -> EngineReport {
@@ -137,6 +139,8 @@ fn run(
     } = target;
     let checked = check_refinement(
         RefinementCheckRequest {
+            fingerprint: search.fingerprint,
+            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             refinement,
             concrete: ModelSubject {
                 simulation: concrete.clone(),
@@ -319,6 +323,7 @@ impl<'a> PackageRefinementSubject<'a> {
                     &concrete,
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
+                    self.limits.model_check_search,
                     &retained,
                     cancel,
                 )

@@ -397,6 +397,16 @@ fn settle_hyper_check_with(
         HyperOutcome::HoldsUnchecked { .. } => {
             Row::incomplete(IncompleteCause::CertificateUnchecked, None)
         }
+        HyperOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         HyperOutcome::Reduction { cause, .. } => match cause {
             HyperReductionCause::NotPreserving { .. } => {
                 return Err(HyperSettleRefusal::ReductionFormNotRepresentable);

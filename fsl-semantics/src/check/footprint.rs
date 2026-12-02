@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use ix_trace_rs::implements;
 
 use crate::check::observation::Observations;
 use crate::check::{CheckedNode, CheckedStateClause, FslCheckedGraph};
@@ -21,7 +22,6 @@ use crate::model::state::StateModel;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
-use ix_trace_rs::implements;
 
 mod read_node;
 
@@ -1490,13 +1490,19 @@ pub enum AtomForm<'a, N> {
 
 /// A node of an expression tree an atom footprint is derived from.
 pub trait AtomNode<'a>: Copy {
+    /// The allocation-free child iterator for this node.
+    type Children: DoubleEndedIterator<Item = Self> + ExactSizeIterator;
+
     /// What the node reads.
     fn form(self) -> AtomForm<'a, Self>;
     /// The node's operands.
-    fn children(self) -> Vec<Self>;
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children;
 }
 
 impl<'a> AtomNode<'a> for CheckedNode<'a> {
+    type Children = super::ir::CheckedChildren<'a>;
+
     fn form(self) -> AtomForm<'a, Self> {
         atom_form(
             self.kind(),
@@ -1506,11 +1512,9 @@ impl<'a> AtomNode<'a> for CheckedNode<'a> {
         )
     }
 
-    fn children(self) -> Vec<Self> {
-        super::ir::node_children(self.kind())
-            .into_iter()
-            .map(|id| self.at(id))
-            .collect()
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
+        CheckedNode::children_iter(self)
     }
 }
 
@@ -1661,6 +1665,7 @@ mod stack_safe {
     impl<'a> ReadNode<'a> for Tree<'a> {
         type Child = usize;
         type Literal = ();
+        type Children = std::vec::IntoIter<Self>;
 
         fn kind(self) -> &'a Kind {
             &self.arena.kinds[self.at]
@@ -1681,7 +1686,7 @@ mod stack_safe {
             None
         }
 
-        fn children(self) -> Vec<Self> {
+        fn children(self) -> Self::Children {
             let children: Vec<usize> = match self.kind() {
                 NodeKind::Value(child) | NodeKind::Not(child) => vec![*child],
                 NodeKind::Call { arguments, .. } => arguments.clone(),
@@ -1695,7 +1700,11 @@ mod stack_safe {
                     .collect(),
                 _ => Vec::new(),
             };
-            children.into_iter().map(|child| self.at(child)).collect()
+            children
+                .into_iter()
+                .map(|child| self.at(child))
+                .collect::<Vec<_>>()
+                .into_iter()
         }
 
         fn callee(self, _graph: Option<&'a FslCheckedGraph>, function: usize) -> Option<Self> {

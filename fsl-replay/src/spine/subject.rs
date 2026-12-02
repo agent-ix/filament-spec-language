@@ -254,7 +254,7 @@ impl StaticSubject {
                 alias: selection.alias.clone(),
                 package: identity,
                 version: version.to_owned(),
-                content,
+                content: content.as_ref().clone(),
             });
         }
 

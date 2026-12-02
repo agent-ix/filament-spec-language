@@ -861,6 +861,12 @@ pub enum PlanStopCause {
     },
     /// A caller cancellation or the request deadline.
     Cancelled(CancelCause),
+    /// Every exact boundary schedule in the admitted class misses the
+    /// requested hybrid dwell grid, without a proof of infeasibility.
+    GridExhausted {
+        /// The positive dwell grid supplied by the caller.
+        dwell_grid: Rational,
+    },
     /// The core rejected the closure certificate for `infeasible`.
     CertificateRejected {
         /// The first failing rule.

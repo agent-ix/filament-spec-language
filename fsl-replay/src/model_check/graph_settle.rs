@@ -272,6 +272,15 @@ pub fn settle_state_graph(
                 form: *form,
             })
         }
+        StateGraphOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         StateGraphOutcome::WitnessedUnchecked {
             paths,
             end: run_end,

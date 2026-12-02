@@ -82,6 +82,8 @@ mod provision_contract;
 pub(crate) mod published_fspec;
 mod reference_literal_binding;
 mod reference_model;
+#[path = "../../../tests/support/refinement_cas.rs"]
+mod refinement_fixture;
 mod related_by_support;
 mod relation_claims;
 mod relation_claims_support;

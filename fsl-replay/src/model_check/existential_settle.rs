@@ -307,6 +307,15 @@ fn settle_existential_from(
                 None,
             )
         }
+        ExistentialOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         ExistentialOutcome::ClosedWitnessed { .. } => {
             return Err(ProductClosureRefusal::Input("HP-5-closed-witness"));
         }

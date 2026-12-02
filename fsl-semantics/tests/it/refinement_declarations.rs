@@ -8,13 +8,11 @@
 //! tell from `Int[0, 2]`: what they decide is which names resolve, which
 //! types conform and which rows exist.
 
-use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
-
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
 use filament_contract_model::{CheckedTerm, RefinementGranularity};
 use filament_exact::{PathSegment, ValueType};
+use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::Code;
@@ -24,7 +22,7 @@ use fsl_semantics::check::{
     SemanticCheckRefusal, StepClass, StepTarget,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning, package_input, PackageInput};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -515,12 +513,14 @@ fn unit_text(
     models: &[(&str, &str, &[u8])],
     body: &str,
 ) -> (String, fsl_semantics::model::intake::PackageInput) {
-    let mut packages = BTreeMap::new();
+    let mut packages = PackageInput::new();
     let mut selections = String::new();
     for (alias, identity, bytes) in models {
         let single = package_input([*bytes]).unwrap();
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.extend(single);
+        packages
+            .append(single)
+            .expect("package identities are unique");
     }
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\

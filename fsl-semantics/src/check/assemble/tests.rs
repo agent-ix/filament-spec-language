@@ -4423,9 +4423,8 @@ fn a_child_of_a_refused_composite_parent_is_a_consequence() {
     assert_eq!(invalid.declaration, "Parent");
 }
 
-/// Relaxing a widened redefinition retypes only the field that redefines the
-/// widened member (or a member it redefines), never a sibling field of the
-/// same type that redefines something else.
+/// Relaxing a widened redefinition leaves unrelated fields alone and batches
+/// identical redefinitions in other types.
 #[test]
 fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
     use filament_semantic_value::declaration::{FieldDeclaration, FieldRef, ObjectTypeDeclaration};
@@ -4435,7 +4434,7 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
             filament_exact::OriginalDeclarationKey::new("test", byte.to_string()),
         )
     };
-    let (a, b) = (id(1), id(2));
+    let (a, b, c) = (id(1), id(2), id(3));
     let int = |upper: i64| {
         ValueType::Int(
             IntegerInterval::new(
@@ -4464,7 +4463,14 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
         ],
     )
     .with_supertypes(vec![a.clone()]);
-    let mut types = vec![parent, child];
+    let sibling = ObjectTypeDeclaration::new(
+        c,
+        "M::C",
+        vec![FieldDeclaration::new("x", int(7), Presence::Required)
+            .with_redefines(FieldRef::new(a.clone(), "x"))],
+    )
+    .with_supertypes(vec![a.clone()]);
+    let mut types = vec![parent, child, sibling];
     assert!(super::relax_widening(
         &mut types,
         "M::B",
@@ -4480,6 +4486,11 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
         fields[1].value_type(),
         &int(3),
         "the sibling keeps its own type"
+    );
+    assert_eq!(
+        types[2].attributes()[0].value_type(),
+        &int(5),
+        "an identical redefinition in another type is batched"
     );
 }
 

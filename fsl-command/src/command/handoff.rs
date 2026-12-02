@@ -399,7 +399,11 @@ pub(super) fn admit(
             }
         }
     }
-    let mut evidence = fsl_package::checked_package_evidence(supplied, &BTreeMap::new())
+    let package_documents = supplied
+        .iter()
+        .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut evidence = fsl_package::checked_package_evidence(&package_documents, &BTreeMap::new())
         .map_err(|error| package_failure("models", error))?;
     let mut dependencies = Vec::new();
     let mut remaining = BTreeMap::new();
@@ -788,7 +792,7 @@ mod tests {
             &mut intake,
             "handoff",
             bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &fsl_semantics::library::bundle::DefinitionCatalog::default(),
             limits,
         )
