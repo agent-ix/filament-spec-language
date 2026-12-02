@@ -50,6 +50,7 @@ mod exact_route;
 mod exact_vs_statistical;
 mod external_oracle;
 mod external_oracle_rows;
+mod fair_exact_value_budget;
 mod false_claim_probability;
 mod false_claim_profiles;
 mod false_claim_witnesses;

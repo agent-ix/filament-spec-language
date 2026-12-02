@@ -8573,8 +8573,17 @@ fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
     else {
         return false;
     };
-    // One timed operator whose window opens at zero; a nested monitor or a
-    // window opening later has no plain-deadline tail and keeps the grid walk.
+    // One timed operator whose window opens at zero, at the root: a `not`,
+    // `and`, `or` or `implies` over it is a combination read by the window
+    // monitor (FR-204-AC-58), as a nested monitor or a window opening later
+    // has no plain-deadline tail and keeps the grid walk.
+    let nodes = formula.formula().nodes();
+    if !matches!(
+        nodes.get(formula.formula().root().index()),
+        Some(FormulaNode::Unary { .. } | FormulaNode::Binary { .. })
+    ) {
+        return false;
+    }
     let mut windows = formula
         .formula()
         .nodes()

@@ -2133,6 +2133,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// whose expansion evaluated a guard undefined settles nothing from its
     /// steps (ADR-018 UE-6): the search is undecided unless the route
     /// refutes it first through [`Self::undefined_of`].
+    #[implements("FR-239-AC-15")]
     pub(super) fn steps_for(&mut self, state: &ModelSimState) -> Result<Vec<GuardedStep>, Halt> {
         let expanded = self.expanded_steps(state)?;
         match expanded.undefined {
@@ -2148,7 +2149,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             // every route, and nothing is settled from its steps.
             None => match expanded.refused {
                 Some(finding) => Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
-                    TimedStop::Undefined(Box::new(finding)),
+                    self.timed.refused_stop(finding),
                 ))),
                 None => Ok(expanded.steps),
             },

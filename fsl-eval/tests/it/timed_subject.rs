@@ -1730,6 +1730,64 @@ fn an_urgent_state_admits_no_positive_delay() {
         .is_some());
 }
 
+/// FR-231-AC-2, ADR-018 V-6: a refused operation guard leaves urgency
+/// undecided instead of making the operation look disabled.
+#[trace("FR-231-AC-2")]
+#[test]
+fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
+    let body = rpc_unit(
+        4,
+        "function narrow using v(n: Integer): Int[0, 2] pure { n }\n\
+         pre RefusedSend using v on M::Call::send { narrow(self.phase + 3) >= 0 }\n\
+         urgent Prompt M::Call::send;",
+    );
+    let world = try_world_of_mode(
+        rpc_document(true),
+        "",
+        &body,
+        json!([{
+            "key": "c",
+            "type": ident("Call"),
+            "fields": initial_fields(json!({})),
+        }]),
+        CheckMode::Kernel,
+    )
+    .unwrap_or_else(|refusals| panic!("the timed unit checks: {refusals:?}"));
+    let system = system(&world);
+    let timed = TimedSystem::new(&system, "M").expect("a timed model");
+    let initial = timed.initial().remove(0);
+    let expansion = timed
+        .guarded_expansion(initial.discrete())
+        .expect("the state expands");
+    assert!(expansion.undefined.is_none(), "not an undefined guard");
+    assert!(
+        expansion
+            .refused
+            .as_ref()
+            .is_some_and(fsl_eval::simulation::model::ModelFinding::is_refused_contract),
+        "the setup reaches a refused contract: {:?}",
+        expansion.refused
+    );
+    assert!(
+        timed.is_urgent(initial.discrete()).is_err(),
+        "a refused urgent guard is undecided, not a disabled operation"
+    );
+    assert!(
+        matches!(
+            timed.guarded_steps(initial.discrete()),
+            Err(fsl_eval::simulation::model::TimedStop::Undecided(_))
+        ),
+        "ordinary timed step expansion preserves the refusal"
+    );
+    assert!(
+        matches!(
+            timed.steps_reading_undefined_as_disabled(&initial),
+            Err(fsl_eval::simulation::model::TimedStop::Undecided(_))
+        ),
+        "the undefined-as-disabled route still preserves a refusal"
+    );
+}
+
 /// Part of FR-231-AC-2 (TC-686): a behaviour of `Rpc` that ends at the
 /// quiescent `Replied` state reads under the timed profile as its stutter
 /// step repeated after positive delays, so `always holds(c.phase != 1)` is

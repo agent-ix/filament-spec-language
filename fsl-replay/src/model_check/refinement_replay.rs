@@ -2818,8 +2818,7 @@ fn abstract_enabled(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/support/refinement_cas.rs"]
-mod cas_fixture;
+use crate::refinement_cas as cas_fixture;
 
 #[cfg(test)]
 mod tests {

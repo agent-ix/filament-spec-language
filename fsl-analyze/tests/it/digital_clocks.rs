@@ -3,6 +3,7 @@
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
 use filament_exact::{Cancel, Integer, Rational};
+use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
@@ -375,6 +376,26 @@ fn every_claims() -> String {
 
 fn every(guard: &str, reset: bool) -> World {
     retx(guard, reset, "", &every_claims())
+}
+
+/// FR-196-AC-21: a refused timed guard leaves the digital successor relation
+/// undecided instead of treating the guard as disabled.
+#[trace("FR-196-AC-21")]
+#[test]
+fn digital_refused_timed_guard_is_an_undecided_successor() {
+    let document = retx_document(&[("send", &["late", "x"])]);
+    let body = retx_body(
+        " and narrow(self.phase + 3) >= 0",
+        true,
+        "function narrow using v(n: Integer): Int[0, 2] pure { n }\n",
+        &every_claims(),
+    );
+    let world = timed_world::world_with_mode(&document, PROFILES, &body, CheckMode::Kernel);
+
+    assert!(matches!(
+        refusal(&world, "Deadline"),
+        ProductRefusal::UndecidedSuccessor(_)
+    ));
 }
 
 /// FR-204-AC-1 (TC-639 step 1): over every scheduler the minimum is `99/100`

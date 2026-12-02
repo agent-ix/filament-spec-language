@@ -549,12 +549,13 @@ pub enum TimedSite {
     },
 }
 
-/// Why a timed move could not be decided.
+/// Why a timed move or a successor relation could not be decided.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TimedStop {
     /// The model state could not be expanded or observed.
     Expansion(ExpansionStop),
-    /// A timed member's predicate had no truth value at the state.
+    /// A timed member's predicate had no truth value, or the successor
+    /// relation was refused, at the state.
     Undecided(Box<UndecidedReading>),
     /// The state's live clocks exceed `max_clocks` (FR-230 "Clock
     /// collections", FSpec FR-415 "Cardinality bound"): the analysis stops
@@ -2095,8 +2096,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TimedStop`] when the state cannot be expanded or a predicate has no
-    /// truth value.
+    /// [`TimedStop`] when the state cannot be expanded, a predicate has no
+    /// truth value, or a refused guard leaves urgency undecided.
+    #[implements("FR-231-AC-2")]
     pub fn is_urgent(&self, state: &ModelSimState) -> Result<bool, TimedStop> {
         self.is_urgent_in(state, None)
     }
@@ -2142,13 +2144,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if self.urgent_operations.is_empty() {
             return Ok(false);
         }
-        // An undefined guard reads as a disabled step here; the route that
-        // verdicts the state refutes it (ADR-018 UE-6).
+        // Undefined guards may be disabled by routes that refute them;
+        // refused guards leave the successor relation unknown (ADR-018 V-6).
         let expansion;
         let steps = match steps {
             Some(steps) => steps,
             None => {
                 expansion = self.guarded_expansion(state)?;
+                if let Some(finding) = expansion.refused {
+                    return Err(self.refused_stop(finding));
+                }
                 &expansion.steps
             }
         };
@@ -2177,8 +2182,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TimedStop`] when the state cannot be expanded or a guard part's
-    /// predicate has no truth value.
+    /// [`TimedStop`] when the state cannot be expanded, a guard part's predicate
+    /// has no truth value, or a guard evaluation was refused.
     #[implements("FR-852-AC-9", "FR-852-AC-13")]
     pub fn guarded_steps(&self, state: &ModelSimState) -> Result<Vec<GuardedStep>, TimedStop> {
         self.decided_guarded_steps(self.guarded_expansion(state)?)
@@ -2189,11 +2194,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         expansion: GuardedSteps,
     ) -> Result<Vec<GuardedStep>, TimedStop> {
         let GuardedSteps {
-            steps, undefined, ..
+            steps,
+            undefined,
+            refused,
         } = expansion;
         match undefined {
             Some(finding) => Err(self.undefined_stop(finding)),
-            None => Ok(steps),
+            None => match refused {
+                Some(finding) => Err(self.refused_stop(finding)),
+                None => Ok(steps),
+            },
         }
     }
 
@@ -2266,6 +2276,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             })),
             None => TimedStop::Undefined(Box::new(finding)),
         }
+    }
+
+    /// The undecided stop for a refused expansion finding (ADR-018 V-6).
+    #[must_use]
+    pub fn refused_stop(&self, finding: super::ModelFinding) -> TimedStop {
+        let clause = match &finding {
+            super::ModelFinding::ContractUndetermined { clause, .. } => clause.clone(),
+            super::ModelFinding::ProtocolExpressionUndetermined { node, .. } => node.clone(),
+            _ => "successor relation".to_owned(),
+        };
+        TimedStop::undecided(TimedSite::Guard { clause }, None, None)
     }
 
     /// Concrete data actions evaluated with this timed subject's authenticated
@@ -3750,17 +3771,22 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// [`Self::steps`] reading an undefined guard as a disabled step: for a
     /// route that refutes the undefined guard where it enters `state`
-    /// (ADR-018 UE-6) and reads the steps after only for divergence.
+    /// (ADR-018 UE-6) and reads the steps after only for divergence. A
+    /// refused guard remains undecided (ADR-018 V-6).
     ///
     /// # Errors
     ///
-    /// As [`Self::steps`], except for an undefined finding.
+    /// As [`Self::steps`], except for an undefined finding, which is read as
+    /// disabled. A refused finding remains undecided.
     pub fn steps_reading_undefined_as_disabled(
         &self,
         state: &TimedState,
     ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
-        let guarded = self.guarded_expansion(&state.discrete)?.steps;
-        self.steps_over(guarded, state, None)
+        let expanded = self.guarded_expansion(&state.discrete)?;
+        if let Some(finding) = expanded.refused {
+            return Err(self.refused_stop(finding));
+        }
+        self.steps_over(expanded.steps, state, None)
     }
 
     fn steps_over(

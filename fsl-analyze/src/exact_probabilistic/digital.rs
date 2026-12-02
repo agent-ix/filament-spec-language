@@ -1286,6 +1286,7 @@ fn window_reward(
 impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
+    #[implements("FR-204-AC-58")]
     fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.span,
@@ -1365,13 +1366,15 @@ impl<'c> Form<'c> {
                     });
                 }
                 // Every other form rooted at an interval operator, or at an
-                // `and` or `or` that the route admitted as a combination of
-                // windows, is a window formula; a root that is not one has no
+                // `and`, `or`, `not` or `implies` that the route admitted as a
+                // combination of windows, is a window formula; a root that is not one has no
                 // timed reading here.
                 if !matches!(
                     root,
                     FormulaNode::And(..)
                         | FormulaNode::Or(..)
+                        | FormulaNode::Not(..)
+                        | FormulaNode::Implies(..)
                         | FormulaNode::Unary {
                             operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
                             interval: Some(CheckedInterval::Timed(_)),
@@ -4023,7 +4026,7 @@ impl<'c> Builder<'_, '_, 'c> {
             .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
     }
 
-    #[implements("FR-204-AC-45")]
+    #[implements("FR-204-AC-45", "FR-196-AC-21")]
     fn local(&mut self, model: &ModelSimState) -> Step<Rc<Local>> {
         let key = self.model_key(model)?;
         if let Some(known) = self.locals.get(&key) {
@@ -4058,9 +4061,8 @@ impl<'c> Builder<'_, '_, 'c> {
             self.admitted_source_steps(model)?
         } else {
             self.timed.guarded_steps(model).map_err(|stop| match stop {
-                // An undefined step guard leaves the state's successors not
-                // exactly known (ADR-018 UE-6); the exact route's refutation of
-                // it is its own ticket's.
+                // An undefined or refused guard leaves the successor relation
+                // unknown (ADR-018 UE-6 / V-6).
                 TimedStop::Undefined(_) => {
                     ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
                         state: StateKey::from_canonical_bytes(key.clone()),
@@ -4069,11 +4071,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     .into()
                 }
                 TimedStop::Undecided(reading)
-                    if reading.cause.is_some()
-                        && matches!(
-                            reading.site,
-                            fsl_eval::simulation::model::TimedSite::Guard { .. }
-                        ) =>
+                    if matches!(
+                        reading.site,
+                        fsl_eval::simulation::model::TimedSite::Guard { .. }
+                    ) =>
                 {
                     ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
                         state: StateKey::from_canonical_bytes(key.clone()),

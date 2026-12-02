@@ -72,6 +72,12 @@ fn a_deep_monitor_is_keyed_on_a_small_stack() {
     });
 }
 
+/// One named early refusal: its label and the edit that makes the input refuse.
+type EarlyRefusal = (
+    &'static str,
+    Box<dyn Fn(&mut DigitalProductKeyInput) + Send>,
+);
+
 /// Every early refusal that can follow the monitor's arrival drops the deep
 /// member, through `MonitorMember`'s own `Drop`: a zero scale, two claim clocks, a clock of the wrong
 /// shape, a clock past its cap, a repeated clock, and a deadline, elapsed
@@ -79,7 +85,7 @@ fn a_deep_monitor_is_keyed_on_a_small_stack() {
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn an_early_refusal_drops_a_deep_monitor_on_a_small_stack() {
-    let refusals: Vec<(&str, Box<dyn Fn(&mut DigitalProductKeyInput) + Send>)> = vec![
+    let refusals: Vec<EarlyRefusal> = vec![
         ("zero scale", Box::new(|input| input.scale = 0)),
         (
             "two claim clocks",

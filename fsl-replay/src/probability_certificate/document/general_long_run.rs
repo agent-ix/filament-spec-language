@@ -629,6 +629,15 @@ fn transport_limits() -> ProbabilityDocumentLimits {
     }
 }
 
+/// Family identification does not establish a source or numerical premise.
+pub(in crate::probability_certificate) fn owns(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &crate::Cancel,
+) -> Result<bool, ProbabilityDocumentError> {
+    Ok(super::profile_dispatch(bytes, limits, cancel)? == super::ProfileDispatch::GeneralLongRun)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1760,13 +1769,4 @@ mod tests {
             "ninth slots belong only to reset roots"
         );
     }
-}
-
-/// Family identification does not establish a source or numerical premise.
-pub(in crate::probability_certificate) fn owns(
-    bytes: &[u8],
-    limits: ProbabilityDocumentLimits,
-    cancel: &crate::Cancel,
-) -> Result<bool, ProbabilityDocumentError> {
-    Ok(super::profile_dispatch(bytes, limits, cancel)? == super::ProfileDispatch::GeneralLongRun)
 }

@@ -286,6 +286,17 @@ pub(crate) fn timed_region_route(
     digital::region_route(timed, claim)
 }
 
+/// Whether any finite value passes `max_rational_bits`: its reduced
+/// numerator or denominator is longer than the budget (ADR-028 LM-1). The
+/// unbounded and fair routes keep `ExactValue` exactly when this is false.
+#[implements("FR-198-AC-7", "FR-1041-AC-1")]
+pub(crate) fn exceeds_rational_budget(values: &[ExtRational], max_rational_bits: u64) -> bool {
+    values.iter().any(|value| match value {
+        ExtRational::Finite(value) => value.max_part_bits() > max_rational_bits,
+        ExtRational::PlusInfinity => false,
+    })
+}
+
 #[implements("FR-877-AC-6")]
 pub(crate) fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
