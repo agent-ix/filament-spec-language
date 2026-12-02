@@ -293,7 +293,44 @@ impl Builder<'_, '_, '_> {
                     ClockPlace::Saturated => cap.saturating_mul(self.subdivisions),
                 };
                 let first = planned.len();
-                if let Some(workload) = self.workload {
+                let censored = matches!(self.form, Form::Elapsed { .. })
+                    && state.deadline.is_some()
+                    && reached
+                        .deadline
+                        .zip(self.deadline_bound()?)
+                        .is_some_and(|(elapsed, bound)| elapsed > bound);
+                if censored {
+                    // A winning draw after the objective's horizon is no
+                    // completing observation of that elapsed objective.
+                    let delayed = TraceStep {
+                        action: None,
+                        draw: None,
+                        probability: probability.clone(),
+                        elapsed_ticks: ticks,
+                        chain: Vec::new(),
+                    };
+                    let target = self.arrive(
+                        at,
+                        reached.clone(),
+                        ticks,
+                        &[],
+                        Some(&delayed),
+                        &planned,
+                        |_| false,
+                    )?;
+                    self.admit_edge(planned.len())?;
+                    planned.push(Planned {
+                        choice: ProductAction::Identity(representative.clone()),
+                        action: None,
+                        draw: None,
+                        target,
+                        probability: probability.clone(),
+                        rewards: self.system.zero_rewards(),
+                        elapsed_ticks: ticks,
+                        step: Some(delayed),
+                        zero_delay: ticks == 0,
+                    });
+                } else if let Some(workload) = self.workload {
                     let weighted = tied
                         .iter()
                         .map(|identity| {
