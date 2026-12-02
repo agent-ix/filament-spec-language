@@ -300,7 +300,7 @@ impl CheckedPredicate {
 /// "Windows on an idle tail"): copies of checked claims, and clock-reading
 /// predicates built from checked data predicates and FR-230 clock
 /// constraints. No production route builds one this way.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 impl CheckedPredicate {
     /// A copy of a source-checked predicate; `None` for a package or a
     /// clock-reading one.

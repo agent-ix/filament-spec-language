@@ -1168,3 +1168,396 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
         Ok(Statement::Ref(key))
     }
 }
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::super::test_support::fixture_key;
+    use super::super::{OccurrenceMap, SourceOwner};
+    use super::*;
+    use crate::check::family::fixtures::{empty_scope, root_location};
+    use crate::check::probabilistic::{
+        ModelSubjectRef, OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
+        ProbScheduler,
+    };
+    use crate::check::{AdmittedModel, OccurrenceKey};
+    use crate::model::accounting::ModelNormalizationLimits;
+    use crate::model::domain_package::DomainPackage;
+    use crate::model::normalize::{normalize, NormalizeOutcome};
+    use crate::small_stack::on_small_stack;
+    use filament_checked::model::domain_package::DomainPackageRef;
+    use filament_exact::{Meter, Origin, Role};
+    use filament_semantic_value::selection::DefinitionRef;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeSet;
+
+    /// The old recursive bodies of [`Lowering::predicate_statement`] and
+    /// [`Lowering::clock_predicate_statement`], the oracle of the walk.
+    impl Lowering<'_> {
+        fn predicate_statement_recursive(
+            &mut self,
+            predicate: &CheckedPredicate,
+            cx: &StatementCx<'_>,
+        ) -> Result<Statement, SemanticCheckRefusal> {
+            if let Some(parts) = predicate.clock_parts() {
+                return self.clock_predicate_statement_recursive(parts, cx);
+            }
+            let mut binders = Binders::new(predicate.slot_names(), cx.scope);
+            let body = predicate.body().ok_or_else(|| {
+                stage_fault(cx.at, "a-package-predicate-has-no-source-body-to-lower")
+            })?;
+            let term = self.expression(body, &mut binders)?;
+            self.statement_ref(term, cx)
+        }
+
+        fn clock_predicate_statement_recursive(
+            &mut self,
+            parts: &[ClaimClockPart],
+            cx: &StatementCx<'_>,
+        ) -> Result<Statement, SemanticCheckRefusal> {
+            let broken = |rule: &'static str| stage_fault(cx.at, rule);
+            let subject = &cx.claim.subject;
+            let fields = self
+                .models
+                .iter()
+                .find(|model| {
+                    model.alias() == Some(subject.alias.as_str())
+                        && model.selection().identity == subject.package.identity
+                })
+                .map(clock_fields)
+                .ok_or_else(|| broken("clock-predicate-subject-model-is-admitted"))?;
+            let owner = cx
+                .claim
+                .over
+                .as_ref()
+                .and_then(|_| cx.scope.first())
+                .and_then(|binder| binder.parameter.admitted().cloned())
+                .ok_or_else(|| broken("clock-predicate-has-an-over-parameter"))?;
+            let unit = cx
+                .claim
+                .time_unit
+                .clone()
+                .ok_or_else(|| broken("clock-predicate-claim-has-a-time-unit"))?;
+            let mut lowered: Vec<(NodeKey, Vec<NodeKey>)> = Vec::new();
+            for part in parts {
+                let data = match part.data() {
+                    Some(data) => self.predicate_statement_recursive(data, cx)?,
+                    None => self.statement_ref(
+                        LeafTerm::literal(cx.boolean.clone(), LiteralValue::Boolean(true)),
+                        cx,
+                    )?,
+                };
+                let Statement::Ref(data) = data else {
+                    return Err(broken("claim-predicate-is-keyed"));
+                };
+                let mut constraints: Vec<(ClockConstraintOrder, NodeKey)> = Vec::new();
+                for constraint in part.clocks() {
+                    let field = fields
+                        .get(constraint.clock().index())
+                        .ok_or_else(|| broken("clock-predicate-constraint-names-a-clock"))?;
+                    let input = ClaimConstraintInput {
+                        declaring: field.owner(),
+                        path: field.path(),
+                        owner: owner.clone(),
+                        comparison: constraint.op(),
+                        bound: constraint.bound(),
+                        unit: unit.clone(),
+                        span: constraint
+                            .span()
+                            .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
+                    };
+                    let order = ClockConstraintOrder::new(
+                        field.path().iter().map(place_step_order).collect(),
+                        clock_comparison_rank(constraint.op()),
+                        constraint.bound().clone(),
+                    );
+                    constraints.push((order, self.claim_constraint(&input, cx.at)?));
+                }
+                constraints.sort();
+                constraints.dedup_by(|left, right| left.1 == right.1);
+                lowered.push((data, constraints.into_iter().map(|(_, key)| key).collect()));
+            }
+            let part_keys = |(data, constraints): &(NodeKey, Vec<NodeKey>)| {
+                std::iter::once(data.clone())
+                    .chain(constraints.iter().cloned())
+                    .collect::<Vec<_>>()
+            };
+            lowered.sort_by(|left, right| clock_part_order(&part_keys(left), &part_keys(right)));
+            lowered.dedup();
+            let mut members = Vec::with_capacity(lowered.len());
+            for (data, constraints) in lowered {
+                let predicate =
+                    GroupMember::Binding(Binding::new("predicate", LeafTerm::reference(data)));
+                members.push(TupleMember::Group(GroupTerm::new(
+                    std::iter::once(predicate)
+                        .chain(
+                            constraints
+                                .into_iter()
+                                .map(|key| GroupMember::Leaf(LeafTerm::reference(key))),
+                        )
+                        .collect(),
+                )));
+            }
+            let key = self.insert(
+                cx.at,
+                NodeTag::Expression,
+                "clock_predicate",
+                Some(cx.boolean.clone()),
+                None,
+                BodyTerm::aggregate(vec![MemberTerm::binding(
+                    "parts",
+                    BindingValue::Tuple(TupleTerm::new(members)),
+                )]),
+            )?;
+            self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+            Ok(Statement::Ref(key))
+        }
+    }
+
+    /// A claim predicate: an admitted package predicate (which has no source
+    /// body to lower, so refuses), or a clock-reading one whose parts each
+    /// hold a nested predicate or none (`true`). No part names a clock
+    /// constraint: those need a model with clock places.
+    #[derive(Clone, Debug)]
+    enum Shape {
+        Package,
+        Clocked(Vec<Option<Shape>>),
+    }
+
+    fn occurrence() -> OccurrenceKey {
+        OccurrenceKey::new(fixture_key("claim"), Origin::new(Role::new("claim"), 0))
+    }
+
+    fn predicate(shape: &Shape) -> CheckedPredicate {
+        match shape {
+            Shape::Package => {
+                CheckedPredicate::of_package(occurrence(), fixture_key("predicate"), 0)
+            }
+            Shape::Clocked(parts) => CheckedPredicate::clocked(
+                0,
+                parts
+                    .iter()
+                    .map(|part| (part.as_ref().map(predicate), Vec::new()))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Every shape of nesting up to `depth`, parts of up to two.
+    fn shapes(depth: usize) -> Vec<Shape> {
+        let mut found = vec![
+            Shape::Package,
+            Shape::Clocked(vec![]),
+            Shape::Clocked(vec![None]),
+            Shape::Clocked(vec![None, None]),
+        ];
+        if depth == 0 {
+            return found;
+        }
+        let inner = shapes(depth - 1);
+        let options: Vec<Option<Shape>> = std::iter::once(None)
+            .chain(inner.iter().take(9).cloned().map(Some))
+            .collect();
+        for first in &options {
+            found.push(Shape::Clocked(vec![first.clone()]));
+            for second in &options {
+                found.push(Shape::Clocked(vec![first.clone(), second.clone()]));
+            }
+        }
+        found
+    }
+
+    /// What of the claim's context is present.
+    #[derive(Clone, Copy, Debug)]
+    struct Context {
+        model: bool,
+        over: bool,
+        unit: bool,
+    }
+
+    const FULL: Context = Context {
+        model: true,
+        over: true,
+        unit: true,
+    };
+
+    fn admitted_model() -> AdmittedModel {
+        let package = DomainPackage::new(
+            DomainPackageRef {
+                identity: "test/orders".to_owned(),
+            },
+            vec![],
+        );
+        let NormalizeOutcome::Completed(view) =
+            normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        else {
+            panic!("the empty package normalizes");
+        };
+        AdmittedModel::new(&package, &view)
+            .expect("the view is the package's own")
+            .with_alias("m")
+    }
+
+    fn claim(context: Context) -> CheckedProbabilisticClaim {
+        let mut claim = CheckedProbabilisticClaim::of_package_claim(PackageProbabilityClaimForm {
+            occurrence: occurrence(),
+            name: "C".to_owned(),
+            span: fsl_foundation::Span { start: 0, end: 0 },
+            declaration_index: 0,
+            subject: ModelSubjectRef {
+                alias: "m".to_owned(),
+                package: DomainPackageRef {
+                    identity: "test/orders".to_owned(),
+                },
+            },
+            profile: DefinitionRef::new("authority", "profile").expect("a definition"),
+            scheduler: ProbScheduler::Every,
+            fairness: Vec::new(),
+            fairness_declaring: Vec::new(),
+            over: None,
+            over_node: None,
+            time_unit: None,
+            form: PackageProbabilityClaimBody::MeanTime {
+                until: fixture_key("until"),
+                slots: 0,
+                bound: Bound::AtLeast(Rational::from_integer(filament_exact::Integer::from(1_i64))),
+            },
+        });
+        if context.over {
+            claim.over = Some(OverBinding {
+                name: "c".to_owned(),
+                value_type: ValueType::Boolean,
+                node: None,
+            });
+        }
+        if context.unit {
+            claim.time_unit = Some(fixture_key("unit"));
+        }
+        claim
+    }
+
+    /// Lower `shape` against a fresh lowering, by the walk or by the old
+    /// recursive body: the node it refers to (or the refusal's text), and
+    /// every node the lowering holds afterwards, which is the log of what
+    /// was inserted.
+    fn lowered(
+        checked: &CheckedPredicate,
+        context: Context,
+        walk: bool,
+    ) -> (Result<NodeKey, String>, BTreeSet<NodeKey>) {
+        let scope = empty_scope();
+        let owner = SourceOwner::new("test", "owner").expect("a source owner");
+        let models = if context.model {
+            vec![admitted_model()]
+        } else {
+            Vec::new()
+        };
+        let mut occurrences = OccurrenceMap::default();
+        let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let mut lowering = Lowering::new_with_source_owners(
+            &scope,
+            &owner,
+            &std::collections::BTreeMap::new(),
+            &models,
+            &[],
+            scope.types().units().clone(),
+            None,
+            0,
+            &mut occurrences,
+            &mut meter,
+            "test-package",
+        );
+        let at = root_location();
+        let boolean = lowering
+            .type_node(&ValueType::Boolean, &at)
+            .expect("the Boolean type lowers");
+        let claim = claim(context);
+        let binders = vec![Binder {
+            slot: 0,
+            parameter: fixture_key("over").into(),
+            semantic_type: fixture_key("over-type").into(),
+        }];
+        let cx = StatementCx {
+            claim: &claim,
+            scope: &binders,
+            boolean: &boolean,
+            at: &at,
+            reward_unit: None,
+        };
+        let outcome = if walk {
+            lowering.predicate_statement(checked, &cx)
+        } else {
+            lowering.predicate_statement_recursive(checked, &cx)
+        };
+        let outcome = match outcome {
+            Ok(Statement::Ref(key)) => Ok(key),
+            Ok(_) => panic!("a claim predicate lowers to a reference"),
+            Err(refusal) => Err(format!("{refusal:?}")),
+        };
+        let nodes = lowering.graph.nodes.keys().cloned().collect();
+        (outcome, nodes)
+    }
+
+    /// FR-254-AC-14: the walk of `predicate_statement` lowers every clock
+    /// predicate of nesting up to three to the node, the refusal and the
+    /// inserted nodes of the recursive body, with the model, the `over`
+    /// parameter and the time unit each present and absent (the first
+    /// refusal wins, after the nodes lowered before it).
+    #[trace("FR-254-AC-14")]
+    #[test]
+    fn stack_safe_predicate_statement_matches_recursive() {
+        let all = shapes(2);
+        let (mut keyed, mut refused) = (0_usize, 0_usize);
+        for context in [
+            FULL,
+            Context {
+                model: false,
+                ..FULL
+            },
+            Context {
+                over: false,
+                ..FULL
+            },
+            Context {
+                unit: false,
+                ..FULL
+            },
+        ] {
+            for shape in &all {
+                let checked = predicate(shape);
+                let walked = lowered(&checked, context, true);
+                assert_eq!(
+                    walked,
+                    lowered(&checked, context, false),
+                    "{shape:?} {context:?}"
+                );
+                if walked.0.is_ok() {
+                    keyed += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+        }
+        assert!(keyed > 50 && refused > 100, "{keyed} {refused}");
+    }
+
+    /// FR-254-AC-14: a clock predicate whose first part holds the next one,
+    /// 10,000 deep (the last part `true`), lowers on a 512 KiB stack.
+    #[trace("FR-254-AC-14")]
+    #[test]
+    fn stack_safe_predicate_statement_deep() {
+        const DEPTH: usize = 10_000;
+        on_small_stack(|| {
+            // Built and dropped without recursion: the nesting is a loop, and
+            // the predicate is leaked rather than dropped by its own
+            // recursive drop.
+            let mut checked = CheckedPredicate::clocked(0, vec![(None, Vec::new())]);
+            for _ in 0..DEPTH {
+                checked = CheckedPredicate::clocked(0, vec![(Some(checked), Vec::new())]);
+            }
+            let (outcome, nodes) = lowered(&checked, FULL, true);
+            std::mem::forget(checked);
+            outcome.expect("the nesting lowers");
+            assert!(nodes.len() > DEPTH);
+        });
+    }
+}

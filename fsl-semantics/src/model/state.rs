@@ -2773,6 +2773,97 @@ mod stack_safe_tests {
             }
         }
         assert!(hits > 1_000 && misses > 1_000, "{hits} {misses}");
+
+        // The Composite arm: a record `R` (fields `a`, `b`), a tuple `T`
+        // (two positions) and a composite `X` its environment does not
+        // declare, over slots absent, null or holding a quantity, a nested
+        // composite or an option of one, read along paths that name fields,
+        // positions, nothing, or what is not there.
+        let node = |label: &str| {
+            filament_exact::NodeKey::new(
+                "fixture".to_owned(),
+                vec![filament_exact::PathSegment::Text(label.to_owned())],
+                0,
+            )
+            .expect("a fixture key")
+        };
+        let field = |name: &str| {
+            filament_semantic_value::declaration::FieldDeclaration::new(
+                name,
+                ValueType::Boolean,
+                Presence::Required,
+            )
+        };
+        let types = TypeEnvironment::new(
+            [
+                filament_semantic_value::declaration::CompositeDeclaration::new(
+                    node("R"),
+                    "R",
+                    CompositeShape::Record(vec![field("a"), field("b")]),
+                ),
+                filament_semantic_value::declaration::CompositeDeclaration::new(
+                    node("T"),
+                    "T",
+                    CompositeShape::Tuple(vec![ValueType::Boolean, ValueType::Boolean]),
+                ),
+            ],
+            [],
+        )
+        .expect("the environment admits");
+        let composite = |label: &str, first: filament_exact::FieldValue, second| {
+            filament_exact::from_admitted_slots(node(label), vec![first, second].into_boxed_slice())
+        };
+        let present = filament_exact::FieldValue::Present;
+        let below = vec![
+            quantity(1),
+            quantity(9),
+            composite("R", present(quantity(9)), present(quantity(1))),
+            option_of(composite("T", present(quantity(1)), present(quantity(9)))),
+        ];
+        let slots: Vec<filament_exact::FieldValue> = [
+            filament_exact::FieldValue::Absent,
+            filament_exact::FieldValue::Null,
+        ]
+        .into_iter()
+        .chain(below.into_iter().map(present))
+        .collect();
+        let paths: [&[&str]; 8] = [
+            &[],
+            &["a"],
+            &["b"],
+            &["0"],
+            &["1"],
+            &["a", "b"],
+            &["0", "a"],
+            &["c"],
+        ];
+        let (mut composite_hits, mut composite_misses) = (0_usize, 0_usize);
+        for label in ["R", "T", "X"] {
+            for first in &slots {
+                for second in &slots {
+                    let value = composite(label, first.clone(), second.clone());
+                    for rest in paths {
+                        let rest: Vec<String> =
+                            rest.iter().map(|name| (*name).to_owned()).collect();
+                        let walked = violation_at(&bound, &value, &rest, &types);
+                        assert_eq!(
+                            walked,
+                            violation_at_recursive(&bound, &value, &rest, &types),
+                            "{label} {rest:?}"
+                        );
+                        if walked.is_some() {
+                            composite_hits += 1;
+                        } else {
+                            composite_misses += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            composite_hits > 20 && composite_misses > 100,
+            "{composite_hits} {composite_misses}"
+        );
     }
 
     /// FR-356-AC-11: the violation at the bottom of an option and sequence
