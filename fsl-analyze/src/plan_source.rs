@@ -783,6 +783,7 @@ impl<'a> SourcePlan<'a> {
         {
             Ok(letters) => letters,
             Err(fsl_eval::simulation::model::LettersPreparationError::Policy(error)) => {
+                eprintln!("QSL-2874 diagnostic: policy letter preparation stopped: {error:?}");
                 return Err(self.policy_stop(error))
             }
             Err(fsl_eval::simulation::model::LettersPreparationError::Admission(error)) => {
@@ -815,6 +816,9 @@ impl<'a> SourcePlan<'a> {
                     Ok(AtomReading::False) => false,
                     Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
                     Err(AtomStop::Incomplete(incomplete)) => {
+                        eprintln!(
+                            "QSL-2874 diagnostic: policy atom evaluation stopped: {incomplete:?}"
+                        );
                         return Err(
                             self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit)
                         )
