@@ -272,6 +272,7 @@ impl<'a> Walk<'a> {
 
     /// The guard of `term` as its node position and the expression occurrence
     /// the walk reads next at it.
+    #[implements("FSpec-FR-825-AC-11")]
     fn guard(
         &mut self,
         term: &CheckedTerm,
@@ -599,6 +600,7 @@ fn canonical(
 /// The shared table of `graph`'s written value-validity records and each
 /// guarded record's terminal frame, derived from the emitted owner bodies in
 /// `nodes` and compared with the checker's own guard chain.
+#[implements("FSpec-FR-825-AC-11")]
 pub(super) fn derive(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -734,6 +736,7 @@ pub(super) struct CarriedRecord<'a> {
 /// walk (FSpec FR-825), and each record's terminal frame in it. A writer that
 /// rekeys functions changes the owner order and with it the table's order, so
 /// the carried table is derived again, never permuted.
+#[implements("FSpec-FR-825-AC-11")]
 pub(super) fn rederive(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
