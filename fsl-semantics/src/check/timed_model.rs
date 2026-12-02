@@ -3251,7 +3251,6 @@ const OPEN_SLOT: CollectionShape = CollectionShape {
 /// slot step, and the slot each names: at least one, every index an integer
 /// literal.
 fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, Vec<SlotTerm>)> {
-    let spans = form.spans.of_nodes(&form.expression)?;
     let mut steps = Vec::new();
     let mut selectors = Vec::new();
     let mut at = id;
@@ -3266,13 +3265,16 @@ fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, 
                     return None;
                 };
                 steps.push(PlaceStep::Slot(OPEN_SLOT));
-                selectors.push((position.to_u64()?, spans.get(index.index()).copied()?));
+                selectors.push((position.to_u64()?, *index));
                 at = *operand;
             }
             ExprNode::SelfRef if !selectors.is_empty() => break,
             _ => return None,
         }
     }
+    // Located probes every expression node; build all spans only for a
+    // complete indexed path.
+    let spans = form.spans.of_nodes(&form.expression)?;
     steps.reverse();
     selectors.reverse();
     // The collection each selector selects from: the names and slots above.
@@ -3283,10 +3285,10 @@ fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, 
         match step {
             PlaceStep::Field(name) | PlaceStep::Union(name) => key.push(name.clone()),
             PlaceStep::Slot(_) => {
-                let (value, span) = next.next()?;
+                let (value, index) = next.next()?;
                 slots.push(SlotTerm {
                     value,
-                    span,
+                    span: spans.get(index.index()).copied()?,
                     collection: key.clone(),
                 });
                 key.push(value.to_string());
