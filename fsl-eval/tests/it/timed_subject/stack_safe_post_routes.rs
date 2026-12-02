@@ -151,20 +151,21 @@ fn stack_safe_post_routes_match_recursive() {
     let mut reached = BTreeMap::<&str, usize>::new();
     for depth in 0..12 {
         for body in [
-            format!("self.late = ({} = 0)", layered("pre", depth, "self.t.n")),
+            format!("self.late = ({}.n = 0)", layered("pre", depth, "self.t")),
+            format!("self.phase = {}.phase", layered("pre", depth, "self.peer")),
             format!(
                 "self.phase = 1 and {} and self.inflight",
                 layered("not", depth, "self.phase = 1")
             ),
         ] {
             let world = world_of(
-                timer_document(),
+                peer_document(),
                 "",
                 &only(
                     &["reply"],
                     &format!("post Reply using v on M::Call::reply {{ {body} }}\n"),
                 ),
-                json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({"t": timer("0")}))}]),
+                peer_objects(),
             );
             let held = system(&world);
             let timed = TimedSystem::new(&held, "M").expect("timed subject");
@@ -188,19 +189,44 @@ fn stack_safe_post_routes_match_recursive() {
     }
 }
 
+fn peer_document() -> Vec<u8> {
+    let mut document: Json = serde_json::from_slice(&timer_document()).expect("JSON");
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .push(wire_field("peer", &ident("Call")));
+    serde_json::to_vec(&document).expect("JSON")
+}
+
+fn peer_objects() -> Json {
+    json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({
+        "t": timer("0"), "peer": {"reference": {"population": ident("calls"), "key": "c"}}
+    }))}])
+}
+
 fn deep_reply(body: String, depth: usize, expected: usize) {
-    std::thread::Builder::new().stack_size(512 * 1024).spawn(move || {
-        let world = super::stack_safe_collection_write::deep_world(
-            timer_document(),
-            &only(&["reply"], &format!("post Reply using v on M::Call::reply {{ {body} }}\n")),
-            json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({"t": timer("0")}))}]),
-            depth,
-        );
-        let held = system(&world);
-        let timed = TimedSystem::new(&held, "M").expect("timed subject");
-        let [initial] = &timed.initial()[..] else { panic!("one initial state") };
-        assert_eq!(timed.steps(initial).expect("decided steps").len(), expected);
-    }).expect("small stack thread").join().expect("deep route completes");
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let world = super::stack_safe_collection_write::deep_world(
+                peer_document(),
+                &only(
+                    &["reply"],
+                    &format!("post Reply using v on M::Call::reply {{ {body} }}\n"),
+                ),
+                peer_objects(),
+                depth,
+            );
+            let held = system(&world);
+            let timed = TimedSystem::new(&held, "M").expect("timed subject");
+            let [initial] = &timed.initial()[..] else {
+                panic!("one initial state")
+            };
+            assert_eq!(timed.steps(initial).expect("decided steps").len(), expected);
+        })
+        .expect("small stack thread")
+        .join()
+        .expect("deep route completes");
 }
 
 #[trace("FR-356-AC-9", "TC-902")]
@@ -208,9 +234,20 @@ fn deep_reply(body: String, depth: usize, expected: usize) {
 fn stack_safe_post_reads_deep() {
     let depth = 1_000;
     deep_reply(
-        format!("self.late = ({} = 0)", layered("pre", depth, "self.t.n")),
+        format!("self.late = ({}.n = 0)", layered("pre", depth, "self.t")),
         depth,
         8,
+    );
+}
+
+#[trace("FR-356-AC-9", "TC-902")]
+#[test]
+fn stack_safe_post_reference_reads_deep() {
+    let depth = 1_000;
+    deep_reply(
+        format!("self.phase = {}.phase", layered("pre", depth, "self.peer")),
+        depth,
+        4,
     );
 }
 
