@@ -960,16 +960,16 @@ pub fn derived_protocol_item<'a, S>(
     let certificate_decides = matches!(
         (&item.certificate.item, kind),
         (
-            fsl_replay::CheckItem::DeadlockFreedom,
+            fsl_replay::CheckItemData::DeadlockFreedom,
             ItemKind::DeadlockFreedom
         ) | (
-            fsl_replay::OwnedCheckItem::RaceFreedom,
+            fsl_replay::CheckItemData::RaceFreedom,
             ItemKind::RaceFreedom
         ) | (
-            fsl_replay::CheckItem::LoopInvariant { .. },
+            fsl_replay::CheckItemData::LoopInvariant { .. },
             ItemKind::LoopInvariant
         ) | (
-            fsl_replay::CheckItem::LoopTermination { .. },
+            fsl_replay::CheckItemData::LoopTermination { .. },
             ItemKind::LoopTermination
         )
     );

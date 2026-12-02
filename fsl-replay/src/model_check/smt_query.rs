@@ -61,7 +61,7 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
         let subject = self.model_subject();
         match item {
             CheckItem::Clause { claim } => {
-                let clause = own_clause(&self.package, &claim).map_err(|_| {
+                let clause = own_clause(&self.package, claim).map_err(|_| {
                     SmtEncodingRefusal::from(Refusal::ItemForm {
                         form: "a clause its package does not list",
                     })

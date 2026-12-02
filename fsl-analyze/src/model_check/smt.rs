@@ -59,7 +59,7 @@ impl<'a> BoundSmtProofRequest<'a> {
         if temporal.item_kind != ItemKind::Formula {
             return None;
         }
-        let fsl_replay::CheckItem::Clause { claim } = &certificate_request.item else {
+        let fsl_replay::CheckItem::Clause { claim } = certificate_request.item else {
             return None;
         };
         let fsl_replay::SubjectPackage::Source { package, .. } =
