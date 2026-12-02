@@ -222,6 +222,7 @@ fn run(
 /// typed canonical form, and `step_simulations`, the refinement's FR-146 step records by their
 /// occurrence (role `generated`, ordinal 0 for `Initial`, row position + 1
 /// for a `Step`).
+#[implements("FR-630-AC-1")]
 fn counterexample_steps(
     refinement: &dyn fsl_replay::RefinementRead,
     systems: &crate::model_check::refinement_kernel::RefinementSystems<'_>,

@@ -12,6 +12,7 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::implements;
 
+#[implements("FR-630-AC-1")]
 pub(crate) fn step_simulation_occurrences(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = (&str, u64)> + '_> {
