@@ -728,7 +728,7 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
+    #[trace("FSpec-TC-1977")]
     fn run_stops_a_process_group_at_the_rss_bound() {
         let sandbox = Sandbox::new().unwrap();
         let args = vec![OsString::from("-c"), OsString::from("/bin/sleep 10 & wait")];
