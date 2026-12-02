@@ -42,6 +42,59 @@ fn persistent_offset() -> World {
     timed_world::world(&package, PROFILES, &body)
 }
 
+fn given_persistent_offset(lower: &str, upper: &str) -> World {
+    let package = timed_world::document(
+        &["x", "y"],
+        &[
+            ("setup", &["phase", "x"]),
+            ("down", &["phase", "y"]),
+            ("up", &["phase", "x"]),
+        ],
+    );
+    let claims = every_claim("Lower", "c.phase = 1", "", lower)
+        + &every_claim("Upper", "c.phase = 1", "", upper);
+    let body = format!(
+        "{}\
+         unit us : Time = rational(1, 1000000) * s;\n\
+         pre Setup using v on M::Call::setup {{ self.phase = 0 and self.x > 0 ms and self.x < 1 ms }}\n\
+         post Started using v on M::Call::setup {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre Down using v on M::Call::down {{ self.phase = 1 and self.y = 1 ms }}\n\
+         post Downed using v on M::Call::down {{ self.phase = 2 and self.y = 0 ms }}\n\
+         pre Up using v on M::Call::up {{ self.phase = 2 and self.x = 1 ms }}\n\
+         post Upped using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}\n\
+         time invariant SetupTime when {{ self.phase = 0 }} {{ self.x < 1 ms }}\n\
+         time invariant TrueTime when {{ self.phase = 1 }} {{ self.y <= 1 ms }}\n\
+         time invariant FalseTime when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
+         delay M::Call::setup ~ discrete {{ 0 ms: 1, 500 us: 1, 1 ms: 1 }};\n\
+         delay M::Call::down ~ discrete {{ 500 us: 1 }};\n\
+         delay M::Call::up ~ discrete {{ 500 us: 1 }};\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+#[trace("FR-196-AC-31", "FR-204-AC-49", "FR-921-AC-33")]
+#[test]
+fn general_given_persistent_offset_conditions_support_and_certifies_both_bounds() {
+    let world = given_persistent_offset(">= rational(1, 2)", "<= rational(1, 2)");
+    for name in ["Lower", "Upper"] {
+        let proof = general_proof(&world, name, &ratio(1, 2));
+        assert_eq!(proof["scale"], json!(2));
+        rejects_changed_bound(&world, name, &proof);
+    }
+}
+
+#[trace("FR-196-AC-31", "FR-204-AC-49", "FR-921-AC-33")]
+#[test]
+fn general_given_persistent_offset_replays_strict_refutations() {
+    let world = given_persistent_offset(">= rational(3, 4)", "<= rational(1, 4)");
+    for name in ["Lower", "Upper"] {
+        let proof = general_refutation(&world, name);
+        rejects_changed_bound(&world, name, &proof);
+    }
+}
+
 fn fresh_grid(fresh: &str) -> World {
     let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
         1,
