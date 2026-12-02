@@ -7887,6 +7887,7 @@ impl<'a> Lowering<'a> {
             | Value::Reference(_)
             | Value::ClockReference(_)
             | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence
             | Value::Union(_) => return Err(fault(location, KeyFault::UnbuiltLiteral)),
             Value::Map(_) => return Err(Self::unbuilt_map_literal(location)),
             Value::Uuid(value) => LiteralValue::Uuid(*value),

@@ -276,6 +276,8 @@ pub(super) fn map_references<T>(
             | Value::Enum(_)
             // A clock-place reference names no object to walk (FR-230-AC-71).
             | Value::ClockReference(_)
+            // The unavailable marker has no ObjectReference payload.
+            | Value::UnavailableSequenceOccurrence
             | Value::Population(_) => {}
         }
     }
