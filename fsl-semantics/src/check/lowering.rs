@@ -9617,6 +9617,25 @@ mod stack_safe {
                         children,
                     )
                 }
+                Keyed::MapValue(semantic_type) => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    let entries = terms
+                        .chunks_exact(2)
+                        .map(|pair| {
+                            MemberTerm::Group(GroupTerm::new(vec![
+                                GroupMember::Leaf(pair[0].term.clone()),
+                                GroupMember::Leaf(pair[1].term.clone()),
+                            ]))
+                        })
+                        .collect();
+                    self.captured_value_node(
+                        node,
+                        "map_value",
+                        semantic_type,
+                        BodyTerm::aggregate(entries),
+                        children,
+                    )
+                }
                 Keyed::UnionValue {
                     semantic_type,
                     member,
