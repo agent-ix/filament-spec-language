@@ -104,6 +104,12 @@ impl Region {
         places
     }
 
+    /// Whether a delay reaching this region lands on one instant (some clock
+    /// is at an integer), not on an open stretch of time.
+    pub(super) fn is_instant(&self) -> bool {
+        !self.zero.is_empty()
+    }
+
     /// Whether every clock is saturated: time passes and the region stays.
     pub(super) fn is_unbounded(&self) -> bool {
         self.zero.is_empty() && self.open.is_empty()

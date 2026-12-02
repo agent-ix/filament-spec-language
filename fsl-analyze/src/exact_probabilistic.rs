@@ -26,6 +26,7 @@
 //! independently from the checked claim.
 
 mod build;
+mod class_rows;
 mod digital;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
