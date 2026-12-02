@@ -11,6 +11,7 @@ use vstd::arithmetic::div_mod::{
     lemma_mod_multiples_basic, lemma_mod_pos_bound,
 };
 use super::arrangements_verus;
+use super::gcd_step_impl::gcd_verus;
 
 verus! {
 
@@ -1045,6 +1046,67 @@ pub proof fn binomial_transition(n: int, k: int)
             binomial_count(n, k + 1) * (k + 1);
         }
     }
+}
+
+pub proof fn residual_binomial_denominator_divides_total(
+    pool: u128,
+    step: u128,
+    total: u128,
+    reduced_numerator: u128,
+    reduced_denominator: u128,
+    common: u128,
+)
+    requires
+        step < pool,
+        total as int == binomial_count(pool as int, step as int),
+        common > 0,
+        reduced_numerator as int * common as int
+            == pool as int - step as int,
+        reduced_denominator as int * common as int
+            == step as int + 1,
+        gcd_verus::euclidean_gcd_int(
+            reduced_numerator as int,
+            reduced_denominator as int,
+        ) == 1,
+    ensures
+        gcd_verus::int_divides(reduced_denominator as int, total as int),
+{
+    let current_count = binomial_count(pool as int, step as int);
+    let next_count = binomial_count(pool as int, step as int + 1);
+    let numerator_factor = reduced_numerator as int;
+    let denominator_factor = reduced_denominator as int;
+    let common_factor = common as int;
+    binomial_transition(pool as int, step as int);
+    assert(current_count * (pool as int - step as int)
+        == next_count * (step as int + 1));
+    assert(total as int == current_count);
+    assert(total as int * numerator_factor
+        == next_count * denominator_factor) by (nonlinear_arith)
+        requires
+            current_count * (pool as int - step as int)
+                == next_count * (step as int + 1),
+            total as int == current_count,
+            reduced_numerator as int * common as int
+                == pool as int - step as int,
+            reduced_denominator as int * common as int
+                == step as int + 1,
+            common_factor > 0,
+            numerator_factor == reduced_numerator as int,
+            denominator_factor == reduced_denominator as int,
+    ;
+    assert(gcd_verus::int_divides(denominator_factor, total as int * numerator_factor)) by {
+        assert(total as int * numerator_factor
+            == denominator_factor * next_count) by (nonlinear_arith)
+            requires
+                total as int * numerator_factor
+                    == next_count * denominator_factor,
+        ;
+    }
+    gcd_verus::coprime_cancels_divisibility(
+        total as int,
+        numerator_factor,
+        denominator_factor,
+    );
 }
 
 pub proof fn binomial_complement_symmetry(n: int, k: int)

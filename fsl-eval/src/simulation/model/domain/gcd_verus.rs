@@ -3,7 +3,9 @@
 
 use vstd::prelude::*;
 use vstd::calc;
-use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_mod_pos_bound};
+use vstd::arithmetic::div_mod::{
+    lemma_fundamental_div_mod, lemma_mod_multiples_basic, lemma_mod_pos_bound,
+};
 use vstd::arithmetic::mul::{
     lemma_mul_is_associative, lemma_mul_is_commutative, lemma_mul_is_distributive_add,
     lemma_mul_is_distributive_sub, lemma_mul_is_distributive_sub_other_way,
@@ -225,6 +227,58 @@ pub proof fn normalized_factors_are_coprime(
             unit_witness > 0,
             1 == normalized_gcd * unit_witness,
     ;
+}
+
+pub proof fn coprime_cancels_divisibility(total: int, factor: int, divisor: int)
+    requires
+        total >= 0,
+        factor >= 0,
+        divisor > 0,
+        euclidean_gcd_int(factor, divisor) == 1,
+        int_divides(divisor, total * factor),
+    ensures int_divides(divisor, total),
+{
+    euclidean_gcd_int_has_bezout(factor, divisor);
+    let (factor_coefficient, divisor_coefficient) = choose|x: int, y: int|
+        #[trigger] euclidean_gcd_int_bezout(factor, divisor, x, y);
+    assert(1 == factor_coefficient * factor + divisor_coefficient * divisor);
+    let product_quotient = choose|q: int|
+        total * factor == #[trigger] (divisor * q);
+    let total_quotient = factor_coefficient * product_quotient
+        + divisor_coefficient * total;
+    assert(int_divides(divisor, total)) by {
+        assert(total == divisor * total_quotient) by (nonlinear_arith)
+            requires
+                1 == factor_coefficient * factor + divisor_coefficient * divisor,
+                total * factor == divisor * product_quotient,
+                total_quotient
+                    == factor_coefficient * product_quotient
+                        + divisor_coefficient * total,
+        ;
+    }
+}
+
+pub proof fn euclidean_gcd_int_multiple_equals_divisor(total: int, divisor: int)
+    requires
+        total >= 0,
+        divisor > 0,
+        int_divides(divisor, total),
+    ensures euclidean_gcd_int(total, divisor) == divisor,
+{
+    let quotient = choose|q: int| total == #[trigger] (divisor * q);
+    lemma_mul_is_commutative(divisor, quotient);
+    lemma_mod_multiples_basic(quotient, divisor);
+    assert(total % divisor == 0) by (nonlinear_arith)
+        requires
+            total == divisor * quotient,
+            divisor * quotient == quotient * divisor,
+            (quotient * divisor) % divisor == 0,
+    ;
+    assert(euclidean_gcd_int(total, divisor)
+        == euclidean_gcd_int(divisor, total % divisor));
+    assert(euclidean_gcd_int(divisor, total % divisor)
+        == euclidean_gcd_int(divisor, 0));
+    assert(euclidean_gcd_int(divisor, 0) == divisor);
 }
 
 pub proof fn u128_remainder_cast(left: u128, right: u128)

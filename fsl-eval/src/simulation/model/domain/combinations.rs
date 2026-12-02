@@ -72,27 +72,78 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         )
     )]
     while remaining != 0 {
-        let mut numerator = pool - step;
-        let mut denominator = step + 1;
-        let (reduced_numerator, reduced_denominator, common) =
-            gcd_step_impl::divide_gcd_factors(numerator, denominator);
-        numerator = reduced_numerator;
-        denominator = reduced_denominator;
-        if common == 0 {
+        let numerator = pool - step;
+        let initial_denominator = step + 1;
+        let (reduced_numerator, residual_denominator, first_common) =
+            gcd_step_impl::divide_gcd_factors(numerator, initial_denominator);
+        if first_common == 0 {
             return u128::MAX;
         }
 
-        let (reduced_total, reduced_denominator, common) =
-            gcd_step_impl::divide_gcd_factors(total, denominator);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if total < u128::MAX {
+                let mathematical_total =
+                    combinations_verus::binomial_count(pool as int, step as int);
+                combinations_verus::binomial_nonnegative(pool as int, step as int);
+                assert(mathematical_total <= u128::MAX as int) by {
+                    if mathematical_total > u128::MAX as int {
+                        assert(combinations_verus::saturate_u128(mathematical_total)
+                            == u128::MAX as int);
+                        assert(total as int == u128::MAX as int);
+                        assert(false);
+                    }
+                }
+                assert(total as int == mathematical_total);
+                assert(reduced_numerator as int * first_common as int
+                    == numerator as int);
+                assert(residual_denominator as int * first_common as int
+                    == initial_denominator as int);
+                combinations_verus::residual_binomial_denominator_divides_total(
+                    pool,
+                    step,
+                    total,
+                    reduced_numerator,
+                    residual_denominator,
+                    first_common,
+                );
+            }
+        }
+
+        let (reduced_total, final_denominator, second_common) =
+            gcd_step_impl::divide_gcd_factors(total, residual_denominator);
+
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if total < u128::MAX {
+                gcd_step_impl::gcd_verus::euclidean_gcd_int_multiple_equals_divisor(
+                    total as int,
+                    residual_denominator as int,
+                );
+                assert(second_common as int
+                    == gcd_step_impl::gcd_verus::euclidean_gcd_int(
+                        total as int,
+                        residual_denominator as int,
+                    ));
+                assert(second_common as int == residual_denominator as int);
+                assert(second_common == residual_denominator);
+                assert(final_denominator * second_common == residual_denominator);
+                assert(final_denominator == 1) by (nonlinear_arith)
+                    requires
+                        second_common == residual_denominator,
+                        residual_denominator > 0,
+                        final_denominator * second_common == residual_denominator,
+                ;
+            }
+        }
         total = reduced_total;
-        denominator = reduced_denominator;
-        if common == 0 {
+        if second_common == 0 {
             return u128::MAX;
         }
-        if denominator != 1 {
+        if final_denominator != 1 {
             return u128::MAX;
         }
-        total = match total.checked_mul(numerator) {
+        total = match total.checked_mul(reduced_numerator) {
             Some(product) => product,
             None => return u128::MAX,
         };

@@ -12,7 +12,7 @@ use vstd::arithmetic::mul::lemma_mul_is_commutative;
 use ix_trace_rs::implements;
 #[cfg(verus_keep_ghost)]
 #[path = "gcd_verus.rs"]
-mod gcd_verus;
+pub(super) mod gcd_verus;
 #[path = "exact_division.rs"]
 mod exact_division_impl;
 
