@@ -220,7 +220,6 @@ impl World {
     fn settle(
         &self,
         item: ModelCheckItem<'_>,
-        letters: &dyn ModelLetters,
         outcome: &ModelCheckOutcome<ProtocolTransition>,
         max_live_instances: Option<u64>,
     ) -> ModelCheckRecord<ProtocolTransition> {
@@ -1288,7 +1287,7 @@ fn the_instance_bound_settles_v6_naming_max_live_instances_and_defaults_to_three
         assert_eq!(used.value, bound);
         assert!(*states >= 1);
         assert_eq!(stats.instance_limited, *states);
-        let record = world.settle(item, &letters, &outcome, requested);
+        let record = world.settle(item, &outcome, requested);
         assert_eq!(
             record.value,
             TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached {
@@ -1357,7 +1356,7 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let record = never.settle(item, &letters, &outcome, None);
+    let record = never.settle(item, &outcome, None);
     assert_eq!(record.label, ResultLabel::Proved);
     assert_eq!(
         record.instance_bound,
@@ -1386,7 +1385,7 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         .map(|step| step.transition.kind())
         .collect();
     assert_eq!(kinds, [StepKind::Activate, StepKind::Attempt]);
-    let record = always.settle(item, &letters, &outcome, Some(1));
+    let record = always.settle(item, &outcome, Some(1));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(
         record.instance_bound,
@@ -1423,7 +1422,7 @@ fn the_instance_bound_settles_before_the_horizon() {
         ),
         "{horizon:?}"
     );
-    let record = world.settle(item, &letters, &horizon, Some(1));
+    let record = world.settle(item, &horizon, Some(1));
     assert!(matches!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
@@ -1492,7 +1491,7 @@ fn liveness_over_on_each_settles_instance_bound_after_no_fair_lasso() {
         assert_eq!(used.value, bound);
         assert!(*states > 0);
         assert_eq!(stats.instance_limited, *states);
-        let record = world.settle(item, &letters, &outcome, Some(bound));
+        let record = world.settle(item, &outcome, Some(bound));
         assert_eq!(
             record.value,
             TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached {
@@ -1544,7 +1543,7 @@ fn a_fair_liveness_lasso_may_pass_through_an_instance_limited_state() {
     assert!(loop_kinds.contains(&StepKind::Attempt), "{loop_kinds:?}");
     assert!(loop_kinds.contains(&StepKind::Finish), "{loop_kinds:?}");
     assert!(stats.instance_limited > 0);
-    let record = world.settle(item, &letters, &outcome, Some(1));
+    let record = world.settle(item, &outcome, Some(1));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(
         record.instance_bound,
@@ -1645,7 +1644,7 @@ fn an_on_each_repeat_self_loop_is_fair_at_the_instance_bound() {
         StepKind::Attempt
     );
     assert!(stats.instance_limited > 0);
-    let record = world.settle(item, &letters, &outcome, Some(1));
+    let record = world.settle(item, &outcome, Some(1));
     assert_eq!(record.label, ResultLabel::Refuted);
 }
 

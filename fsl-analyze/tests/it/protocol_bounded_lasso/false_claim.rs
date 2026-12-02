@@ -4,8 +4,6 @@
 
 use ix_trace_rs::trace;
 
-use super::{is_zero, CellV};
-
 /// R-51 (protocol trace): the `P` protocol whose loop is only `fork` and
 /// `join` counts no step, and `k.v` stays 0.
 ///
@@ -22,5 +20,5 @@ use super::{is_zero, CellV};
 fn r51_a_lasso_forged_for_a_true_protocol_claim_is_not_reproduced_verdicts() {
     let (_, payload) = super::zero_counted_lasso();
     let true_claim = super::fork_join("eventually[0,1] holds(k.v = 0)");
-    super::assert_clause_holds(super::replay(&true_claim, &CellV(is_zero), &payload));
+    super::assert_clause_holds(super::replay(&true_claim, &payload));
 }
