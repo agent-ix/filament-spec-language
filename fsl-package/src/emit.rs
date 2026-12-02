@@ -13146,27 +13146,36 @@ fn interned_component_operands<'g>(
         .collect()
 }
 
+#[implements("FR-099-AC-7")]
 fn collect_dependency_model_selections<'g>(
     package: &'g CheckedPackage,
     selected: &mut BTreeSet<&'g str>,
     dimensions: &mut BTreeSet<&'g str>,
     external: &mut HashSet<NodeKey>,
 ) {
-    let graph = package.graph();
-    external.extend(graph.model_roots().map(|(_, key)| key));
-    selected.extend(
-        graph
-            .model_roots()
-            .map(|(selection, _)| selection.identity.as_str()),
-    );
-    dimensions.extend(
-        graph
-            .model_selections()
-            .iter()
-            .map(|selection| selection.identity.as_str()),
-    );
-    for dependency in package.dependencies().values() {
-        collect_dependency_model_selections(dependency, selected, dimensions, external);
+    // An explicit stack, so a dependency chain of any length is walked on a
+    // constant native stack (FR-099-AC-7). The collected sets are
+    // idempotent, so a package reached twice is walked once.
+    let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
+    let mut pending = vec![package];
+    while let Some(package) = pending.pop() {
+        if !seen.insert(std::ptr::from_ref(package)) {
+            continue;
+        }
+        let graph = package.graph();
+        external.extend(graph.model_roots().map(|(_, key)| key));
+        selected.extend(
+            graph
+                .model_roots()
+                .map(|(selection, _)| selection.identity.as_str()),
+        );
+        dimensions.extend(
+            graph
+                .model_selections()
+                .iter()
+                .map(|selection| selection.identity.as_str()),
+        );
+        pending.extend(package.dependencies().values().map(|dep| &**dep));
     }
 }
 
