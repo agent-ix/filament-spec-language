@@ -6127,7 +6127,7 @@ fn source_map(
 }
 
 /// The exact typed source map represented by the just-built v2 entries.
-#[implements("FR-531-AC-65", "FR-531-AC-68")]
+#[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
 fn inspection_source_map(
     ids: &StructuralIds,
     entries: &[CheckedSourceMapEntry],
@@ -6136,8 +6136,8 @@ fn inspection_source_map(
     use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<PackageSourceMap, EmitRefusal> {
     let mut mapped = Vec::with_capacity(entries.len());
-    // One memo for every entry: a nested operand is converted once, so the
-    // map is linear in the package, not in the sum of each id's depth.
+    // Known candidate roots retain their original native allocations. One
+    // fallback memo shares every other entry's nested operands.
     let mut keys = ids.key_reader();
     for (index, entry) in entries.iter().enumerate() {
         let original = match original_roots {
@@ -9108,7 +9108,13 @@ pub(crate) fn emitted_document_nodes(
     "FR-277-AC-16"
 )]
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-940-AC-58", "FR-940-AC-29")]
+#[implements(
+    "FR-940-AC-58",
+    "FR-940-AC-29",
+    "FR-531-AC-65",
+    "FR-531-AC-67",
+    "FR-531-AC-68"
+)]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -13542,11 +13548,17 @@ fn component_target_packages(
 /// Linear in the package: each node's key is rebuilt once, sharing the key
 /// of every operand allocation ([`StructuralKeys`]), and each id a node
 /// reaches ([`reachable_ids`]) is rewritten in place. Other node-held IDs are
-/// substituted by one pass over the typed node. No two ids are compared:
-/// comparing two ids that share a deep operand chain costs the chain's depth.
+/// substituted by one pass over the typed node. Original-root guards inspect
+/// direct fields only; no comparison walks two shared operand chains.
 ///
 /// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
-#[implements("FSpec-FR-322-AC-278", "FR-869-AC-11")]
+#[implements(
+    "FSpec-FR-322-AC-278",
+    "FR-869-AC-11",
+    "FR-531-AC-65",
+    "FR-531-AC-67",
+    "FR-531-AC-68"
+)]
 fn write_index_segments(
     input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
