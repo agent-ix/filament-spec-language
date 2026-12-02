@@ -489,6 +489,9 @@ pub(super) fn run(
     }
     let _ = stdout_thread.join();
     let _ = stderr_thread.join();
+    if stop.is_none() && captured > bounds.output_bytes {
+        stop = Some(RunEnd::OutputExceeded);
+    }
     stop.unwrap_or_else(|| RunEnd::Exited {
         code: exit.flatten(),
         stdout,
