@@ -1303,3 +1303,120 @@ pub(super) fn replay_paths(
         crate::ReproducedProbabilityWitness::reproduced(witness.clone(), violating),
     )))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-921-AC-34")]
+    fn three_given_groups_keep_nine_private_row_choices_instead_of_27_functions() {
+        use crate::timed_hand_models::{every, skew};
+
+        let world = skew(&every(
+            "Rows",
+            "quantile 0.5 of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) <= 1 ms",
+        ));
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Rows")
+            .expect("the checked quantile");
+        let timed = TimedSystem::new(&system, &claim.subject.alias).expect("the timed hand model");
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let route = TimedProbabilityRoute::Region;
+        let scale = certificate_scale(&system, &timed, claim, route).expect("exact LCD");
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let (mut ctx, source, _) = build(
+            &system,
+            &timed,
+            claim,
+            scale,
+            route,
+            limits,
+            &cancel,
+            &mut meter,
+            &mut storage,
+        )
+        .expect("the independent checker context");
+        let ratio =
+            |n: i64, d: i64| Rational::new(n.into(), d.into()).expect("positive denominator");
+        let key = |name: &str| {
+            ProbabilityProductKey::from_canonical_bytes(
+                canonical_json(&json!(name)).expect("canonical public test key"),
+            )
+        };
+        let mut rows = Vec::new();
+        let masses = [ratio(1, 2), ratio(1, 3), ratio(1, 6)];
+        let conditional = [ratio(1, 4), ratio(1, 2), ratio(3, 4)];
+        for (given, mass) in masses.iter().enumerate() {
+            for (choice, win) in conditional.iter().enumerate() {
+                let a = r#"[{"op":"A"},{"o":"1"},[]]"#;
+                let b = r#"[{"op":"B"},{"o":"1"},[]]"#;
+                let body = format!(
+                    r#"["free-delays",[[[[{a},"{}"]],[[{b},{{"rank":"0","steps":"{choice}"}}]]]]]"#,
+                    given + 1,
+                );
+                rows.push(Action {
+                    name: ProductAction::parse(body.as_bytes()).expect("one canonical class row"),
+                    aliases: Vec::new(),
+                    edges: vec![(1, mass.mul(win)), (2, mass.mul(&one().sub(win)))],
+                    tick: false,
+                    positive_targets: BTreeSet::new(),
+                });
+            }
+        }
+        let public = Network {
+            positions: vec![source.positions[0].clone(); 3],
+            initials: vec![0],
+            keys: vec![key("root"), key("win"), key("lose")],
+            actions: vec![rows, Vec::new(), Vec::new()],
+            rewards: vec![None, Some((one(), true)), Some((zero(), false))],
+        };
+        // Exactly the public graph plus one node per given group fits. A
+        // complete-function construction cannot hide behind a generous cap.
+        ctx.limits.states = 6;
+        let evaluated = evaluation(&mut ctx, &public).expect("three normalized private rows fit");
+        let graph = evaluated.as_ref();
+        assert_eq!(public.actions[0].len(), 9);
+        assert_eq!(graph.positions.len(), 6);
+        assert_eq!(graph.initials, public.initials);
+        assert_eq!(graph.actions[0].len(), 1);
+        assert_eq!(graph.actions[3..].iter().map(Vec::len).sum::<usize>(), 9);
+        assert_ne!(graph.actions[3..].iter().map(Vec::len).sum::<usize>(), 27);
+        assert_eq!(
+            graph.actions[0][0].edges,
+            vec![
+                (3, masses[0].clone()),
+                (4, masses[1].clone()),
+                (5, masses[2].clone())
+            ]
+        );
+        for (group, choices) in graph.actions[3..].iter().enumerate() {
+            assert_eq!(choices.len(), 3);
+            assert_eq!(graph.keys[3 + group], public.keys[0]);
+            for (choice, win) in choices.iter().zip(&conditional) {
+                assert_eq!(choice.edges, vec![(1, win.clone()), (2, one().sub(win))]);
+                assert_eq!(
+                    choice
+                        .edges
+                        .iter()
+                        .fold(zero(), |sum, (_, mass)| sum.add(mass)),
+                    one()
+                );
+            }
+        }
+        assert_eq!(&graph.keys[..3], public.keys.as_slice());
+        assert_eq!(public_states(graph), BTreeSet::from([0, 1, 2]));
+    }
+}
