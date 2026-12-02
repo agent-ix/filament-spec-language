@@ -2733,12 +2733,6 @@ fn composition_term(
     };
     Ok(CheckedTerm::ComponentComposition {
         rule: composition.rule().as_str().into(),
-        composition_profile: composition.composition_profile().map(|profile| {
-            CheckedArtifactRef {
-                authority: profile.authority().into(),
-                identity: profile.identity().into(),
-            }
-        }),
         components: composition
             .components()
             .iter()
@@ -9611,20 +9605,6 @@ fn emit_package_nodes(
     // follow every other emitted node and source-map entry.
     move_model_roots_to_end(&mut nodes, &mut source_map);
     let (mut profile_selections, mut laws) = split_laws(&order);
-    for composition in graph.compositions() {
-        if let Some(profile) = composition.composition_profile() {
-            let selection = CheckedSelection {
-                role: CheckedSelectionRole::CompositionProfile,
-                definition: CheckedArtifactRef {
-                    authority: profile.authority().into(),
-                    identity: profile.identity().into(),
-                },
-            };
-            if !profile_selections.contains(&selection) {
-                profile_selections.push(selection);
-            }
-        }
-    }
     for refinement in emitted_refinements {
         let selection = CheckedSelection {
             role: CheckedSelectionRole::TemporalProfile,
@@ -13002,17 +12982,29 @@ fn component_operand_requirements(
     Ok(operands)
 }
 
+#[implements("FR-099-AC-7")]
 fn find_in_dependency_closure<'g>(
     package: &'g CheckedPackage,
     key: &NodeKey,
 ) -> Option<(&'g CheckedGraph, &'g SemanticNode)> {
-    for dependency in package.dependencies().values() {
+    // Depth-first pre-order over an explicit stack of the dependency
+    // iterators: each dependency's own graph is tried before its closure and
+    // before the next sibling, so the first match is the one the recursive
+    // walk returned. A package already searched without a match has no match
+    // on a second visit, so a revisit is skipped.
+    let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
+    let mut stack = vec![package.dependencies().values()];
+    while let Some(dependencies) = stack.last_mut() {
+        let Some(dependency) = dependencies.next() else {
+            stack.pop();
+            continue;
+        };
         let graph = dependency.graph();
         if let Some(node) = graph.semantic_graph().node(key.clone()) {
             return Some((graph, node));
         }
-        if let Some(found) = find_in_dependency_closure(dependency, key) {
-            return Some(found);
+        if seen.insert(std::ptr::from_ref(&**dependency)) {
+            stack.push(dependency.dependencies().values());
         }
     }
     None
@@ -13164,27 +13156,36 @@ fn interned_component_operands<'g>(
         .collect()
 }
 
+#[implements("FR-099-AC-7")]
 fn collect_dependency_model_selections<'g>(
     package: &'g CheckedPackage,
     selected: &mut BTreeSet<&'g str>,
     dimensions: &mut BTreeSet<&'g str>,
     external: &mut HashSet<NodeKey>,
 ) {
-    let graph = package.graph();
-    external.extend(graph.model_roots().map(|(_, key)| key));
-    selected.extend(
-        graph
-            .model_roots()
-            .map(|(selection, _)| selection.identity.as_str()),
-    );
-    dimensions.extend(
-        graph
-            .model_selections()
-            .iter()
-            .map(|selection| selection.identity.as_str()),
-    );
-    for dependency in package.dependencies().values() {
-        collect_dependency_model_selections(dependency, selected, dimensions, external);
+    // An explicit stack, so a dependency chain of any length is walked on a
+    // constant native stack (FR-099-AC-7). The collected sets are
+    // idempotent, so a package reached twice is walked once.
+    let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
+    let mut pending = vec![package];
+    while let Some(package) = pending.pop() {
+        if !seen.insert(std::ptr::from_ref(package)) {
+            continue;
+        }
+        let graph = package.graph();
+        external.extend(graph.model_roots().map(|(_, key)| key));
+        selected.extend(
+            graph
+                .model_roots()
+                .map(|(selection, _)| selection.identity.as_str()),
+        );
+        dimensions.extend(
+            graph
+                .model_selections()
+                .iter()
+                .map(|selection| selection.identity.as_str()),
+        );
+        pending.extend(package.dependencies().values().map(|dep| &**dep));
     }
 }
 

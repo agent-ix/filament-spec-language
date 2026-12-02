@@ -402,10 +402,6 @@ fn guarantee_declaration(
         node: guarantee.node().clone(),
         package: identity.to_owned(),
         rule: None,
-        composition_profile: None,
-        cyclic: false,
-        cycle_guarantees: Vec::new(),
-        cycle_guarantee_slots: Vec::new(),
         clause: Some(ClauseFacts {
             node: clause.node.clone(),
             form: if clause.form == PropertyForm::Liveness {
@@ -505,7 +501,6 @@ fn guarantee_slot(
     })
 }
 
-#[implements("FR-530-AC-11", "FR-530-AC-12")]
 fn composition_declaration(
     composition: &CheckedComposition,
     identity: &str,
@@ -516,7 +511,7 @@ fn composition_declaration(
             composition.rule().as_str(),
         ));
     }
-    if !composition.cycles().is_empty() && !composition.has_selected_fixed_point_profile() {
+    if !composition.cycles().is_empty() {
         return Err(DeclarationRefusal::Cyclic);
     }
     let item = composition.item();
@@ -580,30 +575,6 @@ fn composition_declaration(
         node: composition.node().clone(),
         package: identity.to_owned(),
         rule: Some(composition.rule().as_str().to_owned()),
-        composition_profile: composition.composition_profile().cloned(),
-        cyclic: !composition.cycles().is_empty(),
-        cycle_guarantees: composition
-            .cycles()
-            .iter()
-            .map(|cycle| cycle.guarantees.iter().map(ToString::to_string).collect())
-            .collect(),
-        cycle_guarantee_slots: composition
-            .cycles()
-            .iter()
-            .map(|cycle| {
-                cycle
-                    .guarantees
-                    .iter()
-                    .map(|reference| {
-                        composition
-                            .guarantees()
-                            .iter()
-                            .position(|guarantee| guarantee.reference == *reference)
-                            .ok_or(DeclarationRefusal::NoDeclaration)
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<Vec<_>, _>>()?,
         clause: None,
         relation_sources: Vec::new(),
         relation_node: None,
