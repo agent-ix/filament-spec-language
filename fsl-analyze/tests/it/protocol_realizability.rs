@@ -36,7 +36,7 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
 use crate::fill::{instance, model_subject, package, source_memory, Documents, PACKAGE};
-use crate::protocol_projection::{admitted_source, clause, named, root as assessed_root};
+use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
 const RECORDS: &str = "record Ack { ok: Boolean; }\nrecord PickMsg { ok: Boolean; }\n\
     record CancelMsg { ok: Boolean; }\nrecord Txt { s: String; }\n";
@@ -106,20 +106,22 @@ impl Fixture {
              finish Done as (zz: Boolean) {{ true }};\n}}\n",
             members(delivery)
         );
-        Self::from_source(&text, values)
+        Self::from_source("package", &text, values)
     }
 
     /// Compile an authored protocol against the shared model and snapshots.
-    pub(crate) fn from_source(text: &str, values: &[i64]) -> Self {
+    pub(crate) fn from_source(package_name: &str, text: &str, values: &[i64]) -> Self {
         let mut documents = Documents::new();
         let initial = values
             .iter()
             .enumerate()
             .map(|(at, value)| documents.start(&format!("s{at}"), &[("c", *value)]))
             .collect();
+        let checked = crate::fill::package_with_name(package_name, "", text);
+        let admitted = admitted(&checked, PACKAGE, &crate::fill::document());
         Self {
-            checked: package(text),
-            admitted: admitted_source(text),
+            checked,
+            admitted,
             documents,
             initial,
         }

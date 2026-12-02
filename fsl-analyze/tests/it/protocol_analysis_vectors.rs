@@ -52,7 +52,7 @@ fn facts(value: &Value) -> Option<BTreeSet<String>> {
 
 fn execute(case: &Value) -> Value {
     let source = case["protocol_source"].as_str().expect("authored source");
-    let fixture = Fixture::from_source(source, &[0]);
+    let fixture = Fixture::from_source("pkg", source, &[0]);
     let analysis = &case["expected"]["analysis"];
     let key = &analysis["key"];
     let root = AssessedRootDraft::read_wire(&case["assessed_root"])
