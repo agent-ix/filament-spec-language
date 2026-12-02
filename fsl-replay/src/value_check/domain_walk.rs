@@ -154,7 +154,7 @@ impl Clone for ParameterDomain {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{IntegerInterval, NodeKey, Value};
+    use filament_exact::{IntegerInterval, NodeKey, PathSegment, Value};
     use ix_trace_rs::trace;
 
     #[derive(Clone, Debug)]
@@ -187,7 +187,8 @@ mod tests {
 
     fn member() -> UnionMember {
         UnionMember::from_admitted(
-            NodeKey::new("test/domain", Vec::new(), 0).expect("valid declaration identity"),
+            NodeKey::new("test/domain", vec![PathSegment::Text("choice".into())], 0)
+                .expect("valid declaration identity"),
             "case",
         )
         .expect("nonempty case name")
