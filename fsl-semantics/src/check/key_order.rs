@@ -194,6 +194,7 @@ impl<B: SourceUseBudget> Payment<'_, B> {
         Ok(())
     }
 
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn reserve_entry<K: Eq + Hash, V, S: BuildHasher>(
         &mut self,
         entries: &mut HashMap<K, V, S>,
