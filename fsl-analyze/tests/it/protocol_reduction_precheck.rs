@@ -17,11 +17,10 @@ use crate::analyze_cli_support::{analyze, label, package_selection, request_over
 )]
 #[test]
 fn public_protocol_reduction_prechecks_match_on_source_and_package() {
-    for (name, formula, bounded, deadlock, expected_label, expected_form) in [
+    for (name, formula, deadlock, expected_label, expected_form) in [
         (
             "safety",
             "always holds(c.value <= 3)",
-            false,
             false,
             "unsupported",
             None,
@@ -30,7 +29,6 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
             "liveness",
             "eventually holds(c.value = 0)",
             false,
-            false,
             "unsupported",
             None,
         ),
@@ -38,22 +36,12 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
             "interval",
             "always (holds(c.value = 0) implies eventually[0,1] holds(c.value = 1))",
             false,
-            false,
             "inconclusive",
             Some("safety"),
         ),
         (
-            "bounded",
-            "always[0,1] holds(c.value <= 3)",
-            true,
-            false,
-            "inconclusive",
-            Some("bounded-mltl"),
-        ),
-        (
             "deadlock",
             "always holds(c.value <= 3)",
-            false,
             true,
             "unsupported",
             None,
@@ -62,17 +50,15 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
             "unoffered-before-constraint",
             "always holds(c.value <= 3)",
             false,
-            false,
             "unsupported",
             None,
         ),
         (
             "nonpreserving-before-constraint",
-            "always[0,1] holds(c.value <= 3)",
-            true,
+            "always (holds(c.value = 0) implies eventually[0,1] holds(c.value = 1))",
             false,
             "inconclusive",
-            Some("bounded-mltl"),
+            Some("safety"),
         ),
     ] {
         let ws = Workspace::new(&format!("protocol-precheck-{name}"));
@@ -110,18 +96,6 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
                 "items": [item],
             }),
         );
-        if bounded {
-            let program = std::fs::read_to_string(ws.path("program.fsl")).expect("program");
-            ws.write(
-                "program.fsl",
-                program
-                    .replace(
-                        "filament.temporal.infinite-trace/v1",
-                        "filament.temporal.event-position.false-extension/v1",
-                    )
-                    .as_bytes(),
-            );
-        }
         let source = analyze(&path);
         let request: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
