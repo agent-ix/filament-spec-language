@@ -5,12 +5,13 @@
 use fsl_foundation::walk::drop_children;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 
 use super::{
-    chain_sum, decimal, encode, encode_bytes, has_clock_atom, has_operator, jcs, monitor_key, nnf,
-    normalize, read_member, read_obligation, retag, shape, start, tail_truth, time_lock_value,
-    Formula, KeyRefusal, Kind, Nnf, Obligation, Operands, Operator, Place, Residual, Source,
-    Window,
+    advance, chain_sum, decimal, encode, encode_bytes, has_clock_atom, has_operator, jcs,
+    monitor_key, nnf, normalize, read as read_at, read_member, read_obligation, retag, shape,
+    start, tail_truth, time_lock_value, Formula, KeyRefusal, Kind, Nnf, Obligation, Operands,
+    Operator, Place, Residual, Source, Window,
 };
 
 const DEPTH: usize = 100_000;
@@ -874,11 +875,23 @@ fn the_residual_walks_match_the_recursive_bodies_on_generated_inputs() {
         let source = generated(&mut rng, depth);
         let formula = Formula::of(&source);
         let letters = rng.next(8);
-        let letter = |atom: usize| letters >> atom & 1 == 1;
 
-        // Start and read, on both sides of a window.
-        let started = start(&formula, &formula.root, &letter, &7_u64);
-        let old = start_recursive(&formula, &formula.root, &letter, &7_u64);
+        // Start and read, on both sides of a window, asking the same atoms in
+        // the same order.
+        let (asked_new, asked_old) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
+        let started = start(
+            &formula,
+            &formula.root,
+            &recording(&asked_new, letters),
+            &7_u64,
+        );
+        let old = start_recursive(
+            &formula,
+            &formula.root,
+            &recording(&asked_old, letters),
+            &7_u64,
+        );
+        assert_eq!(asked_new, asked_old);
         assert_eq!(format!("{started:?}"), format!("{old:?}"));
         assert_eq!(
             format!("{started:?}"),
@@ -902,9 +915,22 @@ fn the_residual_walks_match_the_recursive_bodies_on_generated_inputs() {
                 },
                 tag: 5_u64,
             };
-            let new = read_obligation(&formula, obligation.clone(), &letter, &7);
-            let old = read_obligation_recursive(&formula, obligation, &letter, &7);
+            asked_new.borrow_mut().clear();
+            asked_old.borrow_mut().clear();
+            let new = read_obligation(
+                &formula,
+                obligation.clone(),
+                &recording(&asked_new, letters),
+                &7,
+            );
+            let old = read_obligation_recursive(
+                &formula,
+                obligation,
+                &recording(&asked_old, letters),
+                &7,
+            );
             assert_eq!(format!("{new:?}"), format!("{old:?}"));
+            assert_eq!(asked_new, asked_old);
         }
 
         // The consumers of a residual that came from the source.
@@ -942,12 +968,29 @@ fn the_residual_walks_match_the_recursive_bodies_on_generated_inputs() {
                     ]))
                 }
             };
-            let new = residual.clone().map_obligations(&mut { change });
-            let old = map_obligations_recursive(&residual, &mut { change });
+            // Each call, with the obligation it was given, in order.
+            let (seen_new, seen_old) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
+            let new = residual.clone().map_obligations(&mut |o| {
+                seen_new.borrow_mut().push((o.occurrence, o.place));
+                change(o)
+            });
+            let old = map_obligations_recursive(&residual, &mut |o| {
+                seen_old.borrow_mut().push((o.occurrence, o.place));
+                change(o)
+            });
             assert_eq!(format!("{new:?}"), format!("{old:?}"));
-            let new = retag(residual.clone(), &mut |o| o.occurrence + o.place.integer);
-            let old = retag_recursive(&residual, &mut |o| o.occurrence + o.place.integer);
+            assert_eq!(seen_new, seen_old);
+            let (seen_new, seen_old) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
+            let new = retag(residual.clone(), &mut |o| {
+                seen_new.borrow_mut().push((o.occurrence, o.place));
+                o.occurrence + o.place.integer
+            });
+            let old = retag_recursive(&residual, &mut |o| {
+                seen_old.borrow_mut().push((o.occurrence, o.place));
+                o.occurrence + o.place.integer
+            });
             assert_eq!(format!("{new:?}"), format!("{old:?}"));
+            assert_eq!(seen_new, seen_old);
             let new = shape(residual.clone());
             let old = shape_recursive(residual.clone());
             assert_eq!(format!("{new:?}"), format!("{old:?}"));
@@ -1050,6 +1093,65 @@ fn a_deep_residual_runs_on_a_small_stack() {
                 );
                 dismantle(member);
             });
+
+            // Normal form at depth (an `or` with an accepted operand may decide
+            // the whole residual, so the dedicated two-obligation chain test
+            // is where the sort runs at every level). The result is a normal
+            // form (a second pass changes nothing) and keeps no obligation the
+            // residual lacked.
+            let normal = normalize(&mut [], residual.clone());
+            let mut kept = Vec::new();
+            normal.obligations(&mut kept);
+            assert!(kept.len() <= intervals);
+            drop(kept);
+            let again = normalize(&mut [], normal.clone());
+            assert_eq!(encode_bytes(&again), encode_bytes(&normal));
+            drop((normal, again));
+
+            // A delay past every window turns each obligation into its
+            // constant, so the residual decides, as a recursive evaluation of
+            // the same replacement says.
+            let advanced = advance(&formula, &mut [], residual.clone(), &mut |_| Place {
+                integer: 3,
+                class: 0,
+            });
+            let decided = advanced.decided().expect("every obligation expired");
+
+            // A read at a position past every window starts no body and keeps
+            // each obligation pending; `read_obligation` is the same on both
+            // sides.
+            let outside = residual.clone().map_obligations(&mut |mut obligation| {
+                obligation.place = Place {
+                    integer: 3,
+                    class: 0,
+                };
+                Residual::Pending(obligation)
+            });
+            let moved = read_at(&formula, &mut [], outside.clone(), &|_| true, &9);
+            let moved_bytes = encode_bytes(&moved);
+            drop(moved);
+            let read_each = outside.clone().map_obligations(&mut |obligation| {
+                read_obligation(&formula, obligation, &|_| true, &9)
+            });
+            let read_each = normalize(&mut [], read_each);
+            assert_eq!(encode_bytes(&read_each), moved_bytes);
+            on_big_stack(|| {
+                let expired = map_obligations_recursive(&residual, &mut |obligation| {
+                    let operator = formula
+                        .operator(obligation.occurrence)
+                        .expect("an operator of the formula");
+                    Residual::constant(!operator.kind.is_existential())
+                });
+                assert_eq!(evaluate_recursive(&expired), decided);
+                let read_all = map_obligations_recursive(&outside, &mut |obligation| {
+                    read_obligation_recursive(&formula, obligation, &|_| true, &9)
+                });
+                assert_eq!(
+                    encode_bytes(&normalize(&mut [], read_all)),
+                    encode_bytes(&read_each)
+                );
+            });
+            drop((advanced, outside, read_each));
             drop((formula, residual, read));
         })
         .expect("the thread starts")
@@ -1094,13 +1196,15 @@ fn a_deep_plain_residual_normalizes_on_a_small_stack() {
         .expect("no overflow or panic on a 512 KiB stack");
 }
 
-/// A key member 4,000 levels deep (`and` and `or` alternating, an `always`
+/// A key member 100,000 levels deep (`and` and `or` alternating, an `always`
 /// obligation before each inner connective) reads on a 512 KiB stack to the
-/// residual it encodes.
+/// residual it encodes. The order of the operands is checked by comparing
+/// their bytes as they are written, which stops at the first byte that
+/// differs, so the cost is linear in the depth.
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn a_deep_key_member_reads_on_a_small_stack() {
-    const LEVELS: usize = 4_000;
+    const LEVELS: usize = DEPTH;
     std::thread::Builder::new()
         .stack_size(SMALL_STACK)
         .spawn(|| {
@@ -1132,4 +1236,97 @@ fn a_deep_key_member_reads_on_a_small_stack() {
         .expect("the thread starts")
         .join()
         .expect("no overflow or panic on a 512 KiB stack");
+}
+
+/// A letter over the bits of `letters` that notes each atom it is asked.
+fn recording(asked: &RefCell<Vec<usize>>, letters: u64) -> impl Fn(usize) -> bool + '_ {
+    move |atom| {
+        asked.borrow_mut().push(atom);
+        letters >> atom & 1 == 1
+    }
+}
+
+/// The value of a residual with no obligation left.
+fn evaluate_recursive<T>(residual: &Residual<T>) -> bool {
+    match residual {
+        Residual::Accept => true,
+        Residual::Reject => false,
+        Residual::Pending(_) => panic!("an obligation is left"),
+        Residual::And(operands) => operands.0.iter().all(evaluate_recursive),
+        Residual::Or(operands) => operands.0.iter().any(evaluate_recursive),
+    }
+}
+
+/// A residual `levels` deep with two obligations left at every level: an
+/// `and` or `or` (alternating) over an `always` obligation and the level
+/// below. Unsorted, the level below comes first and every third level
+/// repeats the obligation; sorted, the obligation comes first, once.
+fn pending_chain(levels: usize, sorted: bool) -> Residual<()> {
+    let obligation = || {
+        Residual::Pending(Obligation {
+            kind: Kind::Always,
+            occurrence: 0,
+            place: Place::ZERO,
+            tag: (),
+        })
+    };
+    let mut chain = Residual::Pending(Obligation {
+        kind: Kind::Eventually,
+        occurrence: 1,
+        place: Place::ZERO,
+        tag: (),
+    });
+    for level in 0..levels {
+        let operands = if sorted {
+            vec![obligation(), chain]
+        } else if level % 3 == 0 {
+            vec![chain, obligation(), obligation()]
+        } else {
+            vec![chain, obligation()]
+        };
+        chain = if level % 2 == 0 {
+            Residual::Or(Operands(operands))
+        } else {
+            Residual::And(Operands(operands))
+        };
+    }
+    chain
+}
+
+/// A residual 100,000 deep with two or more obligations at every level is put
+/// in normal form on a 512 KiB stack: the sort moves each level's obligation
+/// before the level below, the duplicates go, and the result is the sorted
+/// chain. A 2,000-deep chain agrees with the recursive body.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn a_deep_residual_with_two_obligations_per_level_normalizes_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(|| {
+            let shaped = shape(pending_chain(DEPTH, false));
+            let sorted = pending_chain(DEPTH, true);
+            assert_eq!(encode_bytes(&shaped), encode_bytes(&sorted));
+            assert_eq!(
+                encode_bytes(&normalize(&mut [], pending_chain(DEPTH, false))),
+                encode_bytes(&sorted)
+            );
+            assert_eq!(encode_bytes(&shape(sorted.clone())), encode_bytes(&sorted));
+            let mut found = Vec::new();
+            shaped.obligations(&mut found);
+            assert_eq!(found.len(), DEPTH + 1);
+            drop(found);
+            drop((shaped, sorted));
+        })
+        .expect("the thread starts")
+        .join()
+        .expect("no overflow or panic on a 512 KiB stack");
+    let (new, old) = (
+        shape(pending_chain(2_000, false)),
+        on_big_stack(|| shape_recursive(pending_chain(2_000, false))),
+    );
+    assert_eq!(encode_bytes(&new), encode_bytes(&old));
+    assert_eq!(
+        encode_bytes(&new),
+        encode_bytes(&pending_chain(2_000, true))
+    );
 }

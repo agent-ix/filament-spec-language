@@ -773,6 +773,11 @@ pub(super) struct Obligation<T> {
 /// as deep. `Clone`, `Debug` and `Drop` (through [`Operands`]) walk it on a
 /// heap stack, and so do its consumers, so a residual of any depth uses a
 /// small fixed native stack; `Debug` writes the text the derived form would.
+///
+/// The limit is the `serde_json::Value` of [`encode`] and [`monitor_key`]:
+/// it is built from a heap stack, but its own `Clone`, `Drop`, `PartialEq`
+/// and `Hash` recurse, so a `Value` of a deep residual is not stack-safe
+/// (QSL-3996).
 pub(super) enum Residual<T> {
     Accept,
     Reject,
@@ -782,7 +787,8 @@ pub(super) enum Residual<T> {
 }
 
 /// The operands of a connective. Its `Drop` moves every nested residual onto
-/// a heap stack, so no residual drops by recursion.
+/// a heap stack, so a residual drops without recursion. (A `serde_json::Value`
+/// built from a residual by [`encode`] is a separate value and does not.)
 pub(super) struct Operands<T>(Vec<Residual<T>>);
 
 impl<T> From<Vec<Residual<T>>> for Operands<T> {
@@ -1054,11 +1060,12 @@ impl<'a, T: Clone> Begin<'a, T> {
         };
         let inside = operator.window.contains(obligation.place);
         let left = matches!(operator.kind, Kind::Until | Kind::Release) && operator.left.is_some();
-        if let (true, Some(node)) = (left, operator.left.as_ref()) {
-            kids.push(Task::Start(node));
-        }
+        // The body is started before the left operand, as `S` and `R` did.
         if inside {
             kids.push(Task::Start(&operator.body));
+        }
+        if let (true, Some(node)) = (left, operator.left.as_ref()) {
+            kids.push(Task::Start(node));
         }
         Entered::Open(Joined::Operator {
             kind: operator.kind,
@@ -1131,18 +1138,13 @@ impl<'a, T: Clone> Fold for Begin<'a, T> {
                 left,
                 obligation,
             } => {
+                let body = inside.then(|| kids.next().expect("the body was started"));
                 let left = if left {
                     kids.next().expect("the left operand was started")
                 } else {
                     Residual::Accept
                 };
-                let mut met = |otherwise: bool| {
-                    if inside {
-                        kids.next().expect("the body was started")
-                    } else {
-                        Residual::constant(otherwise)
-                    }
-                };
+                let met = |otherwise: bool| body.unwrap_or_else(|| Residual::constant(otherwise));
                 let pending = Residual::Pending(obligation);
                 let pair = |first: Residual<T>, second: Residual<T>| Operands(vec![first, second]);
                 match kind {
@@ -1364,7 +1366,9 @@ fn jcs(value: &Value) -> Vec<u8> {
 }
 
 /// The residual's member value (`["window", this]` is the monitor key),
-/// built from a heap stack.
+/// built from a heap stack. The `Value` itself is not stack-safe to drop,
+/// copy or compare when deep; a caller that holds a deep residual uses
+/// [`encode_bytes`].
 pub(super) fn encode<T>(residual: &Residual<T>) -> Value {
     let Ok(member) = fold_tree(&mut EncodeMember(std::marker::PhantomData), residual);
     member
@@ -1414,49 +1418,134 @@ impl<'r, T> Fold for EncodeMember<'r, T> {
 /// The residual's JCS bytes, written from a heap stack: an array of strings
 /// of the characters a spelling or a decimal has, so none needs escaping.
 pub(super) fn encode_bytes<T>(residual: &Residual<T>) -> Vec<u8> {
-    enum Step<'r, T> {
-        Node(&'r Residual<T>),
-        Text(&'static [u8]),
+    EncodedBytes::of(residual).collect()
+}
+
+/// A step of [`EncodedBytes`]: a node still to write, or text between nodes.
+enum ByteStep<'r, T> {
+    Node(&'r Residual<T>),
+    Text(&'static [u8]),
+}
+
+/// A residual's JCS bytes one at a time, from a heap stack. Two residuals
+/// compare in byte order without either being written out whole, so a sort
+/// of operands stops at the first byte that differs.
+struct EncodedBytes<'r, T> {
+    stack: Vec<ByteStep<'r, T>>,
+    /// Bytes written but not yet yielded, last first.
+    ready: Vec<u8>,
+}
+
+impl<'r, T> EncodedBytes<'r, T> {
+    fn of(residual: &'r Residual<T>) -> Self {
+        Self {
+            stack: vec![ByteStep::Node(residual)],
+            ready: Vec::new(),
+        }
     }
-    let mut bytes = Vec::new();
-    let mut pending = vec![Step::Node(residual)];
-    while let Some(step) = pending.pop() {
-        let node = match step {
-            Step::Text(text) => {
-                bytes.extend_from_slice(text);
-                continue;
+
+    fn write(&mut self, text: &[u8]) {
+        self.ready.extend(text.iter().rev());
+    }
+}
+
+impl<T> Iterator for EncodedBytes<'_, T> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        loop {
+            if let Some(byte) = self.ready.pop() {
+                return Some(byte);
             }
-            Step::Node(node) => node,
-        };
-        match node {
-            Residual::Accept => bytes.extend_from_slice(br#"["accept"]"#),
-            Residual::Reject => bytes.extend_from_slice(br#"["reject"]"#),
-            Residual::Pending(obligation) => {
-                let text = format!(
-                    r#"["{}","{}","{}","{}"]"#,
-                    obligation.kind.spelling(),
-                    obligation.occurrence,
-                    obligation.place.integer,
-                    obligation.place.class
-                );
-                bytes.extend_from_slice(text.as_bytes());
-            }
-            Residual::And(operands) | Residual::Or(operands) => {
-                let head: &[u8] = if matches!(node, Residual::And(_)) {
-                    br#"["and""#
-                } else {
-                    br#"["or""#
-                };
-                bytes.extend_from_slice(head);
-                pending.push(Step::Text(b"]"));
-                for operand in operands.0.iter().rev() {
-                    pending.push(Step::Node(operand));
-                    pending.push(Step::Text(b","));
+            let node = match self.stack.pop()? {
+                ByteStep::Text(text) => {
+                    self.write(text);
+                    continue;
+                }
+                ByteStep::Node(node) => node,
+            };
+            match node {
+                Residual::Accept => self.write(br#"["accept"]"#),
+                Residual::Reject => self.write(br#"["reject"]"#),
+                Residual::Pending(obligation) => {
+                    let text = format!(
+                        r#"["{}","{}","{}","{}"]"#,
+                        obligation.kind.spelling(),
+                        obligation.occurrence,
+                        obligation.place.integer,
+                        obligation.place.class
+                    );
+                    self.write(text.as_bytes());
+                }
+                Residual::And(operands) | Residual::Or(operands) => {
+                    self.write(if matches!(node, Residual::And(_)) {
+                        br#"["and""#
+                    } else {
+                        br#"["or""#
+                    });
+                    self.stack.push(ByteStep::Text(b"]"));
+                    for operand in operands.0.iter().rev() {
+                        self.stack.push(ByteStep::Node(operand));
+                        self.stack.push(ByteStep::Text(b","));
+                    }
                 }
             }
         }
     }
-    bytes
+}
+
+/// The bytes of a key member that is an array of strings, one at a time,
+/// from a heap stack: the JCS form of every member [`read_member`] accepts.
+struct MemberBytes<'v> {
+    stack: Vec<MemberStep<'v>>,
+    ready: Vec<u8>,
+}
+
+enum MemberStep<'v> {
+    Node(&'v Value),
+    Text(&'static [u8]),
+}
+
+impl<'v> MemberBytes<'v> {
+    fn of(member: &'v Value) -> Self {
+        Self {
+            stack: vec![MemberStep::Node(member)],
+            ready: Vec::new(),
+        }
+    }
+}
+
+impl Iterator for MemberBytes<'_> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        loop {
+            if let Some(byte) = self.ready.pop() {
+                return Some(byte);
+            }
+            match self.stack.pop()? {
+                MemberStep::Text(text) => self.ready.extend(text.iter().rev()),
+                MemberStep::Node(Value::String(text)) => {
+                    self.ready.push(b'"');
+                    self.ready.extend(text.bytes().rev());
+                    self.ready.push(b'"');
+                }
+                MemberStep::Node(Value::Array(members)) => {
+                    self.ready.push(b'[');
+                    self.stack.push(MemberStep::Text(b"]"));
+                    for (at, member) in members.iter().enumerate().rev() {
+                        self.stack.push(MemberStep::Node(member));
+                        if at > 0 {
+                            self.stack.push(MemberStep::Text(b","));
+                        }
+                    }
+                }
+                MemberStep::Node(other) => {
+                    self.ready.extend(other.to_string().bytes().rev());
+                }
+            }
+        }
+    }
 }
 
 /// The monitor key member, `["window", residual]`.
@@ -1534,14 +1623,11 @@ impl<T> Fold for Shape<T> {
         if flat.len() < 2 {
             return Ok(flat.pop().unwrap_or_else(|| Residual::constant(unit)));
         }
-        let mut keyed: Vec<(Vec<u8>, Residual<T>)> = flat
-            .into_iter()
-            .map(|operand| (encode_bytes(&operand), operand))
-            .collect();
-        keyed.sort_by(|left, right| left.0.cmp(&right.0));
-        keyed.dedup_by(|later, earlier| later.0 == earlier.0);
-        let mut operands: Vec<Residual<T>> =
-            keyed.into_iter().map(|(_, operand)| operand).collect();
+        // Sorted and deduplicated on the operands' bytes, compared as they
+        // are written, so no operand's bytes are kept or written whole.
+        let mut operands = flat;
+        operands.sort_by(|left, right| EncodedBytes::of(left).cmp(EncodedBytes::of(right)));
+        operands.dedup_by(|later, earlier| EncodedBytes::of(later).eq(EncodedBytes::of(earlier)));
         Ok(match operands.len() {
             1 => operands.pop().expect("one operand"),
             _ if conjunction => Residual::And(Operands(operands)),
@@ -1659,15 +1745,16 @@ struct ReadMember<'f, 'v> {
 }
 
 /// An open `and` or `or` member.
-struct Connective {
+struct Connective<'v> {
     conjunction: bool,
-    /// The canonical bytes of the previous operand.
-    previous: Option<Vec<u8>>,
+    /// The operand members, and how many are finished.
+    members: &'v [Value],
+    seen: usize,
 }
 
 impl<'v> Fold for ReadMember<'_, 'v> {
     type Node = &'v Value;
-    type Frame = Connective;
+    type Frame = Connective<'v>;
     type Out = Residual<()>;
     type Err = KeyRefusal;
 
@@ -1675,7 +1762,7 @@ impl<'v> Fold for ReadMember<'_, 'v> {
         &mut self,
         value: &'v Value,
         kids: &mut Kids<'_, '_, &'v Value>,
-    ) -> Result<Entered<Connective, Residual<()>>, KeyRefusal> {
+    ) -> Result<Entered<Connective<'v>, Residual<()>>, KeyRefusal> {
         let members = value.as_array().ok_or(KeyRefusal::Shape)?;
         let head = members
             .first()
@@ -1695,7 +1782,8 @@ impl<'v> Fold for ReadMember<'_, 'v> {
                 kids.extend(&members[1..]);
                 Ok(Entered::Open(Connective {
                     conjunction: head == "and",
-                    previous: None,
+                    members: &members[1..],
+                    seen: 0,
                 }))
             }
             kind => {
@@ -1729,7 +1817,7 @@ impl<'v> Fold for ReadMember<'_, 'v> {
 
     fn after_child(
         &mut self,
-        open: &mut Connective,
+        open: &mut Connective<'v>,
         operand: &Residual<()>,
     ) -> Result<Flow, KeyRefusal> {
         match operand {
@@ -1738,22 +1826,23 @@ impl<'v> Fold for ReadMember<'_, 'v> {
             Residual::Or(_) if !open.conjunction => return Err(KeyRefusal::NestedConnective),
             _ => {}
         }
-        // An accepted operand encodes to the member it was read from.
-        let bytes = encode_bytes(operand);
-        if open
-            .previous
-            .as_ref()
-            .is_some_and(|previous| *previous >= bytes)
-        {
-            return Err(KeyRefusal::Order);
+        // An accepted operand's member is its JCS form (an array of
+        // strings), compared as it is written, so no member is written whole.
+        let at = open.seen;
+        open.seen += 1;
+        if let Some(previous) = at.checked_sub(1).and_then(|at| open.members.get(at)) {
+            if MemberBytes::of(previous).cmp(MemberBytes::of(&open.members[at]))
+                != std::cmp::Ordering::Less
+            {
+                return Err(KeyRefusal::Order);
+            }
         }
-        open.previous = Some(bytes);
         Ok(Flow::Continue)
     }
 
     fn exit(
         &mut self,
-        open: Connective,
+        open: Connective<'v>,
         kids: &mut [Residual<()>],
     ) -> Result<Residual<()>, KeyRefusal> {
         let operands = Operands(kids.iter_mut().map(taken).collect());
