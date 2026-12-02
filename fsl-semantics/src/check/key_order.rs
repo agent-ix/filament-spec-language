@@ -336,6 +336,7 @@ impl Hasher for IdentityHasher {
 }
 
 impl<'k> Ranking<'k> {
+    #[implements("FR-531-AC-68")]
     fn new() -> Self {
         Self {
             ids: HashMap::with_hasher(BuildHasherDefault::default()),
@@ -667,6 +668,7 @@ impl<'k> Ranking<'k> {
         Ok(left_view.ordinal().cmp(&right_view.ordinal()))
     }
 
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn text_using<B: SourceUseBudget>(
         &mut self,
         value: &'k str,
@@ -683,6 +685,7 @@ impl<'k> Ranking<'k> {
         Ok(parent)
     }
 
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn text_representative_using<B: SourceUseBudget>(
         &self,
         mut text: usize,
@@ -700,6 +703,7 @@ impl<'k> Ranking<'k> {
         }
     }
 
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn compare_text_using<B: SourceUseBudget>(
         &mut self,
         left: usize,
