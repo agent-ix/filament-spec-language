@@ -78,9 +78,9 @@ fn phase_graph(
                 | ProductAction::EnterIdleTail
                 | ProductAction::IdleDelay
                 | ProductAction::IdleObserve => 0,
-                ProductAction::WorkloadResolve { .. } | ProductAction::FreeDelays(_) => {
-                    return Err(unavailable())
-                }
+                ProductAction::Reset
+                | ProductAction::WorkloadResolve { .. }
+                | ProductAction::FreeDelays(_) => return Err(unavailable()),
             };
             budget.retain(
                 choice_bytes.saturating_add(256).saturating_add(

@@ -154,6 +154,19 @@ impl ModelSimState {
         Arc::ptr_eq(&self.canonical_key, &other.canonical_key)
     }
 
+    #[implements("FR-204-AC-45")]
+    pub(super) fn admit_mutation_memo(
+        &self,
+        policy: &dyn super::key_budget::KeyPolicy,
+    ) -> Result<(), ExpansionStop> {
+        let memo = KeyMemo::default();
+        let bytes = super::retained::arc_allocation(&memo);
+        if bytes == usize::MAX {
+            return Err(policy.fail(super::ModelKeyError::SizeOverflow));
+        }
+        policy.admit(bytes)
+    }
+
     /// Current storage, including room for the canonical key's control blocks.
     /// The task memo must populate missing keys before its final admission.
     pub(super) fn retained_bytes(&self) -> Option<usize> {

@@ -558,6 +558,50 @@ fn is_negative(value: &Value) -> bool {
 }
 
 impl ModelSystem<'_> {
+    /// Clone an existing scheduled identity after its ordinary owning string,
+    /// argument vector and atomic payload copies have been admitted by the
+    /// caller. Arc-backed value graphs remain shared as in ordinary Clone.
+    ///
+    /// # Errors
+    /// The caller's original storage, work, integer or cancellation denial.
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    pub fn clone_scheduled_identity_with_budget(
+        &self,
+        scheduled: &ScheduledIdentity,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ScheduledIdentity, super::ModelKeyError> {
+        use super::key_budget::KeyPolicy;
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            scope.work(
+                u64::try_from(scheduled.operation.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(u64::try_from(scheduled.arguments.len()).unwrap_or(u64::MAX))
+                    .saturating_add(1),
+            )?;
+            let bytes = scheduled
+                .arguments
+                .len()
+                .checked_mul(std::mem::size_of::<Value>())
+                .ok_or_else(|| scope.fail(super::ModelKeyError::SizeOverflow))?;
+            scope.admit(scheduled.operation.len())?;
+            scope.admit(bytes)?;
+            super::key_budget::admit_reference_clone(&scheduled.receiver, Some(&scope))?;
+            for value in &scheduled.arguments {
+                super::key_budget::admit_value_clone(value, Some(&scope))?;
+            }
+            Ok(scheduled.clone())
+        })();
+        scope.finish_key(result)
+    }
+
     /// The checked declarations this system reads.
     fn declarations(&self) -> &CheckedProbabilisticModel {
         self.input.probabilistic

@@ -38,6 +38,22 @@ pub(super) struct Region {
 }
 
 impl Region {
+    /// Storage bound for one construction, clone or time successor. As in
+    /// the shared model's retained map owner, charge a complete branching
+    /// node per entry, including vacant slots, links and allocator overhead.
+    /// There are at most n class-map entries and n entries in each temporary
+    /// or resulting clock partition; no clock occurs in two final classes.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn construction_storage_bound(dimensions: usize) -> usize {
+        let tree_node = |pair: usize| pair.saturating_mul(16).saturating_add(256);
+        std::mem::size_of::<Self>().saturating_add(dimensions.saturating_mul(
+            2 * std::mem::size_of::<u64>()
+                + 4 * std::mem::size_of::<BTreeSet<usize>>()
+                + tree_node(std::mem::size_of::<(u32, BTreeSet<usize>)>())
+                + 3 * tree_node(std::mem::size_of::<usize>()),
+        ))
+    }
+
     /// The cap associated with each current live coordinate.
     pub(super) fn caps(&self) -> &[u64] {
         &self.caps

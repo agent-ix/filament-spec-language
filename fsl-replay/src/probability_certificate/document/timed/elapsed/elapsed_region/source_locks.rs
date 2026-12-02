@@ -38,20 +38,45 @@ impl Context<'_, '_, '_> {
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
-    pub(super) fn source_rational_payloads(&mut self, values: &[Rational]) -> Result<(), Error> {
+    pub(super) fn source_rational_copy(&mut self, value: &Rational) -> Result<Rational, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        self.system
+            .clone_rational_with_budget(
+                value,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_values_copy(
+        &mut self,
+        values: &[Rational],
+    ) -> Result<Vec<Rational>, Error> {
+        self.work(values.len())?;
+        self.retain(
+            values
+                .len()
+                .checked_mul(std::mem::size_of::<Rational>())
+                .ok_or(Error::KeySizeOverflow)?,
+        )?;
+        let mut copied = Vec::new();
+        copied.try_reserve_exact(values.len()).map_err(|_| {
+            Error::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                requested: values.len().saturating_mul(std::mem::size_of::<Rational>()),
+            })
+        })?;
         for value in values {
-            self.work(1)?;
-            let bytes = value
-                .numerator()
-                .magnitude_bits()
-                .div_ceil(64)
-                .checked_add(value.denominator().magnitude_bits().div_ceil(64))
-                .and_then(|words| words.checked_mul(8))
-                .and_then(|bytes| usize::try_from(bytes).ok())
-                .ok_or(Error::KeySizeOverflow)?;
-            self.retain(bytes)?;
+            copied.push(self.source_rational_copy(value)?);
         }
-        Ok(())
+        Ok(copied)
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -98,35 +123,56 @@ impl Context<'_, '_, '_> {
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
     pub(super) fn source_initial(&mut self) -> Result<Vec<TimedState>, Error> {
-        if self.timed.model().clock_fields().any(|(_, field)| {
-            field
+        let timed = self.timed;
+        for (_, field) in timed.model().clock_fields() {
+            self.work(field.path().len().saturating_add(1))?;
+            if field
                 .path()
                 .iter()
                 .any(|part| matches!(part, fsl_semantics::source::PlaceStep::Slot(_)))
-        }) {
-            return Err(Error::Unsupported);
+            {
+                return Err(Error::Unsupported);
+            }
         }
         let system = self.system;
         let [initial] = system.initial_states() else {
             return Err(Error::Unsupported);
         };
         self.fixed(initial)?;
-        self.state_bytes(initial)?;
-        self.retain(
-            std::mem::size_of::<TimedState>()
-                .checked_add(
-                    self.caps
-                        .len()
-                        .checked_mul(std::mem::size_of::<Rational>())
-                        .ok_or(Error::KeySizeOverflow)?,
-                )
-                .ok_or(Error::KeySizeOverflow)?,
-        )?;
-        let values = vec![zero(); self.caps.len()];
-        Ok(vec![TimedState::new(
-            initial.clone(),
-            ClockValuation::new(values),
-        )])
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        self.timed
+            .initial_with_budget(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_model_copy(
+        &mut self,
+        state: &ModelSimState,
+    ) -> Result<ModelSimState, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        self.system
+            .clone_state_with_budget(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -148,7 +194,7 @@ impl Context<'_, '_, '_> {
         if !position.pending.is_empty() {
             return Err(Error::Unsupported);
         }
-        self.state_bytes(&position.state)?;
+        let state = self.source_model_copy(&position.state)?;
         let mut admission = crate::ProbabilityKeyAdmission::new(
             self.meter,
             self.storage,
@@ -160,7 +206,7 @@ impl Context<'_, '_, '_> {
             .clone_with_budget(&mut admission, self.cancel)
             .map_err(|error| admission.refusal(error))?;
         Ok(Position {
-            state: position.state.clone(),
+            state,
             region,
             phase: position.phase,
             tail: position.tail,
@@ -743,9 +789,9 @@ pub(super) fn memberships(
             let Some(region) = region else {
                 return Ok(None);
             };
-            ctx.state_bytes(state)?;
+            let state = ctx.source_model_copy(state)?;
             let position = Position {
-                state: (*state).clone(),
+                state,
                 region,
                 phase: Measure::Inactive,
                 tail: false,

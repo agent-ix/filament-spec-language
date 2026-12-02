@@ -315,6 +315,12 @@ impl TimedState {
         &self.discrete
     }
 
+    /// Move the already-owned model state and clock valuation out of this state.
+    #[implements("FR-204-AC-45")]
+    pub fn into_parts(self) -> (ModelSimState, ClockValuation) {
+        (self.discrete, self.clocks)
+    }
+
     /// The clock valuation.
     pub fn clocks(&self) -> &ClockValuation {
         &self.clocks
@@ -1645,99 +1651,213 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The initial timed states: each initial model state with every clock 0.
+    #[implements("FR-230-AC-48")]
     pub fn initial(&self) -> Vec<TimedState> {
-        if self.free_delay {
-            return self
-                .system
-                .initial_states()
-                .iter()
-                .cloned()
-                .map(|discrete| TimedState::new(discrete, ClockValuation::new(Vec::new())))
-                .collect();
-        }
-        // A slot the initial state does not hold is not live; its value is
-        // reset when the slot becomes live.
-        let zero = ClockValuation(vec![zero(); self.places.len()]);
-        let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
-        for state in self.system.initial_states() {
-            discrete.extend(self.unbounded_counts(state));
-        }
-        // Ascending count (FR-230 "Initial element count"), each base
-        // state's own order kept among equal counts.
-        discrete.sort_by_key(|(added, _)| *added);
-        discrete
-            .into_iter()
-            .map(|(_, discrete)| TimedState {
-                discrete,
-                clocks: zero.clone(),
-            })
-            .collect()
+        // No policy is present on this established infallible API. The same
+        // algorithm only produces admission errors when a caller supplies one.
+        self.initial_in_scope(None).unwrap_or_else(|_| {
+            unreachable!("unmetered initial construction has no admission refusal")
+        })
     }
 
-    /// `state` with each element count of a pure-clock collection with no
-    /// declared maximum ranging up from its `min` (FR-230 "Initial element
-    /// count"), each with the elements it adds: every distribution of `k`
-    /// added elements over the counts, for `k` = 0, 1, … while the live
-    /// clocks stay within `max_clocks`, then one state past the bound, at
-    /// which the analysis stops `limit-reached`. Every element adds one live
-    /// clock, so every distribution of one `k` is within the bound or none
-    /// is.
-    fn unbounded_counts(&self, state: &ModelSimState) -> Vec<(u64, ModelSimState)> {
-        if self.free_delay {
-            return vec![(0, state.clone())];
-        }
-        let holders: Vec<(DeclarationKey, String, DeclarationKey, u64)> = self
-            .system
-            .clock_counts
-            .iter()
-            .filter(|(_, _, _, max)| max.is_none())
-            .flat_map(|(type_key, field, min, _)| {
-                state
-                    .state()
-                    .populations
-                    .iter()
-                    .flat_map(move |(population, objects)| {
-                        objects
-                            .iter()
-                            .filter(move |(_, object)| object.type_identity == *type_key)
-                            .map(move |(key, _)| {
-                                (population.clone(), key.to_string(), field.key.clone(), *min)
-                            })
-                    })
-            })
-            .collect();
-        if holders.is_empty() {
-            return vec![(0, state.clone())];
-        }
-        let grown = |added: &[u64]| {
-            let mut next = state.clone();
-            for ((population, key, field, min), extra) in holders.iter().zip(added) {
-                let Some(object) = next.state_mut().object_mut(population, key) else {
-                    continue;
-                };
-                object.fields.insert(
-                    field.clone(),
-                    filament_exact::Value::Integer(Integer::from(min.saturating_add(*extra))),
-                );
-            }
-            next
+    /// Original timed initial construction with cumulative caller admission.
+    ///
+    /// # Errors
+    /// Original work, storage, integer representation, cancellation, allocation
+    /// and capacity refusals remain separate from later source-shape checks.
+    #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    pub fn initial_with_budget(
+        &self,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<TimedState>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
         };
+        scope.finish_key(self.initial_in_scope(Some(&scope)))
+    }
+
+    #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    fn initial_in_scope(
+        &self,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Vec<TimedState>, ExpansionStop> {
+        let mut result = Vec::new();
+        if self.free_delay {
+            for state in self.system.initial_states() {
+                if let Some(policy) = policy {
+                    policy.work(1)?;
+                }
+                super::key_budget::admit_state_clone(state, policy)?;
+                super::key_budget::reserve(policy, &mut result, 1)?;
+                result.push(TimedState::new(
+                    state.clone(),
+                    ClockValuation::new(Vec::new()),
+                ));
+            }
+            return Ok(result);
+        }
+        if let Some(policy) = policy {
+            policy.work(
+                u64::try_from(self.places.len())
+                    .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?
+                    .saturating_add(1),
+            )?;
+            policy.integer(&Integer::zero())?;
+            policy.integer(&Integer::one())?;
+        }
+        let mut clocks = Vec::new();
+        super::key_budget::reserve(policy, &mut clocks, self.places.len())?;
+        clocks.resize(self.places.len(), zero());
+        let zero = ClockValuation(clocks);
+        let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
+        for state in self.system.initial_states() {
+            if let Some(policy) = policy {
+                policy.work(1)?;
+            }
+            let states = self.unbounded_counts_in_scope(state, policy)?;
+            super::key_budget::reserve(policy, &mut discrete, states.len())?;
+            discrete.extend(states);
+        }
+        if let Some(policy) = policy {
+            super::key_budget::sort(policy, &mut discrete, |left, right| {
+                policy.work(1)?;
+                Ok(left.0.cmp(&right.0))
+            })?;
+        } else {
+            discrete.sort_by_key(|(added, _)| *added);
+        }
+        for (_, discrete) in discrete {
+            if let Some(policy) = policy {
+                policy.work(
+                    u64::try_from(zero.values().len())
+                        .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?
+                        .saturating_add(1),
+                )?;
+            }
+            let mut clocks = Vec::new();
+            super::key_budget::reserve(policy, &mut clocks, zero.values().len())?;
+            clocks.extend_from_slice(zero.values()); // Original all-zero inline scalars.
+            super::key_budget::reserve(policy, &mut result, 1)?;
+            result.push(TimedState::new(discrete, ClockValuation::new(clocks)));
+        }
+        Ok(result)
+    }
+
+    /// Every initial pure-clock count and the original one-past-max sentinel.
+    #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    fn unbounded_counts_in_scope(
+        &self,
+        state: &ModelSimState,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Vec<(u64, ModelSimState)>, ExpansionStop> {
+        let mut holders = Vec::<(&DeclarationKey, &str, &DeclarationKey, u64)>::new();
+        if !self.free_delay {
+            for (type_key, field, min, max) in &self.system.clock_counts {
+                if let Some(policy) = policy {
+                    policy.work(1)?;
+                }
+                if max.is_some() {
+                    continue;
+                }
+                for (population, objects) in &state.state().populations {
+                    if let Some(policy) = policy {
+                        policy.work(1)?;
+                    }
+                    for (key, object) in objects.iter() {
+                        if let Some(policy) = policy {
+                            let bytes = type_key
+                                .package
+                                .len()
+                                .saturating_add(type_key.node.len())
+                                .saturating_add(object.type_identity.package.len())
+                                .saturating_add(object.type_identity.node.len())
+                                .saturating_add(1);
+                            policy
+                                .work(u64::try_from(bytes).map_err(|_| {
+                                    policy.fail(super::ModelKeyError::SizeOverflow)
+                                })?)?;
+                        }
+                        if object.type_identity != *type_key {
+                            continue;
+                        }
+                        super::key_budget::reserve(policy, &mut holders, 1)?;
+                        holders.push((population, key.as_ref(), &field.key, *min));
+                    }
+                }
+            }
+        }
         let mut states = Vec::new();
+        if holders.is_empty() {
+            super::key_budget::admit_state_clone(state, policy)?;
+            super::key_budget::reserve(policy, &mut states, 1)?;
+            states.push((0, state.clone()));
+            return Ok(states);
+        }
         for total in 0_u64.. {
-            let level: Vec<ModelSimState> = distributions(total, holders.len())
-                .iter()
-                .map(|added| grown(added))
-                .collect();
+            if let Some(policy) = policy {
+                policy.work(1)?;
+            }
+            let distributions = distributions_in_scope(total, holders.len(), policy)?;
+            let mut level = Vec::new();
+            for added in &distributions {
+                super::key_budget::admit_state_clone(state, policy)?;
+                let mut next = state.clone();
+                for ((population, key, field, min), extra) in holders.iter().zip(added) {
+                    if let Some(policy) = policy {
+                        policy.work(1)?;
+                    }
+                    let count = Integer::from(min.saturating_add(*extra));
+                    if let Some(policy) = policy {
+                        policy.integer(&count)?;
+                    }
+                    super::key_budget::admit_object_mut(&next, population, key, field, policy)?;
+                    if let Some(policy) = policy {
+                        let bytes = field.package.len().saturating_add(field.node.len());
+                        policy.work(
+                            u64::try_from(bytes)
+                                .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?,
+                        )?;
+                        policy.admit(bytes)?;
+                    }
+                    let Some(object) = next.state_mut().object_mut(population, key) else {
+                        continue;
+                    };
+                    object
+                        .fields
+                        .insert((*field).clone(), filament_exact::Value::Integer(count));
+                }
+                super::key_budget::reserve(policy, &mut level, 1)?;
+                level.push(next);
+            }
             let Some(first) = level.first() else {
                 break;
             };
+            if let Some(policy) = policy {
+                policy.work(
+                    u64::try_from(self.places.len())
+                        .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?
+                        .saturating_add(1),
+                )?;
+            }
             if self.live_clocks(first) > self.max_clocks.get() {
-                states.push((total, first.clone()));
+                // The legacy result contains only the first one-past-bound state.
+                let first = level
+                    .into_iter()
+                    .next()
+                    .expect("the first level member exists");
+                super::key_budget::reserve(policy, &mut states, 1)?;
+                states.push((total, first));
                 break;
             }
+            super::key_budget::reserve(policy, &mut states, level.len())?;
             states.extend(level.into_iter().map(|state| (total, state)));
         }
-        states
+        Ok(states)
     }
 
     /// The truth of `reading` for `object`, or the stop an undecided one is.
@@ -4205,26 +4325,61 @@ fn at_slot(binding: &ElementBinding, slot: u64) -> ElementBinding {
 ///
 /// An odometer: each distribution is the next one in lexicographic order,
 /// found from the right, so no native stack is used per part.
+#[cfg(test)]
 fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
+    distributions_in_scope(total, parts, None)
+        .unwrap_or_else(|_| unreachable!("unmetered distributions have no admission refusal"))
+}
+
+#[implements("FR-204-AC-45", "FR-356-AC-11")]
+fn distributions_in_scope(
+    total: u64,
+    parts: usize,
+    policy: Option<&dyn super::key_budget::KeyPolicy>,
+) -> Result<Vec<Vec<u64>>, ExpansionStop> {
+    if let Some(policy) = policy {
+        policy.work(1)?;
+    }
     let Some(last) = parts.checked_sub(1) else {
-        return if total == 0 {
-            vec![Vec::new()]
-        } else {
-            Vec::new()
-        };
+        let mut empty = Vec::new();
+        if total == 0 {
+            super::key_budget::reserve(policy, &mut empty, 1)?;
+            empty.push(Vec::new());
+        }
+        return Ok(empty);
     };
     // The least distribution: everything in the last count.
-    let mut current = vec![0_u64; parts];
+    let mut current = Vec::new();
+    if let Some(policy) = policy {
+        policy.work(
+            u64::try_from(parts).map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?,
+        )?;
+    }
+    super::key_budget::reserve(policy, &mut current, parts)?;
+    current.resize(parts, 0_u64);
     current[last] = total;
     let mut all = Vec::new();
     loop {
-        all.push(current.clone());
+        if let Some(policy) = policy {
+            policy.work(
+                u64::try_from(current.len())
+                    .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?,
+            )?;
+        }
+        let mut copy = Vec::new();
+        super::key_budget::reserve(policy, &mut copy, current.len())?;
+        copy.extend_from_slice(&current);
+        super::key_budget::reserve(policy, &mut all, 1)?;
+        all.push(copy);
         // The rightmost count before the last that can grow is the first
         // whose later counts hold something; it takes one from them, and the
         // rest goes to the last count, the least suffix.
         let mut later = current[last];
         let mut grows = None;
         for at in (0..last).rev() {
+            if let Some(policy) = policy {
+                policy.work(1)?;
+            }
             if later > 0 {
                 grows = Some(at);
                 break;
@@ -4232,8 +4387,14 @@ fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
             later += current[at];
         }
         let Some(at) = grows else {
-            return all;
+            return Ok(all);
         };
+        if let Some(policy) = policy {
+            policy.work(
+                u64::try_from(last - at + 1)
+                    .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?,
+            )?;
+        }
         current[at] += 1;
         current[at + 1..last].fill(0);
         current[last] = later - 1;

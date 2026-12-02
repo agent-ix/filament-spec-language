@@ -193,18 +193,23 @@ fn raw(bytes: Vec<u8>) -> Result<Box<RawValue>, ProbabilityDocumentError> {
     RawValue::from_string(text).map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
 }
 
+#[implements("FSpec-FR-725-AC-15")]
 fn atom_bytes(
     action: &LongRunResetAction,
     cx: &mut Context<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     match action {
         LongRunResetAction::Reset => canonical(&ResetChoice::Reset, cx.limits.bytes),
-        LongRunResetAction::Action(action) => action
-            .to_bytes()
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy")),
+        LongRunResetAction::Action(action) => {
+            admit_action(action, cx)?;
+            action
+                .to_bytes()
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
+        }
     }
 }
 
+#[implements("FSpec-FR-725-AC-15")]
 pub(super) fn wire_policy(
     rows: &[LongRunPolicyRow],
     cx: &mut Context<'_>,
@@ -240,10 +245,14 @@ pub(super) fn wire_policy(
                 )?
             }
             LongRunPolicyChoice::Deterministic(action) => {
+                admit_action(action, cx)?;
                 crate::ProbabilisticSchedulerChoice::Deterministic(action.clone())
                     .to_bytes(cx.limits, cx.cancel)?
             }
             LongRunPolicyChoice::Randomized(distribution) => {
+                for (action, _) in distribution {
+                    admit_action(action, cx)?;
+                }
                 crate::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
                     .to_bytes(cx.limits, cx.cancel)?
             }
@@ -303,6 +312,48 @@ mod tests {
                 Err(ProbabilityDocumentError::MalformedMember("policy"))
             ));
             cx.reset_fair = true;
+        }
+    }
+
+    #[trace("FR-920-AC-12", "FSpec-FR-725-AC-13", "FSpec-FR-725-AC-15")]
+    #[test]
+    fn general_roles_refuse_ordinary_reset_action_aliases() {
+        let limits = crate::probability_certificate::document::tests::limits();
+        let cancel = Cancel::new();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut cx = Context {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+            reset_roots: Some(1),
+            reset_fair: true,
+        };
+        let half = filament_exact::Rational::new(1_u64.into(), 2_u64.into()).unwrap();
+        for choice in [
+            LongRunPolicyChoice::Deterministic(ProductAction::Reset),
+            LongRunPolicyChoice::Randomized(vec![
+                (ProductAction::Reset, half.clone()),
+                (ProductAction::IdleObserve, half.clone()),
+            ]),
+            LongRunPolicyChoice::RandomizedReset(vec![
+                (LongRunResetAction::Reset, half.clone()),
+                (LongRunResetAction::Action(ProductAction::Reset), half),
+            ]),
+        ] {
+            let rows = [LongRunPolicyRow {
+                state: ProbabilityProductKey::from_canonical_bytes(b"[]".to_vec()),
+                choice,
+            }];
+            assert!(matches!(
+                super::super::wire_policy(&rows, &mut cx),
+                Err(ProbabilityDocumentError::MalformedMember("policy"))
+            ));
+            assert!(matches!(
+                wire_policy(&rows, &mut cx),
+                Err(ProbabilityDocumentError::MalformedMember("policy"))
+            ));
         }
     }
 }

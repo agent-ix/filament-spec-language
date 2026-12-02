@@ -558,6 +558,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
     }
 
     #[implements(
+        "FR-204-AC-45",
         "FR-877-AC-7",
         "FR-877-AC-10",
         "FR-877-AC-12",
@@ -573,7 +574,10 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         } else {
             self.timed.initial()
         };
-        let [initial] = initial.as_slice() else {
+        if initial.len() != 1 {
+            return Err(Error::Unsupported);
+        }
+        let Some(initial) = initial.into_iter().next() else {
             return Err(Error::Unsupported);
         };
         self.fixed(initial.discrete())?;
@@ -602,7 +606,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             &mut graph,
             &mut indices,
             Position {
-                state: initial.discrete().clone(),
+                state: initial.into_parts().0,
                 region,
                 phase,
                 tail: false,
@@ -633,23 +637,18 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             } else {
                 self.representative(&current.region, &caps)?
             };
-            if self.query.is_none() {
-                self.retain(
-                    self.caps
-                        .len()
-                        .checked_mul(std::mem::size_of::<Rational>())
-                        .ok_or(Error::KeySizeOverflow)?,
-                )?;
-                self.source_rational_payloads(
-                    values.get(..self.caps.len()).ok_or(Error::Malformed)?,
-                )?;
-            }
-            let model_values = values
-                .get(..self.caps.len())
-                .ok_or(Error::Malformed)?
-                .to_vec();
-            let concrete =
-                TimedState::new(current.state.clone(), ClockValuation::new(model_values));
+            let model_slice = values.get(..self.caps.len()).ok_or(Error::Malformed)?;
+            let model_values = if self.query.is_none() {
+                self.source_values_copy(model_slice)?
+            } else {
+                model_slice.to_vec()
+            };
+            let concrete_state = if self.query.is_none() {
+                self.source_model_copy(&current.state)?
+            } else {
+                current.state.clone()
+            };
+            let concrete = TimedState::new(concrete_state, ClockValuation::new(model_values));
             if source {
                 let last = current
                     .region
@@ -662,7 +661,11 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         } else {
                             current.region.reset(self.caps.len(), 0)
                         },
-                        state: current.state.clone(),
+                        state: if self.query.is_none() {
+                            self.source_model_copy(&current.state)?
+                        } else {
+                            current.state.clone()
+                        },
                         phase: current.phase,
                         tail: current.tail,
                         pending: current.pending.clone(),
@@ -736,7 +739,11 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             Position {
                                 region,
                                 phase,
-                                state: current.state.clone(),
+                                state: if self.query.is_none() {
+                                    self.source_model_copy(&current.state)?
+                                } else {
+                                    current.state.clone()
+                                },
                                 tail: current.tail,
                                 pending: current.pending.clone(),
                             },
@@ -896,13 +903,19 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         }
                         self.region(&after, &self.caps_for(phase, source))?
                     };
-                    if self.query.is_none() {
-                        self.source_rational_payloads(std::slice::from_ref(&draw.probability))?;
-                    }
+                    let probability = if self.query.is_none() {
+                        self.source_rational_copy(&draw.probability)?
+                    } else {
+                        draw.probability.clone()
+                    };
                     outcomes.push((
-                        draw.probability.clone(),
+                        probability,
                         Position {
-                            state: post.clone(),
+                            state: if self.query.is_none() {
+                                self.source_model_copy(post)?
+                            } else {
+                                post.clone()
+                            },
                             region,
                             phase,
                             tail: false,

@@ -28,9 +28,9 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
-    same_rewards, Action, ClockValuation, GuardedStep, ModelKeyError, ModelSimState, ModelSystem,
-    NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedState, TimedStop,
-    TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
+    same_rewards, Action, ClockValuation, GuardedStep, ModelKeyBudget, ModelKeyError,
+    ModelSimState, ModelSystem, NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity,
+    TimedState, TimedStop, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
@@ -2944,16 +2944,33 @@ impl<'c> Builder<'_, '_, 'c> {
                     .probability
                     .max_part_bits()
                     .saturating_add(right_draw.probability.max_part_bits());
-                let reward_bytes = left_draw.rewards.iter().chain(&right_draw.rewards).fold(
-                    0_u64,
-                    |bytes, (name, value)| {
-                        bytes
-                            .saturating_add(u64::try_from(name.as_str().len()).unwrap_or(u64::MAX))
-                            .saturating_add(
-                                u64::try_from(value.retained_bytes()).unwrap_or(u64::MAX),
-                            )
-                    },
-                );
+                let mut reward_bytes = 0_u64;
+                for (name, value) in left_draw.rewards.iter().chain(&right_draw.rewards) {
+                    admission
+                        .work(
+                            u64::try_from(name.as_str().len())
+                                .unwrap_or(u64::MAX)
+                                .saturating_add(1),
+                        )
+                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                    let magnitude_bits = match value {
+                        Value::Integer(value) => {
+                            admission
+                                .integer(value)
+                                .map_err(|_| Self::admission_denied(&mut admission))?;
+                            value.magnitude_bits()
+                        }
+                        Value::Quantity(value) => {
+                            admission
+                                .integer(value.magnitude().numerator())
+                                .and_then(|()| admission.integer(value.magnitude().denominator()))
+                                .map_err(|_| Self::admission_denied(&mut admission))?;
+                            value.magnitude().max_part_bits().saturating_mul(2)
+                        }
+                        _ => return Err(self.source_premise_refusal()),
+                    };
+                    reward_bytes = reward_bytes.saturating_add(magnitude_bits);
+                }
                 admission
                     .work(bits.saturating_add(reward_bytes).saturating_add(1))
                     .map_err(|_| Self::admission_denied(&mut admission))?;
@@ -3266,7 +3283,509 @@ impl<'c> Builder<'_, '_, 'c> {
 
     // -- digital arithmetic ------------------------------------------------
 
+    /// Admit a constructor buffer's complete capacity on the original
+    /// caller before a collect, clone or explicit vector allocation.
+    #[implements("FR-204-AC-45")]
+    fn admit_source_buffer<T>(&self, count: usize) -> Step<()> {
+        let Some(admission) = &self.caller_admission else {
+            return Ok(());
+        };
+        let mut admission = admission.borrow_mut();
+        let bytes = count
+            .checked_mul(std::mem::size_of::<T>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        admission
+            .work(u64::try_from(count).unwrap_or(u64::MAX))
+            .map_err(|_| Self::admission_denied(&mut admission))?;
+        admission
+            .reserve_storage(bytes)
+            .map_err(|_| Self::admission_denied(&mut admission))
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn source_buffer<T>(&self, count: usize) -> Step<Vec<T>> {
+        self.admit_source_buffer::<T>(count)?;
+        if self.caller_admission.is_none() {
+            return Ok(Vec::with_capacity(count));
+        }
+        let mut values = Vec::new();
+        values.try_reserve_exact(count).map_err(|_| {
+            let bytes = count.saturating_mul(std::mem::size_of::<T>());
+            let mut admission = self
+                .caller_admission
+                .as_ref()
+                .expect("the constructor caller admission is present")
+                .borrow_mut();
+            Self::admission_error(admission.refusal(ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+            )))
+        })?;
+        Ok(values)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_model(&self, model: &ModelSimState) -> Step<ModelSimState> {
+        match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                self.system
+                    .clone_state_with_budget(
+                        model,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))
+            }
+            None => Ok(model.clone()),
+        }
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_schedule(&self, scheduled: &ScheduledIdentity) -> Step<ScheduledIdentity> {
+        match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                self.system
+                    .clone_scheduled_identity_with_budget(
+                        scheduled,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))
+            }
+            None => Ok(scheduled.clone()),
+        }
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_values(&self, values: &[Value]) -> Step<Vec<Value>> {
+        if self.caller_admission.is_none() {
+            return Ok(values.to_vec());
+        }
+        let mut output = self.source_buffer(values.len())?;
+        for value in values {
+            let mut admission = self
+                .caller_admission
+                .as_ref()
+                .expect("the source caller admission is present")
+                .borrow_mut();
+            output.push(
+                self.system
+                    .clone_value_with_budget(
+                        value,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?,
+            );
+        }
+        Ok(output)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_rewards(&self, rewards: &[(Identifier, Value)]) -> Step<Vec<(Identifier, Value)>> {
+        if self.caller_admission.is_none() {
+            return Ok(rewards.to_vec());
+        }
+        let mut output = self.source_buffer(rewards.len())?;
+        for (name, value) in rewards {
+            let mut admission = self
+                .caller_admission
+                .as_ref()
+                .expect("the source caller admission is present")
+                .borrow_mut();
+            admission
+                .work(
+                    u64::try_from(name.as_str().len())
+                        .unwrap_or(u64::MAX)
+                        .saturating_add(1),
+                )
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            admission
+                .reserve_storage(u64::try_from(name.as_str().len()).unwrap_or(u64::MAX))
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            let value = self
+                .system
+                .clone_value_with_budget(
+                    value,
+                    IdentityLimits::default(),
+                    &mut *admission,
+                    self.cancel,
+                )
+                .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+            output.push((name.clone(), value));
+        }
+        Ok(output)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_rational(&self, value: &Rational) -> Step<Rational> {
+        match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                self.system
+                    .clone_rational_with_budget(
+                        value,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))
+            }
+            None => Ok(value.clone()),
+        }
+    }
+
+    /// The original scalar evaluator owns operand/intermediate/result
+    /// admission. Its meter is borrowed directly from this caller's view.
+    #[implements("FR-204-AC-45")]
+    fn source_arithmetic(
+        &self,
+        operation: filament_exact::RationalArithmetic<'_>,
+    ) -> Step<Rational> {
+        use filament_exact::RationalArithmetic;
+        use fsl_eval::simulation::model::ModelRestoreBudget;
+        let Some(admission) = &self.caller_admission else {
+            return match operation {
+                RationalArithmetic::Add(left, right) => Ok(left.add(right)),
+                RationalArithmetic::Multiply(left, right) => Ok(left.mul(right)),
+                RationalArithmetic::Subtract(_, _)
+                | RationalArithmetic::Divide(_, _)
+                | RationalArithmetic::Negate(_) => {
+                    Err(fault("source-edge-arithmetic-is-add-or-multiply").into())
+                }
+            };
+        };
+        let mut admission = admission.borrow_mut();
+        admission
+            .work(1)
+            .map_err(|_| Self::admission_denied(&mut admission))?;
+        let bits = filament_exact::rational_arithmetic_bits(operation)
+            .to_u64()
+            .ok_or_else(|| Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        // The scalar owner uses at most four arithmetic blocks, two gcd
+        // copies, and three quotient-work blocks for each exact division.
+        // Each block fits the unreduced bound plus one 64-bit division pad.
+        let bytes = bits
+            .div_ceil(64)
+            .saturating_add(1)
+            .saturating_mul(8)
+            .saturating_mul(12);
+        admission
+            .reserve_storage(bytes)
+            .map_err(|_| Self::admission_denied(&mut admission))?;
+        match filament_exact::evaluate_rational_arithmetic(operation, None, admission.meter()) {
+            filament_exact::Outcome::Completed(value) => Ok(value),
+            filament_exact::Outcome::Incomplete(error) => {
+                admission
+                    .work(0)
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                Err(Self::admission_error(ProbabilityDocumentError::Accounting(
+                    Box::new(error),
+                )))
+            }
+            filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
+                Err(fault("source-probability-arithmetic-is-defined").into())
+            }
+        }
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_source_trace(&self, trace: &TraceStep) -> Step<TraceStep> {
+        if self.caller_admission.is_none() {
+            return Ok(trace.clone());
+        }
+        if !trace.chain.is_empty() {
+            return Err(self.source_premise_refusal());
+        }
+        Ok(TraceStep {
+            action: trace
+                .action
+                .as_ref()
+                .map(|action| self.copy_schedule(action))
+                .transpose()?,
+            draw: trace
+                .draw
+                .as_ref()
+                .map(|draw| self.copy_values(draw))
+                .transpose()?,
+            probability: self.copy_rational(&trace.probability)?,
+            elapsed_ticks: trace.elapsed_ticks,
+            chain: Vec::new(),
+        })
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_source_action(&self, action: &ProductAction) -> Step<ProductAction> {
+        if self.caller_admission.is_none() {
+            return Ok(action.clone());
+        }
+        match action {
+            ProductAction::Identity(identity) => {
+                Ok(ProductAction::Identity(self.copy_schedule(identity)?))
+            }
+            ProductAction::PostState(key) => {
+                if key.binding.is_some()
+                    || key.activation_binding.is_some()
+                    || key.monitor.is_some()
+                    || key.accumulator.is_some()
+                    || key.pending.is_some()
+                {
+                    return Err(self.source_premise_refusal());
+                }
+                self.admit_source_buffer::<ProbKey>(1)?;
+                self.admit_source_buffer::<u8>(key.model.len())?;
+                if let Some(certificate) = &key.certificate_state {
+                    self.admit_source_buffer::<u8>(certificate.as_bytes().len())?;
+                }
+                Ok(ProductAction::PostState(Box::new((**key).clone())))
+            }
+            ProductAction::TerminalStutter
+            | ProductAction::UnitDelay
+            | ProductAction::EnterIdleDelay
+            | ProductAction::EnterIdleTail
+            | ProductAction::IdleDelay
+            | ProductAction::IdleObserve => Ok(action.clone()),
+            ProductAction::Reset
+            | ProductAction::WorkloadResolve { .. }
+            | ProductAction::FreeDelays(_) => Err(self.source_premise_refusal()),
+        }
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn same_source_action(&self, left: &ProductAction, right: &ProductAction) -> Step<bool> {
+        let Some(admission) = &self.caller_admission else {
+            return Ok(same_action(left, right));
+        };
+        let mut admission = admission.borrow_mut();
+        match (left, right) {
+            (ProductAction::Identity(left), ProductAction::Identity(right)) => {
+                let left = self
+                    .system
+                    .pending_key_bytes_with_budget(
+                        left,
+                        &[],
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                let right = self
+                    .system
+                    .pending_key_bytes_with_budget(
+                        right,
+                        &[],
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                Self::same_source_bytes(&left, &right, &mut admission)
+            }
+            (ProductAction::PostState(left), ProductAction::PostState(right)) => {
+                if left.binding.is_some()
+                    || left.activation_binding.is_some()
+                    || left.monitor.is_some()
+                    || left.accumulator.is_some()
+                    || left.pending.is_some()
+                    || right.binding.is_some()
+                    || right.activation_binding.is_some()
+                    || right.monitor.is_some()
+                    || right.accumulator.is_some()
+                    || right.pending.is_some()
+                {
+                    return Err(self.source_premise_refusal());
+                }
+                admission
+                    .work(
+                        u64::try_from(left.model.len().min(right.model.len()))
+                            .unwrap_or(u64::MAX)
+                            .saturating_mul(2)
+                            .saturating_add(1),
+                    )
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                Ok(left == right)
+            }
+            _ => {
+                admission
+                    .work(1)
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                Ok(same_action(left, right))
+            }
+        }
+    }
+
+    /// Admit each ordinary clock comparison before its existing concrete
+    /// `holds` call. The constraint interpretation and short-circuit order
+    /// remain owned by PlaceConstraint.
+    #[implements("FR-204-AC-45")]
+    fn constraints_hold(
+        &self,
+        constraints: &[PlaceConstraint],
+        clocks: &ClockValuation,
+    ) -> Step<bool> {
+        use fsl_eval::simulation::model::ModelRestoreBudget;
+        for constraint in constraints {
+            if let Some(admission) = &self.caller_admission {
+                let mut admission = admission.borrow_mut();
+                admission
+                    .work(1)
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                let Some(value) = clocks.get(constraint.place()) else {
+                    return Ok(false);
+                };
+                let bound = constraint.bound();
+                for integer in [
+                    value.numerator(),
+                    value.denominator(),
+                    bound.numerator(),
+                    bound.denominator(),
+                ] {
+                    admission
+                        .integer(integer)
+                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                    admission
+                        .work(integer.magnitude_bits().saturating_add(1))
+                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                }
+                if constraint.op() != ClockOp::Equal {
+                    let left = i128::from(value.numerator().magnitude_bits())
+                        + i128::from(bound.denominator().magnitude_bits());
+                    let right = i128::from(bound.numerator().magnitude_bits())
+                        + i128::from(value.denominator().magnitude_bits());
+                    let bits = left.max(right);
+                    if let Err(error) = admission.meter().charge(
+                        filament_exact::Charge::new(
+                            filament_exact::ChargePoint::OrderingArithmetic,
+                        )
+                        .exact_size(filament_exact::LimitKind::IntegerBits, Integer::from(bits)),
+                    ) {
+                        admission
+                            .work(0)
+                            .map_err(|_| Self::admission_denied(&mut admission))?;
+                        return Err(Self::admission_error(ProbabilityDocumentError::Accounting(
+                            Box::new(error),
+                        )));
+                    }
+                    // Rational::cmp constructs two Integer::mul outputs. The
+                    // integer owner rounds each output to an even u32 count.
+                    let limbs = u64::try_from(bits).unwrap_or(u64::MAX).div_ceil(64);
+                    admission
+                        .reserve_storage(limbs.saturating_mul(16))
+                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                }
+            }
+            if !constraint.holds(clocks) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn copy_state(&self, state: &DState) -> Step<DState> {
+        if self.caller_admission.is_none() {
+            return Ok(state.clone());
+        }
+        if !self.source_mode
+            || state.corner.is_some()
+            || !state.tied.is_empty()
+            || state.residual.is_some()
+            || state.window.is_some()
+        {
+            return Err(self.source_premise_refusal());
+        }
+        self.admit_source_buffer::<u64>(state.clocks.len())?;
+        Ok(DState {
+            model: self.copy_model(&state.model)?,
+            clocks: state.clocks.clone(),
+            corner: None,
+            deadline: state.deadline,
+            tail: state.tail,
+            tied: Vec::new(),
+            residual: None,
+            window: None,
+        })
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn admit_source_region(&self, dimensions: usize) -> Step<()> {
+        if let Some(admission) = &self.caller_admission {
+            let mut admission = admission.borrow_mut();
+            let count = u64::try_from(dimensions).unwrap_or(u64::MAX);
+            admission
+                .work(count.saturating_mul(count).saturating_add(count))
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            admission
+                .reserve_storage(
+                    u64::try_from(Region::construction_storage_bound(dimensions))
+                        .unwrap_or(u64::MAX),
+                )
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn admit_source_rational_copy(&self, value: &Rational) -> Step<()> {
+        if let Some(admission) = &self.caller_admission {
+            let mut admission = admission.borrow_mut();
+            for integer in [value.numerator(), value.denominator()] {
+                admission
+                    .integer(integer)
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                admission
+                    .work(integer.magnitude_bits().saturating_add(1))
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                admission
+                    .reserve_storage(
+                        u64::try_from(integer.copy_footprint().bytes).unwrap_or(u64::MAX),
+                    )
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-204-AC-45")]
     fn valuation(&self, clocks: &[u64]) -> Step<ClockValuation> {
+        if let Some(admission) = &self.caller_admission {
+            // u64 inputs use Integer's inline representation. Admit both
+            // operands before Rational::new's native gcd/division; no eager
+            // BigInt or per-clock cached denominator is constructed.
+            let denominator = Integer::from(self.scale);
+            {
+                let mut admission = admission.borrow_mut();
+                admission
+                    .integer(&denominator)
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+            }
+            let mut values = self.source_buffer(clocks.len())?;
+            for value in clocks {
+                let numerator = Integer::from(*value);
+                let mut admission = admission.borrow_mut();
+                admission
+                    .integer(&numerator)
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                admission
+                    .work(
+                        numerator
+                            .magnitude_bits()
+                            .saturating_add(denominator.magnitude_bits())
+                            .saturating_add(1),
+                    )
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                values.push(
+                    Rational::new(numerator, denominator.clone())
+                        .map_err(|_| fault("scale-is-positive"))?,
+                );
+            }
+            return Ok(ClockValuation::new(values));
+        }
         let denominator = Integer::from_big(BigInt::from(self.scale));
         let values = clocks
             .iter()
@@ -3278,7 +3797,50 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(ClockValuation::new(values))
     }
 
+    #[implements("FR-204-AC-45")]
     fn digital(&self, valuation: &ClockValuation) -> Step<Vec<u64>> {
+        if let Some(admission) = &self.caller_admission {
+            let count = valuation.values().len().min(self.caps.len());
+            let mut clocks = self.source_buffer(count)?;
+            for (value, cap) in valuation.values().iter().zip(&self.caps) {
+                let mut admission = admission.borrow_mut();
+                admission
+                    .integer(value.numerator())
+                    .and_then(|()| admission.integer(value.denominator()))
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                admission
+                    .work(
+                        value
+                            .numerator()
+                            .magnitude_bits()
+                            .saturating_add(value.denominator().magnitude_bits())
+                            .saturating_add(1),
+                    )
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                // For reduced n/d and an exact nonnegative u64 result of
+                // n*scale/d, d divides scale and n and d both fit u64.
+                // The u128 product is exact and needs no BigInt buffer.
+                if value.numerator().magnitude_bits() > 64
+                    || value.denominator().magnitude_bits() > 64
+                {
+                    return Err(fault("clock-on-grid").into());
+                }
+                let units = value
+                    .numerator()
+                    .to_u64()
+                    .zip(value.denominator().to_u64())
+                    .and_then(|(numerator, denominator)| {
+                        let scaled = u128::from(numerator) * u128::from(self.scale);
+                        let denominator = u128::from(denominator);
+                        (denominator != 0 && scaled % denominator == 0)
+                            .then(|| u64::try_from(scaled / denominator).ok())
+                            .flatten()
+                    })
+                    .ok_or_else(|| fault("clock-on-grid"))?;
+                clocks.push(units.min(*cap));
+            }
+            return Ok(clocks);
+        }
         valuation
             .values()
             .iter()
@@ -3561,18 +4123,31 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The state after one more digital unit, or `None` when the delay is
     /// not admissible (urgent, or a time invariant fails after it).
+    #[implements("FR-204-AC-45")]
     fn unit_delay(&self, local: &Local, state: &DState) -> Step<Option<(Vec<u64>, Option<u64>)>> {
         if local.urgent {
             return Ok(None);
         }
-        let clocks: Vec<u64> = state
-            .clocks
-            .iter()
-            .zip(&self.caps)
-            .map(|(value, cap)| if value < cap { value + 1 } else { *value })
-            .collect();
+        let clocks: Vec<u64> = if self.caller_admission.is_some() {
+            let mut clocks = self.source_buffer(state.clocks.len().min(self.caps.len()))?;
+            clocks.extend(state.clocks.iter().zip(&self.caps).map(|(value, cap)| {
+                if value < cap {
+                    value + 1
+                } else {
+                    *value
+                }
+            }));
+            clocks
+        } else {
+            state
+                .clocks
+                .iter()
+                .zip(&self.caps)
+                .map(|(value, cap)| if value < cap { value + 1 } else { *value })
+                .collect()
+        };
         let valuation = self.valuation(&clocks)?;
-        if !local.invariants.iter().all(|bound| bound.holds(&valuation)) {
+        if !self.constraints_hold(&local.invariants, &valuation)? {
             return Ok(None);
         }
         let deadline = match (state.deadline, self.deadline_bound()?) {
@@ -3585,6 +4160,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The scheduled identities enabled at `clocks` with their enabled
     /// post-states (ADR-026 TS-2 with integer clocks).
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
+    #[implements("FR-204-AC-45")]
     fn enabled<'local>(
         &mut self,
         local: &'local Local,
@@ -3592,11 +4168,11 @@ impl<'c> Builder<'_, '_, 'c> {
         clocks: &[u64],
     ) -> Step<Vec<Enabled<'local>>> {
         let valuation = self.valuation(clocks)?;
-        let mut found = Vec::new();
+        let mut found = self.source_buffer(local.actions.len())?;
         for action in &local.actions {
-            let mut draws = Vec::with_capacity(action.draws.len());
+            let mut draws = self.source_buffer(action.draws.len())?;
             for draw in &action.draws {
-                let mut posts = Vec::new();
+                let mut posts = self.source_buffer(draw.successors.len())?;
                 for (transition, post) in &draw.successors {
                     let Some(step) = local
                         .steps
@@ -3605,11 +4181,14 @@ impl<'c> Builder<'_, '_, 'c> {
                     else {
                         continue;
                     };
-                    if !step
-                        .parts()
-                        .iter()
-                        .any(|part| part.iter().all(|constraint| constraint.holds(&valuation)))
-                    {
+                    let mut enabled = false;
+                    for part in step.parts() {
+                        if self.constraints_hold(part, &valuation)? {
+                            enabled = true;
+                            break;
+                        }
+                    }
+                    if !enabled {
                         continue;
                     }
                     if self.symbolic_elapsed && !step.carries().is_empty() {
@@ -3620,13 +4199,22 @@ impl<'c> Builder<'_, '_, 'c> {
                         }
                         .into());
                     }
+                    self.admit_source_buffer::<Rational>(valuation.values().len())?;
+                    for value in valuation.values() {
+                        self.admit_source_rational_copy(value)?;
+                    }
+                    for (_, value) in step.resets() {
+                        self.admit_source_rational_copy(value)?;
+                    }
                     let reset = step.reset(&valuation);
                     let after = self.local(post)?;
-                    if !after.invariants.iter().all(|bound| bound.holds(&reset)) {
+                    if !self.constraints_hold(&after.invariants, &reset)? {
                         continue;
                     }
+                    self.admit_source_buffer::<usize>(step.resets().len())?;
+                    self.admit_source_buffer::<(usize, usize)>(step.carries().len())?;
                     posts.push(EnabledPost {
-                        model: post.clone(),
+                        model: self.copy_model(post)?,
                         clocks: self.digital(&reset)?,
                         resets: step.resets().iter().map(|(place, _)| *place).collect(),
                         carries: step.carries().to_vec(),
@@ -3634,9 +4222,9 @@ impl<'c> Builder<'_, '_, 'c> {
                 }
                 draws.push(EnabledDraw {
                     transition: &draw.transition,
-                    random: draw.random.clone(),
-                    probability: draw.probability.clone(),
-                    rewards: draw.rewards.clone(),
+                    random: self.copy_values(&draw.random)?,
+                    probability: self.copy_rational(&draw.probability)?,
+                    rewards: self.copy_rewards(&draw.rewards)?,
                     posts,
                 });
             }
@@ -3655,7 +4243,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     self.system,
                     Box::new(NotMarkov {
                         state,
-                        transition: action.identity.clone(),
+                        transition: self.copy_schedule(&action.identity)?,
                         drawn_transition: blocked.transition.clone(),
                         random: blocked.random.clone(),
                         post_states: 0,
@@ -3666,7 +4254,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .into());
             }
             found.push(Enabled {
-                identity: action.identity.clone(),
+                identity: self.copy_schedule(&action.identity)?,
                 draws,
             });
         }
@@ -4596,7 +5184,7 @@ impl<'c> Builder<'_, '_, 'c> {
     // -- exploration ---------------------------------------------------------
 
     #[implements("FR-204-AC-1")]
-    #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+    #[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-204-AC-45")]
     fn explore(&mut self) -> Step<Vec<(u32, Option<ModelInstance>, ProbStateId)>> {
         self.poll()?;
         let deadline = if matches!(self.form, Form::Elapsed { .. }) {
@@ -4610,15 +5198,34 @@ impl<'c> Builder<'_, '_, 'c> {
             self.deadline_bound()?.map(|_| 0)
         };
         let mut starts = Vec::new();
-        let initial_states = self
-            .start_states
-            .take()
-            .unwrap_or_else(|| self.timed.initial());
+        let initial_states = match self.start_states.take() {
+            Some(states) if self.caller_admission.is_none() => states,
+            Some(_) => return Err(self.source_premise_refusal()),
+            None => match &self.caller_admission {
+                Some(admission) => {
+                    let mut admission = admission.borrow_mut();
+                    self.timed
+                        .initial_with_budget(
+                            IdentityLimits::default(),
+                            &mut *admission,
+                            self.cancel,
+                        )
+                        .map_err(|error| Self::admission_error(admission.refusal(error)))?
+                }
+                None => self.timed.initial(),
+            },
+        };
         for (position, initial) in initial_states.into_iter().enumerate() {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
+            let (model, clocks) = if self.caller_admission.is_some() {
+                let (model, valuation) = initial.into_parts();
+                (model, self.digital(&valuation)?)
+            } else {
+                (initial.discrete().clone(), self.digital(initial.clocks())?)
+            };
             let mut state = DState {
-                model: initial.discrete().clone(),
-                clocks: self.digital(initial.clocks())?,
+                model,
+                clocks,
                 corner: None,
                 deadline,
                 tail: Tail::Running,
@@ -4658,7 +5265,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             return Err(self.undefined(None, None, None, at, key, hit));
                         }
                     };
-                let mut state = state.clone();
+                let mut state = self.copy_state(&state)?;
                 // An unactivated position keeps no window or deadline clock.
                 if !activated {
                     state.deadline = None;
@@ -4882,7 +5489,7 @@ impl<'c> Builder<'_, '_, 'c> {
         reason = "each caller states its own delay, letters and edge scope"
     )]
     #[implements("FR-1042-AC-11", "FR-201-AC-81")]
-    #[implements("FR-204-AC-57")]
+    #[implements("FR-204-AC-57", "FR-204-AC-45")]
     fn arrive(
         &mut self,
         at: usize,
@@ -5074,13 +5681,16 @@ impl<'c> Builder<'_, '_, 'c> {
             state: reached,
             truths,
             resolution: None,
-            trace_step: taken.cloned(),
+            trace_step: taken
+                .map(|taken| self.copy_source_trace(taken))
+                .transpose()?,
         })
     }
 
     #[implements("FR-924-AC-5")]
     #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     #[implements("FR-877-AC-10", "FR-877-AC-12")]
+    #[implements("FR-204-AC-45")]
     fn expand(&mut self, at: usize) -> Step<()> {
         if self.activation_frontier && self.nodes[at].state.window.is_some() {
             return Ok(());
@@ -5113,9 +5723,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.reserve_working_bytes(reserved)?;
             }
             let zero_delay = edge.zero_delay;
-            let elapsed =
+            let elapsed = if self.caller_admission.is_some() {
+                self.valuation(&[edge.elapsed_ticks])?.values()[0].clone()
+            } else {
                 Rational::new(Integer::from(edge.elapsed_ticks), Integer::from(self.scale))
-                    .map_err(|_| fault("elapsed-reward-scale-is-positive"))?;
+                    .map_err(|_| fault("elapsed-reward-scale-is-positive"))?
+            };
             let mut rewards = edge.rewards;
             if matches!(self.form, Form::MeanTime { .. }) {
                 let name = Identifier::new(ELAPSED_REWARD)
@@ -5142,7 +5755,13 @@ impl<'c> Builder<'_, '_, 'c> {
                 ));
                 continue;
             }
-            let step = edge.target.trace_step.clone().or(edge.step);
+            let step = edge
+                .target
+                .trace_step
+                .as_ref()
+                .map(|trace| self.copy_source_trace(trace))
+                .transpose()?
+                .or(edge.step);
             if matches!(self.form, Form::MeanTime { .. })
                 && edge.target.truths.first() == Some(&true)
                 && (edge.action.is_some() || matches!(edge.choice, ProductAction::IdleObserve))
@@ -5167,15 +5786,24 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-204-AC-31")]
+    #[implements("FR-204-AC-45")]
     fn resolve(&mut self, at: usize, resolution: &Resolution) -> Step<Vec<Planned>> {
         let mut planned = Vec::new();
         for post in &resolution.successors {
             self.admit_edge(planned.len())?;
-            let model = post.model.clone();
+            let model = self.copy_model(&post.model)?;
             if let Some(weight) = &resolution.step_weight {
                 self.step_weights = Some(vec![weight.clone()]);
             }
-            let target = self.arrive(at, post.clone(), 0, &[model], None, &planned, |_| false)?;
+            let target = self.arrive(
+                at,
+                self.copy_state(post)?,
+                0,
+                &[model],
+                None,
+                &planned,
+                |_| false,
+            )?;
             super::observe_edge_construction();
             planned.push(Planned {
                 choice: ProductAction::PostState(Box::new(target.key.clone())),
@@ -5193,8 +5821,9 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17")]
+    #[implements("FR-204-AC-45")]
     fn moves(&mut self, at: usize) -> Step<Vec<Planned>> {
-        let state = self.nodes[at].state.clone();
+        let state = self.copy_state(&self.nodes[at].state)?;
         if self.source_mode && !self.lattice_elapsed && state.deadline == Some(self.subdivisions) {
             return self.source_tick(at, &state);
         }
@@ -5234,6 +5863,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// A pure delay move to `clocks`/`deadline` with the tail `tail`.
     #[implements("FR-204-AC-5")]
+    #[implements("FR-204-AC-45")]
     fn delay_move(&mut self, movement: DelayMove<'_>) -> Step<Planned> {
         let DelayMove {
             at,
@@ -5246,8 +5876,9 @@ impl<'c> Builder<'_, '_, 'c> {
             planned,
             omit_unchanged,
         } = movement;
+        self.admit_source_buffer::<u64>(delayed.0.len())?;
         let reached = DState {
-            model: state.model.clone(),
+            model: self.copy_model(&state.model)?,
             clocks: delayed.0.clone(),
             corner: if matches!(self.form, Form::MeanTime { .. }) {
                 Some(corner.unwrap_or_else(|| delayed.0.clone()))
@@ -5306,10 +5937,11 @@ impl<'c> Builder<'_, '_, 'c> {
     /// form's state is packed already, together with its obligation clocks,
     /// by [`Self::window_after`].
     #[implements("FR-922-AC-4")]
+    #[implements("FR-204-AC-45")]
     fn packed_representative(&self, state: &DState) -> Step<DState> {
         let parts = self.subdivisions;
         if parts == 1 || matches!(self.form, Form::WindowFormula { .. }) {
-            return Ok(state.clone());
+            return self.copy_state(state);
         }
         // The deadline or measure clock has a fraction while it is inside the
         // range its key ranks.
@@ -5317,6 +5949,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let deadline = state
             .deadline
             .filter(|elapsed| deadline_end.is_some_and(|end| *elapsed <= end));
+        self.admit_source_region(state.clocks.len().saturating_add(1))?;
         let fractions: BTreeSet<u64> = state
             .clocks
             .iter()
@@ -5331,6 +5964,7 @@ impl<'c> Builder<'_, '_, 'c> {
             0 => value,
             fraction => value - fraction + fractions.range(..=fraction).count() as u64,
         };
+        self.admit_source_buffer::<u64>(state.clocks.len())?;
         Ok(DState {
             clocks: state
                 .clocks
@@ -5345,7 +5979,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     elapsed
                 }
             }),
-            ..state.clone()
+            ..self.copy_state(state)?
         })
     }
 
@@ -5481,11 +6115,21 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The region of a packed grid state: the model clocks, then the deadline
     /// clock. Packing leaves the fraction classes dense, so the grid value of
     /// an open clock is its integer part times the grid plus its class.
+    #[implements("FR-204-AC-45")]
     fn region_of(&self, state: &DState) -> Step<Region> {
         let parts = self.subdivisions;
-        let mut caps: Vec<u64> = self.caps.iter().map(|cap| (cap - 1) / parts + 1).collect();
-        let mut values = state.clocks.clone();
-        let mut grid_caps = self.caps.clone();
+        let dimensions = self.caps.len().saturating_add(1);
+        self.admit_source_buffer::<u64>(dimensions)?;
+        self.admit_source_buffer::<u64>(dimensions)?;
+        self.admit_source_buffer::<u64>(dimensions)?;
+        self.admit_source_buffer::<ClockPlace>(dimensions)?;
+        self.admit_source_region(dimensions)?;
+        let mut caps = Vec::with_capacity(dimensions);
+        caps.extend(self.caps.iter().map(|cap| (cap - 1) / parts + 1));
+        let mut values = Vec::with_capacity(dimensions);
+        values.extend_from_slice(&state.clocks);
+        let mut grid_caps = Vec::with_capacity(dimensions);
+        grid_caps.extend_from_slice(&self.caps);
         if let (Some(elapsed), Some(bound)) = (state.deadline, self.deadline_bound()?) {
             caps.push(bound / parts + 1);
             values.push(elapsed);
@@ -5511,9 +6155,15 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// The packed grid state of `region`, keeping `template`'s other members.
-    fn state_in(&self, region: &Region, template: &DState) -> DState {
+    #[implements("FR-204-AC-45")]
+    fn state_in(&self, region: &Region, template: &DState) -> Step<DState> {
         let parts = self.subdivisions;
-        let mut grid_caps = self.caps.clone();
+        let dimensions = self.caps.len().saturating_add(1);
+        self.admit_source_buffer::<u64>(dimensions)?;
+        self.admit_source_buffer::<u64>(dimensions)?;
+        self.admit_source_buffer::<ClockPlace>(region.caps().len())?;
+        let mut grid_caps = Vec::with_capacity(dimensions);
+        grid_caps.extend_from_slice(&self.caps);
         if let (Some(_), Ok(Some(bound))) = (template.deadline, self.deadline_bound()) {
             grid_caps.push(bound + 1);
         }
@@ -5530,11 +6180,11 @@ impl<'c> Builder<'_, '_, 'c> {
         let deadline = (template.deadline.is_some() && values.len() > self.caps.len())
             .then(|| values.pop())
             .flatten();
-        DState {
+        Ok(DState {
             clocks: values,
             deadline,
-            ..template.clone()
-        }
+            ..self.copy_state(template)?
+        })
     }
 
     /// The plain deadline form's region delay (FR-922 "Behavior"): from the
@@ -5542,6 +6192,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// urgent and the invariants hold on the successor. In an unbounded region
     /// the successor is the region itself: a wait self-loop of one base unit.
     #[implements("FR-922-AC-1")]
+    #[implements("FR-204-AC-45")]
     fn region_delay(
         &mut self,
         at: usize,
@@ -5553,11 +6204,12 @@ impl<'c> Builder<'_, '_, 'c> {
             return Ok(());
         }
         let region = self.region_of(state)?;
+        self.admit_source_region(region.caps().len())?;
         let next = region.successor();
         let unbounded = next == region;
-        let reached = self.state_in(&next, state);
+        let reached = self.state_in(&next, state)?;
         let valuation = self.valuation(&reached.clocks)?;
-        if !local.invariants.iter().all(|bound| bound.holds(&valuation)) {
+        if !self.constraints_hold(&local.invariants, &valuation)? {
             return Ok(());
         }
         let elapsed_ticks = if unbounded {
@@ -5594,7 +6246,7 @@ impl<'c> Builder<'_, '_, 'c> {
     fn enter_idle_tail(&mut self, at: usize, state: &DState, planned: &[Planned]) -> Step<Planned> {
         let reached = DState {
             tail: Tail::IdleEntry,
-            ..state.clone()
+            ..self.copy_state(state)?
         };
         let taken = TraceStep {
             action: None,
@@ -5645,7 +6297,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let monitor = self.nodes[at].key.monitor;
             let here = DState {
                 tail,
-                ..state.clone()
+                ..self.copy_state(state)?
             };
             self.key_of(&here, binding, monitor, None)?
         };
@@ -5693,6 +6345,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// simulation clocks stay at a representative inside the successor
     /// region; the product key and elapsed reward use each closure corner.
     #[implements("FR-922-AC-5")]
+    #[implements("FR-204-AC-45")]
     fn mean_time_corner_successor(
         &mut self,
         at: usize,
@@ -5710,9 +6363,9 @@ impl<'c> Builder<'_, '_, 'c> {
         let region = self.region_of(&packed)?;
         let next = region.successor();
         let unbounded = next == region;
-        let representative = self.state_in(&next, &packed);
+        let representative = self.state_in(&next, &packed)?;
         let valuation = self.valuation(&representative.clocks)?;
-        if !local.invariants.iter().all(|bound| bound.holds(&valuation)) {
+        if !self.constraints_hold(&local.invariants, &valuation)? {
             return Ok(());
         }
         let source_corner = state.corner.as_deref().unwrap_or(&state.clocks);
@@ -6233,6 +6886,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-204-AC-3", "FR-204-AC-18", "FR-204-AC-19")]
+    #[implements("FR-204-AC-45")]
     fn picked_edges_scaled(
         &mut self,
         at: usize,
@@ -6242,20 +6896,30 @@ impl<'c> Builder<'_, '_, 'c> {
         rest: &[ScheduledIdentity],
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
+        let compare_rewards = if self.caller_admission.is_some() {
+            Self::same_source_rewards
+        } else {
+            same_rewards
+        };
         let first = planned.len();
         for draw in &action.draws {
             let taken = TraceStep {
-                action: Some(action.identity.clone()),
-                draw: Some(draw.random.clone()),
-                probability: share.mul(&draw.probability),
+                action: Some(self.copy_schedule(&action.identity)?),
+                draw: Some(self.copy_values(&draw.random)?),
+                probability: self.source_arithmetic(
+                    filament_exact::RationalArithmetic::Multiply(&share, &draw.probability),
+                )?,
                 elapsed_ticks: 0,
                 chain: Vec::new(),
             };
-            let probability = share.mul(&draw.probability);
+            let probability = self.source_arithmetic(
+                filament_exact::RationalArithmetic::Multiply(&share, &draw.probability),
+            )?;
             if let [post_state] = draw.posts.as_slice() {
                 let model = &post_state.model;
+                self.admit_source_buffer::<u64>(post_state.clocks.len())?;
                 let mut reached = DState {
-                    model: model.clone(),
+                    model: self.copy_model(model)?,
                     clocks: post_state.clocks.clone(),
                     corner: self.mean_time_post_corner(state, post_state)?,
                     deadline: state.deadline,
@@ -6277,19 +6941,21 @@ impl<'c> Builder<'_, '_, 'c> {
                     planned,
                     |key| {
                         planned[first..].iter().any(|edge| {
-                            edge.target.key == *key && same_rewards(&edge.rewards, &draw.rewards)
+                            edge.target.key == *key && compare_rewards(&edge.rewards, &draw.rewards)
                         })
                     },
                 )?;
                 if let Some(merged) = planned[first..].iter_mut().find(|edge| {
-                    edge.target.key == target.key && same_rewards(&edge.rewards, &draw.rewards)
+                    edge.target.key == target.key && compare_rewards(&edge.rewards, &draw.rewards)
                 }) {
-                    merged.probability = merged.probability.add(&probability);
+                    merged.probability = self.source_arithmetic(
+                        filament_exact::RationalArithmetic::Add(&merged.probability, &probability),
+                    )?;
                     merged.draw = None;
                     merged.step = Some(TraceStep {
                         action: taken.action,
                         draw: None,
-                        probability: merged.probability.clone(),
+                        probability: self.copy_rational(&merged.probability)?,
                         elapsed_ticks: 0,
                         chain: Vec::new(),
                     });
@@ -6297,12 +6963,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 }
                 super::observe_edge_construction();
                 planned.push(Planned {
-                    choice: ProductAction::Identity(action.identity.clone()),
-                    action: Some(action.identity.clone()),
-                    draw: Some(draw.random.clone()),
+                    choice: ProductAction::Identity(self.copy_schedule(&action.identity)?),
+                    action: Some(self.copy_schedule(&action.identity)?),
+                    draw: Some(self.copy_values(&draw.random)?),
                     target,
                     probability,
-                    rewards: draw.rewards.clone(),
+                    rewards: self.copy_rewards(&draw.rewards)?,
                     elapsed_ticks: 0,
                     step: Some(taken),
                     zero_delay: true,
@@ -6324,9 +6990,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     self.system,
                     Box::new(NotMarkov {
                         state: source,
-                        transition: action.identity.clone(),
+                        transition: self.copy_schedule(&action.identity)?,
                         drawn_transition: draw.transition.clone(),
-                        random: draw.random.clone(),
+                        random: self.copy_values(&draw.random)?,
                         post_states: u64::try_from(draw.posts.len())
                             .expect("supported targets have at most 64-bit usize"),
                         post_state_examples: self.not_markov_post_keys(&draw.posts)?,
@@ -6372,8 +7038,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 binding,
                 monitor,
                 Some(Pending {
-                    identity: action.identity.clone(),
-                    random: draw.random.clone(),
+                    identity: self.copy_schedule(&action.identity)?,
+                    random: self.copy_values(&draw.random)?,
                     identity_bytes,
                 }),
             )?;
@@ -6392,12 +7058,12 @@ impl<'c> Builder<'_, '_, 'c> {
             };
             super::observe_edge_construction();
             planned.push(Planned {
-                choice: ProductAction::Identity(action.identity.clone()),
-                action: Some(action.identity.clone()),
-                draw: Some(draw.random.clone()),
+                choice: ProductAction::Identity(self.copy_schedule(&action.identity)?),
+                action: Some(self.copy_schedule(&action.identity)?),
+                draw: Some(self.copy_values(&draw.random)?),
                 target,
                 probability,
-                rewards: draw.rewards.clone(),
+                rewards: self.copy_rewards(&draw.rewards)?,
                 elapsed_ticks: 0,
                 step: Some(taken),
                 zero_delay: true,
@@ -7668,3 +8334,6 @@ impl<'c> Builder<'_, '_, 'c> {
 mod ordering_tests;
 #[cfg(test)]
 mod window_shape_tests;
+
+#[cfg(test)]
+mod source_prefix_tests;

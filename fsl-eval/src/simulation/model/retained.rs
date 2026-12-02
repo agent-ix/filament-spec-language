@@ -72,7 +72,7 @@ pub(super) fn transition(transition: &ModelTransition) -> usize {
 }
 
 #[implements("FR-277-AC-1")]
-fn arc_allocation<T: ?Sized>(payload: &T) -> usize {
+pub(super) fn arc_allocation<T: ?Sized>(payload: &T) -> usize {
     // ArcInner has its strong/weak atomic counters before the payload.
     // Include both the payload alignment gap and the allocation's tail pad.
     Layout::new::<[AtomicUsize; 2]>()

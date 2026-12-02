@@ -35,6 +35,7 @@ use serde_json::{json, Value as Json};
 const PACKAGE: &str = "test/rpc";
 
 mod clock_wire_resources;
+mod paid_initial;
 mod task_source_memo;
 
 type ClockReferenceEnumeration = Result<

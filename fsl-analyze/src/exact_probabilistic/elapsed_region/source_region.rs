@@ -110,6 +110,7 @@ impl SourceGraph {
             })?;
         let key = ProbKey {
             binding: None,
+            activation_binding: None,
             model: key.as_bytes().to_vec(),
             monitor: None,
             accumulator: None,

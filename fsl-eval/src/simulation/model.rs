@@ -2710,6 +2710,73 @@ impl<'a> ModelSystem<'a> {
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
     }
 
+    /// Copy only this state's owned storage under original caller admission.
+    /// Immutable model populations and structural identity Arcs stay shared.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_state_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ModelSimState, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
+        scope.finish_key(result)
+    }
+
+    /// Copy an existing value's owned payloads; immutable value Arcs remain shared.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_value_with_budget(
+        &self,
+        value: &filament_exact::Value,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_exact::Value, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = key_budget::admit_value_clone(value, Some(&scope)).map(|()| value.clone());
+        scope.finish_key(result)
+    }
+
+    /// Copy an existing exact rational after admission of its two owned integers.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_rational_with_budget(
+        &self,
+        value: &filament_exact::Rational,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_exact::Rational, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = key_budget::admit_rational_clone(value, Some(&scope)).map(|()| value.clone());
+        scope.finish_key(result)
+    }
+
     /// Canonical raw model identity bytes under cumulative caller admission.
     ///
     /// `identity` bounds raw identity bytes, independently of any certificate

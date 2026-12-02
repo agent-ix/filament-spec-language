@@ -268,9 +268,12 @@ fn project_admitted(
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
-    match choices_with(product, &mut |_, _, _| {
-        Ok::<(), std::convert::Infallible>(())
-    }) {
+    match choices_with(
+        product,
+        &mut |left, right| Ok::<bool, std::convert::Infallible>(super::same_action(left, right)),
+        &mut |action| Ok(action.clone()),
+        &mut |probability| Ok(probability.clone()),
+    ) {
         Ok(choices) => choices,
         Err(never) => match never {},
     }
@@ -279,7 +282,9 @@ fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
 #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
 fn choices_with<E>(
     product: &ProbProduct,
-    admission: &mut impl FnMut(&ProductAction, &Rational, usize) -> Result<(), E>,
+    same_action: &mut impl FnMut(&ProductAction, &ProductAction) -> Result<bool, E>,
+    copy_action: &mut impl FnMut(&ProductAction) -> Result<ProductAction, E>,
+    copy_probability: &mut impl FnMut(&Rational) -> Result<Rational, E>,
 ) -> Result<Vec<Vec<Choice>>, E> {
     product
         .ids()
@@ -289,57 +294,26 @@ fn choices_with<E>(
                 if edge.probability.is_zero() {
                     continue;
                 }
-                admission(&edge.choice, &edge.probability, groups.len())?;
-                if let Some(group) = groups
-                    .iter_mut()
-                    .find(|choice| super::same_action(&choice.action, &edge.choice))
-                {
-                    group
-                        .edges
-                        .push((edge.to.index(), edge.probability.clone()));
+                let mut matching = None;
+                for (at, choice) in groups.iter().enumerate() {
+                    if same_action(&choice.action, &edge.choice)? {
+                        matching = Some(at);
+                        break;
+                    }
+                }
+                let probability = copy_probability(&edge.probability)?;
+                if let Some(at) = matching {
+                    groups[at].edges.push((edge.to.index(), probability));
                 } else {
                     groups.push(Choice {
-                        action: edge.choice.clone(),
-                        edges: vec![(edge.to.index(), edge.probability.clone())],
+                        action: copy_action(&edge.choice)?,
+                        edges: vec![(edge.to.index(), probability)],
                     });
                 }
             }
             Ok(groups)
         })
         .collect()
-}
-
-/// This source has neither an objective binding nor an accumulator/pending
-/// control. Its PostState actions own both complete key buffers; an identity
-/// uses the existing retained-identity owner also used by witness extraction.
-#[implements("FR-877-AC-10", "FR-204-AC-45")]
-fn source_action_copy_bytes(action: &ProductAction) -> Option<usize> {
-    match action {
-        ProductAction::Identity(identity) => Some(solve::identity_storage(identity)),
-        ProductAction::PostState(key) => {
-            if key.binding.is_some() || key.accumulator.is_some() || key.pending.is_some() {
-                return None;
-            }
-            Some(
-                std::mem::size_of::<ProbKey>()
-                    .saturating_add(key.model.len())
-                    .saturating_add(
-                        key.certificate_state
-                            .as_ref()
-                            .map_or(0, |key| key.as_bytes().len()),
-                    ),
-            )
-        }
-        ProductAction::TerminalStutter
-        | ProductAction::UnitDelay
-        | ProductAction::EnterIdleDelay
-        | ProductAction::EnterIdleTail
-        | ProductAction::IdleDelay
-        | ProductAction::IdleObserve => Some(0),
-        ProductAction::Reset
-        | ProductAction::WorkloadResolve { .. }
-        | ProductAction::FreeDelays(_) => None,
-    }
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-16")]
@@ -908,26 +882,13 @@ impl SourceGraph {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         };
-        let choices = if let Some(admission) = &source.caller_admission {
-            choices_with(&product, &mut |action, probability, previous| {
-                let bytes = source_action_copy_bytes(action)
-                    .ok_or_else(|| fault("admitted-source-action-has-no-unqualified-control"))?
-                    .saturating_add(solve::rational_bound_bytes(probability.max_part_bits()));
-                let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-                let mut admission = admission.borrow_mut();
-                // Admit the copied variable payload for every edge, including
-                // its worst-case search through the already grouped actions.
-                admission
-                    .work(
-                        bytes.saturating_add(1).saturating_mul(
-                            u64::try_from(previous)
-                                .unwrap_or(u64::MAX)
-                                .saturating_add(1),
-                        ),
-                    )
-                    .and_then(|()| admission.reserve_storage(bytes))
-                    .map_err(|_| Builder::admission_denied(&mut admission))
-            })?
+        let choices = if source.caller_admission.is_some() {
+            choices_with(
+                &product,
+                &mut |left, right| source.same_source_action(left, right),
+                &mut |action| source.copy_source_action(action),
+                &mut |probability| source.copy_rational(probability),
+            )?
         } else {
             choices(&product)
         };

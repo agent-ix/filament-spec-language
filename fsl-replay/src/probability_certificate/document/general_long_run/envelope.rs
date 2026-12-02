@@ -432,7 +432,9 @@ fn admit_action(
                 .map_err(|error| wire_key_error(&mut admission, error))?;
             Ok(())
         }
-        _ => Err(ProbabilityDocumentError::MalformedMember("policy")),
+        ProductAction::Reset
+        | ProductAction::WorkloadResolve { .. }
+        | ProductAction::FreeDelays(_) => Err(ProbabilityDocumentError::MalformedMember("policy")),
     }
 }
 
@@ -797,6 +799,7 @@ fn wire_values(rows: &[ExactProbabilityValue]) -> Vec<WireValue> {
         .collect()
 }
 
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn wire_policy(
     rows: &[LongRunPolicyRow],
     cx: &mut Context<'_>,
@@ -806,9 +809,13 @@ fn wire_policy(
     for row in rows {
         let choice = match &row.choice {
             LongRunPolicyChoice::Deterministic(action) => {
+                admit_action(action, cx)?;
                 crate::ProbabilisticSchedulerChoice::Deterministic(action.clone())
             }
             LongRunPolicyChoice::Randomized(distribution) => {
+                for (action, _) in distribution {
+                    admit_action(action, cx)?;
+                }
                 crate::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
             }
             LongRunPolicyChoice::Reset | LongRunPolicyChoice::RandomizedReset(_) => {
