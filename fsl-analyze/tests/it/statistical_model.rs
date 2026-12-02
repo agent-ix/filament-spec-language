@@ -5087,10 +5087,10 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
         let refusal = with_rewards(list.clone()).expect_err("the list is malformed");
         assert_eq!(
             refusal.catalog_code(),
-            filament_semantic_value::catalog::CatalogCode::new(
+            Some(filament_semantic_value::catalog::CatalogCode::new(
                 "invalid_runtime_input",
                 "invalid-value"
-            ),
+            )),
             "{list:?}"
         );
     }
@@ -5969,8 +5969,8 @@ mod time_window_exact {
             (STEPS_12, ">= 0.5", "<= 0.5", refuted(ratio(0, 1))),
         ];
         for (claim, from, to, expected) in rows {
-            let claim = if claim.ends_with(from) {
-                format!("{}{to}", &claim[..claim.len() - from.len()])
+            let claim = if let Some(stem) = claim.strip_suffix(from) {
+                format!("{stem}{to}")
             } else {
                 claim.replace(from, to)
             };

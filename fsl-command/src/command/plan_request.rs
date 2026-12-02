@@ -417,6 +417,7 @@ pub struct OutcomeHeader<'h> {
 
 /// Write `result` as a `filament.plan-outcome/v1` document, `plan` being
 /// its reported plan rendered (FSpec FR-805 "Members by status").
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 pub fn plan_outcome(
     header: OutcomeHeader<'_>,
     result: &PlanResult,
@@ -486,7 +487,16 @@ pub fn plan_outcome(
     document.insert("replay".to_owned(), replay);
     document.insert("certificate".to_owned(), certificate.unwrap_or(Value::Null));
     document.insert("certification".to_owned(), certification);
-    document.insert("bound".to_owned(), Value::Null);
+    let bound = result.bound.as_ref().and_then(|bound| {
+        header.objective.form.write(&bound.value).map(|value| {
+            json!({
+                "side": "lower",
+                "value": value,
+                "attained": bound.attained,
+            })
+        })
+    });
+    document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
     document.insert(
         "explored".to_owned(),
         json!({"states": result.explored.states, "work": result.explored.work,
@@ -570,13 +580,27 @@ fn cause_member(cause: &PlanStopCause) -> Value {
         PlanStopCause::InvariantUndetermined { invariant, .. } => {
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
+        PlanStopCause::FamilySemanticIncomplete(cause) => {
+            let mut value = json!({
+                "type": "family-semantic-incomplete",
+                "code": cause.code,
+                "cause": cause.cause,
+            });
+            if let Some(fields) = &cause.fields {
+                value["fields"] = json!(fields);
+            }
+            if let Some(index) = cause.occurrence_index {
+                value["occurrence_index"] = json!(index);
+            }
+            value
+        }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PlanRequest, PlanRequestCause, ValueForm};
+    use super::{cause_member, PlanRequest, PlanRequestCause, ValueForm};
     use filament_exact::{Integer, Rational};
     use serde_json::{json, Value};
 
@@ -686,6 +710,36 @@ mod tests {
             )
         );
         assert_eq!(refusal(json!([])).1, PlanRequestCause::MalformedJson.name());
+    }
+
+    /// FR-090-AC-27: planning's stopped cause retains dynamic family strings,
+    /// arbitrary fields and occurrence identity.
+    #[test]
+    #[ix_trace_rs::trace("FR-090-AC-27")]
+    fn family_incomplete_plan_stop_preserves_owned_snapshot() {
+        let value = cause_member(
+            &fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
+                fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                    code: "unavailable_observation".to_owned(),
+                    cause: "missing-required-valuation".to_owned(),
+                    fields: Some(std::collections::BTreeMap::from([(
+                        "dynamic-key".to_owned(),
+                        "field-value".to_owned(),
+                    )])),
+                    occurrence_index: Some(2),
+                },
+            ),
+        );
+        assert_eq!(
+            value,
+            json!({
+                "type": "family-semantic-incomplete",
+                "code": "unavailable_observation",
+                "cause": "missing-required-valuation",
+                "fields": {"dynamic-key": "field-value"},
+                "occurrence_index": 2,
+            })
+        );
     }
 
     /// FSpec FR-801-AC-7: an override replaces only its member.

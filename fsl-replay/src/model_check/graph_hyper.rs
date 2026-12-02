@@ -356,7 +356,9 @@ fn replay_lasso(
     {
         TemporalOutcome::Holds => Ok(Some(true)),
         TemporalOutcome::Violated { .. } => Ok(Some(false)),
-        TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_) => Ok(None),
+        TemporalOutcome::Incomplete(_)
+        | TemporalOutcome::FamilyIncomplete(_)
+        | TemporalOutcome::WindowLimitReached(_) => Ok(None),
         TemporalOutcome::Undefined(_) => Ok(Some(false)),
         _ => Err(fault("the-HP-5-infinite-body-has-a-lasso-outcome")),
     }
@@ -380,6 +382,7 @@ pub(super) fn atom_location(
         .map(|(condition, _)| condition.location())
 }
 
+#[implements("FR-090-AC-27")]
 #[allow(clippy::too_many_arguments)]
 fn replay_undefined(
     system: &ModelSystem<'_>,
@@ -464,6 +467,9 @@ fn replay_undefined(
             let reading = match letters.atom(evaluator_atom, bindings, &[state], &mut meter) {
                 Ok(reading) => reading,
                 Err(AtomStop::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
+                Err(AtomStop::FamilyIncomplete(cause)) => {
+                    return Err(ReplayRefusal::FamilyIncomplete(cause));
+                }
                 Err(AtomStop::Incomplete(_) | AtomStop::Refused(_) | AtomStop::Unobservable(_)) => {
                     return Ok(false);
                 }
@@ -870,6 +876,7 @@ fn fairness_constraints(
     Ok(constraints)
 }
 
+#[implements("FR-090-AC-27")]
 fn product_halt_result(
     product: &HyperProduct<'_, '_>,
     max_candidates: u64,
@@ -893,6 +900,9 @@ fn product_halt_result(
             accounting_value(accounting, counter),
         )),
         Halt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
+        Halt::Atom(AtomStop::FamilyIncomplete(cause)) | Halt::ConstraintFamilyIncomplete(cause) => {
+            return Err(ReplayRefusal::FamilyIncomplete(cause));
+        }
         Halt::AutomatonKey(error) => {
             return Err(refused(ModelTraceRefusal::Automaton(error)));
         }

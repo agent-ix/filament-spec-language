@@ -40,7 +40,7 @@ use fsl_replay::{
     TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_semantics::check::{
-    ActivationGuard, BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
+    BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
     CheckedProbabilisticClaim, ClaimActivation, ClockOp, ConvexPart, Event, FormulaNode, ProbForm,
     ProbScheduler, UnaryTemporal,
 };
@@ -91,7 +91,13 @@ pub(super) fn build<'s, 'a>(
     decided: Option<bool>,
 ) -> Result<ProbBuild, ProductRefusal> {
     let built = build_with_starts(
-        system, timed, claim, limits, cancel, decided, None, None, false,
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        decided,
+        StartSeed::default(),
     )?;
     // EN-5 does not yet decide a long-run fraction over a timed subject. Its
     // product is walked only so that an undefined read it reaches settles
@@ -135,6 +141,19 @@ fn lattice_undefined(
     }
 }
 
+/// One `over` instance and its written reference.
+type InstanceBinding = (Option<ModelInstance>, Option<ObjectReference>);
+
+/// The caller-supplied roots of one digital product build: the timed states to
+/// start from, the instance binding that names the window, and whether the
+/// build stops at each first activation.
+#[derive(Default)]
+pub(super) struct StartSeed {
+    pub(super) states: Option<Vec<TimedState>>,
+    pub(super) binding: Option<(ModelInstance, ObjectReference)>,
+    pub(super) activation_frontier: bool,
+}
+
 /// Build the digital product from caller-supplied timed roots. The on-each
 /// route uses this only after its activation-prefix graph has identified a
 /// first activating timed state; the ordinary origin route always calls
@@ -147,21 +166,10 @@ pub(super) fn build_with_starts<'s, 'a>(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
-    start_states: Option<Vec<TimedState>>,
-    binding_override: Option<(ModelInstance, ObjectReference)>,
-    activation_frontier: bool,
+    seed: StartSeed,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let builder = configured_with_starts(
-        system,
-        timed,
-        claim,
-        limits,
-        cancel,
-        decided,
-        start_states,
-        binding_override,
-        activation_frontier,
-    )?;
+    let activation_frontier = seed.activation_frontier;
+    let builder = configured_with_starts(system, timed, claim, limits, cancel, decided, seed)?;
     if activation_frontier {
         return builder.run_activation_frontier();
     }
@@ -265,7 +273,13 @@ fn configured<'s, 'a, 'c>(
     decided: Option<bool>,
 ) -> Result<Builder<'s, 'a, 'c>, ProductRefusal> {
     configured_with_starts(
-        system, timed, claim, limits, cancel, decided, None, None, false,
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        decided,
+        StartSeed::default(),
     )
 }
 
@@ -286,10 +300,13 @@ fn configured_with_starts<'s, 'a, 'c>(
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
-    start_states: Option<Vec<TimedState>>,
-    binding_override: Option<(ModelInstance, ObjectReference)>,
-    activation_frontier: bool,
+    seed: StartSeed,
 ) -> Result<Builder<'s, 'a, 'c>, ProductRefusal> {
+    let StartSeed {
+        states: start_states,
+        binding: binding_override,
+        activation_frontier,
+    } = seed;
     let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
         ProbScheduler::Workload(name) => Some(
@@ -342,26 +359,24 @@ fn configured_with_starts<'s, 'a, 'c>(
     // One timed-window instance is built from a caller-supplied binding (the
     // `on each` variable names it); the activation frontier reads every
     // instance's prefix; any other claim reads its `over` instances.
-    let instance_bindings = |value_type: &ValueType| -> Result<
-        Vec<(Option<ModelInstance>, Option<ObjectReference>)>,
-        ProductRefusal,
-    > {
-        let ValueType::Reference(object) = value_type else {
-            return Err(fault("on-each-window-instance-is-an-object-type"));
+    let instance_bindings =
+        |value_type: &ValueType| -> Result<Vec<InstanceBinding>, ProductRefusal> {
+            let ValueType::Reference(object) = value_type else {
+                return Err(fault("on-each-window-instance-is-an-object-type"));
+            };
+            system
+                .claim_bindings(value_type)
+                .map_err(ProductRefusal::NotSimulated)?
+                .into_instances()
+                .into_iter()
+                .map(|instance| {
+                    let reference = system
+                        .written_reference(object.clone(), &instance)
+                        .map_err(ProductRefusal::Internal)?;
+                    Ok((Some(instance), Some(reference)))
+                })
+                .collect::<Result<Vec<_>, ProductRefusal>>()
         };
-        system
-            .claim_bindings(value_type)
-            .map_err(ProductRefusal::NotSimulated)?
-            .into_instances()
-            .into_iter()
-            .map(|instance| {
-                let reference = system
-                    .written_reference(object.clone(), &instance)
-                    .map_err(ProductRefusal::Internal)?;
-                Ok((Some(instance), Some(reference)))
-            })
-            .collect::<Result<Vec<_>, ProductRefusal>>()
-    };
     let window_instance = binding_override.is_some()
         || (activation_frontier
             && matches!(
@@ -772,9 +787,6 @@ struct WindowForm<'c> {
     horizon: WindowHorizon,
     reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
     reward: Option<Identifier>,
-    /// The `on each` activation guard; absent for `on origin` and unguarded
-    /// `on each`.
-    activation: Option<ActivationGuard<'c>>,
     /// Whether this window begins at an instance activation rather than the
     /// source origin.
     on_each: bool,
@@ -896,7 +908,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 within,
                 timed_within: None,
             } if timed_profile => Some(WindowForm {
-                activation: claim.activation.guard(),
                 on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 measure: WindowMeasure::Steps {
                     bound: bound.clone(),
@@ -914,7 +925,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 within,
                 timed_within: None,
             } if timed_profile => Some(WindowForm {
-                activation: claim.activation.guard(),
                 on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 measure: WindowMeasure::Accumulate {
                     bound: bound.clone(),
@@ -937,7 +947,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 horizon: WindowHorizon::Elapsed(h.clone()),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: None,
-                activation: claim.activation.guard(),
                 on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: false,
                 quantile: false,
@@ -955,7 +964,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 horizon: WindowHorizon::Elapsed(h.clone()),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: Some(reward.clone()),
-                activation: claim.activation.guard(),
                 on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: false,
                 quantile: false,
@@ -980,7 +988,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                         &fraction.predicate,
                     )],
                     reward: Some(name),
-                    activation: claim.activation.guard(),
                     on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                     mean: false,
                     quantile: false,
@@ -1008,7 +1015,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                     &fraction.predicate,
                 )],
                 reward: Some(name),
-                activation: claim.activation.guard(),
                 on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: true,
                 quantile: false,
@@ -1025,7 +1031,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             threshold,
             ..
         } if timed_profile => Some(WindowForm {
-            activation: claim.activation.guard(),
             on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
             measure: WindowMeasure::Steps {
                 bound: threshold.clone(),
@@ -1047,7 +1052,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             threshold: threshold @ (Bound::AtMost(_) | Bound::AtLeast(_)),
             ..
         } => Some(WindowForm {
-            activation: claim.activation.guard(),
             on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
             measure: WindowMeasure::Steps {
                 bound: threshold.clone(),
@@ -1070,7 +1074,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             threshold,
             ..
         } if timed_profile => Some(WindowForm {
-            activation: claim.activation.guard(),
             on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
             measure: WindowMeasure::Accumulate {
                 bound: threshold.clone(),
@@ -1093,7 +1096,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             threshold,
             ..
         } => Some(WindowForm {
-            activation: claim.activation.guard(),
             on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
             measure: WindowMeasure::Accumulate {
                 bound: threshold.clone(),

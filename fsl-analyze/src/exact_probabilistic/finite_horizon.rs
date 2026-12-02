@@ -515,6 +515,10 @@ fn policy_failure(error: UnboundedError) -> FhError {
     }
 }
 
+/// FR-196's activated reset process and the terminal value of each of its
+/// states.
+pub type ResetProcess = (ProbProduct, Vec<Option<Rational>>);
+
 /// Build FR-196's reset process from a timed prefix graph. A state with no
 /// positive-probability path to activation resets directly to the initial
 /// state; every waiting end-component state receives the additional Reset
@@ -524,7 +528,7 @@ fn policy_failure(error: UnboundedError) -> FhError {
 pub(crate) fn build_reset_process(
     prefix: &ProbProduct,
     active: &[(ProbStateId, Rational)],
-) -> Result<Option<(ProbProduct, Vec<Option<Rational>>)>, FhError> {
+) -> Result<Option<ResetProcess>, FhError> {
     let count = prefix.states.len();
     let Some((_, _, initial_id)) = prefix.initial.first() else {
         return Err(FhError::InvalidState);

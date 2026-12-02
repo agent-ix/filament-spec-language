@@ -443,6 +443,7 @@ fn apply_argument(
 
 /// Declaration -> receiver -> typed argument order, reusing apply_argument.
 /// The supported scalar domains are indexed lazily rather than collected.
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
 pub(super) fn visit_operation(
     walk: &Walk<'_, '_>,
     declaring: &filament_exact::EffectiveId,
@@ -516,7 +517,12 @@ pub(super) fn visit_operation(
             }
             walk.retained_occurrences
                 .replace(filament_exact::Integer::one());
-            let clauses = walk.model_selected(row, application, |_| true);
+            let clauses = walk.model_selected(row, application, |identity| {
+                !walk
+                    .omitted_preconditions
+                    .as_ref()
+                    .is_some_and(|omitted| omitted.contains(&identity))
+            });
             let mut contract = Vec::new();
             let mut successors = Vec::new();
             apply_argument(
@@ -2736,6 +2742,7 @@ pub(super) fn collect_references<'v>(
             | Value::Enum(_)
             | Value::ClockReference(_)
             | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence
             | Value::Composite(_)
             | Value::Union(_) => {}
         }

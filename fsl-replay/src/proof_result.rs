@@ -710,6 +710,8 @@ impl SettlementBasis {
 /// FR-331's reason a run has no completed result.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum IncompleteCause {
+    /// A family-specific semantic cause reported an incomplete result.
+    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -764,6 +766,7 @@ impl IncompleteCause {
     #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::FamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
@@ -771,6 +774,31 @@ impl IncompleteCause {
             Self::IdleTailUndecided(_) => crate::statistical::IdleTailUndecided::CAUSE,
             Self::RouteUnavailableRegionMdp => "route-unavailable",
             Self::UnresolvedDynamics | Self::CertificateUnchecked => "bounded-search-incomplete",
+        }
+    }
+
+    /// Bytes this cause adds beyond its fixed-size terminal value.
+    #[implements("FR-069-AC-4")]
+    fn measured_bytes(&self) -> usize {
+        match self {
+            Self::FamilySemanticIncomplete(cause) => cause
+                .code
+                .len()
+                .saturating_add(cause.cause.len())
+                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
+                    fields.iter().fold(0usize, |bytes, (key, value)| {
+                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                    })
+                })),
+            Self::TimedOut
+            | Self::Cancelled { .. }
+            | Self::ResourceExhausted
+            | Self::LimitReached { .. }
+            | Self::UnresolvedDynamics
+            | Self::CertificateUnchecked
+            | Self::RouteUnavailableRegionMdp
+            | Self::PrecisionBudget { .. }
+            | Self::IdleTailUndecided(_) => 0,
         }
     }
 }
@@ -1115,6 +1143,7 @@ impl UnavailabilityCause {
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::Pending
             | TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => None,
         }
     }
@@ -1877,9 +1906,9 @@ impl TerminalValue {
             | Self::Refuted
             | Self::Declined { .. }
             | Self::Unsupported(_)
-            | Self::Incomplete(_)
             | Self::Failed
             | Self::ToolFailed(_) => 0,
+            Self::Incomplete(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
         }
     }
@@ -3409,6 +3438,52 @@ mod tests {
             backend_identity: "kani-backend-1".to_owned(),
             items,
         }
+    }
+
+    /// FR-069-AC-4: semantic-incomplete terminal causes retain owned catalog
+    /// field bytes in the reader measurement and enforce the exact boundary.
+    #[trace("FR-069-AC-4")]
+    #[test]
+    fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
+        use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+
+        let terminal = |fields: Option<std::collections::BTreeMap<String, String>>| {
+            TerminalRecord::incomplete(
+                RequestIndex::new(0),
+                BackendId::new("kani-backend-1"),
+                IncompleteCause::FamilySemanticIncomplete(SemanticIncomplete {
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
+                    fields,
+                    occurrence_index: Some(2),
+                }),
+            )
+        };
+        let bare = source(vec![terminal(None)]);
+        let result = source(vec![terminal(Some(std::collections::BTreeMap::from([(
+            "field".to_owned(),
+            "Aλ".to_owned(),
+        )])))]);
+        let measured = measured_encoded_bytes(&result);
+        let expected_field_bytes = "field".len() + "Aλ".len();
+        assert_eq!(
+            measured - measured_encoded_bytes(&bare),
+            u128::try_from(expected_field_bytes).expect("small field payload")
+        );
+
+        let exact = ReplayLimits::default()
+            .with_input_bytes(u64::try_from(measured).expect("small semantic incomplete result"));
+        assert!(read_backend_provider_envelope(&result, exact).is_ok());
+        let one_short = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured - 1).expect("small semantic incomplete result"),
+        );
+        assert_eq!(
+            read_backend_provider_envelope(&result, one_short),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: one_short.input_bytes,
+                actual: measured,
+            }))
+        );
     }
 
     /// A completed verdict with no test and no witness.

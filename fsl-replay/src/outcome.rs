@@ -1653,6 +1653,7 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::FamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -2424,6 +2425,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             TemporalVerdict::Incomplete(incomplete) => {
                 Some(accounting_limit_cause(incomplete, "limit-reached", None))
             }
+            TemporalVerdict::FamilyIncomplete(_) => None,
             TemporalVerdict::Cancelled(source) => Some(ItemCause {
                 source: Some(*source),
                 ..ItemCause::kind("cancelled")
@@ -2538,6 +2540,12 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 Some("resource_exhausted"),
             ))
         }
+        ClauseDisposition::Evaluate(CallOutcome::FamilyIncomplete(cause)) => Some(ItemCause {
+            kind: Some("family-semantic-incomplete"),
+            code: Some(cause.code.clone()),
+            cause: Some(cause.cause.clone()),
+            ..ItemCause::kind("family-semantic-incomplete")
+        }),
         ClauseDisposition::Evaluate(
             CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_),
         ) => Some(ItemCause::kind("incomplete")),
@@ -3080,6 +3088,20 @@ pub enum ExecuteResult {
     Incomplete {
         /// The exhausted limit.
         limit: ResultLimit,
+    },
+    /// A semantic family incomplete cause, distinct from meter exhaustion.
+    #[serde(rename = "incomplete")]
+    FamilyIncomplete {
+        /// The shared family catalog code.
+        code: String,
+        /// The shared family catalog cause.
+        cause: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        /// The optional shared catalog fields.
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        /// The source occurrence index when the cause exposes one.
+        occurrence_index: Option<usize>,
     },
     /// A typed relationship-correlation incompleteness (FR-1045).
     #[serde(rename = "incomplete")]
@@ -4098,6 +4120,14 @@ impl OutcomeDocument {
                     limit: ResultLimit::from(incomplete),
                 }));
             }
+            CallOutcome::FamilyIncomplete(cause) => {
+                document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
+                    code: cause.code.clone(),
+                    cause: cause.cause.clone(),
+                    fields: cause.fields.clone(),
+                    occurrence_index: cause.occurrence_index,
+                }));
+            }
             CallOutcome::RelationshipIncomplete(reasons) => {
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::IncompleteReasons {
                     reasons: reasons.clone(),
@@ -4349,6 +4379,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
         ReplayRefusal::ConsumingUse { .. }
+        | ReplayRefusal::FamilyIncomplete(_)
         | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)
         | ReplayRefusal::PackageWithIdentity { .. }

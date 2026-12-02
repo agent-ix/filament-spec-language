@@ -1424,6 +1424,10 @@ fn try_for_each_node_child<E>(
             })
             .try_for_each(child),
         NodeKind::Collection { elements, .. } => elements.iter().copied().try_for_each(child),
+        NodeKind::Map { entries, .. } => entries
+            .iter()
+            .flat_map(|(key, value)| [*key, *value])
+            .try_for_each(child),
         NodeKind::Query { source, body, .. } => [*source, *body].into_iter().try_for_each(child),
         NodeKind::Fold {
             source,

@@ -76,6 +76,8 @@ pub(crate) fn ordered_map_entries(
 // `CheckedPackageEvaluation` is the trait that carries `call` and `evaluate`
 // over the foreign-to-`value` `CheckedPackage` typestate, since an inherent
 // impl here is E0116: `CheckedPackage` is `fsl-package`'s own type (X-7).
+#[cfg(feature = "test-support")]
+pub use expression::collection_write::oracle as collection_write_oracle;
 pub use expression::collection_write::{Provenance, WrittenCollection};
 pub(crate) use expression::evaluate_activation_guard_at_absent_key_with_reference_bindings;
 pub(crate) use expression::evaluate_activation_guard_with_reference_bindings;

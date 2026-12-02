@@ -824,6 +824,10 @@ impl<'a> Run<'_, 'a> {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,
             },
+            ProductHalt::ConstraintFamilyIncomplete(cause) => Halt {
+                cause: IncompleteCause::FamilySemanticIncomplete(cause),
+                limit: None,
+            },
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
             ProductHalt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
             ProductHalt::Atom(stop) => return Err(super::atom_halt(stop)),
@@ -1650,6 +1654,13 @@ fn decide_closed(
                                     value: fsl_replay::meter_bound(&request.meter, counter),
                                 }),
                             },
+                        });
+                        break 'initials;
+                    }
+                    ClosedVerdict::FamilyIncomplete(cause) => {
+                        stopped = Some(RunEnd::Stopped {
+                            cause: IncompleteCause::FamilySemanticIncomplete(cause),
+                            limit: None,
                         });
                         break 'initials;
                     }

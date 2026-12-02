@@ -287,6 +287,8 @@ pub enum CallOutcome {
     },
     /// `Outcome::Incomplete(i)`: `incomplete`, exit 22.
     Incomplete(CallIncomplete),
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// FR-1045: relationship admission was incomplete, retaining the exact
     /// resolver reason documents and carrying no call value.
     RelationshipIncomplete(Vec<serde_json::Value>),
@@ -348,9 +350,10 @@ impl CallOutcome {
             Self::Completed(_) => Category::Success,
             Self::Refused(refusal) => refusal.category(),
             Self::Undefined { .. } => Category::Undefined,
-            Self::Incomplete(_) | Self::RelationshipIncomplete(_) | Self::RelationshipLimit(_) => {
-                Category::Incomplete
-            }
+            Self::Incomplete(_)
+            | Self::FamilyIncomplete(_)
+            | Self::RelationshipIncomplete(_)
+            | Self::RelationshipLimit(_) => Category::Incomplete,
         }
     }
 }
@@ -2763,6 +2766,9 @@ pub(crate) fn convert_outcome_resolving(
                 location,
             })
         }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Ok(
+            CallOutcome::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause.as_ref())),
+        ),
         // FR-063: no arm for the probe variant under `--cfg seam_probe`
         // alone -- this crate's own seam over `FamilyOutcome` (mirroring
         // `execute::replay`'s). Do not add a catch-all to make it compile.

@@ -1689,7 +1689,7 @@ pub struct ProtocolLoopProofTarget {
 }
 
 /// Why a protocol loop-proof item failed at a reachable decision.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProtocolLoopProofFailure {
     /// The invariant evaluated to false.
     InvariantFalse,
@@ -1701,12 +1701,14 @@ pub enum ProtocolLoopProofFailure {
     VariantBelowFloor,
     /// Evaluation exhausted a named resource before deciding the body.
     EvaluationIncomplete,
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// The checked body refused evaluation.
     EvaluationRefused,
 }
 
 /// A concrete loop-proof refutation found while expanding a state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProtocolLoopProofViolation {
     /// The checked repeat node.
     pub repeat: fsl_semantics::source::ProtocolNodeId,
@@ -2942,7 +2944,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     value_enc(value, self.model.typing()),
                 ));
             }
-            if let Some(violation) = instance.loop_proof_violation {
+            if let Some(violation) = &instance.loop_proof_violation {
                 let node = self
                     .program
                     .text(violation.repeat)
@@ -2961,7 +2963,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                             ),
                             (
                                 "failure",
-                                Enc::text(match violation.failure {
+                                Enc::text(match &violation.failure {
                                     ProtocolLoopProofFailure::InvariantFalse => "invariant-false",
                                     ProtocolLoopProofFailure::Undefined => "undefined",
                                     ProtocolLoopProofFailure::VariantDidNotDecrease => {
@@ -2972,6 +2974,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                                     }
                                     ProtocolLoopProofFailure::EvaluationIncomplete => {
                                         "evaluation-incomplete"
+                                    }
+                                    ProtocolLoopProofFailure::FamilyIncomplete(_) => {
+                                        "family-semantic-incomplete"
                                     }
                                     ProtocolLoopProofFailure::EvaluationRefused => {
                                         "evaluation-refused"
@@ -3254,6 +3259,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-063-AC-7")]
     #[implements("FR-226-AC-13")]
+    #[implements("FR-090-AC-27")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3270,30 +3276,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
-        let result = match evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
-            FamilyOutcome::Evaluated(Outcome::Undefined(_))
-            | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
-                Err(ProtocolLoopProofFailure::Undefined)
-            }
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
-                Err(ProtocolLoopProofFailure::EvaluationIncomplete)
-            }
-            FamilyOutcome::Evaluated(Outcome::Refused(_))
-            | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
-                Err(ProtocolLoopProofFailure::EvaluationRefused)
-            }
-            // FR-063: a seam over `FamilyOutcome`; the probe arm is only in
-            // the builds of the crates above this one.
-            #[cfg(seam_probe_eval_downstream)]
-            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
-        };
-        Ok(result)
+        Ok(loop_value_outcome(evaluation.outcome))
     }
 
     /// Read a checker-owned admitted proof with the live binder frame and
     /// original observation provenance, through the shared value evaluator.
     #[implements("FR-1048-AC-4")]
+    #[implements("FR-090-AC-27")]
     fn evaluate_package_loop_value(
         &self,
         proof: &fsl_package::BareProtocolProof,
@@ -3324,22 +3313,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
             return Err(broken());
         };
-        Ok(match evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
-            FamilyOutcome::Evaluated(Outcome::Undefined(_))
-            | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
-                Err(ProtocolLoopProofFailure::Undefined)
-            }
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
-                Err(ProtocolLoopProofFailure::EvaluationIncomplete)
-            }
-            FamilyOutcome::Evaluated(Outcome::Refused(_))
-            | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
-                Err(ProtocolLoopProofFailure::EvaluationRefused)
-            }
-            #[cfg(seam_probe_eval_downstream)]
-            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
-        })
+        Ok(loop_value_outcome(evaluation.outcome))
     }
 
     /// Evaluate an ordinary stage expression using its admitted binder identities.
@@ -3820,6 +3794,34 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 }
 
+/// Preserve the same loop-proof outcome on the source and package routes.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7", "FR-090-AC-27", "FR-1048-AC-4")]
+fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLoopProofFailure> {
+    match outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
+        FamilyOutcome::Evaluated(Outcome::Undefined(_))
+        | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
+            Err(ProtocolLoopProofFailure::Undefined)
+        }
+        FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
+            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
+        }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+            Err(ProtocolLoopProofFailure::FamilyIncomplete(
+                crate::semantic_incomplete::snapshot(cause.as_ref()),
+            ))
+        }
+        FamilyOutcome::Evaluated(Outcome::Refused(_))
+        | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
+            Err(ProtocolLoopProofFailure::EvaluationRefused)
+        }
+        // FR-063: the probe arm is only in builds of downstream crates.
+        #[cfg(seam_probe_eval_downstream)]
+        FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
+    }
+}
+
 /// Preserve value and typed non-value outcomes for both expression routes.
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7")]
@@ -3838,6 +3840,9 @@ fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, 
             filament_eval::FamilyResult::Undefined(cause) => {
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
+            filament_eval::FamilyResult::Incomplete(cause) => ClauseOutcome::FamilyIncomplete(
+                crate::semantic_incomplete::snapshot(cause.as_ref()),
+            ),
         }),
         // FR-063: a seam over `FamilyOutcome`, as above.
         #[cfg(seam_probe_eval_downstream)]
@@ -4199,6 +4204,27 @@ mod tests {
     use quire_canonical::Limits;
 
     use super::*;
+
+    #[trace("FR-090-AC-27", "FR-1048-AC-4")]
+    #[test]
+    fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
+        let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);
+        let result = loop_value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
+            Box::new(cause),
+        )));
+        let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
+            panic!("the shared source/package conversion preserves the family incomplete")
+        };
+        assert_eq!(
+            actual,
+            crate::semantic_incomplete::SemanticIncomplete {
+                code: "unavailable_observation".to_owned(),
+                cause: "missing-required-valuation".to_owned(),
+                fields: None,
+                occurrence_index: Some(7),
+            }
+        );
+    }
 
     /// The same root fault is reported within budget and never constructed
     /// when its root identity crosses the budget. A repeated key coalesces:

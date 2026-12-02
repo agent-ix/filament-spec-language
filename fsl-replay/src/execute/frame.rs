@@ -310,6 +310,7 @@ pub fn replay_frame(
         ClauseDisposition::Evaluate(CallOutcome::Refused(_)) => (Category::Refusal, None, None),
         ClauseDisposition::Evaluate(
             CallOutcome::Incomplete(_)
+            | CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_),
         ) => (Category::Incomplete, None, None),

@@ -1540,6 +1540,8 @@ enum Operands<'n> {
     Two(&'n NodeId, &'n NodeId),
     Three(&'n NodeId, &'n NodeId, &'n NodeId),
     Each(&'n [NodeId]),
+    /// A map's source-ordered key/value operands.
+    Map(&'n [(NodeId, NodeId)]),
     FirstThenEach(&'n NodeId, &'n [NodeId]),
     /// A dispatch call's receiver, then its arguments.
     Receiver(&'n NodeId, &'n [NodeId]),
@@ -1552,6 +1554,7 @@ impl<'n> Operands<'n> {
             Self::Two(..) => 2,
             Self::Three(..) => 3,
             Self::Each(nodes) => nodes.len(),
+            Self::Map(entries) => entries.len().saturating_mul(2),
             Self::FirstThenEach(_, nodes) => nodes.len() + 1,
             Self::Receiver(_, arguments) => arguments.len() + 1,
         }
@@ -1565,6 +1568,11 @@ impl<'n> Operands<'n> {
             (Self::Two(_, second) | Self::Three(_, second, _), 1) => Some(second),
             (Self::Three(_, _, third), 2) => Some(third),
             (Self::Each(nodes), index) => nodes.get(index),
+            (Self::Map(entries), index) => {
+                entries
+                    .get(index / 2)
+                    .map(|(key, value)| if index % 2 == 0 { key } else { value })
+            }
             (Self::FirstThenEach(_, nodes), index) => nodes.get(index.checked_sub(1)?),
             (Self::Receiver(_, arguments), index) => arguments.get(index.checked_sub(1)?),
             (Self::One(_) | Self::Two(..) | Self::Three(..), _) => None,
@@ -1580,6 +1588,8 @@ enum Keyed {
     /// A `value` node of this form, typed at this type node, whose body
     /// aggregates the operands.
     Value(&'static str, NodeRef),
+    /// A map value, whose source-ordered key/value pairs are grouped in its body.
+    MapValue(NodeRef),
     /// A union construction (FSpec FR-440 "Union value node"): the
     /// `union_value` node typed at the union's type node, whose body is one
     /// binding of the active member's name over the payload terms.
@@ -6045,6 +6055,12 @@ impl<'a> Lowering<'a> {
                     Operands::Each(elements),
                 )
             }
+            NodeKind::Map { map_type, entries } => {
+                let key = self.map_key_node(map_type.key(), node.location())?;
+                let value = self.build_type_node(map_type.values(), node.location())?;
+                let semantic_type = self.map_type(map_type, key, value, node.location())?;
+                (Keyed::MapValue(semantic_type), Operands::Map(entries))
+            }
             NodeKind::ConvertCollection { target, operand } => {
                 let member =
                     self.type_argument(&ValueType::collection(target.clone()), node.location())?;
@@ -6843,6 +6859,25 @@ impl<'a> Lowering<'a> {
                             .map(|term| MemberTerm::Leaf(term.term))
                             .collect(),
                     ),
+                    children,
+                )
+            }
+            Keyed::MapValue(semantic_type) => {
+                let children = terms.iter().filter_map(|term| term.edge).collect();
+                let entries = terms
+                    .chunks_exact(2)
+                    .map(|pair| {
+                        MemberTerm::Group(GroupTerm::new(vec![
+                            GroupMember::Leaf(pair[0].term.clone()),
+                            GroupMember::Leaf(pair[1].term.clone()),
+                        ]))
+                    })
+                    .collect();
+                self.captured_value_node(
+                    node,
+                    "map_value",
+                    semantic_type,
+                    BodyTerm::aggregate(entries),
                     children,
                 )
             }
@@ -7898,6 +7933,7 @@ impl<'a> Lowering<'a> {
             | Value::Reference(_)
             | Value::ClockReference(_)
             | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence
             | Value::Union(_) => return Err(fault(location, KeyFault::UnbuiltLiteral)),
             Value::Map(_) => return Err(Self::unbuilt_map_literal(location)),
             Value::Uuid(value) => LiteralValue::Uuid(*value),
@@ -9578,6 +9614,25 @@ mod stack_safe {
                                 .map(|term| MemberTerm::Leaf(term.term))
                                 .collect(),
                         ),
+                        children,
+                    )
+                }
+                Keyed::MapValue(semantic_type) => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    let entries = terms
+                        .chunks_exact(2)
+                        .map(|pair| {
+                            MemberTerm::Group(GroupTerm::new(vec![
+                                GroupMember::Leaf(pair[0].term.clone()),
+                                GroupMember::Leaf(pair[1].term.clone()),
+                            ]))
+                        })
+                        .collect();
+                    self.captured_value_node(
+                        node,
+                        "map_value",
+                        semantic_type,
+                        BodyTerm::aggregate(entries),
                         children,
                     )
                 }

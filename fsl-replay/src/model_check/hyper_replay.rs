@@ -1152,11 +1152,16 @@ fn drops_a_member(finding: &HyperFinding) -> bool {
 /// The replay of a witness product that halted: a set that would pass
 /// `max_witness_set` stops it at that limit and states the count it reached
 /// (FR-183, FR-184), any other halt completes no value.
+#[implements("FR-090-AC-27")]
 fn halted(
     replay: &HyperReplay<'_, '_>,
     product: &WitnessProduct<'_, '_>,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     match product.take_halt() {
+        Some(Halt::Atom(AtomStop::FamilyIncomplete(cause)))
+        | Some(Halt::ConstraintFamilyIncomplete(cause)) => {
+            Ok(ModelTraceSettlement::FamilyIncomplete(cause))
+        }
         Some(Halt::WitnessSet(count)) => Ok(ModelTraceSettlement::Stopped {
             reached: ReachedLimit {
                 limit: ModelCheckLimit::MaxWitnessSet,
@@ -1431,6 +1436,9 @@ fn closed_undefined(
             }));
         }
         ClosedFirst::NoValue => return Ok(no_value()),
+        ClosedFirst::FamilyIncomplete(cause) => {
+            return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
+        }
     };
     let quantifiers = clause.quantifiers();
     let mut state_keys = Vec::with_capacity(found.components.len());
@@ -1489,6 +1497,8 @@ enum ClosedFirst {
     Unmatched,
     /// The reading stopped before it found a value.
     NoValue,
+    /// A semantic family incomplete result.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// FR-183 "Undefined evaluation" over closed executions, re-derived by the
@@ -1533,6 +1543,9 @@ fn first_closed_undefined(
         ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
         ClosedVerdict::MatchUndetermined { .. } | ClosedVerdict::Incomplete { .. } => {
             return Ok(Some(ClosedFirst::NoValue));
+        }
+        ClosedVerdict::FamilyIncomplete(cause) => {
+            return Ok(Some(ClosedFirst::FamilyIncomplete(cause)));
         }
         ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => None,
     };
@@ -2013,6 +2026,7 @@ fn closed(
             ClosedVerdict::MatchUndetermined { .. }
             | ClosedVerdict::Undefined(_)
             | ClosedVerdict::Incomplete { .. } => no_value(),
+            ClosedVerdict::FamilyIncomplete(cause) => ModelTraceSettlement::FamilyIncomplete(cause),
         });
     }
     let mut lists = Vec::new();

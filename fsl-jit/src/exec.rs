@@ -21,6 +21,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module};
 use filament_exact::Meter;
+use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::stop::Stop;
@@ -34,6 +35,8 @@ use crate::translate::Op;
 pub(crate) enum Halt {
     /// A kernel stop, at the node that made the call.
     Stop(Stop, ExpressionLocation),
+    /// A semantic incomplete result from a collection operation.
+    FamilyIncomplete(UnavailableObservation, ExpressionLocation),
     /// A backend invariant broke.
     Fault(&'static str),
 }
@@ -169,6 +172,11 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
         Ok(value) => value,
         Err(KernelHalt::Stop(stop)) => {
             frame.halt = Some(Halt::Stop(stop, op.location.clone()));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::FamilyIncomplete(cause)) => {
+            frame.halt = Some(Halt::FamilyIncomplete(cause, op.location.clone()));
             frame.failed = 1;
             0
         }
