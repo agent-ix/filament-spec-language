@@ -253,9 +253,9 @@ fn predicate(
             value.limit,
         ),
         ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
-            value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(
+            value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(
                 cause.clone(),
-            )),
+            ))),
             diagnostic: None,
             region: None,
             backend_transition: None,
