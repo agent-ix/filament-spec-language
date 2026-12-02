@@ -354,7 +354,7 @@ test-deep-measurements:
 # Large package-emission qualification; run only this exact test in its
 # named lane so the 100,000-step families do not enter the default test run.
 explicit-limit-qualification:
-	cargo test --locked -j 4 --package fsl-package --lib -- --exact --test-threads=4 emit::tests::deep_bodies::explicit_limit::two_100000_step_families_measure_complete_wire_and_native_work
+	cargo test --locked -j 4 --package fsl-package --lib -- --ignored --exact --test-threads=4 emit::tests::deep_bodies::explicit_limit::two_100000_step_families_measure_complete_wire_and_native_work
 
 # The no-default-features checks: a from-clean build (its own target-dir, so
 # it never reuses this build's cached artifacts) and the parse example.
