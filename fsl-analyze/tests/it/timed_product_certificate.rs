@@ -791,7 +791,7 @@ fn a_workload_alone_makes_a_mean_time_infinite() {
 /// and multiple-free-delay product shapes.
 #[trace("TC-2490", "FR-204-AC-24", "FR-921-AC-7")]
 #[test]
-fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
+fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
     for (send_guard, toggle_guard, delays, target) in [
         (
             "",
@@ -837,6 +837,14 @@ fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
         )
         .expect("rewritten document parses");
         let checked = check(&target_world, "MeanTime", &doc);
+        if !delays.is_empty() {
+            assert!(
+                matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+                "a digital document cannot certify a mixed subject: {checked:?}"
+            );
+            is_unbuilt_mixed_mean(&target_world);
+            continue;
+        }
         assert!(
             matches!(
                 checked,
@@ -891,6 +899,25 @@ fn is_not_yet_certifiable(world: &World) {
     is_unsupported_with(world, "not-yet-implemented");
 }
 
+fn is_unbuilt_mixed_mean(world: &World) {
+    let record = settle(world, "MeanTime");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(
+                IncompleteCause::RouteUnavailableRegionMdp
+            ))
+        ),
+        "{record:#?}"
+    );
+    assert_eq!(
+        record.region_cause,
+        Some(fsl_eval::simulation::model::RegionCause::MixedDelays)
+    );
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+}
+
 fn is_unsupported_with(world: &World, cause: &str) {
     let record = settle(world, "MeanTime");
     assert_eq!(unsupported_cause(&record), cause);
@@ -927,13 +954,13 @@ fn a_workload_infinity_with_a_reachable_free_delay_target_is_not_certified() {
 /// workload `MeanTime` is not decided and settles no terminal verdict.
 #[trace("TC-639", "FR-204-AC-24")]
 #[test]
-fn a_finite_workload_mean_time_over_mixed_delays_stays_unsupported() {
+fn a_finite_workload_mean_time_over_mixed_delays_stays_incomplete() {
     let world = uncertified_race(
         "",
         " and self.x >= 1 ms",
         "delay M::Call::send ~ discrete { 1 ms: 1 };\n",
     );
-    is_unsupported_with(&world, "not-yet-implemented");
+    is_unbuilt_mixed_mean(&world);
 }
 
 /// FR-204-AC-24: the checker rederives target nonreachability across both
@@ -958,13 +985,13 @@ fn a_workload_infinity_with_racing_free_delays_and_no_target_is_certified() {
 #[trace("TC-639", "FR-204-AC-24")]
 #[trace("TC-2490", "FR-921-AC-7")]
 #[test]
-fn a_workload_infinity_with_a_closing_free_window_is_certified() {
+fn a_mixed_workload_infinity_with_a_closing_free_window_stays_incomplete() {
     let world = uncertified_race(
         "",
         " and self.x <= 0 ms",
         "delay M::Call::send ~ discrete { 1 ms: 1 };\n",
     );
-    is_certified_infinite(&world, "MeanTime");
+    is_unbuilt_mixed_mean(&world);
 }
 
 const NEVER: &str = "probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin { expected elapsed until holds(false) >= 3 ms }\n";

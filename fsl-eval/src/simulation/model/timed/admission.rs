@@ -110,10 +110,8 @@ pub struct RouteConditions {
     /// bound on `always`.
     pub takes_event_maximum: bool,
     /// Whether the claim is an expected elapsed time under a workload
-    /// ([`workload_mean_time`]). ADR-038 "Workload-resolved infinite mean time"
-    /// and FR-204-AC-24 admit it over a mixed subject, where the product
-    /// decides the infinite value and refuses a delay-dependent one. FSpec
-    /// FR-421-AC-8 (the `Split` row) does not state this exemption.
+    /// ([`workload_mean_time`]). This profile fact does not exempt a mixed
+    /// subject from the region route, including a claim of an infinite value.
     pub workload_mean_time: bool,
     /// Whether the claim runs under a workload scheduler. Each side reads it
     /// from the claim's own scheduler.
@@ -329,11 +327,11 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
         form,
         read_from,
         takes_event_maximum,
-        workload_mean_time,
+        workload_mean_time: _,
         workload: _,
         elapsed_quantile: _,
     } = conditions;
-    if delays == DelayClass::Mixed && !workload_mean_time {
+    if delays == DelayClass::Mixed {
         return Admission::Region(RegionCause::MixedDelays);
     }
     if fairness {
@@ -838,14 +836,10 @@ mod tests {
         }
     }
 
-    /// FR-204-AC-24, ADR-038 "Workload-resolved infinite mean time": over a
-    /// mixed subject, an expected elapsed time under a workload leaves the
-    /// region route (the product then decides the infinite value or refuses a
-    /// delay-dependent one), while the same claim without the workload and
-    /// every other form stay on `MixedDelays`.
-    #[trace("FR-204-AC-24")]
+    /// Every mixed subject requires regions, including workload mean time.
+    #[trace("FR-204-AC-24", "FSpec-FR-421-AC-8")]
     #[test]
-    fn a_workload_mean_time_over_mixed_delays_takes_the_product_route_only() {
+    fn workload_mean_time_does_not_exempt_a_mixed_subject_from_regions() {
         let mixed = closed(DelayClass::Mixed, F::ExpectedElapsed, Origin);
         // Hand values: the ExpectedElapsed row admits a free subject only
         // without a reachable time-lock.
@@ -854,7 +848,7 @@ mod tests {
                 workload_mean_time: true,
                 ..mixed
             }),
-            DigitalIfNoTimeLock
+            Region(RegionCause::MixedDelays)
         );
         assert_eq!(en5_admission(mixed), Region(RegionCause::MixedDelays));
         // A finite mixed claim of another form never takes the exemption.
@@ -867,7 +861,7 @@ mod tests {
                 fairness: true,
                 ..mixed
             }),
-            Region(RegionCause::Fairness)
+            Region(RegionCause::MixedDelays)
         );
     }
 
