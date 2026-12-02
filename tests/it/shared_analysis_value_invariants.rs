@@ -23,7 +23,7 @@ fn write_inputs(directory: &Path, amount: i64) {
     )
     .unwrap();
     let mut state = snapshot(amount);
-    let mut second = state["populations"][0]["objects"][0].clone();
+    let mut second = snapshot(7)["populations"][0]["objects"][0].clone();
     second["key"] = json!("o2");
     second["fields"]["order_id"]["text"] = json!("00112233-4455-6677-8899-aabbccddee02");
     state["populations"][0]["objects"]
@@ -112,11 +112,8 @@ fn package_invariants_keep_each_runtime_path_after_program_source_is_deleted() {
             "one invariant at each object path: {source_document}"
         );
         assert_ne!(source_outcomes[0]["path"], source_outcomes[1]["path"]);
-        for outcome in &source_outcomes {
-            assert_eq!(
-                outcome["disposition"]["category"], expected_category,
-                "{outcome}"
-            );
+        for (outcome, category) in source_outcomes.iter().zip([expected_category, "success"]) {
+            assert_eq!(outcome["disposition"]["category"], category, "{outcome}");
         }
 
         let wire = compile(directory.path());
