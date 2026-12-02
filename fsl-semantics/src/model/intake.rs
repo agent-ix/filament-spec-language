@@ -8877,7 +8877,6 @@ mod tests {
         )
     }
 
-
     #[trace("FR-506-AC-1")]
     #[test]
     fn source_record_count_excludes_nested_operation_members_and_variant_cases() {
