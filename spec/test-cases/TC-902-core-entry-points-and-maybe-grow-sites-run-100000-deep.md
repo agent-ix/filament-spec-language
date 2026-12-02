@@ -35,14 +35,19 @@ Run steps 1, 3, 4, 6 and the deep half of step 7 on a thread spawned with a
 4. Run each call site of `maybe_grow` outside the core with a 100,000-deep
    input.
 5. Build `maybe_grow` under `cfg(kani)` and run its closure once.
-6. For monitor generation (`spec_from_plan`) and the exact finite-horizon
-   decision (`decide_bounded_event`) of `fsl-analyze`, run a 100,000-deep
-   input shaped to each recursion edge reachable from it, under limits raised
-   to fit.
-7. For each walk of FR-356 Behavior 11, compare it with the recursive body it
-   replaced, kept as a test oracle, on generated inputs; then run it over an
-   input 100,000 deep, or at the lower depth its test states with the
-   super-linear cost that sets it.
+6. For each route FR-356 Behavior 10 lists (monitor generation
+   (`spec_from_plan`), the exact finite-horizon decision
+   (`decide_bounded_event`), the recording check (`assess_recording`) and the
+   statistical idle-clock route (`monotone`)), run a deep input shaped to
+   each recursion edge reachable from its public entry point, under limits
+   raised to fit, 100,000 deep; a route whose test states a lower depth and
+   the super-linear cost that sets it runs that depth, which the same test
+   overflows on the parent commit of the change that made the walk iterative.
+7. For each walk of FR-356 Behavior 11 (in `fsl-eval`, `fsl-analyze` and
+   `fsl-semantics`), compare it with the recursive body it replaced, kept as
+   a test oracle, on generated inputs; then run it over an input 100,000
+   deep, or at the lower depth its test states with the super-linear cost
+   that sets it.
 
 ## Expected Results
 
