@@ -11,6 +11,7 @@ use super::{
 use crate::timed_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::claim_identity;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
     ExactProbabilityCertificateCheck, InconclusiveCause, ProbabilisticSchedulerChoice,
     ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimit, ProductAction,
