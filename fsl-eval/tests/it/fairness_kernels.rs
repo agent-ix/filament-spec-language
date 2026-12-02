@@ -879,6 +879,9 @@ fn a_load_free_sub_loop_of_a_stale_scc_passes() {
         panic!("a visibility refinement, got {:?}", analyses[0].outcome());
     };
     assert_eq!(constraints, &[0]);
+    for part in sub {
+        assert_eq!(part.removed(), &BTreeSet::from([id(10)]));
+    }
     let parts: Vec<Vec<usize>> = sub.iter().map(indices).collect();
     assert_eq!(parts, [vec![0, 1], vec![2]]);
     assert_eq!(first_passing(&graph, &[visibility()]), Some(vec![0, 1]));
@@ -947,6 +950,9 @@ fn a_second_pair_fails_only_at_the_second_level() {
             panic!("a first-level refinement, got {:?}", analyses[0].outcome());
         };
         assert_eq!(first, &[0]);
+        for part in sub {
+            assert_eq!(part.removed(), &BTreeSet::from([id(30)]));
+        }
         let rs = sub
             .iter()
             .find(|analysis| indices(analysis) == [2, 3])
@@ -965,9 +971,9 @@ fn a_second_pair_fails_only_at_the_second_level() {
                     second_sub.iter().map(indices).collect::<Vec<_>>(),
                     [vec![2], vec![3]]
                 );
-                assert!(second_sub
-                    .iter()
-                    .all(|analysis| analysis.removed().contains(&id(40))));
+                for part in second_sub {
+                    assert_eq!(part.removed(), &BTreeSet::from([id(30), id(40)]));
+                }
             }
             (other, expected) => panic!("{{r, s}}: {other:?}, expected {expected:?}"),
         }
@@ -1077,6 +1083,12 @@ fn both_pairs_refine_in_one_step_and_components_rank_by_discovery() {
         panic!("one refinement step, got {:?}", analyses[0].outcome());
     };
     assert_eq!(failing, &[0, 1]);
+    for part in sub {
+        assert_eq!(
+            part.removed(),
+            &BTreeSet::from([id(104), id(105), id(106), id(107)])
+        );
+    }
     let parts: Vec<Vec<usize>> = sub.iter().map(indices).collect();
     assert_eq!(parts, [vec![0], vec![1], vec![2]]);
     assert_eq!(first_passing(&graph, &constraints), Some(vec![1]));
