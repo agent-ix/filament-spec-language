@@ -1102,6 +1102,7 @@ fn check_infinite_mean_time(
     ))
 }
 
+#[implements("FR-204-AC-23")]
 #[allow(clippy::too_many_arguments)]
 fn check_mean_time_values(
     graph: &CheckerGraph,
@@ -1129,6 +1130,9 @@ fn check_mean_time_values(
             ProbabilityCertificateRule::Malformed,
             graph.initial.clone(),
         ));
+    }
+    if document.ranking.is_empty() {
+        return Ok(malformed_ranking());
     }
     let mut ranks = BTreeMap::new();
     for (key, rank) in &document.ranking {
@@ -1429,6 +1433,60 @@ fn check_mean_time_values(
             document: None,
         },
     ))
+}
+
+#[cfg(test)]
+mod missing_ranking_tests {
+    use super::*;
+    use crate::probability_certificate::document::tests::{document, fixture_key, limits};
+    use ix_trace_rs::trace;
+
+    #[trace("TC-639", "FR-204-AC-23")]
+    #[test]
+    fn missing_ranking_is_malformed_at_certificate_member() {
+        let initial = fixture_key(0);
+        let graph = CheckerGraph {
+            initial: initial.clone(),
+            initial_states: vec![initial.clone()],
+            actions_by_state: None,
+            states: BTreeMap::from([(
+                initial.clone(),
+                CheckerState {
+                    terminal: None,
+                    choices: vec![vec![ProbabilityEdge {
+                        target: initial.clone(),
+                        probability: rational(1),
+                    }]],
+                },
+            )]),
+            scheduler_actions: Default::default(),
+        };
+        let mut certificate = document();
+        certificate.values = vec![ExactProbabilityValue {
+            state: initial,
+            value: rational(5),
+        }];
+        certificate.ranking.clear();
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+
+        let ExactProbabilityCertificateCheck::Rejected(rejection) = check_mean_time_values(
+            &graph,
+            &BTreeMap::new(),
+            &certificate,
+            ProbabilityObjective::Maximum,
+            &Bound::AtMost(rational(3)),
+            limits,
+            &cancel,
+            &mut meter,
+        )
+        .expect("the certificate is classified") else {
+            panic!("an omitted ranking member is malformed");
+        };
+        assert_eq!(rejection.rule, ProbabilityCertificateRule::Malformed);
+        assert_eq!(rejection.at, ProbabilityCertificateLocus::Member("ranking"));
+    }
 }
 
 /// Check a checker-derived shortest-path policy from a component member to
