@@ -561,6 +561,11 @@ arch-lint-qualified-core:
 arch-lint-trusted-base:
 	cargo run --locked -p arch-lint -- trusted-base --fsl .
 
+# Inventory unclassified recursion and stale exceptions against FR-356.
+.PHONY: recursion-scan
+recursion-scan:
+	cargo run --jobs 4 --locked -p arch-lint -- recursion-scan --fsl .
+
 # Runs the three checks that need only this repository.
 # `arch-lint-direction` needs IR_CLONE/RT_CLONE/CG_CLONE, and
 # `arch-lint-api-surface` needs CG_CLONE (see above); each runs separately.

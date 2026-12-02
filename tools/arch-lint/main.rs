@@ -15,8 +15,8 @@ mod api_surface;
 mod error;
 mod metadata;
 mod qualified_core;
-mod reference_base;
 mod recursion_scan;
+mod reference_base;
 mod trusted_base;
 
 use arch_lint::graph;
@@ -308,7 +308,9 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
         "recursion-scan" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
-            if !args.is_empty() { return Err(usage()); }
+            if !args.is_empty() {
+                return Err(usage());
+            }
             recursion_scan::run(&root).map(|report| (report, true))
         }
         _ => Err(usage()),

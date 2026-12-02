@@ -4,16 +4,16 @@
 //! explicitly justified allowlist.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-use std::ops::ControlFlow;
 use std::convert::Infallible;
+use std::fs;
+use std::ops::ControlFlow;
+use std::path::{Component, Path, PathBuf};
 
+use filament_walk::{Children, Walk};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
-use filament_walk::{Children, Walk};
 
 use crate::error::{Code, Error, Result};
 use arch_lint::walk::{self, Kind, UseLeafKind};
@@ -91,6 +91,7 @@ impl AllowlistEntry {
 
 /// Scan one Rust source file and return its direct function and recursive
 /// owning-type candidates. Parse errors are returned instead of skipped.
+#[cfg(test)]
 #[implements("FR-356-AC-12")]
 pub(crate) fn scan_source(
     source: &str,
@@ -109,6 +110,7 @@ pub(crate) fn scan_source(
     Ok(collector.findings)
 }
 
+#[cfg(test)]
 #[implements("FR-356-AC-12")]
 fn collect_source(
     source: &str,
@@ -269,20 +271,44 @@ impl<'ast> Visit<'ast> for CallTargets<'_> {
 
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
         if let syn::Expr::Path(path) = &*node.func {
-            let segments: Vec<String> = path.path.segments.iter()
-                .map(|segment| segment.ident.to_string()).collect();
+            let segments: Vec<String> = path
+                .path
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect();
             if path.qself.is_none() {
                 match segments.as_slice() {
-                    [name] => { self.bare_names.insert(name.clone()); }
+                    [name] => {
+                        self.bare_names.insert(name.clone());
+                    }
                     [root, rest @ ..] if root == "Self" => {
                         if let Some(scope) = self.method_scope {
-                            self.targets.insert(scope.iter().chain(rest).cloned().collect::<Vec<_>>().join("::"));
+                            self.targets.insert(
+                                scope
+                                    .iter()
+                                    .chain(rest)
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                                    .join("::"),
+                            );
                         }
                     }
                     _ => {
-                        if let Some(target) = resolve_type_symbol(&segments, self.module,
-                            &segments.first().cloned().into_iter().collect()) {
-                            self.targets.insert(target.module_path.iter().chain(std::iter::once(&target.name)).cloned().collect::<Vec<_>>().join("::"));
+                        if let Some(target) = resolve_type_symbol(
+                            &segments,
+                            self.module,
+                            &segments.first().cloned().into_iter().collect(),
+                        ) {
+                            self.targets.insert(
+                                target
+                                    .module_path
+                                    .iter()
+                                    .chain(std::iter::once(&target.name))
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                                    .join("::"),
+                            );
                         }
                     }
                 }
@@ -294,7 +320,14 @@ impl<'ast> Visit<'ast> for CallTargets<'_> {
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
         if rooted_at_self(&node.receiver) {
             if let Some(scope) = self.method_scope {
-                self.targets.insert(scope.iter().cloned().chain(std::iter::once(node.method.to_string())).collect::<Vec<_>>().join("::"));
+                self.targets.insert(
+                    scope
+                        .iter()
+                        .cloned()
+                        .chain(std::iter::once(node.method.to_string()))
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                );
             }
         }
         syn::visit::visit_expr_method_call(self, node);
@@ -313,7 +346,9 @@ fn append_mutual_call_findings(functions: &[FunctionCandidate], findings: &mut V
             // Ambiguous cfg-dependent symbols are outside static resolution.
             if let Some(targets) = by_path.get(call.as_str()) {
                 if let [target] = targets.as_slice() {
-                    if *target != index { edges[index].insert(*target); }
+                    if *target != index {
+                        edges[index].insert(*target);
+                    }
                 }
             }
         }
@@ -321,8 +356,10 @@ fn append_mutual_call_findings(functions: &[FunctionCandidate], findings: &mut V
     for (function, cyclic) in functions.iter().zip(cyclic_vertices(&edges)) {
         if cyclic {
             findings.push(Finding {
-                kind: "call-cycle".into(), item_path: function.item_path.clone(),
-                source: function.source.clone(), line: function.line,
+                kind: "call-cycle".into(),
+                item_path: function.item_path.clone(),
+                source: function.source.clone(),
+                line: function.line,
             });
         }
     }
@@ -339,15 +376,23 @@ impl Walk for GraphWalk<'_> {
     type Frame = Option<usize>;
     type Stop = Infallible;
 
-    fn enter(&mut self, node: usize, children: &mut Children<'_, usize>) -> ControlFlow<Infallible, Option<usize>> {
-        if self.seen[node] { return ControlFlow::Continue(None); }
+    fn enter(
+        &mut self,
+        node: usize,
+        children: &mut Children<'_, usize>,
+    ) -> ControlFlow<Infallible, Option<usize>> {
+        if self.seen[node] {
+            return ControlFlow::Continue(None);
+        }
         self.seen[node] = true;
         children.extend(self.edges[node].iter().copied());
         ControlFlow::Continue(Some(node))
     }
 
     fn exit(&mut self, frame: Option<usize>) -> ControlFlow<Infallible> {
-        if let Some(node) = frame { self.finished.push(node); }
+        if let Some(node) = frame {
+            self.finished.push(node);
+        }
         ControlFlow::Continue(())
     }
 }
@@ -355,20 +400,32 @@ impl Walk for GraphWalk<'_> {
 // Kosaraju's two graph walks make inventory cost linear in the call graph.
 #[implements("FR-356-AC-12")]
 fn cyclic_vertices(edges: &[BTreeSet<usize>]) -> Vec<bool> {
-    let mut forward = GraphWalk { edges, seen: vec![false; edges.len()], finished: Vec::new() };
+    let mut forward = GraphWalk {
+        edges,
+        seen: vec![false; edges.len()],
+        finished: Vec::new(),
+    };
     for start in 0..edges.len() {
         let ControlFlow::Continue(()) = filament_walk::walk(&mut forward, start);
     }
     let mut reverse_edges = vec![BTreeSet::new(); edges.len()];
     for (from, targets) in edges.iter().enumerate() {
-        for target in targets { reverse_edges[*target].insert(from); }
+        for target in targets {
+            reverse_edges[*target].insert(from);
+        }
     }
-    let mut reverse = GraphWalk { edges: &reverse_edges, seen: vec![false; edges.len()], finished: Vec::new() };
+    let mut reverse = GraphWalk {
+        edges: &reverse_edges,
+        seen: vec![false; edges.len()],
+        finished: Vec::new(),
+    };
     let mut cyclic = vec![false; edges.len()];
     for start in forward.finished.into_iter().rev() {
         let ControlFlow::Continue(()) = filament_walk::walk(&mut reverse, start);
         if reverse.finished.len() > 1 {
-            for node in &reverse.finished { cyclic[*node] = true; }
+            for node in &reverse.finished {
+                cyclic[*node] = true;
+            }
         }
         reverse.finished.clear();
     }
@@ -404,31 +461,56 @@ impl SourceCollector {
     fn record_function(&mut self, signature: &syn::Signature, block: &syn::Block, method: bool) {
         let mut module = self.module_path.clone();
         if method {
-            if module.last().is_some_and(|segment| segment.starts_with("impl[")) { module.pop(); }
+            if module
+                .last()
+                .is_some_and(|segment| segment.starts_with("impl["))
+            {
+                module.pop();
+            }
             module.pop();
         }
         let mut calls = CallTargets {
-            module: &module, method_scope: method.then_some(&self.module_path),
-            targets: BTreeSet::new(), bare_names: BTreeSet::new(),
+            module: &module,
+            method_scope: method.then_some(&self.module_path),
+            targets: BTreeSet::new(),
+            bare_names: BTreeSet::new(),
         };
         calls.visit_block(block);
         for name in calls.bare_names {
             let mut bare = DirectCalls {
-                target: name.clone(), allow_bare: true,
-                shadowed: signature.inputs.iter().filter_map(|input| match input {
-                    syn::FnArg::Typed(argument) => Some(&*argument.pat), _ => None,
-                }).filter(|pattern| pattern_binds_name(pattern, &name)).count(),
-                ignore_self_type_call: true, trait_input_shape: TraitInputShape::Other,
-                target_path: Vec::new(), found: false,
+                target: name.clone(),
+                allow_bare: true,
+                shadowed: signature
+                    .inputs
+                    .iter()
+                    .filter_map(|input| match input {
+                        syn::FnArg::Typed(argument) => Some(&*argument.pat),
+                        _ => None,
+                    })
+                    .filter(|pattern| pattern_binds_name(pattern, &name))
+                    .count(),
+                ignore_self_type_call: true,
+                trait_input_shape: TraitInputShape::Other,
+                target_path: Vec::new(),
+                found: false,
             };
             bare.visit_block(block);
             if bare.found {
-                calls.targets.insert(module.iter().cloned().chain(std::iter::once(name)).collect::<Vec<_>>().join("::"));
+                calls.targets.insert(
+                    module
+                        .iter()
+                        .cloned()
+                        .chain(std::iter::once(name))
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                );
             }
         }
         self.functions.push(FunctionCandidate {
             item_path: self.item_path(&signature.ident.to_string()),
-            source: self.source_path.clone(), line: line_of(signature), calls: calls.targets,
+            source: self.source_path.clone(),
+            line: line_of(signature),
+            calls: calls.targets,
         });
     }
 
@@ -1382,7 +1464,10 @@ fn rust_files(workspace_root: &Path) -> Result<Vec<PathBuf>> {
 #[implements("FR-356-AC-12")]
 fn crate_module_path(workspace_root: &Path, file: &Path) -> Result<String> {
     let mut package_root = file.parent().ok_or_else(|| {
-        Error::new(Code::RecursionScan, format!("source file {} has no parent", file.display()))
+        Error::new(
+            Code::RecursionScan,
+            format!("source file {} has no parent", file.display()),
+        )
     })?;
     let manifest = loop {
         let candidate = package_root.join("Cargo.toml");
@@ -1390,31 +1475,40 @@ fn crate_module_path(workspace_root: &Path, file: &Path) -> Result<String> {
             let contents =
                 fs::read_to_string(&candidate).map_err(|source| Error::io(&candidate, source))?;
             let value: toml::Value = toml::from_str(&contents).map_err(|error| {
-                Error::new(Code::RecursionScan, format!("cannot parse {}: {error}", candidate.display()))
+                Error::new(
+                    Code::RecursionScan,
+                    format!("cannot parse {}: {error}", candidate.display()),
+                )
             })?;
             if value.get("package").is_some() {
                 break candidate;
             }
         }
         if package_root == workspace_root {
-            return Err(Error::new(Code::RecursionScan, format!(
-                "no package Cargo.toml owns production source {}",
-                file.display()
-            )));
+            return Err(Error::new(
+                Code::RecursionScan,
+                format!(
+                    "no package Cargo.toml owns production source {}",
+                    file.display()
+                ),
+            ));
         }
         package_root = package_root.parent().ok_or_else(|| {
-            Error::new(Code::RecursionScan, format!(
-                "source file {} is outside the workspace",
-                file.display()
-            ))
+            Error::new(
+                Code::RecursionScan,
+                format!("source file {} is outside the workspace", file.display()),
+            )
         })?;
     };
     let relative = file.strip_prefix(package_root).map_err(|_| {
-        Error::new(Code::RecursionScan, format!(
-            "source path {} is outside package {}",
-            file.display(),
-            package_root.display()
-        ))
+        Error::new(
+            Code::RecursionScan,
+            format!(
+                "source path {} is outside package {}",
+                file.display(),
+                package_root.display()
+            ),
+        )
     })?;
     let mut components: Vec<_> = relative
         .components()
@@ -1427,13 +1521,21 @@ fn crate_module_path(workspace_root: &Path, file: &Path) -> Result<String> {
         &fs::read_to_string(&manifest).map_err(|source| Error::io(&manifest, source))?,
     )
     .map_err(|error| {
-        Error::new(Code::RecursionScan, format!("cannot parse {}: {error}", manifest.display()))
+        Error::new(
+            Code::RecursionScan,
+            format!("cannot parse {}: {error}", manifest.display()),
+        )
     })?;
     let crate_name = package
         .get("package")
         .and_then(|package| package.get("name"))
         .and_then(toml::Value::as_str)
-        .ok_or_else(|| Error::new(Code::RecursionScan, format!("{} has no package name", manifest.display())))?
+        .ok_or_else(|| {
+            Error::new(
+                Code::RecursionScan,
+                format!("{} has no package name", manifest.display()),
+            )
+        })?
         .replace('-', "_");
     if components
         .first()
@@ -1461,8 +1563,12 @@ fn crate_module_path(workspace_root: &Path, file: &Path) -> Result<String> {
 #[implements("FR-356-AC-12")]
 fn load_allowlist(path: &Path) -> Result<Allowlist> {
     let text = fs::read_to_string(path).map_err(|source| Error::io(path, source))?;
-    serde_json::from_str(&text)
-        .map_err(|error| Error::new(Code::RecursionScan, format!("cannot parse {}: {error}", path.display())))
+    serde_json::from_str(&text).map_err(|error| {
+        Error::new(
+            Code::RecursionScan,
+            format!("cannot parse {}: {error}", path.display()),
+        )
+    })
 }
 
 #[implements("FR-356-AC-12")]
@@ -1494,8 +1600,10 @@ fn compare_allowlist(
                 entry.kind, entry.item_path, entry.source
             ));
         }
-        if !matches!(entry.kind.as_str(), "direct-function" | "call-cycle" | "recursive-type")
-            || entry.item_path.trim().is_empty()
+        if !matches!(
+            entry.kind.as_str(),
+            "direct-function" | "call-cycle" | "recursive-type"
+        ) || entry.item_path.trim().is_empty()
             || entry.source.trim().is_empty()
             || entry.evidence.trim().is_empty()
             || !allowlist_evidence_is_typed(&entry.reason_code, &entry.evidence)
@@ -1559,16 +1667,19 @@ pub(crate) fn run(workspace_root: &Path) -> Result<String> {
     let mut inherent_methods = BTreeSet::new();
     for file in &files {
         let relative = file.strip_prefix(workspace_root).map_err(|_| {
-            Error::new(Code::RecursionScan, format!(
-                "source path {} is outside the workspace",
-                file.display()
-            ))
+            Error::new(
+                Code::RecursionScan,
+                format!("source path {} is outside the workspace", file.display()),
+            )
         })?;
         let source_path = relative.to_string_lossy().replace('\\', "/");
         let text = fs::read_to_string(file).map_err(|source| Error::io(file, source))?;
         let module_path = crate_module_path(workspace_root, file)?;
         let parsed = syn::parse_file(&text).map_err(|error| {
-            Error::new(Code::RecursionScan, format!("cannot parse {source_path}: {error}"))
+            Error::new(
+                Code::RecursionScan,
+                format!("cannot parse {source_path}: {error}"),
+            )
         })?;
         let mut collector = InherentMethodCollector {
             module_path: module_path.split("::").map(str::to_owned).collect(),
@@ -1579,21 +1690,27 @@ pub(crate) fn run(workspace_root: &Path) -> Result<String> {
     }
     for file in files {
         let relative = file.strip_prefix(workspace_root).map_err(|_| {
-            Error::new(Code::RecursionScan, format!(
-                "source path {} is outside the workspace",
-                file.display()
-            ))
+            Error::new(
+                Code::RecursionScan,
+                format!("source path {} is outside the workspace", file.display()),
+            )
         })?;
         let source_path = relative.to_string_lossy().replace('\\', "/");
         let text = fs::read_to_string(&file).map_err(|source| Error::io(&file, source))?;
         let module_path = crate_module_path(workspace_root, &file)?;
         let syntax = syn::parse_file(&text).map_err(|error| {
-            Error::new(Code::RecursionScan, format!("cannot parse {source_path}: {error}"))
+            Error::new(
+                Code::RecursionScan,
+                format!("cannot parse {source_path}: {error}"),
+            )
         })?;
         let parsed =
             collect_source_with_methods(&source_path, &module_path, &syntax, &inherent_methods)
                 .map_err(|error| {
-                    Error::new(Code::RecursionScan, format!("cannot parse {source_path}: {error}"))
+                    Error::new(
+                        Code::RecursionScan,
+                        format!("cannot parse {source_path}: {error}"),
+                    )
                 })?;
         findings.extend(parsed.findings);
         types.extend(parsed.types);
@@ -1656,34 +1773,70 @@ mod tests {
             }
         "#;
         let findings = scan_source(source, "src/lib.rs", "fixture").unwrap();
-        let paths: Vec<_> = findings.iter().filter(|finding| finding.kind == "call-cycle")
-            .map(|finding| finding.item_path.as_str()).collect();
-        assert_eq!(paths, ["fixture::Machine::a", "fixture::Machine::b", "fixture::first", "fixture::second"]);
+        let paths: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.kind == "call-cycle")
+            .map(|finding| finding.item_path.as_str())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "fixture::Machine::a",
+                "fixture::Machine::b",
+                "fixture::first",
+                "fixture::second"
+            ]
+        );
     }
 
     #[trace("TC-3301", "FR-356-AC-12")]
     #[test]
     fn mutual_calls_cross_file_boundaries_through_qualified_paths() {
-        let mut first = collect_source("fn first() { crate::second::last(); }", "src/first.rs", "fixture::first").unwrap();
-        let second = collect_source("fn last() { super::first::first(); }", "src/second.rs", "fixture::second").unwrap();
+        let mut first = collect_source(
+            "fn first() { crate::second::last(); }",
+            "src/first.rs",
+            "fixture::first",
+        )
+        .unwrap();
+        let second = collect_source(
+            "fn last() { super::first::first(); }",
+            "src/second.rs",
+            "fixture::second",
+        )
+        .unwrap();
         first.functions.extend(second.functions);
         let mut findings = Vec::new();
         super::append_mutual_call_findings(&first.functions, &mut findings);
-        assert_eq!(findings.iter().map(|finding| finding.item_path.as_str()).collect::<Vec<_>>(),
-            ["fixture::first::first", "fixture::second::last"]);
+        assert_eq!(
+            findings
+                .iter()
+                .map(|finding| finding.item_path.as_str())
+                .collect::<Vec<_>>(),
+            ["fixture::first::first", "fixture::second::last"]
+        );
     }
 
     #[trace("TC-3301", "FR-356-AC-12")]
     #[test]
     fn cycle_classification_walks_a_deep_call_graph_on_a_small_stack() {
-        std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
-            let count = 100_000;
-            let mut edges: Vec<BTreeSet<usize>> = (0..count)
-                .map(|index| std::iter::once((index + 1) % count).collect()).collect();
-            assert!(super::cyclic_vertices(&edges).into_iter().all(|cyclic| cyclic));
-            edges[count - 1].clear();
-            assert!(super::cyclic_vertices(&edges).into_iter().all(|cyclic| !cyclic));
-        }).unwrap().join().unwrap();
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let count = 100_000;
+                let mut edges: Vec<BTreeSet<usize>> = (0..count)
+                    .map(|index| std::iter::once((index + 1) % count).collect())
+                    .collect();
+                assert!(super::cyclic_vertices(&edges)
+                    .into_iter()
+                    .all(|cyclic| cyclic));
+                edges[count - 1].clear();
+                assert!(super::cyclic_vertices(&edges)
+                    .into_iter()
+                    .all(|cyclic| !cyclic));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[trace("TC-3301", "FR-356-AC-12")]
