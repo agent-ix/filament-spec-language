@@ -7,6 +7,25 @@ use crate::exact_probabilistic::class_rows::Chain;
 use fsl_replay::{ClassDelta, FreeDelay};
 
 impl Builder<'_, '_, '_> {
+    #[implements("FR-204-AC-11", "FR-877-AC-22")]
+    fn class_work(&self) -> Step<()> {
+        self.poll()?;
+        if !(self.symbolic_elapsed || self.lattice_probe) {
+            self.system
+                .fresh_meter()
+                .charge(
+                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+                        .work(Integer::one()),
+                )
+                .map_err(|error| {
+                    Halt::from(ProductRefusal::PredicateRefused(
+                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
+                    ))
+                })?;
+        }
+        Ok(())
+    }
+
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-22")]
     fn admit_class_bytes(&self, retained: u64) -> Step<()> {
         if self
@@ -238,21 +257,25 @@ impl Builder<'_, '_, '_> {
             .saturating_add(
                 u64::try_from(std::mem::size_of::<Vec<ClassDelta>>()).unwrap_or(u64::MAX),
             );
-        let mut classes = chain.joint_bounded(&sets, |count| -> Step<()> {
-            self.poll()?;
-            if count >= self.max_states {
-                return Err(Self::stopped(
-                    ModelCheckLimit::ExactProbMaxStates,
-                    self.max_states,
-                ));
-            }
-            let row_retained = u64::try_from(count)
-                .unwrap_or(u64::MAX)
-                .saturating_add(1)
-                .saturating_mul(row_bytes);
-            self.admit_class_bytes(retained.saturating_add(row_retained))?;
-            Ok(())
-        })?;
+        let mut classes = chain.joint_bounded(
+            &sets,
+            || self.class_work(),
+            |count| -> Step<()> {
+                self.poll()?;
+                if count >= self.max_states {
+                    return Err(Self::stopped(
+                        ModelCheckLimit::ExactProbMaxStates,
+                        self.max_states,
+                    ));
+                }
+                let row_retained = u64::try_from(count)
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1)
+                    .saturating_mul(row_bytes);
+                self.admit_class_bytes(retained.saturating_add(row_retained))?;
+                Ok(())
+            },
+        )?;
         // Equal-valued policies retain the first choice. Prefer an attaining
         // integer delay before an open class, then the least class vector;
         // every class remains in the product (FR-204, canonical witnesses).

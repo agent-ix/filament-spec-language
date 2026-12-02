@@ -55,12 +55,14 @@ impl Chain {
         }
         Ok(Self { regions })
     }
-    /// Enumerate classes with a caller's admission check before storing each
-    /// row. No cartesian intermediate is allocated.
+    /// Enumerate classes with work checks on candidate validation and an
+    /// admission check before storing each row. Rejected rank vectors still
+    /// consume work. No cartesian intermediate is allocated.
     #[implements("FR-204-AC-9", "FR-204-AC-11")]
     pub(super) fn joint_bounded<E>(
         &self,
         per_identity: &[Vec<u32>],
+        mut work: impl FnMut() -> Result<(), E>,
         mut admit: impl FnMut(usize) -> Result<(), E>,
     ) -> Result<Vec<Vec<ClassDelta>>, E> {
         let mut out = Vec::new();
@@ -69,6 +71,7 @@ impl Chain {
         }
         let mut choices = vec![0_usize; per_identity.len()];
         loop {
+            work()?;
             let steps: Vec<_> = per_identity
                 .iter()
                 .zip(&choices)
@@ -76,19 +79,33 @@ impl Chain {
                 .collect();
             let mut ranks = vec![0_u32; steps.len()];
             loop {
-                let valid = steps.iter().enumerate().all(|(identity, step)| {
-                    let rank = ranks[identity];
-                    if self.region(*step as usize).is_some_and(Region::is_instant) {
-                        rank == 0
-                    } else {
-                        (0..rank).all(|lower| {
-                            steps
-                                .iter()
-                                .zip(&ranks)
-                                .any(|(other, r)| other == step && *r == lower)
-                        })
+                work()?;
+                let valid = 'valid: {
+                    for (identity, step) in steps.iter().enumerate() {
+                        work()?;
+                        let rank = ranks[identity];
+                        if self.region(*step as usize).is_some_and(Region::is_instant) {
+                            if rank != 0 {
+                                break 'valid false;
+                            }
+                        } else {
+                            for lower in 0..rank {
+                                let mut found = false;
+                                for (other, r) in steps.iter().zip(&ranks) {
+                                    work()?;
+                                    if other == step && *r == lower {
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                                if !found {
+                                    break 'valid false;
+                                }
+                            }
+                        }
                     }
-                });
+                    break 'valid true;
+                };
                 if valid {
                     admit(out.len())?;
                     out.push(
@@ -102,13 +119,26 @@ impl Chain {
                             .collect(),
                     );
                 }
-                let Some(at) = (0..ranks.len()).rev().find(|at| {
-                    !self
-                        .region(steps[*at] as usize)
+                let mut next = None;
+                for at in (0..ranks.len()).rev() {
+                    work()?;
+                    if self
+                        .region(steps[at] as usize)
                         .is_some_and(Region::is_instant)
-                        && (ranks[*at] as usize + 1)
-                            < steps.iter().filter(|step| **step == steps[*at]).count()
-                }) else {
+                    {
+                        continue;
+                    }
+                    let mut same = 0;
+                    for step in &steps {
+                        work()?;
+                        same += usize::from(*step == steps[at]);
+                    }
+                    if (ranks[at] as usize + 1) < same {
+                        next = Some(at);
+                        break;
+                    }
+                }
+                let Some(at) = next else {
                     break;
                 };
                 ranks[at] += 1;
@@ -123,7 +153,9 @@ impl Chain {
             choices[at] += 1;
             choices[at + 1..].fill(0);
         }
+        work()?;
         out.sort();
+        work()?;
         Ok(out)
     }
     /// The chain from `start`: a successor joins it only when `admissible`
@@ -182,8 +214,12 @@ impl Chain {
     /// at an instant, where their delays are equal and every rank is 0.
     #[cfg(test)]
     pub(super) fn joint(&self, per_identity: &[Vec<u32>]) -> Vec<Vec<ClassDelta>> {
-        self.joint_bounded(per_identity, |_| Ok::<_, std::convert::Infallible>(()))
-            .expect("infallible admission")
+        self.joint_bounded(
+            per_identity,
+            || Ok::<_, std::convert::Infallible>(()),
+            |_| Ok(()),
+        )
+        .expect("infallible admission")
     }
 }
 
@@ -282,22 +318,88 @@ mod tests {
         let (chain, enabled) = race();
         let sets = [enabled.clone(), enabled];
         let mut admitted = 0;
-        let stopped = chain.joint_bounded(&sets, |count| {
-            if count == 28 {
-                return Err(count);
-            }
-            admitted += 1;
-            Ok(())
-        });
+        let stopped = chain.joint_bounded(
+            &sets,
+            || Ok(()),
+            |count| {
+                if count == 28 {
+                    return Err(count);
+                }
+                admitted += 1;
+                Ok(())
+            },
+        );
         assert_eq!(stopped, Err(28));
         assert_eq!(admitted, 28);
         assert_eq!(
             chain
-                .joint_bounded(&sets, |count| if count >= 29 { Err(count) } else { Ok(()) })
+                .joint_bounded(
+                    &sets,
+                    || Ok(()),
+                    |count| if count >= 29 { Err(count) } else { Ok(()) }
+                )
                 .expect("exactly the 29 rows")
                 .len(),
             29
         );
+    }
+
+    #[trace("FR-877-AC-22")]
+    #[test]
+    fn class_candidate_work_stops_before_a_partial_large_row_is_emitted() {
+        use filament_exact::{Charge, ChargePoint, Integer, LimitKind, Meter};
+
+        let (chain, _) = race();
+        let sets = vec![vec![1]; 64];
+        let mut limits = fsl_replay::AccountingLimits::default().0;
+        limits.work_units = 32;
+        let mut meter = Meter::new(limits);
+        let mut admitted = 0;
+        let stopped = chain.joint_bounded(
+            &sets,
+            || meter.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one())),
+            |_| {
+                admitted += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(
+            stopped
+                .expect_err("candidate validation consumes the work budget")
+                .limit_kind,
+            LimitKind::WorkUnits
+        );
+        assert_eq!(admitted, 0, "no partially validated class row is retained");
+    }
+
+    #[trace("FR-877-AC-22")]
+    #[test]
+    fn cancellation_after_two_rows_precedes_the_large_invalid_rank_suffix() {
+        use filament_exact::{Cancel, CancelCause};
+
+        let (chain, _) = race();
+        let sets = vec![vec![1]; 100_000];
+        let cancel = Cancel::new();
+        let mut admitted = 0;
+        let stopped = chain.joint_bounded(
+            &sets,
+            || {
+                if cancel.poll() {
+                    Err(CancelCause::Requested)
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {
+                admitted += 1;
+                if admitted == 2 {
+                    cancel.cancel(CancelCause::Requested);
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(stopped, Err(CancelCause::Requested));
+        assert_eq!(admitted, 2, "cancellation prevents further row retention");
     }
 
     /// FR-204 "Class rows": the weak orders of 1, 2 and 3 identities.
