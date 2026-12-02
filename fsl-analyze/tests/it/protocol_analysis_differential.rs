@@ -45,11 +45,23 @@ fn protocol_deadlock_agrees_with_projection() {
 #[test]
 fn refuted_realizability_agrees_with_projection_and_deadlock() {
     let mut protocols = Vec::new();
-    let complete = order_protocol(true);
-    let blocked = complete.replace(
-        "receive Got via Order of Placed as (got: Ack) { true }",
-        "receive Got via Order of Placed as (got: Ack) { false }",
+    let complete = order_protocol(true).replace(
+        "role Seller on M::Cell;",
+        "role Seller on M::Cell;\nrole Warehouse on M::Cell;",
     );
+    let blocked = order_protocol(true)
+        .replace(
+            "role Seller on M::Cell;",
+            "role Seller on M::Cell;\nrole Warehouse on M::Cell;",
+        )
+        .replace(
+            "run sequence Main {",
+            "channel Pick from Seller to Warehouse carries Ack ordering unordered delivery exactly-once-premise capacity 4 overflow reject;\nrun sequence Main {",
+        )
+        .replace(
+            "sequence Ship { }",
+            "sequence Ship { send PickIt via Pick as (pick: Ack) { true }; receive PickedUp via Pick of PickIt as (picked: Ack) { false }; }",
+        );
     for (name, protocol, realizable) in [("complete", complete, true), ("blocked", blocked, false)]
     {
         for capacity in [1, 2, 4, 8] {
@@ -66,7 +78,7 @@ fn refuted_realizability_agrees_with_projection_and_deadlock() {
         let binding = json!({"type": "model-binding", "selection": "test/litmus"});
         let subject = json!({"protocol": {"protocol": "Flow",
             "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
-            "roles": {"Buyer": binding, "Seller": binding}}});
+            "roles": {"Buyer": binding, "Seller": binding, "Warehouse": binding}}});
         let projection = |role: &str| {
             json!({"claim": "Flow", "kind": "local-projection",
             "assessed_root": root(), "options": {"role": role},
@@ -80,6 +92,7 @@ fn refuted_realizability_agrees_with_projection_and_deadlock() {
                  "temporal": {"item_kind": "deadlock-freedom", "subject": subject}},
                 projection("Buyer"),
                 projection("Seller"),
+                projection("Warehouse"),
                 {"claim": "Flow", "kind": "realizability", "assessed_root": root(),
                  "premises": {"role_knowledge": [], "environment": []},
                  "temporal": {"profile": "bounded-static", "max_depth": 16,
@@ -89,10 +102,12 @@ fn refuted_realizability_agrees_with_projection_and_deadlock() {
         let deadlock_item = run.item(0);
         let buyer_item = run.item(1);
         let seller_item = run.item(2);
-        let realization_item = run.item(3);
+        let warehouse_item = run.item(3);
+        let realization_item = run.item(4);
         let deadlock = label(&deadlock_item).to_owned();
         let buyer = label(&buyer_item).to_owned();
         let seller = label(&seller_item).to_owned();
+        let warehouse = label(&warehouse_item).to_owned();
         let realization = label(&realization_item).to_owned();
         if realizable {
             assert_eq!(
@@ -119,17 +134,23 @@ fn refuted_realizability_agrees_with_projection_and_deadlock() {
                 "protocol {name}; global deadlock and realizability: {}",
                 run.document()
             );
+            assert_eq!(
+                warehouse,
+                "proved",
+                "protocol {name}; projection(Warehouse) and realizability: {}",
+                run.document()
+            );
         } else {
             assert_eq!(
                 realization,
                 "refuted",
-                "protocol {name}; realizability and projection(Seller): {}",
+                "protocol {name}; realizability and projection(Warehouse): {}",
                 run.document()
             );
             assert_eq!(
-                seller,
+                warehouse,
                 "refuted",
-                "protocol {name}; projection(Seller) and realizability: {}",
+                "protocol {name}; projection(Warehouse) and realizability: {}",
                 run.document()
             );
             assert_eq!(
