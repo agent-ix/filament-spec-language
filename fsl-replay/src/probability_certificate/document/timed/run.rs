@@ -546,26 +546,20 @@ fn operations(
 /// Independently read a class row at the predecessor region, then require its
 /// concrete delay to land in the selected clock cell before firing anything.
 #[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
-fn class_operations(
+fn class_row_operations(
     subject: &RunSubject<'_, '_, '_>,
     before: &Keyed,
     from: &Reached,
     step: &super::super::super::ProbabilityWitnessStep,
+    row: &crate::FreeDelayActionRow,
     post: &Keyed,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<Option<Operations>, ProbabilityDocumentError> {
-    let crate::ProductAction::FreeDelays(rows) = &step.choice else {
-        return Ok(None);
-    };
-    let [row] = rows.as_slice() else {
-        return Ok(None);
-    };
     if subject.route != TimedProbabilityRoute::Region
         || row.free.is_empty()
-        || step.action.is_some()
-        || step.transition.is_some()
-        || step.draw.is_some()
+        || step.action.is_some() != step.transition.is_some()
+        || (step.action.is_none() && step.draw.is_some())
         || post.tail() != Some("running")
     {
         return Ok(None);
@@ -810,6 +804,9 @@ fn class_operations(
         .and_then(|pending| pending.get(0))
         .and_then(JsonValue::as_str)
         == Some("tied");
+    if pending_tie && (step.action.is_some() || step.transition.is_some() || step.draw.is_some()) {
+        return Ok(None);
+    }
     Ok(Some(if pending_tie {
         Operations::None
     } else {
@@ -1309,15 +1306,47 @@ fn follow(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
-    let operations = if matches!(&step.choice, crate::ProductAction::FreeDelays(rows) if rows.iter().any(|row| row.free.iter().any(|(_, delay)| matches!(delay, crate::FreeDelay::Class(_)))))
-    {
-        class_operations(subject, before, from, step, post, cancel, meter)?
-    } else {
-        operations(subject, step, post)
-    };
-    let Some(operations) = operations else {
+    if let crate::ProductAction::FreeDelays(rows) = &step.choice {
+        if rows.iter().any(|row| {
+            row.free
+                .iter()
+                .any(|(_, delay)| matches!(delay, crate::FreeDelay::Class(_)))
+        }) {
+            let mut reached: Vec<Reached> = Vec::new();
+            for row in rows {
+                charge_work(meter, cancel, 1)?;
+                let Some(operations) =
+                    class_row_operations(subject, before, from, step, row, post, cancel, meter)?
+                else {
+                    continue;
+                };
+                for candidate in
+                    follow_operations(subject, from, step, post, operations, cancel, meter)?
+                {
+                    if !reached.iter().any(|known| known.same(&candidate)) {
+                        reached.push(candidate);
+                    }
+                }
+            }
+            return Ok(reached);
+        }
+    }
+    let Some(operations) = operations(subject, step, post) else {
         return Ok(Vec::new());
     };
+    follow_operations(subject, from, step, post, operations, cancel, meter)
+}
+
+#[implements("FR-202-AC-8", "FR-204-AC-38")]
+fn follow_operations(
+    subject: &RunSubject<'_, '_, '_>,
+    from: &Reached,
+    step: &super::super::super::ProbabilityWitnessStep,
+    post: &Keyed,
+    operations: Operations,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+) -> Result<Vec<Reached>, ProbabilityDocumentError> {
     let elapsed = from.elapsed.add(&step.elapsed);
     let steps = match (&subject.steps, &from.steps) {
         (Some(_), Some(phase)) => Some(steps_after_delay(subject, phase, &elapsed)),
