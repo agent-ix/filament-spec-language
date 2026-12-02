@@ -16,8 +16,8 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
-    ClockValuation, ModelKeyError, ModelSimState, ModelSystem, PredicateReading, TimedState,
-    TimedStop, TimedSystem,
+    ClockValuation, ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem, PredicateReading,
+    TimedState, TimedStop, TimedSystem,
 };
 use fsl_replay::{
     ActivationPhase, DigitalTail, GeneralLongRunControl, ProbabilityDocumentError,
@@ -1071,7 +1071,18 @@ where
                         }
                         let (phase, held) = self.observe(&post, phase)?;
                         let position = Position {
-                            model: Rc::new(step.post().clone()),
+                            model: Rc::new(
+                                self.system
+                                    .clone_state_with_budget(
+                                        step.post(),
+                                        IdentityLimits::default(),
+                                        &mut self.admission,
+                                        self.cancel,
+                                    )
+                                    .map_err(|error| {
+                                        Error::Document(self.admission.refusal(error))
+                                    })?,
+                            ),
                             geometry: post_geometry,
                             phase,
                             control: GeneralLongRunControl::Ready { held },
@@ -1214,11 +1225,27 @@ where
 {
     #[implements("FR-922-AC-14", "FR-204-AC-45")]
     fn cloned_geometry(&mut self, at: usize) -> Result<Geometry, Error> {
-        let cells = self.source.positions[at].geometry.corner.len();
-        self.reserve(cells.saturating_mul(
-            std::mem::size_of::<super::super::super::super::region::Region>()
-                + 4 * std::mem::size_of::<usize>(),
-        ))?;
+        let old = &self.source.positions[at].geometry;
+        let cells = old.region.caps().len();
+        let bytes = crate::exact_probabilistic::region::Region::construction_storage_bound(cells)
+            .checked_add(
+                old.live
+                    .len()
+                    .checked_mul(std::mem::size_of::<usize>())
+                    .ok_or(ProbabilityDocumentError::KeySizeOverflow)?,
+            )
+            .and_then(|bytes| {
+                bytes.checked_add(old.corner.len().checked_mul(std::mem::size_of::<u64>())?)
+            })
+            .filter(|bytes| *bytes != usize::MAX)
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        let work = cells
+            .checked_add(old.live.len())
+            .and_then(|count| count.checked_add(old.corner.len()))
+            .and_then(|count| u64::try_from(count).ok())
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        self.work(work)?;
+        self.reserve(bytes)?;
         let old = &self.source.positions[at].geometry;
         Ok(Geometry {
             live: old.live.clone(),
@@ -1315,6 +1342,8 @@ where
         geometry: &Geometry,
     ) -> Result<TimedState, Error> {
         let count = self.timed.places().len();
+        let dimensions = geometry.region.caps().len();
+        self.work(u64::try_from(dimensions).unwrap_or(u64::MAX))?;
         let ranks = u64::try_from(geometry.corner.len())
             .ok()
             .and_then(|value| value.checked_add(1))
@@ -1327,23 +1356,51 @@ where
         {
             return Err(ProbabilityDocumentError::KeySizeOverflow.into());
         }
-        self.reserve(count.saturating_mul(std::mem::size_of::<Rational>()))?;
+        let bytes = count
+            .checked_mul(std::mem::size_of::<Rational>())
+            .and_then(|bytes| {
+                dimensions
+                    .checked_mul(
+                        std::mem::size_of::<fsl_replay::ClockPlace>()
+                            + std::mem::size_of::<(u64, u64)>(),
+                    )
+                    .and_then(|extra| bytes.checked_add(extra))
+            })
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        self.reserve(bytes)?;
         let mut values = vec![zero(); count];
         for (slot, (numerator, denominator)) in
             geometry.live.iter().zip(geometry.region.representative())
         {
-            let value = Rational::new(
-                Integer::from(numerator),
-                Integer::from_big(
-                    num_bigint::BigInt::from(denominator) * num_bigint::BigInt::from(self.scale),
-                ),
-            )
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("clocks"))?;
-            super::check_scalar(value.numerator().as_big().bits(), self.limits.scalar_bits)?;
-            super::check_scalar(value.denominator().as_big().bits(), self.limits.scalar_bits)?;
-            values[*slot] = value;
+            let numerator = Integer::from(numerator);
+            let denominator = Integer::from(denominator);
+            let scale = Integer::from(self.scale);
+            // These u64 inputs are inline in the existing integer owner.
+            // Admit their representation before normalization or division.
+            for integer in [&numerator, &denominator, &scale] {
+                self.admission
+                    .integer(integer)
+                    .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))?;
+            }
+            let base = Rational::new(numerator, denominator)
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("clocks"))?;
+            let scale = Rational::from_integer(scale);
+            let value =
+                self.arithmetic(filament_exact::RationalArithmetic::Divide(&base, &scale))?;
+            *values
+                .get_mut(*slot)
+                .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))? = value;
         }
-        Ok(TimedState::new(model.clone(), ClockValuation::new(values)))
+        let model = self
+            .system
+            .clone_state_with_budget(
+                model,
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+        Ok(TimedState::new(model, ClockValuation::new(values)))
     }
 
     #[implements("FR-922-AC-13", "FR-196-AC-30")]

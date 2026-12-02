@@ -327,7 +327,7 @@ pub(super) fn draw_public(
             caps,
             scale,
             SourceNode {
-                frame: current.frame.clone(),
+                frame: current.frame.fork(timed, budget)?,
                 control: GeneralLongRunControl::Given {
                     held: current.control.held(),
                     ready: key.clone(),
@@ -386,7 +386,7 @@ pub(super) fn commit_fixed_race(
         .map(|(_, delay)| *delay)
         .min()
         .ok_or_else(unavailable)?;
-    let waiting = current.frame.begin_plan(caps, bound, budget)?;
+    let waiting = current.frame.begin_plan(timed, caps, bound, budget)?;
     for plan in super::plans::enumerate(&current.frame, given, timed, caps, scale, budget)? {
         let fire = graph.admit(
             timed,
@@ -615,7 +615,7 @@ pub(super) fn operation_row(
             caps,
             scale,
             SourceNode {
-                frame: current.frame.clone(),
+                frame: current.frame.fork(timed, budget)?,
                 control: GeneralLongRunControl::Operation {
                     held: current.control.held(),
                     physical_pre: key.clone(),
@@ -723,14 +723,14 @@ pub(super) fn tied(
             .collect::<Vec<_>>();
         let (frame, control) = if rest.is_empty() {
             (
-                current.frame.remove_commit(caps, budget)?,
+                current.frame.remove_commit(timed, caps, budget)?,
                 GeneralLongRunControl::Ready {
                     held: current.control.held(),
                 },
             )
         } else {
             (
-                current.frame.clone(),
+                current.frame.fork(timed, budget)?,
                 GeneralLongRunControl::Tied {
                     held: current.control.held(),
                     fire: fire.clone(),

@@ -86,7 +86,7 @@ fn targets(
     scale: u64,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<Frame>, Error> {
-    let mut frame = ready.begin_plan(caps, bound, budget)?;
+    let mut frame = ready.begin_plan(timed, caps, bound, budget)?;
     let mut result: Vec<Frame> = Vec::new();
     loop {
         budget.work(result.len().saturating_add(1))?;
@@ -102,7 +102,7 @@ fn targets(
         budget.retain(
             std::mem::size_of::<Frame>().saturating_add(frame.corner.len().saturating_mul(128)),
         )?;
-        result.push(frame.clone());
+        result.push(frame.fork(timed, budget)?);
         let Some((next, _)) = frame.wait_successor(timed, scale, budget)? else {
             break;
         };

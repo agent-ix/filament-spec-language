@@ -26,6 +26,7 @@ fn active(node: &SourceNode) -> bool {
 #[implements("FR-196-AC-15", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 fn phase_graph(
     graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
     is_active: bool,
     budget: &mut Budget<'_>,
 ) -> Result<SourceGraph, Error> {
@@ -44,7 +45,7 @@ fn phase_graph(
                 .saturating_add(node.frame.corner.len().saturating_mul(128)),
         )?;
         let mut copied = SourceNode {
-            frame: node.frame.clone(),
+            frame: node.frame.fork(timed, budget)?,
             control: node.control.clone(),
             binding: node.binding.clone(),
             activation: node.activation.clone(),
@@ -576,7 +577,7 @@ pub(super) fn check(
     if offered.certificate.optimization == crate::LongRunOptimization::Workload {
         return ratio(graph, timed, original, offered, budget);
     }
-    let active_graph = phase_graph(graph, true, budget)?;
+    let active_graph = phase_graph(graph, timed, true, budget)?;
     super::continuation_domain(&active_graph, timed, offered.scale, budget)?;
     let components = active_graph.accepting_components(timed, original, offered.scale, budget)?;
     let mut fair_targets = active_graph.physical_lock_keys(timed, offered.scale, budget)?;
@@ -650,7 +651,7 @@ pub(super) fn check(
     if !reset.certificate.predicate_states.is_empty() {
         return Err(Error::MalformedMember("predicate_states"));
     }
-    let waiting = phase_graph(graph, false, budget)?;
+    let waiting = phase_graph(graph, timed, false, budget)?;
     let mut resettable = BTreeSet::new();
     // General accounting-only recurrence never establishes a physical
     // never-activation behavior. These components retain original fairness,

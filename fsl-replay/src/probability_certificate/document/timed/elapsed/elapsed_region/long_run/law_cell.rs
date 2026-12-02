@@ -57,6 +57,106 @@ impl Budget<'_> {
     }
 
     #[implements("FR-204-AC-45")]
+    pub(super) fn state_copy(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        state: &fsl_eval::simulation::model::ModelSimState,
+    ) -> Result<fsl_eval::simulation::model::ModelSimState, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        timed
+            .system()
+            .clone_state_with_budget(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn rational_copy(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        value: &Rational,
+    ) -> Result<Rational, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        timed
+            .system()
+            .clone_rational_with_budget(
+                value,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn region_copy(&mut self, region: &CheckerRegion) -> Result<CheckerRegion, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        region
+            .clone_with_budget(&mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn vector<T>(&mut self, capacity: usize) -> Result<Vec<T>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut admission,
+            self.cancel,
+        );
+        let result = scope.vector(capacity);
+        drop(scope);
+        result.map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn copy_slice<T: Copy>(&mut self, source: &[T]) -> Result<Vec<T>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut admission,
+            self.cancel,
+        );
+        let result = (|| {
+            scope.work(source.len())?;
+            let mut output = scope.vector(source.len())?;
+            output.extend_from_slice(source);
+            Ok(output)
+        })();
+        drop(scope);
+        result.map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
     pub(super) fn invariants(
         &mut self,
         timed: &TimedSystem<'_, '_>,

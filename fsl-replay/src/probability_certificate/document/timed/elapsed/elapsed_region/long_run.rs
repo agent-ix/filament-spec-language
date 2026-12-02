@@ -63,13 +63,45 @@ struct Frame {
 }
 
 impl Frame {
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14", "FSpec-FR-725-AC-16")]
-    fn begin_free_wait(&self, caps: &[u64], budget: &mut Budget<'_>) -> Result<Self, Error> {
-        self.begin_plan(caps, 0, budget)
+    /// Copy each owned frame payload through its original admitted owner.
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            state: budget.state_copy(timed, &self.state)?,
+            live_slots: budget.copy_slice(&self.live_slots)?,
+            region: budget.region_copy(&self.region)?,
+            corner: budget.copy_slice(&self.corner)?,
+            commit: self.commit,
+        })
+    }
+    #[implements(
+        "FR-204-AC-45",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-14",
+        "FSpec-FR-725-AC-16"
+    )]
+    fn begin_free_wait(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        caps: &[u64],
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
+        self.begin_plan(timed, caps, 0, budget)
     }
 
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-    fn begin_plan(&self, caps: &[u64], bound: u64, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    #[implements(
+        "FR-204-AC-45",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
+    fn begin_plan(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        caps: &[u64],
+        bound: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
         if self.commit.is_some() {
             return Err(unavailable());
         }
@@ -89,16 +121,21 @@ impl Frame {
             .post_image(&self.corner, &live_caps, &sources, &resets)
             .ok_or_else(unavailable)?;
         Ok(Self {
-            state: self.state.clone(),
-            live_slots: self.live_slots.clone(),
+            state: budget.state_copy(timed, &self.state)?,
+            live_slots: budget.copy_slice(&self.live_slots)?,
             region,
             corner,
             commit: Some(bound),
         })
     }
 
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
-    fn remove_commit(&self, caps: &[u64], budget: &mut Budget<'_>) -> Result<Self, Error> {
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-14")]
+    fn remove_commit(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        caps: &[u64],
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
         if self.commit.is_none() {
             return Err(unavailable());
         }
@@ -119,8 +156,8 @@ impl Frame {
             )
             .ok_or_else(unavailable)?;
         Ok(Self {
-            state: self.state.clone(),
-            live_slots: self.live_slots.clone(),
+            state: budget.state_copy(timed, &self.state)?,
+            live_slots: budget.copy_slice(&self.live_slots)?,
             region,
             corner,
             commit: None,
@@ -147,7 +184,7 @@ impl Frame {
 
     /// A genuine primitive virtual wait; even abstract duration zero needs
     /// a positive physical wait, so urgency excludes both alternatives.
-    #[implements("FR-921-AC-33", "FR-922-AC-13")]
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FR-922-AC-13")]
     fn wait_successor(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -161,7 +198,7 @@ impl Frame {
         let (region, corner, elapsed) = if let Some(corner) = self.region.unit_corner(&self.corner)
         {
             (
-                self.region.clone(),
+                budget.region_copy(&self.region)?,
                 corner,
                 Rational::new(Integer::from(1_u64), Integer::from(scale))
                     .map_err(|_| unavailable())?,
@@ -172,15 +209,15 @@ impl Frame {
             }
             (
                 region,
-                self.corner.clone(),
+                budget.copy_slice(&self.corner)?,
                 Rational::from_integer(Integer::from(0_u64)),
             )
         } else {
             return Ok(None);
         };
         let target = Self {
-            state: self.state.clone(),
-            live_slots: self.live_slots.clone(),
+            state: budget.state_copy(timed, &self.state)?,
+            live_slots: budget.copy_slice(&self.live_slots)?,
             region,
             corner,
             commit: self.commit,
@@ -191,7 +228,7 @@ impl Frame {
             Ok(None)
         }
     }
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     fn initial(
         timed: &TimedSystem<'_, '_>,
         state: &TimedState,
@@ -201,9 +238,9 @@ impl Frame {
         if timed.places().len() != caps.len() || state.clocks().values().len() != caps.len() {
             return Err(unavailable());
         }
-        let mut live_slots = Vec::new();
-        let mut live_caps = Vec::new();
-        let mut values = Vec::new();
+        let mut live_slots = budget.vector(caps.len())?;
+        let mut live_caps = budget.vector(caps.len())?;
+        let mut values = budget.vector(caps.len())?;
         for (slot, place) in timed.places().iter().enumerate() {
             budget.work(1)?;
             if budget.live(timed, place, state.discrete())? {
@@ -213,22 +250,24 @@ impl Frame {
                 }
                 live_slots.push(slot);
                 live_caps.push(caps[slot]);
-                values.push(value.clone());
+                values.push(budget.rational_copy(timed, value)?);
             }
         }
-        budget.retain(live_slots.len().saturating_mul(192))?;
         let region =
             CheckerRegion::from_valuation(&values, &live_caps, 1).ok_or_else(unavailable)?;
+        let mut corner = budget.vector(live_slots.len())?;
+        budget.work(live_slots.len())?;
+        corner.resize(live_slots.len(), 0);
         Ok(Self {
-            state: state.discrete().clone(),
-            corner: vec![0; live_slots.len()],
+            state: budget.state_copy(timed, state.discrete())?,
+            corner,
             live_slots,
             region,
             commit: None,
         })
     }
 
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-14")]
     fn physical(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -236,16 +275,23 @@ impl Frame {
         budget: &mut Budget<'_>,
     ) -> Result<TimedState, Error> {
         budget.work(self.live_slots.len())?;
-        budget.retain(
-            timed
-                .places()
-                .len()
-                .saturating_add(1)
-                .saturating_mul(std::mem::size_of::<Rational>()),
-        )?;
-        let values = self.region.representative(scale).ok_or_else(unavailable)?;
-        let mut clocks = vec![Rational::from_integer(Integer::from(0_u64)); timed.places().len()];
-        for (slot, value) in self.live_slots.iter().zip(&values) {
+        let values = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            self.region
+                .representative_with_budget(scale, &mut admission, budget.cancel)
+                .map_err(|error| admission.refusal(error))?
+                .ok_or_else(unavailable)?
+        };
+        let mut clocks = budget.vector(timed.places().len())?;
+        let zero = budget.rational_copy(timed, &Rational::from_integer(Integer::from(0_u64)))?;
+        budget.work(timed.places().len())?;
+        clocks.resize(timed.places().len(), zero);
+        for (slot, value) in self.live_slots.iter().zip(values) {
             if !budget.live(
                 timed,
                 timed.places().get(*slot).ok_or_else(unavailable)?,
@@ -253,10 +299,10 @@ impl Frame {
             )? {
                 return Err(unavailable());
             }
-            *clocks.get_mut(*slot).ok_or_else(unavailable)? = value.clone();
+            *clocks.get_mut(*slot).ok_or_else(unavailable)? = value;
         }
         Ok(TimedState::new(
-            self.state.clone(),
+            budget.state_copy(timed, &self.state)?,
             ClockValuation::new(clocks),
         ))
     }
@@ -289,7 +335,13 @@ impl Frame {
         self.post_image(timed, step, caps, scale, true, budget)
     }
 
-    #[implements("FR-921-AC-33", "FR-922-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-19")]
+    #[implements(
+        "FR-204-AC-45",
+        "FR-921-AC-33",
+        "FR-922-AC-14",
+        "FR-196-AC-28",
+        "FSpec-FR-725-AC-19"
+    )]
     fn post_image(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -356,7 +408,7 @@ impl Frame {
             .post_image(&self.corner, &live_caps, &sources, &resets)
             .ok_or_else(unavailable)?;
         Ok(Self {
-            state: step.post().clone(),
+            state: budget.state_copy(timed, step.post())?,
             live_slots,
             region,
             corner,
@@ -1578,7 +1630,17 @@ fn enumerate_stages(
                 .saturating_mul(4)
                 .saturating_add(std::mem::size_of::<SourceNode>()),
         )?;
-        let current = graph.nodes.get(&key).ok_or_else(unavailable)?.clone();
+        let original = graph.nodes.get(&key).ok_or_else(unavailable)?;
+        let current = SourceNode {
+            frame: original.frame.fork(timed_system, budget)?,
+            control: original.control.clone(),
+            binding: original.binding.clone(),
+            activation: original.activation.clone(),
+            pending: original.pending.clone(),
+            tail: original.tail,
+            payload: original.payload.clone(),
+            actions: original.actions.clone(),
+        };
         let held = current.control.held();
         let zero = Rational::from_integer(Integer::from(0_u64));
         match &current.control {
@@ -1610,7 +1672,7 @@ fn enumerate_stages(
                     continue;
                 }
 
-                let waiting = current.frame.begin_free_wait(caps, budget)?;
+                let waiting = current.frame.begin_free_wait(timed_system, caps, budget)?;
                 let target = graph.admit(
                     timed_system,
                     caps,
@@ -1650,7 +1712,7 @@ fn enumerate_stages(
                         caps,
                         scale,
                         SourceNode {
-                            frame: current.frame.clone(),
+                            frame: current.frame.fork(timed_system, budget)?,
                             control: current.control.clone(),
                             binding: current.binding.clone(),
                             activation: current.activation.clone(),
@@ -1722,7 +1784,7 @@ fn enumerate_stages(
                         caps,
                         scale,
                         SourceNode {
-                            frame: current.frame.clone(),
+                            frame: current.frame.fork(timed_system, budget)?,
                             control: current.control.clone(),
                             binding: current.binding.clone(),
                             activation: current.activation.clone(),
@@ -1747,7 +1809,7 @@ fn enumerate_stages(
                 }
                 if current.tail == DigitalTail::IdleDelayed {
                     if current.frame.region.places().last() == Some(&ClockPlace::Saturated) {
-                        let frame = current.frame.remove_commit(caps, budget)?;
+                        let frame = current.frame.remove_commit(timed_system, caps, budget)?;
                         let (next_activation, held) = activation::observation(
                             &frame,
                             timed_system,
@@ -2191,6 +2253,124 @@ fn schedule_of_transition(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33")]
+    #[test]
+    fn general_frame_fork_retains_original_spent_prefix_and_denial_cause() {
+        super::super::source_lock::tests::original_source(
+            false,
+            false,
+            |timed, _original, limits, cancel, meter, storage| {
+                let mut budget = Budget {
+                    limits,
+                    cancel,
+                    meter,
+                    storage,
+                };
+                let initial = {
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        budget.meter,
+                        budget.storage,
+                        budget.limits.storage_bytes,
+                        cancel,
+                    );
+                    timed
+                        .initial_with_budget(
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &mut admission,
+                            cancel,
+                        )
+                        .map_err(|error| admission.refusal(error))
+                        .unwrap()
+                        .into_iter()
+                        .next()
+                        .unwrap()
+                };
+                let frame = Frame::initial(timed, &initial, &[2], &mut budget)
+                    .unwrap()
+                    .begin_plan(timed, &[2], 1, &mut budget)
+                    .unwrap();
+                budget.work(7).unwrap();
+                let prefix = *budget.storage;
+                assert!(prefix > 0);
+                let copied = frame.fork(timed, &mut budget).unwrap();
+                let copy_bytes = *budget.storage - prefix;
+                assert_eq!(copied.live_slots, frame.live_slots);
+                assert_eq!(copied.region, frame.region);
+                assert_eq!(copied.corner, frame.corner);
+                assert_eq!(copied.commit, frame.commit);
+                let copied_key = {
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        budget.meter,
+                        budget.storage,
+                        budget.limits.storage_bytes,
+                        cancel,
+                    );
+                    timed
+                        .system()
+                        .state_key_bytes_with_budget(
+                            &copied.state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &mut admission,
+                            cancel,
+                        )
+                        .map_err(|error| admission.refusal(error))
+                        .unwrap()
+                };
+                let original_key = {
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        budget.meter,
+                        budget.storage,
+                        budget.limits.storage_bytes,
+                        cancel,
+                    );
+                    timed
+                        .system()
+                        .state_key_bytes_with_budget(
+                            &frame.state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &mut admission,
+                            cancel,
+                        )
+                        .map_err(|error| admission.refusal(error))
+                        .unwrap()
+                };
+                assert_eq!(copied_key, original_key);
+                let spent = *budget.storage;
+                let final_corner_bytes =
+                    u64::try_from(frame.corner.len() * std::mem::size_of::<u64>()).unwrap();
+                assert!(copy_bytes >= final_corner_bytes && final_corner_bytes > 0);
+                budget.limits.storage_bytes = spent + copy_bytes - 1;
+                let error = frame.fork(timed, &mut budget).err().unwrap();
+                assert!(
+                    matches!(error,
+                    Error::Limit { limit: crate::probability_certificate::document::ProbabilityDocumentLimit::StorageBytes, bound, actual }
+                        if bound == spent + copy_bytes - 1 && actual == spent + copy_bytes),
+                    "the repeated copy uses the original consumed prefix and exact native denial"
+                );
+                assert_eq!(*budget.storage, spent + copy_bytes - final_corner_bytes,
+                    "the final corner allocation is denied before growth, retaining prior paid stages");
+                // Continue from the consumed denied prefix; never rewind the
+                // original storage or scalar meter to arrange an exact fit.
+                let exact_ceiling = *budget.storage + copy_bytes;
+                assert!(exact_ceiling <= limits.storage_bytes);
+                budget.limits.storage_bytes = exact_ceiling;
+                frame.fork(timed, &mut budget).unwrap();
+                assert_eq!(*budget.storage, exact_ceiling);
+                let denied_prefix = *budget.storage;
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+                let error = frame.fork(timed, &mut budget).err().unwrap();
+                assert!(matches!(
+                    error,
+                    Error::Cancelled(filament_exact::CancelCause::Deadline)
+                ));
+                assert_eq!(
+                    *budget.storage, denied_prefix,
+                    "an earlier original cancellation is not replaced by the storage ceiling"
+                );
+            },
+        );
+    }
 
     #[trace(
         "FR-921-AC-33",
