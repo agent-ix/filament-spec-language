@@ -670,6 +670,7 @@ pub(crate) fn value_bytes(value: &Value) -> usize {
             Value::Decimal(decimal) => digits(decimal.representation().coefficient()) + 4,
             Value::Float(_) => 8,
             Value::Uuid(_) | Value::Timestamp(_) => 16,
+            Value::UnavailableSequenceOccurrence => std::mem::size_of::<Value>(),
             Value::String(text) => text.len(),
             Value::Bytes(bytes) => bytes.len(),
             Value::JsonObject(object) => object.canonical_text().len(),
@@ -1073,6 +1074,7 @@ impl ObservedTemporalResult {
         };
         let limit = match &outcome {
             TemporalOutcome::Incomplete(incomplete) => Some(incomplete.clone()),
+            TemporalOutcome::FamilyIncomplete(_) => None,
             _ => None,
         };
         Self {
@@ -1145,6 +1147,10 @@ impl ObservedTemporalResult {
         let outcome_bytes = match &self.outcome {
             TemporalOutcome::Undefined(undefined) => format!("{:?}", undefined.cause).len(),
             TemporalOutcome::Incomplete(incomplete) => incomplete.next_charge.to_string().len(),
+            TemporalOutcome::FamilyIncomplete(cause) => {
+                std::mem::size_of_val(cause)
+                    + cause.fields.as_ref().map_or(0, |fields| fields.len())
+            }
             TemporalOutcome::MissingFairnessPremise { constraint } => {
                 constraint.operation().name().len()
             }
@@ -1152,6 +1158,7 @@ impl ObservedTemporalResult {
             | TemporalOutcome::Violated { .. }
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::Pending
+            | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => 0,
         };
         let parity_bytes = self.parity.as_ref().map_or(0, |parity| {

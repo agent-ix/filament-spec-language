@@ -30,14 +30,14 @@ mod external_oracle_rows;
 mod external_oracle_timed;
 #[path = "it/fixture_ids.rs"]
 mod fixture_ids;
-#[path = "it/long_run_certificate.rs"]
-mod long_run_certificate;
-#[path = "it/long_run_support.rs"]
-mod long_run_support;
 #[path = "it/letters.rs"]
 mod letters;
 #[path = "it/litmus.rs"]
 mod litmus;
+#[path = "it/long_run_certificate.rs"]
+mod long_run_certificate;
+#[path = "it/long_run_support.rs"]
+mod long_run_support;
 #[path = "it/model_settle_support.rs"]
 mod model_settle_support;
 #[path = "it/prob_world.rs"]
@@ -50,14 +50,14 @@ mod prob_world;
 mod probability_forgery_support;
 #[path = "it/timed_world.rs"]
 mod timed_world;
+#[path = "it/zone_replay.rs"]
+mod zone_replay;
 #[path = "it/zone_search.rs"]
 #[expect(
     dead_code,
     reason = "shared integration fixture helpers span multiple test binaries"
 )]
 mod zone_search;
-#[path = "it/zone_replay.rs"]
-mod zone_replay;
 #[path = "it/zone_support.rs"]
 mod zone_support;
 

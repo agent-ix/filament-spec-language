@@ -2831,6 +2831,9 @@ impl Disposition {
                 CallOutcome::Incomplete(incomplete) => {
                     result.outcome = Some(Outcome::metered(&incomplete.record));
                 }
+                CallOutcome::FamilyIncomplete(cause) => {
+                    result.outcome = Some(Outcome::incomplete(cause.code.cause()));
+                }
                 CallOutcome::RelationshipIncomplete(_) => {
                     result.outcome = Some(Outcome::incomplete("relationship-correlation"));
                 }
@@ -3072,6 +3075,7 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
         | TemporalVerdict::PendingNextEvent { .. }
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
+        | TemporalVerdict::FamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }

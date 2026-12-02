@@ -68,6 +68,7 @@ pub trait WindowCharge {
 /// Why a run stopped before it finished every activation.
 enum Stop {
     Incomplete(Incomplete),
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     WindowLimit(WindowLimitReached),
     /// An `on each` guard that is undefined at a position.
     GuardUndefined(UndefinedEvaluation),
@@ -107,6 +108,7 @@ impl From<LetterStop> for Stop {
     fn from(stop: LetterStop) -> Self {
         match stop {
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),
             LetterStop::Fault(internal) => Self::Refused(TemporalRefusal::Fault(internal)),
@@ -219,6 +221,7 @@ pub(super) enum Tail {
     GuardUndefined(UndefinedEvaluation),
     Undefined(UndefinedEvaluation, Option<FormulaNodeId>),
     Incomplete(Incomplete),
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     WindowLimit(WindowLimitReached),
 }
 
@@ -456,6 +459,7 @@ impl<'a, L: TemporalLetters> Run<'a, L> {
         let tail = match self.activations(&mut done) {
             Ok(()) => Tail::Done,
             Err(Stop::Incomplete(incomplete)) => Tail::Incomplete(incomplete),
+            Err(Stop::FamilyIncomplete(cause)) => Tail::FamilyIncomplete(cause),
             Err(Stop::WindowLimit(limit)) => Tail::WindowLimit(limit),
             Err(Stop::GuardUndefined(undefined)) => Tail::GuardUndefined(undefined),
             Err(Stop::Undefined(undefined, atom)) => Tail::Undefined(undefined, atom),
@@ -1387,6 +1391,11 @@ impl<L: TemporalLetters> Run<'_, L> {
                     Basis::Unavailable,
                     Vec::new(),
                 ),
+                Tail::FamilyIncomplete(cause) => (
+                    WindowVerdict::FamilyIncomplete(cause),
+                    Basis::Unavailable,
+                    Vec::new(),
+                ),
                 Tail::WindowLimit(limit) => (
                     WindowVerdict::WindowLimitReached(limit),
                     Basis::Unavailable,
@@ -1486,6 +1495,7 @@ impl<L: TemporalLetters> Run<'_, L> {
         };
         let assessment = match verdict {
             WindowVerdict::Incomplete(_)
+            | WindowVerdict::FamilyIncomplete(_)
             | WindowVerdict::WindowLimitReached(_)
             | WindowVerdict::ActivationIncomplete { .. } => Assessment::Failed,
             WindowVerdict::Holds

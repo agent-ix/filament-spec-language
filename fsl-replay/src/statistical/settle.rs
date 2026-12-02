@@ -388,6 +388,9 @@ fn predicate_refused(outcome: &ClauseOutcome) -> StatisticalRecord {
                 required: None,
             }))
         }
+        ClauseOutcome::FamilyIncomplete(cause) => StatisticalRecord::of(TerminalValue::Incomplete(
+            IncompleteCause::FamilySemanticIncomplete(cause.clone()),
+        )),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => StatisticalRecord::failed(BROKEN),

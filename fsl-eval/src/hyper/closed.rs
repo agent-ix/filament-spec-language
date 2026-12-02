@@ -492,6 +492,8 @@ pub enum ClosedVerdict {
         /// The counter that ran out.
         limit: filament_exact::LimitKind,
     },
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// An invariant of the evaluation broke.
     Fault(InternalFault),
 }
@@ -803,6 +805,7 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
             position: 0,
             limit: incomplete.limit_kind,
         },
+        Ok(TemporalOutcome::FamilyIncomplete(cause)) => ClosedVerdict::FamilyIncomplete(cause),
         Ok(
             TemporalOutcome::WindowLimitReached(_)
             | TemporalOutcome::Pending
@@ -950,7 +953,8 @@ pub fn search_partner(
             }
             fault @ ClosedVerdict::Fault(_) => return PartnerSearch::Stopped(fault),
             stopped @ (ClosedVerdict::MatchUndetermined { .. }
-            | ClosedVerdict::Incomplete { .. }) => {
+            | ClosedVerdict::Incomplete { .. }
+            | ClosedVerdict::FamilyIncomplete(_)) => {
                 let at = stop_position(&stopped);
                 if undecided
                     .as_ref()
@@ -984,6 +988,7 @@ fn stop_position(verdict: &ClosedVerdict) -> u64 {
     match verdict {
         ClosedVerdict::MatchUndetermined { position }
         | ClosedVerdict::Incomplete { position, .. } => *position,
+        ClosedVerdict::FamilyIncomplete(_) => 0,
         _ => 0,
     }
 }

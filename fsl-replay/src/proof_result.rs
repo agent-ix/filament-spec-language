@@ -710,6 +710,8 @@ impl SettlementBasis {
 /// FR-331's reason a run has no completed result.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum IncompleteCause {
+    /// A family-specific semantic cause reported an incomplete result.
+    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -764,6 +766,7 @@ impl IncompleteCause {
     #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::FamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
@@ -1114,6 +1117,7 @@ impl UnavailabilityCause {
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::Pending
             | TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => None,
         }
     }

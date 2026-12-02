@@ -71,6 +71,9 @@ pub(super) fn read(
         FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
             Err(LetterStop::Incomplete(incomplete))
         }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+            LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause.as_ref())),
+        ),
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(Reading::Undefined(
             UndefinedCause::Family(cause.undefined_record()),
         )),

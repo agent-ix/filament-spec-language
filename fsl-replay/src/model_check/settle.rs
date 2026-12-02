@@ -808,6 +808,10 @@ fn settle<T: SubjectTransition>(
                 ..
             }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
             Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::FamilyIncomplete(cause),
+                ..
+            }) => Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None),
+            Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
             }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
@@ -1015,6 +1019,7 @@ impl Row {
                     | IncompleteCause::RouteUnavailableRegionMdp
                     | IncompleteCause::PrecisionBudget { .. }
                     | IncompleteCause::IdleTailUndecided(_) => None,
+                    IncompleteCause::FamilySemanticIncomplete(_) => None,
                 };
                 Self::incomplete(cause, limit_reached)
             }

@@ -287,6 +287,7 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                 diagnostic_code,
                 catalog,
                 fields: fields.into_iter().collect(),
+                semantic_incomplete: None,
             }
         }
 
@@ -368,6 +369,16 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                         .iter()
                         .map(|(key, value)| (*key, value.clone())),
                 ))
+            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                let mut failure = failure(
+                    Code::StageLimitExceeded,
+                    cause.catalog_code(),
+                    cause.catalog_fields().unwrap_or_default(),
+                );
+                failure.semantic_incomplete =
+                    Some(crate::semantic_incomplete::snapshot(cause.as_ref()));
+                Err(failure)
             }
             #[cfg(seam_probe)]
             FamilyOutcome::__SeamProbe => unreachable!("probe outcome is not constructed"),
@@ -651,6 +662,13 @@ pub(crate) fn settle_model_relation_evaluation(
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause)) => {
             Ok(ModelRelationEvaluation::Undetermined(
                 crate::simulation::model::ClauseOutcome::FamilyRefused(cause.catalog_code()),
+            ))
+        }
+        FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(cause)) => {
+            Ok(ModelRelationEvaluation::Undetermined(
+                crate::simulation::model::ClauseOutcome::FamilyIncomplete(
+                    crate::semantic_incomplete::snapshot(cause.as_ref()),
+                ),
             ))
         }
         #[cfg(seam_probe)]
@@ -1776,6 +1794,7 @@ fn admit_argument_values(
                 | Value::Enum(_)
                 | Value::ClockReference(_)
                 | Value::Population(_)
+                | Value::UnavailableSequenceOccurrence
                 | Value::Uuid(_)
                 | Value::Timestamp(_) => {}
             }

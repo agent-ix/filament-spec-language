@@ -313,6 +313,7 @@ pub mod fairness;
 pub mod hyper;
 pub mod model_subject;
 pub mod probabilistic;
+pub mod semantic_incomplete;
 pub mod simulation;
 pub mod smt;
 pub mod temporal;

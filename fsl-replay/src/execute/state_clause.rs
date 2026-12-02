@@ -243,6 +243,7 @@ pub fn replay_state_clause(
         ClauseDisposition::Evaluate(CallOutcome::Refused(_)) => (Category::Refusal, None),
         ClauseDisposition::Evaluate(
             CallOutcome::Incomplete(_)
+            | CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_),
         ) => (Category::Incomplete, None),
@@ -771,7 +772,11 @@ pub(crate) fn stopped_reason(
             _ => fault("separation-evaluation-maps-to-an-outcome"),
         })?;
     Ok(match outcome {
-        CallOutcome::Incomplete(_)
+        CallOutcome::FamilyIncomplete(cause) => {
+            return Err(ReplayRefusal::FamilyIncomplete(cause));
+        }
+        CallOutcome::FamilyIncomplete(_)
+        | CallOutcome::Incomplete(_)
         | CallOutcome::RelationshipIncomplete(_)
         | CallOutcome::RelationshipLimit(_) => None,
         CallOutcome::Undefined { reason, .. } => Some(SeparationReason::UndefinedEvaluation {

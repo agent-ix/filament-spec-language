@@ -310,6 +310,7 @@ pub enum StreamStop {
 /// The outcome a read that stopped fixes for every longer prefix.
 #[derive(Clone, Debug)]
 enum Ended {
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
     Fault(filament_semantic_value::catalog::InternalFault),
@@ -506,8 +507,14 @@ impl ClauseStream {
                 Ok(())
             }
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
+            Err(Stop::FamilyIncomplete(cause)) => {
+                self.ended = Some(Ended::FamilyIncomplete(cause));
+                self.len = self.len.saturating_add(1);
+                Ok(())
+            }
             Err(stop) => {
                 self.ended = Some(match stop {
+                    Stop::FamilyIncomplete(cause) => Ended::FamilyIncomplete(cause),
                     Stop::WindowLimit(limit) => Ended::WindowLimit(limit),
                     Stop::Window(refusal) => Ended::Window(refusal),
                     Stop::Fault(internal) => Ended::Fault(internal),
@@ -892,6 +899,9 @@ impl ClauseStream {
         }
         match &self.ended {
             None => {}
+            Some(Ended::FamilyIncomplete(cause)) => {
+                return Ok(Ok(TemporalOutcome::FamilyIncomplete(cause.clone())))
+            }
             Some(Ended::WindowLimit(limit)) => {
                 return Ok(Ok(TemporalOutcome::WindowLimitReached(*limit)))
             }
@@ -1247,7 +1257,7 @@ fn refusal(stop: Stop) -> TemporalRefusal {
         Stop::ConditionRefused(at) => TemporalRefusal::ConditionRefused { at },
         Stop::Window(refusal) => TemporalRefusal::Window(refusal),
         Stop::Fault(internal) => TemporalRefusal::Fault(internal),
-        Stop::Incomplete(_) | Stop::WindowLimit(_) => {
+        Stop::Incomplete(_) | Stop::FamilyIncomplete(_) | Stop::WindowLimit(_) => {
             TemporalRefusal::Fault(fault("stream-stop-is-a-refusal"))
         }
     }
@@ -1726,6 +1736,7 @@ mod walk_tests {
         match stop {
             Stop::Fault(fault) => format!("{fault:?}"),
             Stop::Incomplete(_) => "incomplete".to_owned(),
+            Stop::FamilyIncomplete(_) => "family-semantic-incomplete".to_owned(),
             Stop::ConditionRefused(_) => "condition-refused".to_owned(),
             Stop::WindowLimit(_) => "window-limit".to_owned(),
             Stop::Window(_) => "window".to_owned(),

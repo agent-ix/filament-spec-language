@@ -125,6 +125,15 @@ pub(crate) enum TemporalWire {
         constraint: Box<RawValue>,
     },
     Incomplete,
+    /// A family semantic-incomplete cause, distinct from meter exhaustion.
+    FamilyIncomplete {
+        code: &'static str,
+        cause: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fields: Option<std::collections::BTreeMap<&'static str, String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occurrence_index: Option<usize>,
+    },
     ActivationIncomplete {
         position: u64,
         guard: CallLocation,
@@ -278,6 +287,12 @@ pub(crate) fn replay_outcome_wire(outcome: &TemporalOutcome) -> Result<Value, Ca
             }
         }
         TemporalOutcome::Incomplete(_) => TemporalWire::Incomplete,
+        TemporalOutcome::FamilyIncomplete(cause) => TemporalWire::FamilyIncomplete {
+            code: cause.code.code(),
+            cause: cause.code.cause(),
+            fields: cause.fields.clone(),
+            occurrence_index: cause.occurrence_index,
+        },
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -607,6 +622,7 @@ pub(super) fn item_counterexample(
         | TemporalVerdict::Indeterminate { .. }
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
+        | TemporalVerdict::FamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -688,6 +704,15 @@ pub(super) fn verdict_wire(
         TemporalVerdict::Incomplete(incomplete) => {
             (TemporalWire::Incomplete, Some(Outcome::metered(incomplete)))
         }
+        TemporalVerdict::FamilyIncomplete(cause) => (
+            TemporalWire::FamilyIncomplete {
+                code: cause.code.code(),
+                cause: cause.code.cause(),
+                fields: cause.fields.clone(),
+                occurrence_index: cause.occurrence_index,
+            },
+            None,
+        ),
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
         // row; no limit ran out, so its outcome names none.
         TemporalVerdict::Cancelled(_) => (TemporalWire::Incomplete, None),

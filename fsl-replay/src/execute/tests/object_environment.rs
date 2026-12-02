@@ -938,12 +938,7 @@ fn tc_1042_row_25_a_duplicate_key_precedes_a_dangling_argument() {
         },
         graph.node("n9"),
     );
-    let record = admission(
-        &failure,
-        false,
-        Code::DuplicateObject,
-        "duplicate-identity",
-    );
+    let record = admission(&failure, false, Code::DuplicateObject, "duplicate-identity");
     assert_eq!(record.fields.get("object").map(String::as_str), Some("a"));
 }
 

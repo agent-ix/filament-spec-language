@@ -209,7 +209,9 @@ pub(crate) fn references_in<'a>(
             // this collector gathers only the object-reference identities that
             // the pre-FR-230-AC-71 admission builds (QSL-3002).
             | Value::ClockReference(_)
-            | Value::Population(_) => {}
+            | Value::Population(_)
+            // This marker carries no reference payload to traverse.
+            | Value::UnavailableSequenceOccurrence => {}
         }
     }
     references

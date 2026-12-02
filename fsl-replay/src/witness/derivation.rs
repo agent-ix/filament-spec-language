@@ -154,6 +154,7 @@ fn classify_clause_outcome(
         }
         ClauseDisposition::Evaluate(
             CallOutcome::Incomplete(_)
+            | CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_),
         ) => Err(DerivationRefusal::Exhausted),

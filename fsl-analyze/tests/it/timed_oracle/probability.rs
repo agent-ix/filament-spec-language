@@ -1071,7 +1071,11 @@ fn quantile_three() -> Row {
         AtLeast(half()),
         one(),
     );
-    row.claims = row.claims.into_iter().map(|claim| claim.exact_states(half())).collect();
+    row.claims = row
+        .claims
+        .into_iter()
+        .map(|claim| claim.exact_states(half()))
+        .collect();
     row
 }
 

@@ -777,6 +777,8 @@ pub enum ModelTraceSettlement {
     /// `inconclusive`: the replay disagrees with the engine
     /// (`Verdicts`) or completed no value (`NoValue`).
     Inconclusive(DisagreementCause),
+    /// Replay stopped on a semantic family incomplete result.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// A limit stopped the replay before it settled (FR-183 "WitnessExhausted"
     /// names `max_witness_set`): no result, which FR-182 settles V-7.
     Stopped {
@@ -2208,7 +2210,8 @@ impl ProtocolReplay<'_> {
                         .loop_proof_violation(&position.state)
                         .is_some_and(|violation| {
                             violation.repeat.0 == claimed.repeat
-                                && loop_proof_failure(violation.failure) == Some(claimed.failure)
+                                && loop_proof_failure(violation.failure.clone())
+                                    == Some(claimed.failure)
                         });
                 if reproduced {
                     ModelTraceSettlement::Reproduced {
@@ -2234,6 +2237,7 @@ fn loop_proof_failure(
         Evaluated::VariantDidNotDecrease => Replayed::VariantDidNotDecrease,
         Evaluated::VariantBelowFloor => Replayed::VariantBelowFloor,
         Evaluated::EvaluationIncomplete | Evaluated::EvaluationRefused => return None,
+        Evaluated::FamilyIncomplete(_) => return None,
     })
 }
 
@@ -2632,6 +2636,9 @@ fn invariant(
         };
         let at_last = index == last;
         match (value, &payload.kind) {
+            (ConstraintValue::FamilyIncomplete(cause), _) => {
+                return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
+            }
             (ConstraintValue::Holds, _) if !at_last => {}
             (ConstraintValue::Holds, _) => return Ok(disagrees(Category::Success)),
             (ConstraintValue::Boundary, CounterexampleKind::Formula) if at_last => {
@@ -3275,7 +3282,9 @@ fn check_formula<S: SubjectSystem>(
     if open
         && !matches!(
             outcome,
-            Ok(TemporalOutcome::Violated { .. } | TemporalOutcome::Incomplete(_))
+            Ok(TemporalOutcome::Violated { .. }
+                | TemporalOutcome::Incomplete(_)
+                | TemporalOutcome::FamilyIncomplete(_))
         )
     {
         return Err(refused(ModelTraceRefusal::PrefixShort {
@@ -3554,15 +3563,16 @@ pub fn behaviour_valuations(
                                 .iter()
                                 .find_map(|(_, outcome)| match outcome {
                                     TemporalOutcome::Incomplete(incomplete) => {
-                                        Some(incomplete.clone())
+                                        Some(LetterStop::Incomplete(incomplete.clone()))
+                                    }
+                                    TemporalOutcome::FamilyIncomplete(cause) => {
+                                        Some(LetterStop::FamilyIncomplete(cause.clone()))
                                     }
                                     _ => None,
                                 });
                         match stopped {
-                            Some(incomplete) => std::ops::ControlFlow::Break(
-                                fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(
-                                    incomplete,
-                                )),
+                            Some(stop) => std::ops::ControlFlow::Break(
+                                fsl_eval::temporal::ValuationStop::Letter(stop),
                             ),
                             None => {
                                 traces.push(valuation.into());
@@ -3803,9 +3813,12 @@ fn undefined_letter<S: SubjectSystem>(
             })))
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
-        Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
-            Ok(LetterRead::NoValue)
-        }
+        Ok(
+            TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
+            | TemporalOutcome::WindowLimitReached(_),
+        )
+        | Err(_) => Ok(LetterRead::NoValue),
         Ok(_) => Ok(LetterRead::Read(None)),
     }
 }
@@ -4293,6 +4306,9 @@ fn undefined<S: SubjectSystem>(
                     });
                 }
                 Ok(ConstraintValue::Holds | ConstraintValue::Boundary) => {}
+                Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                    return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
+                }
                 Err(stop) if stop.is_internal_failure() => return Err(fault("state-constraint")),
                 Err(_) => return Ok(no_value()),
             }

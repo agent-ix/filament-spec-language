@@ -103,6 +103,9 @@ impl ModelSystem<'_> {
                         ClauseOutcome::Incomplete(incomplete) => {
                             exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
                         }
+                        ClauseOutcome::FamilyIncomplete(cause) => {
+                            return Ok(ConstraintValue::FamilyIncomplete(cause));
+                        }
                         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
                             stop(code)
                         }

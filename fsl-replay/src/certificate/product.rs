@@ -1154,6 +1154,9 @@ fn product_stop(
                 // here refuses reconstruction; it can never accept a proof.
                 ProductClosureRefusal::Recompute("constraint-undefined")
             }
+            Halt::ConstraintFamilyIncomplete(_) => {
+                ProductClosureRefusal::Recompute("constraint-family-incomplete")
+            }
             Halt::AutomatonKey(_) | Halt::Atom(_) | Halt::Encoding(_) | Halt::Fault(_) => {
                 ProductClosureRefusal::Recompute("product-halt")
             }

@@ -127,6 +127,7 @@ pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
         ClauseOutcome::Stopped(_) => "a-holds-atom-evaluation-completes",
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
+        | ClauseOutcome::FamilyIncomplete(_)
         | ClauseOutcome::Incomplete(_) => "a-holds-atom-refusal-is-a-refusal",
     }
 }

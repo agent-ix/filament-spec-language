@@ -278,9 +278,9 @@ fn false_position<L: TupleLetters>(
         )
         .map(|outcome| match outcome {
             TemporalOutcome::Violated { .. } => Ok(true),
-            stopped @ (TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) => {
-                Err(stopped)
-            }
+            stopped @ (TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
+            | TemporalOutcome::WindowLimitReached(_)) => Err(stopped),
             _ => Ok(false),
         })
     };

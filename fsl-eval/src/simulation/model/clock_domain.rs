@@ -329,7 +329,8 @@ fn collect_clock_references(
             | Value::Uuid(_)
             | Value::Timestamp(_)
             | Value::Enum(_)
-            | Value::Population(_) => {}
+            | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
         pending[first_child..].reverse();
     }

@@ -2156,6 +2156,11 @@ impl<S: SubjectSystem> Check<'_, S> {
                         let at = self.product(translation, state_key, SafetyState::Rejected)?;
                         return Err(Self::reject(CertificateRule::BadState, at));
                     }
+                    ConstraintValue::FamilyIncomplete(cause) => {
+                        return Err(Halt::Check(TemporalCertificateCheck::Stopped(
+                            IncompleteCause::FamilySemanticIncomplete(cause),
+                        )));
+                    }
                 }
             }
             SafetyItem::LoopInvariant | SafetyItem::LoopTermination => {

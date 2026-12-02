@@ -397,7 +397,8 @@ fn walk(
             | Value::Enum(_)
             | Value::Union(_)
             | Value::ClockReference(_)
-            | Value::Population(_) => {}
+            | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
     }
     Ok(())

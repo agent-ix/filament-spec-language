@@ -36,6 +36,7 @@ pub mod reduction;
 pub mod request_index;
 pub mod scalar_wire;
 pub mod selection;
+pub mod semantic_incomplete;
 pub mod serde_object;
 pub mod setting;
 pub mod source;

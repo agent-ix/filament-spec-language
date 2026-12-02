@@ -745,9 +745,12 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
             })))
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
-        Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
-            Ok(LetterRead::NoValue)
-        }
+        Ok(
+            TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
+            | TemporalOutcome::WindowLimitReached(_),
+        )
+        | Err(_) => Ok(LetterRead::NoValue),
         Ok(_) => Ok(LetterRead::Read(None)),
     }
 }

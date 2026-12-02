@@ -1174,6 +1174,7 @@ pub(crate) fn node_name<Child, Literal>(kind: &NodeKind<Child, Literal>) -> &'st
             "composite construction"
         }
         NodeKind::Collection { .. } | NodeKind::ConvertCollection { .. } => "collection operation",
+        NodeKind::Map { .. } => "map construction",
         NodeKind::Query { .. }
         | NodeKind::Fold { .. }
         | NodeKind::Flatten(_)

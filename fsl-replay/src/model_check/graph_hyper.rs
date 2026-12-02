@@ -356,7 +356,9 @@ fn replay_lasso(
     {
         TemporalOutcome::Holds => Ok(Some(true)),
         TemporalOutcome::Violated { .. } => Ok(Some(false)),
-        TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_) => Ok(None),
+        TemporalOutcome::Incomplete(_)
+        | TemporalOutcome::FamilyIncomplete(_)
+        | TemporalOutcome::WindowLimitReached(_) => Ok(None),
         TemporalOutcome::Undefined(_) => Ok(Some(false)),
         _ => Err(fault("the-HP-5-infinite-body-has-a-lasso-outcome")),
     }
@@ -901,6 +903,9 @@ fn product_halt_result(
         | Halt::Atom(_)
         | Halt::WitnessSet(_)
         | Halt::ConstraintUndefined(_) => {
+            return Err(fault("the-HP-5-product-stop-is-recoverable"));
+        }
+        Halt::ConstraintFamilyIncomplete(_) => {
             return Err(fault("the-HP-5-product-stop-is-recoverable"));
         }
     };
