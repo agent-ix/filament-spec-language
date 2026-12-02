@@ -20,6 +20,7 @@
 //! function identity.
 
 use std::collections::{BTreeMap, BTreeSet};
+use crate::check::Edge;
 
 use filament_exact::ValueType;
 use filament_semantic_value::location::{
@@ -95,7 +96,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads a
         // `ProtocolAnchor` cause's own span directly instead.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

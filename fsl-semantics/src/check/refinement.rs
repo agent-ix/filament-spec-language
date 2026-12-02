@@ -26,6 +26,7 @@
 //! the row's use once a subject supplies the universes.
 
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
+use crate::check::Edge;
 mod catalog;
 mod history;
 mod internal_list;
@@ -342,6 +343,23 @@ pub struct RefinementRefusal {
 }
 
 impl RefinementCause {
+    /// One hand-over of [`CheckCause::code`]: the cause a `Check` holds, or
+    /// the code this cause decides itself.
+    pub(super) fn code_step(&self) -> super::refusal::Step<'_, Code> {
+        match self {
+            Self::Check(cause) => super::refusal::Step::Next(cause),
+            other => super::refusal::Step::Done(other.code()),
+        }
+    }
+
+    /// One hand-over of [`CheckCause::cause`].
+    pub(super) fn cause_step(&self) -> super::refusal::TagStep<'_> {
+        match self {
+            Self::Check(cause) => super::refusal::TagStep::Next(cause),
+            other => super::refusal::TagStep::Done(other.cause()),
+        }
+    }
+
     /// The refusal code.
     pub fn code(&self) -> Code {
         match self {
@@ -2182,7 +2200,7 @@ impl Findings {
     fn refuse(&mut self, span: Span, cause: RefinementCause) {
         self.refusals.push(SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                 refinement: self.refinement.clone(),
                 span,
                 cause,
@@ -4010,7 +4028,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                         };
                         return Err(SemanticCheckRefusal {
                             location: location.clone(),
-                            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+                            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                                 refinement: self.findings.refinement.clone(),
                                 span: root_span,
                                 cause: RefinementCause::CompositeTypeMismatch { path },

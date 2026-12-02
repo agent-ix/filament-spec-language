@@ -22,6 +22,7 @@
 //! record is keyed by that node.
 
 use std::collections::BTreeMap;
+use crate::check::Edge;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
@@ -500,7 +501,7 @@ fn refusal(cause: StateGraphCause) -> SemanticCheckRefusal {
         // refusal_region` reads it directly, so this `Location` is never
         // resolved.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::StateGraph(Box::new(cause))),
+        cause: Box::new(CheckCause::StateGraph(Edge::new(cause))),
     }
 }
 

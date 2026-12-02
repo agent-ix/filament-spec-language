@@ -16,6 +16,7 @@
 //! invariant's does.
 
 use std::collections::{BTreeMap, BTreeSet};
+use crate::check::Edge;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -211,7 +212,7 @@ pub(crate) fn check_terminal<'a>(
     )
     .map_err(|refusal| SemanticCheckRefusal {
         location: refusal.location,
-        cause: Box::new(CheckCause::Terminal(Box::new(TerminalRefusal {
+        cause: Box::new(CheckCause::Terminal(Edge::new(TerminalRefusal {
             declaration: index,
             cause: *refusal.cause,
         }))),

@@ -565,7 +565,7 @@ fn a_non_boolean_guard_and_a_guard_reading_over_refuse_at_the_check() {
         let (Some(CheckCause::ProtocolObligation(cause)), None) = (last, causes.pop()) else {
             panic!("one obligation refusal for {guard}");
         };
-        *cause
+        cause.into_inner()
     };
     let ObligationCause::Clause { stage, cause, .. } = refusal("t.n") else {
         panic!("a clause refusal");

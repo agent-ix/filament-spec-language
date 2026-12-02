@@ -114,7 +114,7 @@ fn checked(profile: &str, body: &str) -> (String, CheckedTemporalClause) {
 fn refused(profile: &str, body: &str) -> (String, TemporalCause) {
     match check_in(&config_version(), profile, CONFIG_VERSION, body) {
         (text, Err(StageFailure::Refused(refusal))) => match *refusal.cause {
-            CheckCause::Temporal(cause) => (text, *cause),
+            CheckCause::Temporal(cause) => (text, cause.into_inner()),
             other => panic!("a temporal refusal, not {other:?}"),
         },
         (_, other) => panic!("{body}: a temporal refusal, not {other:?}"),

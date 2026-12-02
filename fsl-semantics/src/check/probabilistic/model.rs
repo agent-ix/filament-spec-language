@@ -13,6 +13,7 @@
 //! quantity.
 
 use filament_checked::node::{CheckedLiteral, NodeKind};
+use crate::check::Edge;
 use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, Identifier, NodeKey, Rational, Value, ValueType};
@@ -1570,7 +1571,7 @@ impl Pass<'_, '_> {
                 .convert(&magnitude, &written.unit.name, &target)
                 .map_err(|cause| SemanticCheckRefusal {
                     location: location.clone(),
-                    cause: Box::new(CheckCause::Temporal(Box::new(
+                    cause: Box::new(CheckCause::Temporal(Edge::new(
                         super::super::TemporalCause::TimeQuantity {
                             cause: Box::new(cause),
                             span: written.unit.span,

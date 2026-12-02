@@ -10174,8 +10174,6 @@ mod stack_safe {
                 expected.push(node(level, "t"));
             }
             assert_eq!(operands, expected);
-            // The deep term's own drop recurses (S-T).
-            std::mem::forget(content);
         });
     }
 
@@ -10221,7 +10219,6 @@ mod stack_safe {
                 crate::check::push_timed_reference(&mut expected, &key(level, "t"));
             }
             assert_eq!(operands, expected);
-            std::mem::forget(body);
         });
     }
 

@@ -2,6 +2,7 @@
 //! FR-300: static model-expression decisions under the enclosing S3 context.
 
 use filament_checked::node::NodeKind;
+use crate::check::Edge;
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Presence, ValueType,
 };
@@ -49,6 +50,28 @@ impl StateModelRefusal {
             }
             (CheckCause::UnknownField { .. }, false) => fsl_foundation::diagnostic::Code::IllTyped,
             (cause, _) => cause.code(),
+        }
+    }
+
+    /// One hand-over of [`CheckCause::code`]: the wrapped cause, or the code
+    /// this refusal decides itself.
+    pub(super) fn code_step(&self) -> super::refusal::Step<'_, fsl_foundation::diagnostic::Code> {
+        use super::refusal::Step;
+        use fsl_foundation::diagnostic::Code;
+        match (&self.cause, self.absent_dereferenced_model_field) {
+            (CheckCause::UnknownField { .. }, true) => Step::Done(Code::MissingDeclaration),
+            (CheckCause::UnknownField { .. }, false) => Step::Done(Code::IllTyped),
+            (cause, _) => Step::Next(cause),
+        }
+    }
+
+    /// One hand-over of [`CheckCause::cause`].
+    pub(super) fn cause_step(&self) -> super::refusal::TagStep<'_> {
+        use super::refusal::TagStep;
+        match (&self.cause, self.absent_dereferenced_model_field) {
+            (CheckCause::UnknownField { .. }, true) => TagStep::Done(Some("missing-name")),
+            (CheckCause::UnknownField { .. }, false) => TagStep::Done(Some("type-mismatch")),
+            (cause, _) => TagStep::Next(cause),
         }
     }
 
@@ -263,7 +286,7 @@ impl FamilyContract for StateModelFamily {
         let location = &request.location;
         let refuse = |at: &Location, cause| SemanticCheckRefusal {
             location: at.clone(),
-            cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
+            cause: Box::new(CheckCause::StateModel(Edge::new(StateModelRefusal {
                 cause,
                 absent_dereferenced_model_field: false,
                 receiver: None,
@@ -271,7 +294,7 @@ impl FamilyContract for StateModelFamily {
         };
         let refuse_absent_dereferenced_model_field = |at: &Location, cause| SemanticCheckRefusal {
             location: at.clone(),
-            cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
+            cause: Box::new(CheckCause::StateModel(Edge::new(StateModelRefusal {
                 cause,
                 absent_dereferenced_model_field: true,
                 receiver: None,

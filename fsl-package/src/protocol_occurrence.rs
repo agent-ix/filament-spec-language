@@ -1543,8 +1543,6 @@ mod stack_safety {
     }
 
     /// A 100,000-deep source member term adapts on a 512 KiB stack.
-    /// `MemberTerm` belongs to `fsl-semantics`, whose drop recurses, so the
-    /// test leaks the source term.
     #[test]
     fn member_term_adapts_a_deep_member_on_a_small_stack() {
         on_small_stack(|| {
@@ -1553,7 +1551,6 @@ mod stack_safety {
             assert_eq!(name.as_deref(), Some("b"));
             assert_eq!(spine(&term), DEPTH);
             drop(term);
-            std::mem::forget(member);
         });
     }
 
