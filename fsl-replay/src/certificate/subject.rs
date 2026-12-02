@@ -120,6 +120,7 @@ pub struct CheckedSubject<'a> {
 
 impl<'a> CheckedSubject<'a> {
     /// FR-120's simulation request over the checker's own model input.
+    #[implements("FR-1051-AC-4", "FR-531-AC-69")]
     pub(crate) fn simulation(&self) -> ModelSimulationRequest<'a> {
         let mut input = self.package.input();
         if let Some((budget, identity)) = &self.reference_budget {

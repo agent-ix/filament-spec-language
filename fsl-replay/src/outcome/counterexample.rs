@@ -199,6 +199,7 @@ pub struct TaskProductCounterexampleDocument {
 /// enabled transition, post-state key and positive-time lasso closure is then
 /// checked by the product's FR-237 replay path.
 #[allow(private_bounds)] // Only FR-364 subject transitions with canonical spelling are accepted.
+#[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12")]
 pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     subject: &crate::certificate::subject::CheckedSubject<'_>,
     claim: &OccurrenceKey,

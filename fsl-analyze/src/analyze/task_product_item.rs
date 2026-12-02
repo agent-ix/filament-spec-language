@@ -303,6 +303,7 @@ pub(super) fn item<'a>(
     ))
 }
 
+#[implements("FR-237-AC-10")]
 fn task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     replay_subject: &fsl_replay::CheckedSubject<'_>,
@@ -392,6 +393,7 @@ fn task_counterexample(
     reproduced.then_some((counterexample, wire))
 }
 
+#[implements("FR-237-AC-10", "FR-237-AC-12")]
 fn readmit_task_counterexample(
     subject: &fsl_replay::CheckedSubject<'_>,
     claim: &OccurrenceKey,

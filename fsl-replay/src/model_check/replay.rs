@@ -873,6 +873,13 @@ fn no_value() -> ModelTraceSettlement {
 /// # Errors
 ///
 /// [`ReplayRefusal`] as above.
+#[implements(
+    "FR-1051-AC-4",
+    "FR-128-AC-1",
+    "FR-128-AC-4",
+    "FR-128-AC-5",
+    "FR-128-AC-13"
+)]
 pub fn replay_model_trace(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -1306,6 +1313,13 @@ mod host_allocation_admission_tests {
 ///
 /// [`ReplayRefusal`] as [`replay_model_trace`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements(
+    "FR-1051-AC-4",
+    "FR-128-AC-1",
+    "FR-128-AC-4",
+    "FR-128-AC-5",
+    "FR-128-AC-13"
+)]
 pub fn replay_model_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -1512,6 +1526,13 @@ pub fn replay_model_trace_from_package(
 }
 
 /// Replay a model trace while recompiling with explicit temporal clock selections.
+#[implements(
+    "FR-1051-AC-4",
+    "FR-128-AC-1",
+    "FR-128-AC-4",
+    "FR-128-AC-5",
+    "FR-128-AC-13"
+)]
 pub fn replay_model_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -1688,6 +1709,7 @@ pub fn replay_checked_source_model_trace(
 /// the ordinary model replay entry.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+#[implements("FR-1051-AC-4", "FR-237-AC-1", "FR-237-AC-2", "FR-237-AC-4")]
 pub fn replay_timed_counterexample(
     subject: &CheckedSubject<'_>,
     reading: &TimedReplay,
@@ -1760,6 +1782,13 @@ pub fn replay_timed_counterexample(
 /// differs from the recompiled one refuses `stale_dependency`/
 /// `content-mismatch`, and an unfair lasso `invalid_runtime_input`/
 /// `invalid-value`.
+#[implements(
+    "FR-1051-AC-4",
+    "FR-217-AC-1",
+    "FR-217-AC-2",
+    "FR-217-AC-3",
+    "FR-217-AC-10"
+)]
 pub fn replay_protocol_trace(
     wire: ReplayRequestWire,
     subject: &ProtocolTraceSubject,
@@ -1778,6 +1807,13 @@ pub fn replay_protocol_trace(
 }
 
 /// Replay a protocol trace while recompiling with explicit temporal clock selections.
+#[implements(
+    "FR-1051-AC-4",
+    "FR-217-AC-1",
+    "FR-217-AC-2",
+    "FR-217-AC-3",
+    "FR-217-AC-10"
+)]
 pub fn replay_protocol_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ProtocolTraceSubject,
@@ -1884,6 +1920,13 @@ pub fn replay_protocol_trace_with_temporal_selections(
 /// and its temporal clause are read from the package-native execution views.
 /// This follows the same protocol transition engine as source replay without
 /// rebuilding a source `CheckedProtocol`.
+#[implements(
+    "FR-1051-AC-4",
+    "FR-217-AC-1",
+    "FR-217-AC-2",
+    "FR-217-AC-3",
+    "FR-217-AC-10"
+)]
 pub fn replay_protocol_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -2335,6 +2378,7 @@ type PackageWithLibrary<'p> = (&'p CheckedPackage, LibraryName);
 /// FR-128's recompile and subject re-admission, then
 /// `replay` over the recompiled package, the subject's simulation request
 /// and the request's evaluation meter.
+#[implements("FR-531-AC-69")]
 fn replay_on(
     wire: ReplayRequestWire,
     reference_budget: Option<ReferenceBudget>,
@@ -2824,6 +2868,7 @@ struct FormulaReplay<'a> {
 }
 
 /// Prepare atom and activation reads from the replay's own admitted package.
+#[implements("FR-128-AC-13", "FR-531-AC-69")]
 fn own_clause_letters<'s, 'p>(
     system: &'s ModelSystem<'p>,
     clause: &'s fsl_semantics::check::CheckedTemporalClause,
@@ -2851,6 +2896,7 @@ fn own_clause_letters<'s, 'p>(
     letters.map_err(|_| fault("the-replayed-checked-clause-has-letters"))
 }
 
+#[implements("FR-531-AC-69")]
 fn finish_own_letters(
     letters: Option<&ClauseLetters<'_, '_>>,
     original: Result<ModelTraceReplayResult, ReplayRefusal>,

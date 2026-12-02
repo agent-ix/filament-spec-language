@@ -339,6 +339,7 @@ impl<'a> ClauseSubject<'a> {
     /// # Errors
     ///
     /// [`ReplayRefusal`] as `replay_model_trace` refuses it.
+    #[implements("FR-128-AC-13")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
@@ -487,6 +488,7 @@ pub(super) struct ReplayInputs<'r, 'a> {
 }
 
 /// Retain the caller's original resource handle without copying its ledger.
+#[implements("FR-531-AC-69")]
 pub(crate) fn replay_budget(input: &ModelCheckInput<'_>) -> Option<ReferenceBudget> {
     input
         .reference_budget()
@@ -505,6 +507,7 @@ pub(crate) struct ReplayShape {
 
 /// FR-128's replay of `payload` over the same source and subject, for the
 /// item `shape` names.
+#[implements("FR-128-AC-13")]
 pub(super) fn replay_over(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
@@ -775,6 +778,7 @@ pub(crate) struct ProtocolReplayInputs<'r, 'a> {
 /// FR-217's replay of the protocol counterexample `payload` over the same
 /// source and subject, for the item `shape` names: the protocol analogue of
 /// [`replay_over`].
+#[implements("FR-217-AC-10")]
 pub(crate) fn replay_protocol_over(
     inputs: &ProtocolReplayInputs<'_, '_>,
     shape: ReplayShape,
@@ -1113,6 +1117,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// # Errors
     ///
     /// [`ReplayRefusal`] as `replay_model_trace_from_package` refuses it.
+    #[implements("FR-128-AC-13")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,

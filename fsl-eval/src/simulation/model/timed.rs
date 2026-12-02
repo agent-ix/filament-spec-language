@@ -816,6 +816,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     /// As [`Self::with_max_clocks`].
+    #[implements("FR-480-AC-22", "FR-125-AC-13")]
     pub fn in_package_with_max_clocks(
         system: &'s ModelSystem<'a>,
         model: &str,
