@@ -55,6 +55,7 @@ base64 = "0.22"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10.9"
+smallvec = "1.16.0"
 
 # `Por::visible` and `Por::candidate_seeded_by` let a test read the visibility
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on

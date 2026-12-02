@@ -6,9 +6,13 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use fsl_eval::simulation::StateKey;
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -40,6 +44,14 @@ pub(crate) struct Scratch {
     store: &'static str,
     removed: bool,
 }
+
+/// Exact model keys retained by spill-mode nodes through stable file offsets.
+#[derive(Debug)]
+pub(crate) struct StateKeyStore {
+    file: Arc<File>,
+}
+
+const STATE_KEY_SEGMENT: u64 = u64::MAX;
 
 /// A breadth-first FIFO that moves its pending node handles to disk when its
 /// explicit resident-memory ceiling is crossed.
@@ -100,8 +112,7 @@ impl SeenSet {
                     let stored_index =
                         u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
                     let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                    let stored = read_seen_key(keys, offset, len)?;
-                    if stored == identity {
+                    if seen_key_matches(keys, offset, len, identity)? {
                         return usize::try_from(stored_index)
                             .map(Some)
                             .map_err(|_| invalid_segment("seen-set", "verify"));
@@ -504,6 +515,14 @@ impl Scratch {
             .map_err(|error| failure(store, "create", error, Some(segment)))
     }
 
+    /// Create the exact-key spool inside the run's private scratch directory.
+    #[implements("FR-126-AC-34", "FR-126-AC-35")]
+    pub(crate) fn create_state_key_store(&self) -> Result<StateKeyStore, SpillStorageError> {
+        Ok(StateKeyStore {
+            file: Arc::new(self.create_segment("seen-set", STATE_KEY_SEGMENT)?),
+        })
+    }
+
     /// Remove this run's scratch before returning its model-check result.
     #[implements("FR-126-AC-34")]
     pub(crate) fn remove(&mut self) -> Result<(), SpillStorageError> {
@@ -528,6 +547,67 @@ impl Scratch {
         *segment = None;
         Ok(())
     }
+}
+
+impl StateKeyStore {
+    /// Append one canonical state key and return its stable byte range.
+    #[implements("FR-126-AC-34")]
+    pub(crate) fn append(&mut self, key: &[u8]) -> Result<(u64, u64), SpillStorageError> {
+        inject("seen-set", "write", Some(STATE_KEY_SEGMENT))?;
+        let offset = self
+            .file
+            .metadata()
+            .map_err(|error| failure("seen-set", "verify", error, Some(STATE_KEY_SEGMENT)))?
+            .len();
+        let len = u64::try_from(key.len()).unwrap_or(u64::MAX);
+        write_at_all(&self.file, &len.to_le_bytes(), offset)
+            .and_then(|_| write_at_all(&self.file, key, offset.saturating_add(8)))
+            .map_err(|error| failure("seen-set", "write", error, Some(STATE_KEY_SEGMENT)))?;
+        Ok((offset.saturating_add(8), len))
+    }
+
+    /// Keep an exact certificate key as a range in the run's state-key spool.
+    pub(crate) fn reference(&self, offset: u64, len: u64) -> Result<StateKey, SpillStorageError> {
+        let len = usize::try_from(len).map_err(|_| invalid_segment("seen-set", "read"))?;
+        StateKey::from_file_range(Arc::clone(&self.file), offset, len)
+            .map_err(|error| failure("seen-set", "read", error, Some(STATE_KEY_SEGMENT)))
+    }
+
+    /// Read one canonical state key by its stable byte range.
+    #[implements("FR-126-AC-34")]
+    pub(crate) fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, SpillStorageError> {
+        inject("seen-set", "read", Some(STATE_KEY_SEGMENT))?;
+        let len = usize::try_from(len).map_err(|_| invalid_segment("seen-set", "read"))?;
+        let mut bytes = vec![0; len];
+        let mut read = 0;
+        while read < bytes.len() {
+            let at = offset.saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
+            let count = self
+                .file
+                .read_at(&mut bytes[read..], at)
+                .map_err(|error| failure("seen-set", "read", error, Some(STATE_KEY_SEGMENT)))?;
+            if count == 0 {
+                return Err(invalid_segment("seen-set", "read"));
+            }
+            read = read.saturating_add(count);
+        }
+        Ok(bytes)
+    }
+}
+
+fn write_at_all(file: &File, mut bytes: &[u8], mut offset: u64) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let written = file.write_at(bytes, offset)?;
+        if written == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "state-key spool write made no progress",
+            ));
+        }
+        bytes = &bytes[written..];
+        offset = offset.saturating_add(u64::try_from(written).unwrap_or(u64::MAX));
+    }
+    Ok(())
 }
 
 impl Drop for Scratch {
@@ -579,11 +659,12 @@ fn append_seen_key(
     Ok(offset)
 }
 
-fn read_seen_key(
+fn seen_key_matches(
     keys: &mut File,
     offset: u64,
     expected_len: u64,
-) -> Result<Vec<u8>, SpillStorageError> {
+    identity: &[u8],
+) -> Result<bool, SpillStorageError> {
     let segment = 0;
     inject("seen-set", "read", Some(segment))?;
     let mut header = [0; 16];
@@ -594,11 +675,21 @@ fn read_seen_key(
     if stored_len != expected_len {
         return Err(invalid_segment("seen-set", "verify"));
     }
-    let len = usize::try_from(stored_len).map_err(|_| invalid_segment("seen-set", "verify"))?;
-    let mut identity = vec![0; len];
-    keys.read_exact(&mut identity)
-        .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
-    Ok(identity)
+    if usize::try_from(stored_len).ok() != Some(identity.len()) {
+        return Ok(false);
+    }
+    let mut buffer = [0; 4096];
+    let mut compared = 0;
+    while compared < identity.len() {
+        let count = (identity.len() - compared).min(buffer.len());
+        keys.read_exact(&mut buffer[..count])
+            .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
+        if buffer[..count] != identity[compared..compared + count] {
+            return Ok(false);
+        }
+        compared += count;
+    }
+    Ok(true)
 }
 
 fn read_seen_slot(

@@ -1165,6 +1165,25 @@ mod tests {
         assert_eq!(run_safety(&world, true).expect("runs"), (work(4, 8), 0));
     }
 
+    /// Exact spill shares model keys across per-object product states without
+    /// changing the sorted closure certificate.
+    #[test]
+    #[trace("FR-126-AC-34", "TC-3245")]
+    fn exact_spill_preserves_multi_instance_closure_certificate() {
+        let parser = ParserContext::new();
+        let world = ring_safety(2, 2, &parser).expect("the ring builds");
+        let clause = first_clause(&world).expect("the world has a clause");
+        let letters = FieldLetters::new(&world, "Cell", "v", |value| value >= 0);
+        let item = ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        };
+        let exact = check_item_with_options(&world, item, None, None).expect("exact run");
+        let spilled = check_item_with_options(&world, item, None, Some(1024)).expect("spill run");
+
+        assert_eq!(spilled, exact);
+    }
+
     #[test]
     #[trace("NFR-141-AC-10")]
     fn liveness_smallest_size_holds_under_weak_fairness() {

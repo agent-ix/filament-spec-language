@@ -38,8 +38,8 @@ use fsl_replay::{
     replay_model_trace_with_temporal_selections, settle_model_check, CertificateRequest,
     CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit,
     ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceSettlement, ModelTraceSubject,
-    ModelTraceValue, ReachedLimit, ReplayLimits, SmtEncodingLimits, TemporalCounterexample,
-    TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    ModelTraceValue, ProofCertificate, ReachedLimit, ReplayLimits, SmtEncodingLimits,
+    TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -121,8 +121,9 @@ fn holds(outcome: &ModelCheckOutcome) -> u64 {
     }
 }
 
-/// FR-126-AC-33 (TC-3244): a clean fingerprint search cannot produce a proof.
-#[trace("TC-3244", "FR-126-AC-33")]
+/// FR-126-AC-33/34 (TC-3244/3245): clean fingerprint searches settle
+/// inconclusively, and exact spill preserves the full closure certificate.
+#[trace("TC-3244", "TC-3245", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
 fn clean_fingerprint_search_settles_with_seed_and_key_count() {
     let world = model_world::World::new(
@@ -138,7 +139,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
     let letters = Letters::new(&world.clauses[0], vec![Box::new(|_, _| Some(true))]);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
-    let run = |bits, spill_memory_ceiling_bytes| {
+    let run = |fingerprint, spill_memory_ceiling_bytes| {
         check_model(
             ModelCheckRequest {
                 subject: world.subject(&["c"], UNLIMITED),
@@ -150,7 +151,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
                 },
                 max_depth: None,
                 limits: ModelCheckLimits::default(),
-                fingerprint: Some(FingerprintOptions { bits, seed }),
+                fingerprint,
                 spill_memory_ceiling_bytes,
                 reductions: Default::default(),
                 smt_encoding: Default::default(),
@@ -158,11 +159,15 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
             },
             &Cancel::new(),
         )
-        .expect("fingerprint run")
+        .expect("model check run")
     };
-    let outcome = run(FingerprintBits::Bits64, None);
-    assert_eq!(outcome, run(FingerprintBits::Bits64, None));
-    let spilled = run(FingerprintBits::Bits64, Some(1024));
+    let fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed,
+    });
+    let outcome = run(fingerprint, None);
+    assert_eq!(outcome, run(fingerprint, None));
+    let spilled = run(fingerprint, Some(1024));
     assert_eq!(
         spilled, outcome,
         "frontier and seen-set reads preserve settlement"
@@ -179,6 +184,49 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
             } if fingerprint_seed == [0x11; 32]
         ),
         "fingerprint settlement differs: {outcome:?}"
+    );
+    let exact = run(None, None);
+    let exact_spilled = run(None, Some(1024));
+    let (
+        ModelCheckOutcome::Holds {
+            certificate: left,
+            stats: left_stats,
+        },
+        ModelCheckOutcome::Holds {
+            certificate: right,
+            stats: right_stats,
+        },
+    ) = (&exact_spilled, &exact)
+    else {
+        panic!("exact and spilled searches both settle Holds");
+    };
+    assert_eq!(
+        left_stats, right_stats,
+        "exact spill preserves search stats"
+    );
+    let (ProofCertificate::Closure(left), ProofCertificate::Closure(right)) = (left, right) else {
+        panic!("exact and spilled searches both return closure certificates");
+    };
+    let mismatch = left
+        .states
+        .iter()
+        .zip(&right.states)
+        .position(|(left, right)| left != right);
+    assert!(
+        mismatch.is_none() && left.states.len() == right.states.len(),
+        "exact spill preserves certificate: lengths {} vs {}; first mismatch {:?}",
+        left.states.len(),
+        right.states.len(),
+        mismatch.map(|index| {
+            let left = &left.states[index];
+            let right = &right.states[index];
+            (
+                index,
+                left.model_state.as_bytes().len(),
+                right.model_state.as_bytes().len(),
+                left.automaton_state == right.automaton_state,
+            )
+        })
     );
 }
 

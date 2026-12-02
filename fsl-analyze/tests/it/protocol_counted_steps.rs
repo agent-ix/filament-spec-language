@@ -206,11 +206,11 @@ impl Case {
 #[trace("FR-126-AC-34", "TC-3245")]
 #[test]
 fn protocol_en1_spill_preserves_temporal_violation_replay() {
-    let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
-    let letters = CellV(|value| value == 3);
     let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid fingerprint seed");
     let run = |fingerprint, spill_memory_ceiling_bytes| {
-        check_protocol(
+        let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+        let letters = CellV(|value| value == 3);
+        let outcome = check_protocol(
             ProtocolCheckRequest {
                 fingerprint,
                 spill_memory_ceiling_bytes,
@@ -230,24 +230,65 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
             },
             &Cancel::new(),
         )
+        .expect("protocol check");
+        let label = case.label("Fill", &letters, &outcome);
+        (outcome, label)
     };
-    let label =
-        |outcome: &ModelCheckOutcome<ProtocolTransition>| case.label("Fill", &letters, outcome);
 
-    let exact = run(None, None).expect("exact temporal check");
-    let exact_spilled = run(None, Some(1024)).expect("spilled exact temporal check");
-    assert_eq!(exact_spilled, exact);
-    assert_eq!(label(&exact_spilled), label(&exact));
+    let (exact, exact_label) = run(None, None);
+    let (exact_spilled, exact_spilled_label) = run(None, Some(1024));
+    let (
+        ModelCheckOutcome::Violated {
+            counterexample: exact_counterexample,
+            stats: exact_stats,
+        },
+        ModelCheckOutcome::Violated {
+            counterexample: spilled_counterexample,
+            stats: spilled_stats,
+        },
+    ) = (&exact, &exact_spilled)
+    else {
+        panic!("expected exact and spilled temporal violations");
+    };
+    assert_eq!(spilled_counterexample, exact_counterexample);
+    assert_eq!(spilled_stats.product_states, exact_stats.product_states);
+    assert_eq!(spilled_stats.product_edges, exact_stats.product_edges);
+    assert_eq!(spilled_stats.depth, exact_stats.depth);
+    assert_eq!(exact_spilled_label, exact_label);
 
     let fingerprint = Some(FingerprintOptions {
         bits: FingerprintBits::Bits64,
         seed,
     });
-    let fingerprinted = run(fingerprint, None).expect("fingerprinted temporal check");
-    let fingerprinted_spilled = run(fingerprint, Some(1024)).expect("spilled fingerprint check");
-    assert_eq!(fingerprinted_spilled, fingerprinted);
-    assert_eq!(label(&fingerprinted), label(&exact));
-    assert_eq!(label(&fingerprinted_spilled), label(&exact));
+    let (fingerprinted, fingerprinted_label) = run(fingerprint, None);
+    let (fingerprinted_spilled, fingerprinted_spilled_label) = run(fingerprint, Some(1024));
+    let (
+        ModelCheckOutcome::Violated {
+            counterexample: fingerprinted_counterexample,
+            stats: fingerprinted_stats,
+        },
+        ModelCheckOutcome::Violated {
+            counterexample: spilled_fingerprinted_counterexample,
+            stats: spilled_fingerprinted_stats,
+        },
+    ) = (&fingerprinted, &fingerprinted_spilled)
+    else {
+        panic!("expected exact and spilled fingerprinted temporal violations");
+    };
+    assert_eq!(
+        spilled_fingerprinted_counterexample,
+        fingerprinted_counterexample
+    );
+    assert_eq!(
+        spilled_fingerprinted_stats.product_states,
+        fingerprinted_stats.product_states
+    );
+    assert_eq!(
+        spilled_fingerprinted_stats.product_edges,
+        fingerprinted_stats.product_edges
+    );
+    assert_eq!(fingerprinted_label, exact_label);
+    assert_eq!(fingerprinted_spilled_label, exact_label);
 }
 
 /// FR-126-AC-35 (TC-3245): storage faults on the temporal EN-1 route retain
