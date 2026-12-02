@@ -106,8 +106,9 @@ filament-observation = { workspace = true }
 # FR-660: acceptance reads the pinned standard only through its published
 # file API; production code has no need for this dependency.
 filament-specification = { workspace = true }
-# Non-core request-file intake exercised by the root acceptance tests.
-fsl-command = { path = "fsl-command" }
+# Non-core request-file intake exercised by the root acceptance tests. The
+# plan certificate and replay cases inject faults through test-only support.
+fsl-command = { path = "fsl-command", features = ["test-support"] }
 # Tests drive the checked-package temporal evidence call, and the population
 # fixture example supplies S3's reward evaluator. No shipped module uses it.
 fsl-eval = { path = "fsl-eval" }
