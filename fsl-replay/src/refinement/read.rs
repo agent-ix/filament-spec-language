@@ -542,7 +542,9 @@ mod tests {
                     concrete: crate::checked_subject(&concrete_request, Vec::new())
                         .expect("the original checked owner is retained"),
                     refinement: world.refinement().name().to_owned(),
-                    abstract_initial: vec![world.abstract_initial()],
+                    abstract_initial: crate::AbstractInitial::Snapshots(vec![
+                        world.abstract_initial()
+                    ]),
                 },
                 abstract_protocol_binding: None,
                 limits: crate::ModelCheckLimits {
