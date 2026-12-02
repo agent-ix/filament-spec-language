@@ -38,9 +38,9 @@ fn reward_fraction() -> Row {
     // respectively 1 and 3. The reply's landing at 12 is outside it.
     rewarded(
         "3447-reward-fraction",
-        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.5",
+        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25",
         Payoff::RewardFraction("P1", "cost", 5),
-        AtMost(half()),
+        AtMost(ratio(1, 4)),
         ratio(3, 4),
     )
 }
@@ -65,7 +65,7 @@ fn row_3447_accumulate_concrete_rewards_hand() {
     assert_hand(&accumulate(3));
 }
 
-#[trace("FSpec-FR-421-AC-8", "FR-254-AC-5")]
+#[trace("FSpec-FR-421-AC-8", "FSpec-FR-407-AC-23")]
 #[test]
 fn row_3447_accumulate_concrete_rewards_routes() {
     assert_routes(&accumulate(4));
@@ -90,7 +90,7 @@ fn row_3447_delay_fraction_concrete_stamps_hand() {
     assert_hand(&delay_fraction());
 }
 
-#[trace("FSpec-FR-421-AC-8", "FR-254-AC-5")]
+#[trace("FSpec-FR-421-AC-8", "FSpec-FR-407-AC-20")]
 #[test]
 fn row_3447_delay_fraction_concrete_stamps_routes() {
     assert_routes(&delay_fraction());
