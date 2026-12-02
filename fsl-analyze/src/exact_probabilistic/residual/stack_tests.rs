@@ -9,9 +9,9 @@ use std::cell::RefCell;
 
 use super::{
     advance, chain_sum, decimal, encode, encode_bytes, has_clock_atom, has_operator, jcs,
-    monitor_key, nnf, normalize, read as read_at, read_key, read_member, read_obligation, retag,
-    shape, start, tail_truth, time_lock_value, EncodedBytes, Formula, KeyRefusal, Kind, Nnf,
-    Obligation, Operands, Operator, Place, Residual, Source, Window,
+    monitor_key, nnf, normalize, pending_chain, read as read_at, read_key, read_member,
+    read_obligation, retag, shape, start, tail_truth, time_lock_value, EncodedBytes, Formula,
+    KeyRefusal, Kind, Nnf, Obligation, Operands, Operator, Place, Residual, Source, Window,
 };
 
 const DEPTH: usize = 100_000;
@@ -1257,42 +1257,6 @@ fn evaluate_recursive<T>(residual: &Residual<T>) -> bool {
     }
 }
 
-/// A residual `levels` deep with two obligations left at every level: an
-/// `and` or `or` (alternating) over an `always` obligation and the level
-/// below. Unsorted, the level below comes first and every third level
-/// repeats the obligation; sorted, the obligation comes first, once.
-fn pending_chain(levels: usize, sorted: bool) -> Residual<()> {
-    let obligation = || {
-        Residual::Pending(Obligation {
-            kind: Kind::Always,
-            occurrence: 0,
-            place: Place::ZERO,
-            tag: (),
-        })
-    };
-    let mut chain = Residual::Pending(Obligation {
-        kind: Kind::Eventually,
-        occurrence: 1,
-        place: Place::ZERO,
-        tag: (),
-    });
-    for level in 0..levels {
-        let operands = if sorted {
-            vec![obligation(), chain]
-        } else if level % 3 == 0 {
-            vec![chain, obligation(), obligation()]
-        } else {
-            vec![chain, obligation()]
-        };
-        chain = if level % 2 == 0 {
-            Residual::Or(Operands(operands))
-        } else {
-            Residual::And(Operands(operands))
-        };
-    }
-    chain
-}
-
 /// A residual 100,000 deep with two or more obligations at every level is put
 /// in normal form on a 512 KiB stack: the sort moves each level's obligation
 /// before the level below, the duplicates go, and the result is the sorted
@@ -1425,7 +1389,7 @@ fn streamed_byte_order_equals_the_order_of_the_encoded_bytes() {
 /// `RegionKey::encode`. The key bytes carry the same member the bytes of
 /// `encode_bytes` write, and `jcs(encode)` is `encode_bytes` on the deep
 /// residual and on generated shallow ones.
-#[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+#[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
     use fsl_replay::{DigitalProductKeyInput, DigitalTail, RegionKey};
@@ -1524,7 +1488,7 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
 /// The idle tail's state key is the JCS bytes of `[tag, model, member]`, as
 /// the `Value` form wrote them, and a 100,000-deep state is keyed on a
 /// 512 KiB stack.
-#[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+#[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn the_tail_state_key_is_the_jcs_of_its_array_and_a_deep_one_keys_on_a_small_stack() {
     use super::{ClockPlace, Tag, TailState};

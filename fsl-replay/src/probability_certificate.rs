@@ -3040,6 +3040,9 @@ fn rational(value: i64) -> Rational {
 }
 
 #[cfg(test)]
+mod deep_monitor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
