@@ -306,7 +306,12 @@ mod tests {
             fsl_cst::Limits::default(),
         )
         .expect("the scheduled source parses");
-        assert!(generated.is_admissible(), "{:?}", generated.diagnostics());
+        assert!(
+            generated.is_admissible(),
+            "{:?}\n--- generated source ---\n{}",
+            generated.diagnostics(),
+            generated_text
+        );
         let generated = fsl_forms::build_unit(&generated).expect("S2 reads the scheduled source");
         assert!(generated.forms().iter().any(|form| {
             matches!(form.form(), DeclarationForm::Temporal(temporal) if temporal.name.name == "FslPlanClaim0")
