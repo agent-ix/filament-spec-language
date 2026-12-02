@@ -448,8 +448,10 @@ fn an_each_key_has_a_clock_without_a_remaining_distance() {
     );
 }
 
-/// The metered policy facade preserves existing canonical identities, rather
-/// than introducing search-local state numbers or another key namespace.
+/// The metered safety and bounded policy facade preserves the shared
+/// canonical identities, rather than introducing search-local state numbers
+/// or another key namespace. Eventuality's compact source monitor is checked
+/// separately.
 #[test]
 #[trace("FSpec-FR-803", "FR-1011", "FR-1012")]
 fn source_policy_keys_match_the_shared_canonical_translations() {
@@ -469,7 +471,6 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
     }];
     for formula in [
         "always holds(c.level >= 1)",
-        "eventually[0,4] holds(c.level >= 1)",
         "always[0,4] holds(c.level >= 1)",
     ] {
         let fixture = fixture(INFINITE, "c: Counter", "on origin", formula);
@@ -494,6 +495,9 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
                         .unwrap()
                         .key(state)
                         .unwrap()
+                }
+                PolicyState::Eventually(_) => {
+                    panic!("safety and bounded fixtures must not produce eventuality states")
                 }
             };
             let bytes = policy.encode(&contexts, &[state], &mut meter).unwrap();
