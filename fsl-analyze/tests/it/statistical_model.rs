@@ -5797,7 +5797,10 @@ mod time_window_exact {
             .as_ref()
             .and_then(|token| token.undefined())
             .expect("the undefined evidence");
-        assert_eq!(undefined.evaluation.site.locus, UndefinedLocus::FractionValue);
+        assert_eq!(
+            undefined.evaluation.site.locus,
+            UndefinedLocus::FractionValue
+        );
         assert!(matches!(
             undefined.evaluation.cause,
             UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
@@ -5920,6 +5923,60 @@ mod time_window_exact {
                 "{claim}"
             );
         }
+        // The `<= 0.8` proof's FR-920 document states the workload maximum, the
+        // separate checker accepts it, and it refuses the same document with
+        // the certified value forged.
+        let claim = format!("{}<= 0.8", &W1[..W1.len() - "<= 0.25".len()]);
+        let world = send_under(None, "", "Even", &claim);
+        let record = settle(&world);
+        let terminal = record.terminal().expect("a proof");
+        let bytes = terminal
+            .exact_certificate_document()
+            .expect("a retained document")
+            .to_vec();
+        let document: Json = serde_json::from_slice(&bytes).expect("canonical JSON");
+        assert_eq!(document["objective"]["optimization"], "workload-maximum");
+        let probe = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Probe")
+            .expect("claim");
+        let identity = fsl_analyze::analyze::claim_identity(probe).expect("identity");
+        let limits = fsl_replay::ProbabilityDocumentLimits {
+            bytes: 1 << 20,
+            storage_bytes: 1 << 22,
+            states: 4096,
+            edges: 65_536,
+            scalar_bits: 1 << 20,
+            accounting: crate::timed_world::METER,
+        };
+        let check = |bytes: &[u8]| {
+            world.checker().check_document(
+                world.package.graph().probabilistic_model().claims(),
+                &identity,
+                bytes,
+                limits,
+                &Cancel::new(),
+            )
+        };
+        assert!(
+            matches!(
+                check(&bytes),
+                Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+            ),
+            "the honest document is accepted"
+        );
+        let text = String::from_utf8(bytes).expect("UTF-8 JSON");
+        let forged = text.replacen("\"numerator\":\"3\"", "\"numerator\":\"1\"", 1);
+        assert_ne!(forged, text, "the document names the value 3/4");
+        assert!(
+            !matches!(
+                check(forged.as_bytes()),
+                Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+            ),
+            "a forged value is not accepted"
+        );
     }
 
     /// FR-204-AC-37: on the region
