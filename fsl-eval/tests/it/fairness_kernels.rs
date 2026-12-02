@@ -18,6 +18,7 @@ use fsl_eval::fairness::{
     FairnessError, Graph, Identity, LassoFairness, LoopStep, Outcome, Strength, Vertex,
     VisibilityPair,
 };
+use ix_trace_rs::trace;
 
 use crate::support::automata::{letter, negated_liveness};
 
@@ -856,9 +857,9 @@ fn first_passing(graph: &Graph, constraints: &[Constraint]) -> Option<Vec<usize>
 
 /// FR-228-AC-5: on `p`, `q`, `r` with `p -> q`, `q -> p`, `r -> q` (thread
 /// `a`, identity 20 to 22) and `q -> r` (a stale load by `b`, 10), `p`
-/// accepting, the filter removes `q -> r`, decomposes into `{p, q}` and
+/// accepting, the filter removes `q -> r`, decomposes into `{p, q}` then
 /// `{r}`, and passes `{p, q}`, whose loop meets the lasso form.
-#[ix_trace_rs::trace("TC-673", "FR-228-AC-5")]
+#[trace("TC-673", "FR-228-AC-5")]
 #[test]
 fn a_load_free_sub_loop_of_a_stale_scc_passes() {
     let (graph, _) = synthesized(
@@ -914,7 +915,7 @@ fn the_passing_component_keeps_only_the_edges_the_decomposition_kept() {
 /// `s -> r`; `{p, q}` passes. With `p` the only accepting state, ADR-019
 /// FS-2 (a) rejects `{r, s}` for its missing acceptance before any
 /// fairness rule; with `s` accepting too the second level's removal shows.
-#[ix_trace_rs::trace("TC-673", "FR-228-AC-7")]
+#[trace("TC-673", "FR-228-AC-7")]
 #[test]
 fn a_second_pair_fails_only_at_the_second_level() {
     let edges = [
@@ -1040,7 +1041,7 @@ fn a_strong_constraint_and_a_visibility_pair_refine_in_one_step() {
 /// stale on `e5`, `e6`, `e7` and pair B on `e4`, `e5`, `e6`, neither fresh.
 /// The one step removes both pairs' edges, components rank by their
 /// earliest-discovered state, and the first passing component is `{1}`.
-#[ix_trace_rs::trace("TC-673", "FR-228-AC-9")]
+#[trace("TC-673", "FR-228-AC-9")]
 #[test]
 fn both_pairs_refine_in_one_step_and_components_rank_by_discovery() {
     let pair_a = Constraint::visibility([id(105), id(106), id(107)], []);
