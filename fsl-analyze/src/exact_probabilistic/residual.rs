@@ -2431,6 +2431,22 @@ impl<T, U> Fold for Retag<'_, T, U> {
 }
 
 impl ConcreteRun {
+    /// Exact obligation coordinates, in the class chain's canonical
+    /// traversal order, coalescing equal places with equal caps.
+    pub(crate) fn race_clocks(&self) -> Option<Vec<(Rational, u64)>> {
+        let mut found = Vec::new();
+        self.residual.obligations(&mut found);
+        let mut seen = Vec::new();
+        let mut clocks = Vec::new();
+        for obligation in found {
+            let cap = self.cap_of(obligation)?;
+            if !seen.contains(&(obligation.place, cap)) {
+                seen.push((obligation.place, cap));
+                clocks.push((obligation.tag.clone(), cap));
+            }
+        }
+        Some(clocks)
+    }
     /// The run at the initial key: every obligation of `member` started at
     /// position 0, so every obligation clock is 0.
     pub(super) fn start(formula: Formula, member: &Value, model_classes: &[u32]) -> Option<Self> {

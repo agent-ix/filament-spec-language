@@ -27,6 +27,7 @@
 
 mod build;
 mod class_rows;
+pub(crate) use class_rows::target as race_class_target;
 mod digital;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.

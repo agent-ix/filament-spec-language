@@ -923,6 +923,7 @@ impl FreeDelaysRace {
             .collect()
     }
 
+    #[implements("FR-202-AC-8")]
     fn free_row(
         &self,
         row: usize,

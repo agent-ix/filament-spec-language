@@ -9,16 +9,23 @@
 //! diagonal-free). The checker writes its own chain in `fsl-replay`; the two
 //! share nothing but the wire type.
 
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "wired in QSL-3496 step S2: the mixed race on regions"
-    )
-)]
-
 use super::region::Region;
 use ix_trace_rs::implements;
+
+/// The selected region of a mixed race for the concrete witness realiser.
+#[implements("FR-204-AC-10", "FR-202-AC-8")]
+pub(crate) fn target(
+    caps: &[u64],
+    places: &[fsl_replay::ClockPlace],
+    timer_cap: u64,
+    steps: u32,
+) -> Option<Vec<fsl_replay::ClockPlace>> {
+    let mut region = Region::of(caps, places)?.with_timer(timer_cap)?;
+    for _ in 0..steps {
+        region = region.successor();
+    }
+    Some(region.places())
+}
 
 /// One class of a free identity's delay in a joint class: the number of region
 /// time successors from the state's region, and the rank among the identities
@@ -33,7 +40,6 @@ pub(super) struct Class {
 /// hold, until the region repeats (every clock saturated) or `limit` regions.
 pub(super) struct Chain {
     regions: Vec<Region>,
-    unbounded: bool,
 }
 
 impl Chain {
@@ -44,12 +50,10 @@ impl Chain {
         mut next_allowed: impl FnMut(&Region, usize) -> Result<bool, E>,
     ) -> Result<Self, E> {
         let mut regions = vec![start.clone()];
-        let mut unbounded = false;
         loop {
             let last = regions.last().expect("the initial region");
             let next = last.successor();
             if next == *last {
-                unbounded = true;
                 break;
             }
             if !next_allowed(&next, regions.len())? {
@@ -57,7 +61,7 @@ impl Chain {
             }
             regions.push(next);
         }
-        Ok(Self { regions, unbounded })
+        Ok(Self { regions })
     }
     /// Enumerate classes with a caller's admission check before storing each
     /// row. No cartesian intermediate is allocated.
@@ -133,18 +137,17 @@ impl Chain {
     /// The chain from `start`: a successor joins it only when `admissible`
     /// holds of it. `limit` bounds the walk (a chain is finite: every clock
     /// saturates).
+    #[cfg(test)]
     pub(super) fn walk(
         start: &Region,
         mut admissible: impl FnMut(&Region) -> bool,
         limit: usize,
     ) -> Self {
         let mut regions = vec![start.clone()];
-        let mut unbounded = false;
         while regions.len() < limit {
             let last = regions.last().expect("a start region");
             let next = last.successor();
             if next == *last {
-                unbounded = true;
                 break;
             }
             if !admissible(&next) {
@@ -152,7 +155,7 @@ impl Chain {
             }
             regions.push(next);
         }
-        Self { regions, unbounded }
+        Self { regions }
     }
 
     pub(super) fn len(&self) -> usize {
@@ -164,11 +167,13 @@ impl Chain {
     }
 
     /// Whether the last region is the unbounded one (all clocks saturated).
+    #[cfg(test)]
     pub(super) fn is_unbounded(&self) -> bool {
-        self.unbounded
+        self.regions.last().is_some_and(Region::is_unbounded)
     }
 
     /// The `steps` at which `enabled` holds.
+    #[cfg(test)]
     pub(super) fn classes(&self, mut enabled: impl FnMut(&Region) -> bool) -> Vec<u32> {
         self.regions
             .iter()
@@ -183,81 +188,16 @@ impl Chain {
     /// identity order. Identities of equal `steps` are ordered by a weak order
     /// of their delays (before, equal, after), numbered densely from 0, except
     /// at an instant, where their delays are equal and every rank is 0.
+    #[cfg(test)]
     pub(super) fn joint(&self, per_identity: &[Vec<u32>]) -> Vec<Vec<Class>> {
-        let mut out = Vec::new();
-        if per_identity.iter().any(Vec::is_empty) {
-            return out;
-        }
-        let mut pick = vec![0_usize; per_identity.len()];
-        loop {
-            let steps: Vec<u32> = pick
-                .iter()
-                .zip(per_identity)
-                .map(|(at, choices)| choices[*at])
-                .collect();
-            self.ranked(&steps, &mut out);
-            let Some(at) = (0..pick.len())
-                .rev()
-                .find(|at| pick[*at] + 1 < per_identity[*at].len())
-            else {
-                break;
-            };
-            pick[at] += 1;
-            pick[at + 1..].iter_mut().for_each(|p| *p = 0);
-        }
-        out.sort();
-        out
-    }
-
-    fn ranked(&self, steps: &[u32], out: &mut Vec<Vec<Class>>) {
-        // The identities of each distinct `steps`, as indices.
-        let mut groups: Vec<(u32, Vec<usize>)> = Vec::new();
-        for (identity, step) in steps.iter().enumerate() {
-            match groups.iter_mut().find(|(s, _)| s == step) {
-                Some((_, members)) => members.push(identity),
-                None => groups.push((*step, vec![identity])),
-            }
-        }
-        let orders: Vec<Vec<Vec<u32>>> = groups
-            .iter()
-            .map(|(step, members)| {
-                let instant = self.region(*step as usize).is_some_and(Region::is_instant);
-                if instant {
-                    vec![vec![0; members.len()]]
-                } else {
-                    weak_orders(members.len())
-                }
-            })
-            .collect();
-        let mut at = vec![0_usize; groups.len()];
-        loop {
-            let mut ranks = vec![0_u32; steps.len()];
-            for ((_, members), (order, choice)) in groups.iter().zip(orders.iter().zip(&at)) {
-                for (member, rank) in members.iter().zip(&order[*choice]) {
-                    ranks[*member] = *rank;
-                }
-            }
-            out.push(
-                steps
-                    .iter()
-                    .zip(&ranks)
-                    .map(|(steps, rank)| Class {
-                        steps: *steps,
-                        rank: *rank,
-                    })
-                    .collect(),
-            );
-            let Some(next) = (0..at.len()).rev().find(|g| at[*g] + 1 < orders[*g].len()) else {
-                break;
-            };
-            at[next] += 1;
-            at[next + 1..].iter_mut().for_each(|c| *c = 0);
-        }
+        self.joint_bounded(per_identity, |_| Ok::<_, std::convert::Infallible>(()))
+            .expect("infallible admission")
     }
 }
 
 /// The weak orders of `count` identities as dense rank vectors (rank 0 is the
 /// earliest, equal delays share a rank): 1, 3 and 13 for 1, 2 and 3.
+#[cfg(test)]
 fn weak_orders(count: usize) -> Vec<Vec<u32>> {
     let mut out = Vec::new();
     let mut ranks = vec![0_u32; count];
@@ -341,6 +281,30 @@ mod tests {
                 .filter(|row| row[0].steps == row[1].steps && !instant(&row[0]))
                 .count(),
             6
+        );
+    }
+
+    #[trace("FR-204-AC-11", "FR-196-AC-19")]
+    #[test]
+    fn class_admission_stops_before_the_row_past_the_bound_is_stored() {
+        let (chain, enabled) = race();
+        let sets = [enabled.clone(), enabled];
+        let mut admitted = 0;
+        let stopped = chain.joint_bounded(&sets, |count| {
+            if count == 28 {
+                return Err(count);
+            }
+            admitted += 1;
+            Ok(())
+        });
+        assert_eq!(stopped, Err(28));
+        assert_eq!(admitted, 28);
+        assert_eq!(
+            chain
+                .joint_bounded(&sets, |count| if count >= 29 { Err(count) } else { Ok(()) })
+                .expect("exactly the 29 rows")
+                .len(),
+            29
         );
     }
 

@@ -6180,6 +6180,11 @@ fn replay_timed_paths(
         for mut step in path.steps {
             // Read before the realiser replaces the product's stated delay.
             let runs = step_runs(product, from, &step);
+            let realised_action = product
+                .outgoing(from)
+                .get(step.edge)
+                .map(|edge| &edge.choice)
+                .unwrap_or(&step.action);
             from = step.to;
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
@@ -6196,7 +6201,15 @@ fn replay_timed_paths(
             // A region delay edge has no fixed delay: the realiser gives it the
             // exact delay that puts the threaded valuation in the target region.
             if let Some(walk) = walk.as_ref() {
-                match walk.elapsed_of(system, claim, &step.action, &post_key, &step.elapsed) {
+                match walk.elapsed_of(
+                    system,
+                    claim,
+                    &state,
+                    realised_action,
+                    &post_key,
+                    &step.elapsed,
+                    cancel,
+                ) {
                     Some(elapsed) => step.elapsed = elapsed,
                     None => return not_yet(),
                 }

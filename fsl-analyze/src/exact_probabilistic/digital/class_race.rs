@@ -42,7 +42,7 @@ impl Builder<'_, '_, '_> {
                 None => has_free = true,
             }
         }
-        if supports.is_empty() || !has_free {
+        if !has_free || (supports.is_empty() && self.workload.is_none()) {
             return Ok(None);
         }
         supports.sort_by(|a, b| a.0.cmp(&b.0));
@@ -167,11 +167,8 @@ impl Builder<'_, '_, '_> {
             conditioned.sort_by_key(|(delay, _, _)| *delay);
             given.push((identity, conditioned));
         }
-        // A given identity with an empty conditioned window does not race.
-        // Re-enter the ordinary all-free route when every given window is empty.
-        if given.is_empty() {
-            return Ok(None);
-        }
+        // Empty given windows leave one empty draw vector, as in an all-free
+        // workload race; the row still chooses finite free delays.
         let sets: Vec<_> = free.iter().map(|(_, _, set)| set.clone()).collect();
         let classes = chain.joint_bounded(&sets, |count| -> Step<()> {
             self.poll()?;
