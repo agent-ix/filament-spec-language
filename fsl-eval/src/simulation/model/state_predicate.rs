@@ -132,19 +132,10 @@ impl ModelSystem<'_> {
             let bound = match over {
                 None => None,
                 Some(binding) => {
-                    let mut matched = None;
-                    for row in &walk.rows {
-                        if let Some(policy) = policy {
-                            policy.work(1)?;
-                        }
-                        if row.reference.universe() == binding.universe()
+                    let Some(row) = walk.rows.iter().find(|row| {
+                        row.reference.universe() == binding.universe()
                             && row.reference.object() == binding.object()
-                        {
-                            matched = Some(row);
-                            break;
-                        }
-                    }
-                    let Some(row) = matched else {
+                    }) else {
                         readings.push(PredicateReading::Undefined {
                             cause: UndefinedCause::Family(UndefinedRecord {
                                 reason: UndefinedReason::AbsentKey,
@@ -154,7 +145,6 @@ impl ModelSystem<'_> {
                         });
                         continue;
                     };
-                    super::key_budget::admit_reference_clone(&row.reference, policy)?;
                     Some(row.reference.clone())
                 }
             };

@@ -986,7 +986,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
         }
         for invariant in timed.invariants() {
-            instances_of(invariant.context_ref(), invariant.name())?;
+            instances_of(invariant.context(), invariant.name())?;
         }
         for urgency in timed.urgency() {
             if let Urgency::When { name, context, .. } = urgency {
