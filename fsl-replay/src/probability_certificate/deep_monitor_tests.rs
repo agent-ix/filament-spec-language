@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `digital_probability_product_key` with a monitor member 100,000 levels deep
-//! on a 512 KiB stack (QSL-3996): the key is written from the moved member, and
-//! each early refusal drops the member from a heap stack.
+//! Keys with a monitor member 100,000 levels deep on a 512 KiB stack (QSL-3996,
+//! QSL-4009): the digital key is written from the moved member, each early
+//! refusal drops it, and `MonitorMember` clones, compares and drops it from a
+//! heap stack.
 
 use super::{
     canonical_json, digital_probability_product_key, DigitalClockKey, DigitalDeadlineKey,
@@ -71,8 +72,8 @@ fn a_deep_monitor_is_keyed_on_a_small_stack() {
     });
 }
 
-/// Every early refusal that can follow the monitor's arrival leaves the deep
-/// member to its guard: a zero scale, two claim clocks, a clock of the wrong
+/// Every early refusal that can follow the monitor's arrival drops the deep
+/// member, through `MonitorMember`'s own `Drop`: a zero scale, two claim clocks, a clock of the wrong
 /// shape, a clock past its cap, a repeated clock, and a deadline, elapsed
 /// clock or window clock past its cap.
 #[trace("FR-356-AC-11", "TC-902")]
@@ -152,12 +153,16 @@ impl Lcg {
 
     /// A JSON value of every kind, at most `depth` levels deep.
     fn value(&mut self, depth: u32) -> Value {
-        match self.next(if depth == 0 { 4 } else { 6 }) {
+        match self.next(if depth == 0 { 8 } else { 10 }) {
             0 => Value::Null,
             1 => json!(self.next(2) == 0),
             2 => json!(self.next(1_000)),
             3 => json!(format!("s{}", self.next(50))),
-            4 => Value::Array((0..self.next(4)).map(|_| self.value(depth - 1)).collect()),
+            4 => json!(-(self.next(1_000) as i64) - 1),
+            5 => json!(i64::MAX as u64 + 1 + self.next(1_000)),
+            6 => json!(self.next(1_000) as f64 / 8.0 - 60.5),
+            7 => json!(u64::MAX - self.next(3)),
+            8 => Value::Array((0..self.next(4)).map(|_| self.value(depth - 1)).collect()),
             _ => Value::Object(
                 (0..self.next(4))
                     .map(|index| (format!("k{index}{}", self.next(3)), self.value(depth - 1)))
@@ -191,6 +196,7 @@ fn region(monitor: Option<MonitorMember>) -> RegionKey {
 #[test]
 fn a_monitor_member_clones_compares_and_keys_like_the_value_it_holds() {
     let mut stream = Lcg(7);
+    let mut written = 0;
     let mut members = Vec::new();
     for _ in 0..300 {
         members.push(stream.value(6));
@@ -227,11 +233,14 @@ fn a_monitor_member_clones_compares_and_keys_like_the_value_it_holds() {
             value,
             null,
             null
-        ]))
-        .unwrap();
-        let key = digital_probability_product_key(input(Some(value.clone()))).unwrap();
-        assert_eq!(key.as_bytes(), expected.as_slice());
+        ]));
+        // A member the canonical form refuses (a non-integer float) is refused
+        // by both paths alike.
+        let key = digital_probability_product_key(input(Some(value.clone())));
+        written += usize::from(expected.is_ok());
+        assert_eq!(key.map(|key| key.as_bytes().to_vec()), expected);
     }
+    assert!(written > 100);
 }
 
 /// Clone, `==`, drop, `RegionKey::encode`, `RegionKey::validate` and the
@@ -258,6 +267,9 @@ fn a_deep_monitor_member_clones_compares_drops_and_keys_on_a_small_stack() {
         assert!(again == key);
         let bytes = key.encode().expect("the region key encodes");
         assert_eq!(bytes, again.encode().unwrap());
+        let held = deep_monitor();
+        assert_region_bytes(&held, bytes.as_bytes());
+        quire_canonical::drop_value(held);
         let shallow = region(Some(json!(["window", ["accept"]]).into()));
         assert_eq!(key.validate(), shallow.validate());
         drop(again);
@@ -271,4 +283,75 @@ fn a_deep_monitor_member_clones_compares_drops_and_keys_on_a_small_stack() {
         drop(member);
         drop(copy);
     });
+}
+
+/// The old `Value` path's bytes for a region key holding `monitor`: the key
+/// with no monitor has `null` in the monitor slot, and the key with it has the
+/// JCS bytes of the same `Value`, built independently of `MonitorMember`.
+fn assert_region_bytes(monitor: &Value, encoded: &[u8]) {
+    let bare = region(None).encode().expect("the bare key encodes");
+    let member = canonical_json(monitor).expect("the member encodes");
+    assert_eq!(encoded.len(), bare.as_bytes().len() - 4 + member.len());
+    let mut expected = bare.as_bytes().to_vec();
+    // The monitor, accumulator and pending slots close the key: `null,null,null]`.
+    let slot = expected.len() - b"null,null,null]".len();
+    assert!(expected[slot..].starts_with(b"null,null,null]"));
+    expected.splice(slot..slot + 4, member);
+    assert_eq!(encoded, expected.as_slice());
+}
+
+/// `RegionKey::encode` writes the member's `Value` bytes, on generated members
+/// under a window monitor.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn a_region_key_writes_the_bytes_of_the_value_path() {
+    let mut stream = Lcg(11);
+    let mut encoded_count = 0;
+    for _ in 0..200 {
+        let monitor = json!(["window", stream.value(5)]);
+        let key = region(Some(monitor.clone().into()));
+        if let Ok(bytes) = key.encode() {
+            assert_region_bytes(&monitor, bytes.as_bytes());
+            encoded_count += 1;
+        }
+    }
+    assert!(encoded_count > 0);
+}
+
+/// A nest of `depth` single-key objects, or alternating objects and arrays,
+/// ending in `leaf`.
+fn nest(depth: usize, mixed: bool, leaf: Value) -> Value {
+    let mut member = leaf;
+    for level in 0..depth {
+        member = if mixed && level % 2 == 0 {
+            Value::Array(vec![json!(level), member])
+        } else {
+            let mut object = serde_json::Map::new();
+            object.insert("k".to_owned(), member);
+            Value::Object(object)
+        };
+    }
+    member
+}
+
+/// Clone, `==` and drop of members built from Object frames 100,000 deep, on a
+/// 512 KiB stack: the Object branches of the clone and the comparison.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn a_deep_object_member_clones_compares_and_drops_on_a_small_stack() {
+    for mixed in [false, true] {
+        on_small_stack(move || {
+            let original = MonitorMember::from(nest(DEPTH, mixed, json!({"a": [1.5, -2]})));
+            let copy = original.clone();
+            assert!(copy == original);
+            let other = MonitorMember::from(nest(DEPTH, mixed, json!({"a": [1.5, -3]})));
+            assert!(other != original);
+            let shorter = MonitorMember::from(nest(DEPTH - 1, mixed, json!({"a": [1.5, -2]})));
+            assert!(shorter != original);
+            drop(other);
+            drop(shorter);
+            drop(copy);
+            drop(original);
+        });
+    }
 }
