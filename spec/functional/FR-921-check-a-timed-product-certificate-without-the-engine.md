@@ -151,7 +151,10 @@ For an elapsed-quantile objective:
 - when an elapsed `<=` claim's ordinary route does not admit a digital
   product, the checker SHALL independently rebuild the region product before
   accepting a `region` vacuous certificate, and the document's route SHALL
-  match that product (FR-921-AC-20); and
+  match that product (FR-921-AC-20);
+- the checker SHALL read a `FreeDelays` free entry as a bare integer on a digital
+  document and as a class delta `{steps, rank}` on a region document, refusing
+  the other form as `Malformed` (FR-204 "Class rows", FR-196); and
 - the writer SHALL serialize an elapsed-quantile document as `conditional`
   with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all
   empty (FR-921-AC-21).

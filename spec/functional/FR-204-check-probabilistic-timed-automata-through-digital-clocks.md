@@ -119,29 +119,39 @@ unsupported cause `DelayDistribution{operation}`.
   the selected free delay remains unsupported, not stochastic
   (`FR-203-AC-17`).
 - **Class rows.** On the region route a `FreeDelays` row assigns each free
-  identity a *class delta* `{steps, rank}` in place of an integer tick. `steps`
-  is the number of region time successors (FR-922) applied to the state's
-  region to reach the region the identity's clock occupies after its delay: 0
-  is a zero delay, and the successors alternate integer-point and open
-  regions, passing every integer crossing and every live clock's nonzero
-  fraction, so the class is placed against the fractions of all live clocks.
-  `rank` orders identities of one row whose `steps` are equal: equal `steps`
-  and equal `rank` is an exact tie, equal `steps` and different `rank` a
-  strict order inside one region, and `rank` is 0 in an integer-point region.
+  identity a *class delta* `{steps, rank}` in place of an integer tick. The
+  race has its own timer `w`, reset at the state, whose constants are the
+  support points of the given identities; the region chain is over the model
+  clocks and `w`, and the region unit is the plain LCD of the clock constants
+  and the supports, so every given draw is a region boundary and a class lies
+  wholly before or wholly after each of them (ADR-038 Argument M). `steps` is
+  the number of region time successors (FR-922) applied to the state's region
+  to reach the region the identity's clock occupies after its delay: 0 is a
+  zero delay, and the successors alternate integer-point and open regions,
+  passing every integer crossing, every support point and every live clock's
+  nonzero fraction. `rank` orders identities of one row whose `steps` are
+  equal: equal `steps` and equal `rank` is an exact tie, equal `steps` and
+  different `rank` a strict order inside one region, and `rank` is 0 in an
+  integer-point region. Identities in different `steps` are ordered by
+  `steps` alone: a loser leaves no trace, so a row's joint class is one
+  `steps` per free identity and the rank among those of equal `steps` (this
+  is the one definition of joint class; ADR-038 Argument M gives the reason).
   The delay set of one free identity is the chain of successors from the
   state's region until its window closes or the region saturates; the region's
   corner vertices are used only to apply the chosen class's post-state, never
-  to name a class. A row's joint class is one delta per free identity. Every
-  class is a row: no class is pruned by dominance. An exact tie is a tie
-  decision state ("Ties under every scheduler"); under a workload no tie
-  member is carried and the weights decide. The built size is `s · c^k` row
-  choices (support size `s`, class count `c`, `k` free identities); the
-  integer-tick rows are the classes with whole delays. The witness row
-  names, among the classes of a row that attain the optimum, in this order:
-  the exit class of a maximal end component (AC-12), then the integer-tick
-  class, then the least class. A bare integer delta is the integer-tick class
-  and is the only form a digital document carries; a class delta object is
-  accepted on a region document only (FR-196, FR-921).
+  to name a class. Every class is a row: no class is pruned by dominance. An
+  exact tie is a tie decision state ("Ties under every scheduler"); under a
+  workload no tie member is carried and the weights decide. The built size is
+  `s · c^k` row choices (support size `s`, class count `c`, `k` free
+  identities); the integer-tick rows are the classes with whole delays, and
+  in the criteria below a witness row's "`B` delay `d`" (a whole number)
+  names the integer-tick class of `d`. The witness row names, among the
+  classes of a row that attain the optimum, in this order: the exit class of a
+  maximal end component (AC-12), then the least attaining integer-tick class,
+  then the least attaining class. Wire: a digital document carries a free
+  entry as a bare integer and refuses a class object as `Malformed`; a region
+  document carries it as a class object and refuses a bare integer as
+  `Malformed` (FR-196, FR-921).
 - **Pending target times.** For some admitted forms the number of pending
   target times the claim's monitor keeps can grow without bound on the region
   MDP (an interval operator nested under another, read at arbitrarily many
@@ -599,7 +609,7 @@ subject to tau. The exact bound/sharpness proof is in
 | FR-204-AC-6 | The model `Race` (`time dense unit ms`) has `phase` (`Idle` or `Done`) and `b`; the operation `A` is guarded by `phase = Idle`, sets `Done` and declares `delay Race::A ~ discrete { 2 ms: 1 }`; the operation `B` has no `delay` declaration, is guarded by `phase = Idle and x >= 1 ms` under the time invariant `x <= 3 ms` while `Idle`, sets `Done` and `b`; the workload `Both` weights `A` and `B` 1. Under `Both`, `probability >= 0.5 [eventually[0 ms, 5 ms] holds(r.b)]` settles `refuted` on the minimum `ExactValue{0}`, its witness scheduler's `FreeDelays` entry holding the one row given `[2]` to `B` delay 3 (`A` wins at 2 ms, mass 1); `probability <= 0.5` settles `refuted` on the maximum `ExactValue{1}`, its witness entry holding the row given `[2]` to `B` delay 1 (`B` wins at 1 ms, mass 1). The row given `[2]` to `B` delay 2 is the tie at `m = 2`: `B` and `A` each win with probability `1/2`. The state offers the three `FreeDelays` actions and no `WorkloadResolve`. | Test (TC-642) |
 | FR-204-AC-7 | With `B`'s guard changed to `phase = Idle and x >= 2 ms`, the choices of `B` are the delays 2 and 3, so the maximum is `1/2` (the tie) and the minimum `0`: `probability <= 0.5 [eventually[0 ms, 5 ms] holds(r.b)]` under `Both` settles `proved`, `ExactValue{1/2}`, its entry marked a maximum, and `probability <= 0.4` settles `refuted` on that maximum with the `FreeDelays` row given `[2]` to `B` delay 2 as its witness choice. The same claim `under every scheduler` is decided with `A`'s distribution applied, not refused. | Test (TC-642) |
 | FR-204-AC-8 | In `Race` with `A` declaring `delay Race::A ~ discrete { 1 ms: 1, 3 ms: 1 }`, `B` guarded by `phase = Idle and x >= 1 ms` under the invariant `x <= 3 ms` while `Idle`, and `Both` as before: `probability <= 0.7 [eventually[0 ms, 5 ms] holds(r.b)]` settles `refuted` on the maximum `ExactValue{3/4}` (with the draw `1`, `B` at delay 1 ties for `1/2`; with the draw `3`, `B` at delay 1 or 2 wins), and `probability >= 0.3` settles `refuted` on the minimum `ExactValue{1/4}` (with the draw `1`, `B` at delay 2 or 3 loses; with the draw `3`, `B` at delay 3 ties for `1/2`). | Test (TC-642) |
-| FR-204-AC-9 | Over AC-8's `Race` the initial state offers 25 `FreeDelays` actions on the region route (two rows, given `[1]` and `[3]`, each assigning `B` one of five classes of its window `[1, 3]`: 1, (1, 2), 2, (2, 3), 3; 5 × 5) and no `WorkloadResolve`; the nine integer-tick actions (`B` one of 1, 2, 3 in each row) are among them and are the digital rows' count. The witness scheduler for the maximum `3/4` holds the `FreeDelays` entry with the rows given `[1]` to `B` delay 1 and given `[3]` to `B` delay 1, and for the minimum `1/4` the rows given `[1]` to `B` delay 2 and given `[3]` to `B` delay 3 (the canonical witness rule of "Class rows": the integer-tick class where one attains, so row `[1]` names 2 although the class (1, 2) attains the minimum too). A single race whose payoff falls as `B`'s delay rises gives equal optima before and after the draw, so AC-8 cannot separate them; AC-10 does. | Test (TC-642) |
+| FR-204-AC-9 | Over AC-8's `Race` the initial state offers 25 `FreeDelays` actions on the region route (two rows, given `[1]` and `[3]`, each assigning `B` one of five classes of its window `[1, 3]`: 1, (1, 2), 2, (2, 3), 3; 5 × 5) and no `WorkloadResolve`; the nine integer-tick actions (`B` one of 1, 2, 3 in each row) are among them and are the digital rows' count. The count 25 is this fixture's: `x` is 0 at the state, so the race timer coincides with `x`; a live clock with a nonzero fraction adds classes. The witness scheduler for the maximum `3/4` holds the `FreeDelays` entry with the rows given `[1]` to `B` delay 1 and given `[3]` to `B` delay 1, and for the minimum `1/4` the rows given `[1]` to `B` delay 2 and given `[3]` to `B` delay 3 (the canonical witness rule of "Class rows": the least attaining integer-tick class, so row `[1]` names 2 although 3 and the class (1, 2) attain the minimum too). A single race whose payoff falls as `B`'s delay rises gives equal optima before and after the draw, so AC-8 cannot separate them; AC-10 does. | Test (TC-642) |
 | FR-204-AC-10 | Separating vector. The model `Detour` (`time dense unit ms`) has `phase` (`Idle`, `Half` or `Done`) and `b`. `A`, guarded by `phase = Idle`, sets `Done` and `b` and declares `delay Detour::A ~ discrete { 1 ms: 1, 3 ms: 1 }`; `B` has no `delay` declaration, is guarded by `phase = Idle and x >= 1 ms` under the time invariant `x <= 3 ms` while `Idle`, and sets `Half`; `G` and `L` are guarded by `phase = Half` and declare `delay Detour::G ~ discrete { 1 ms: 1 }` and `delay Detour::L ~ discrete { 1 ms: 1 }`; `G` sets `Done` and `b`, `L` sets `Done`. The workload `All` weights `A`, `B`, `G` and `L` 1. For `eventually[0 ms, 2 ms] holds(d.b)`, write `Q(g, d)` for the probability after the draw `g` with `B` at delay `d`: `Q(1, 1) = 3/4` (tie: `A` wins `1/2`; `B` wins `1/2`, then `G` wins the tie at 2 ms with `1/2`), `Q(1, 2) = Q(1, 3) = 1` (`A` wins at 1 ms); `Q(3, 1) = 1/2` (`B` at 1 ms, then `G` at 2 ms), `Q(3, 2) = Q(3, 3) = 0` (nothing sets `b` by 2 ms). After the draw the maximum is `(1 + 1/2)/2 = 3/4` and the minimum `(3/4 + 0)/2 = 3/8`; a choice before the draw gives `5/8`, `1/2` and `1/2` for `B` at 1, 2 and 3, so maximum `5/8` and minimum `1/2`. Under `All`, `probability <= 0.7` settles `refuted` on the maximum `ExactValue{3/4}`, its witness entry the `FreeDelays` rows given `[1]` to `B` delay 2 and given `[3]` to `B` delay 1, and with `max_witness_paths` at least 2 its path set (`A` at 1 ms, `1/2`; `B` at 1 ms then `G` at 2 ms, `1/4`) replays `refuted`; `probability >= 0.45` settles `refuted` on the minimum `ExactValue{3/8}`, its witness entry the rows given `[1]` to `B` delay 1 and given `[3]` to `B` delay 2. The witness rows are the canonical rule's ("Class rows"). A product that chose before the draw would prove both claims. | Test (TC-642) |
 | FR-204-AC-11 | Every free identity in each row. AC-6's `Race` with a second free operation `C`, guarded by `phase = Idle and x >= 1 ms` under the same invariant, setting `Done` and not `b`, and `Both` weighting `A`, `B` and `C` 1: the initial state offers 29 `FreeDelays` actions on the region route, each one row given `[2]` assigning both `B` and `C` a joint class of delays in `[1, 3]`: both whole 3 × 3 = 9, one open 2 × 3 × 2 = 12, both open in one cell (`B` before, equal to, after `C`) 2 × 3 = 6, both open in different cells 2 (the nine whole-delay actions of the digital rows are among them). The maximum is `ExactValue{1}` with the row `B` delay 1, `C` delay 2; the minimum is `ExactValue{0}` with the row `B` delay 2, `C` delay 1 (`C` wins at 1 ms). A witness row naming `B` alone refuses `invalid_runtime_input`/`invalid-value` at replay. | Test (TC-642) |
 | FR-204-AC-12 | Witness at an end component. The model `Loop` (`time dense unit ms`) has `phase` (`Idle` or `Done`) and `b`; `A`, guarded by `phase = Idle`, sets `Done` and `b` and declares `delay Loop::A ~ discrete { 2 ms: 1 }`; `B` has no `delay` declaration, is guarded by `phase = Idle and x >= 1 ms` under the time invariant `x <= 2 ms` while `Idle`, resets `x` and keeps `Idle`; the workload `Both` weights `A` and `B` 1. The initial state offers two `FreeDelays` actions, one row given `[2]` each: `B` delay 1 (`B` wins and returns to the initial state) and `B` delay 2 (tie: either order reaches `b`: `A` first sets `b`; `B` first resets `x` and `A`, still enabled, sets `b`). Both attain the maximum's upper iterate 1. The `Reach` claim `probability <= 0.9 [eventually holds(r.b)]` under `Both` settles `refuted` on the maximum `ExactValue{1}`, its witness entry the row given `[2]` to `B` delay 2 (the MEC exit, not the least delay 1), and the refutation replays `refuted`; the chain the entry `B` delay 1 would induce never reaches `b` (value `0`), which is why the least attaining delay is not the witness. | Test (TC-642) |

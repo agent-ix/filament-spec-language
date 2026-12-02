@@ -307,9 +307,10 @@ operator of FR-204, so `s · w^k` row choices (support size `s`, window size
 `w`, `k` free identities), not `(w^k)^s` actions, are built. A path step
 through the action names no given row, and replay recomputes its probability
 from the rows. On the region route a row's free entry is a class delta
-`{steps, rank}` (FR-204 "Class rows"); the integer-tick delta is the bare
-integer member `timed-product/v1` already carries, and a class delta object is
-read on a document whose route is `region` only.
+`{steps, rank}` (FR-204 "Class rows"); a digital document carries the bare
+integer member `timed-product/v1` already carries and refuses a class delta
+object as `Malformed`; a region document carries the class delta object and
+refuses a bare integer as `Malformed`.
 The mixed state offers no WorkloadResolve: the choice made before the draw is
 the FreeDelays choice whose rows all hold one assignment, so a second name for
 it would duplicate a decision. FreeDelays adds no ProductKey member: the drawn
