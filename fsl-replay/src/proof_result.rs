@@ -1230,6 +1230,17 @@ pub enum InconclusiveCause {
         /// The original numeric byte bound and full attempted input size.
         exceeded: crate::BoundExceeded,
     },
+    /// A replay re-read stopped at a stage limit other than
+    /// `replay.input_bytes` (an `i2.*` reader or native-join limit): the
+    /// refusal's code, and the limit itself, which names its setting, its
+    /// configured bound and the count the refused charge would have reached
+    /// (FR-255-AC-57, FR-255 Behavior 1).
+    ReplayRefusedAtLimit {
+        /// The refusal's catalog code.
+        code: Code,
+        /// The limit reached.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+    },
     /// A requested package or refinement identity differs from the current
     /// package or refinement identity (FR-149, FR-282, FR-331).
     StaleDependency {
@@ -1497,6 +1508,23 @@ impl InconclusiveCause {
                     exceeded: *exceeded,
                 }
             }
+            ReplayRefusal::Package(admission)
+            | ReplayRefusal::PackageWithIdentity {
+                refusal: admission, ..
+            } => match admission.limit() {
+                Some(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit),
+                },
+                None => Self::ReplayRefused(refusal.code()),
+            },
+            ReplayRefusal::Recompile { refusal: compile, .. } => match &**compile {
+                crate::spine::CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit.clone()),
+                },
+                _ => Self::ReplayRefused(refusal.code()),
+            },
             _ => Self::ReplayRefused(refusal.code()),
         }
     }
@@ -1524,7 +1552,9 @@ impl InconclusiveCause {
             Self::ProtocolAssumptionNotEstablished(_) => "protocol-assumption-not-established",
             Self::CertificateRejected { .. } => "certificate-rejected",
             Self::ReplayParity(_) => REPLAY_PARITY_KIND,
-            Self::ReplayRefused(_) | Self::ReplayRefusedAtBound { .. } => REPLAY_REFUSED_KIND,
+            Self::ReplayRefused(_)
+            | Self::ReplayRefusedAtBound { .. }
+            | Self::ReplayRefusedAtLimit { .. } => REPLAY_REFUSED_KIND,
             Self::StaleDependency { .. } => "stale-dependency",
             Self::ScalarAgrees(_) => "scalar-agrees",
             Self::SolverInconclusive { .. } => "solver-inconclusive",
@@ -1607,7 +1637,9 @@ impl InconclusiveCause {
             }
             Self::WellDefinednessUnchecked { .. } => 0,
             Self::ReplayParity(cause) => cause.measured_bytes(),
-            Self::ReplayRefused(_) | Self::ReplayRefusedAtBound { .. } => 0,
+            Self::ReplayRefused(_)
+            | Self::ReplayRefusedAtBound { .. }
+            | Self::ReplayRefusedAtLimit { .. } => 0,
             Self::ScalarAgrees(agreement) => agreement.measured_bytes(),
         }
     }

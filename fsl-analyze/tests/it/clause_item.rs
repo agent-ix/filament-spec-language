@@ -17,7 +17,7 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::Limits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, IncompleteCause, ModelCheckLimit, ModelTraceSettlement, ModelTraceValue,
+    CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement, ModelTraceValue,
     TerminalValue,
 };
 use ix_trace_rs::trace;
@@ -1402,5 +1402,97 @@ fn a_closure_violation_after_a_real_step_settles_refuted_through_its_replayed_la
     closure_round_trip(
         "always (holds(c.value = 1) implies eventually holds(c.value = 3))",
         1,
+    );
+}
+
+/// The replay of the clause's counterexample, under `work` as the run's
+/// `i2.work_units`.
+fn replay_under_work(
+    world: &World,
+    cx: &fsl_replay::TemporalCounterexample,
+    work: u64,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.read.work = work;
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    ClauseSubject::new(
+        &fsl_analyze::analyze::RunInput::source(&world.package),
+        world.binding(&["c"]),
+        limits,
+        &world.provision,
+        &key,
+        ClauseLimits::default(),
+    )
+    .expect("the package holds the clause")
+    .replay_counterexample(cx)
+}
+
+/// FR-255-AC-57: the caller's `i2.work_units` reaches the replay re-read. At
+/// a bound below what the re-read charges it refuses, naming `i2.work_units`
+/// with the bound and the attempted count (the published default of 1000000
+/// would have admitted it); at a raised bound the counterexample replays.
+#[trace("FR-255-AC-57")]
+#[test]
+fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() {
+    let world = world();
+    let record = run(&world, ClauseLimits::default());
+    let cx = record
+        .model_check
+        .as_ref()
+        .and_then(|model| model.counterexample.clone())
+        .expect("the run refutes the clause");
+
+    let refusal = replay_under_work(&world, &cx, 1000).expect_err("1000 units cannot re-read");
+    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } =
+        fsl_replay::InconclusiveCause::from_replay_refusal(&refusal)
+    else {
+        panic!("a limit refusal names its limit: {refusal:?}");
+    };
+    assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
+    assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
+    assert_eq!(limit.configured_bound(), 1000);
+    assert!(limit.actual() > 1000, "attempted {}", limit.actual());
+    let rendered = limit
+        .render(fsl_foundation::diagnostic::RequestKind::Replay)
+        .to_string();
+    assert!(rendered.contains("i2.work_units"), "{rendered}");
+
+    let replay = replay_under_work(&world, &cx, 5_000_000).expect("a raised bound replays");
+    assert!(
+        matches!(replay.settlement, ModelTraceSettlement::Reproduced { .. }),
+        "{:?}",
+        replay.settlement
+    );
+}
+
+/// FR-255-AC-57: every replay request the analysis builds carries the run's
+/// `i2.*` bounds through the one helper, and no setting native replay
+/// refuses (FR-255-AC-52).
+#[trace("FR-255-AC-57")]
+#[test]
+fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
+    use fsl_foundation::SettingLimits;
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut expected = std::collections::BTreeMap::new();
+    for (offset, (setting, _)) in limits.read.bounds().into_iter().enumerate() {
+        let bound = 7 + offset as u64;
+        assert!(limits.read.set_bound(setting, bound));
+        expected.insert(setting.name().to_owned(), bound);
+    }
+    let carried = limits.replay_stage_limits();
+    assert_eq!(carried, expected);
+    assert!(carried.keys().all(|name| name.starts_with("i2.")));
+    assert_eq!(carried.len(), 8);
+    // The request decodes every entry: none is refused as unknown.
+    let decoded = carried
+        .iter()
+        .try_fold(fsl_replay::StageLimits::default(), |limits, (name, bound)| {
+            limits.with_named(name, *bound)
+        })
+        .expect("replay carries every i2 setting");
+    assert_eq!(
+        decoded.bound(fsl_foundation::Setting::I2WorkUnits),
+        carried.get("i2.work_units").copied()
     );
 }
