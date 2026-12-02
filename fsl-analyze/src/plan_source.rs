@@ -601,7 +601,6 @@ impl<'a> SourcePlan<'a> {
     }
 
     fn evaluation_stop(&self, counter: &'static str, value: u64) -> RuleStop {
-        eprintln!("QSL-2874 diagnostic: PlanSource evaluation stop: {counter} {value}");
         match self.system.plan_cancel_cause() {
             Some(cause) => RuleStop::Cancelled(cause),
             None => RuleStop::Accounting { counter, value },
@@ -672,7 +671,6 @@ impl<'a> SourcePlan<'a> {
     }
 
     fn policy_stop(&mut self, error: PolicyStateError) -> RuleStop {
-        eprintln!("QSL-2874 diagnostic: PlanSource policy stop: {error:?}");
         match error {
             PolicyStateError::Accounting(incomplete) => {
                 self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit)
