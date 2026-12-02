@@ -28,7 +28,7 @@ fn obligation(kind: ObligationKind) -> ItemObligation<&'static str> {
     }
 }
 
-#[trace("FR-245-AC-1", "FR-1051-AC-4")]
+#[trace("FR-245-AC-1")]
 #[test]
 fn each_obligation_kind_names_its_hand_listed_item() {
     let occ = occurrence("claim");

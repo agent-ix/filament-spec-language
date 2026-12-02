@@ -59,7 +59,7 @@ fn run(world: &World, index: usize, kind: ObligationKind) -> Outcome {
 
 /// B's proof under obligation A is refused `IdentityMismatch`; B's honest
 /// proof remains accepted, and A's own run refutes A.
-#[trace("FR-245-AC-1", "FR-1051-AC-4")]
+#[trace("FR-245-AC-1")]
 #[test]
 fn f2_obligation_named_for_another_clause_is_rejected() {
     let world = two_clauses();

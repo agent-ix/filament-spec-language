@@ -376,7 +376,7 @@ pub(crate) struct CellV(pub(crate) fn(i64) -> bool);
 /// The checker reads the protocol claim from its package, so producer
 /// letters that call every state safe cannot certify `v = 0` after Fill
 /// changes it. The nonnegative invariant remains an honest control.
-#[trace("FR-1051-AC-4", "FR-338-AC-1")]
+#[trace("FR-338-AC-1")]
 #[test]
 fn protocol_closure_rejects_the_producers_lying_letters() {
     let letters = CellV(|_| true);
