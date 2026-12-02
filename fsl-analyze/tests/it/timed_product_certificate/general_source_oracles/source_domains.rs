@@ -46,7 +46,7 @@ fn collection_source(carry: bool, divergent: bool) -> World {
     };
     let pulse = if divergent { "self.x = 0 ms" } else { "true" };
     let setup_time = if carry {
-        "self.x = rational(1, 4) ms"
+        "self.x = rational(1, 2) ms"
     } else {
         "self.x > 0 ms"
     };
@@ -83,8 +83,8 @@ fn collection_source(carry: bool, divergent: bool) -> World {
 
 /// Filtering moves the second timer to slot zero with its original age.
 /// Without resetting x, every complete history has elapsed time below 1,
-/// including histories with infinitely many positive pulse delays. With the
-/// reset, setup at 1/4 and pulses every 1/2 give unbounded elapsed time.
+/// including a zero-time pulse loop after the carry. With the
+/// reset, setup at 1/2 and later pulses every 1/2 give unbounded elapsed time.
 /// Every divergent continuation has constant P=true and therefore ratio 1.
 #[trace("FR-204-AC-43", "FR-204-AC-44", "FR-921-AC-33")]
 #[test]
@@ -95,7 +95,7 @@ fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
         let timed = TimedSystem::new(&system, "M").expect("the carry source admits");
         assert!(timed.carries_clocks());
         let origin = initial(&timed);
-        let before = wait(&timed, &origin, &ratio(1, 4));
+        let before = wait(&timed, &origin, &ratio(1, 2));
         let steps = timed.steps(&before).expect("defined filter steps");
         assert!(
             steps.iter().any(|(step, _)| {
@@ -111,7 +111,7 @@ fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
             .collect();
         assert_eq!(
             survivors,
-            vec![("ts.[slot].x".to_owned(), vec![0], ratio(1, 4))]
+            vec![("ts.[slot].x".to_owned(), vec![0], ratio(1, 2))]
         );
         assert_concrete_continuation(&timed, &after, divergent);
         assert_source_value(&world, divergent);
@@ -143,9 +143,11 @@ fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
 }
 
 fn context_source(divergent: bool) -> World {
-    let mut package: Value =
-        serde_json::from_slice(&timed_world::document(&["x", "v"], &[("pulse", &["x"])]))
-            .expect("clock package");
+    let mut package: Value = serde_json::from_slice(&timed_world::document(
+        &["x", "v"],
+        &[("setup", &["phase", "v"]), ("pulse", &["x"])],
+    ))
+    .expect("clock package");
     package["types"][1]["fields"]
         .as_array_mut()
         .expect("fields")
@@ -155,24 +157,25 @@ fn context_source(divergent: bool) -> World {
     let pulse = if divergent { "self.x = 0 ms and " } else { "" };
     let body = format!(
         "{}\
-        pre Pulse using v on M::Call::pulse {{ self.x > 0 ms }}\n\
+        pre Setup using v on M::Call::setup {{ self.phase = 0 and self.x = rational(1, 2) ms }}\n\
+        post SetUp using v on M::Call::setup {{ self.phase = 1 and self.v = 0 ms and present(self.v) }}\n\
+        pre Pulse using v on M::Call::pulse {{ self.phase = 1 and self.x = rational(1, 2) ms }}\n\
         post Pulsed using v on M::Call::pulse {{ {pulse}present(self.v) }}\n\
         time invariant Bound when {{ true }} {{ self.x < 1 ms }}\n\
         {}",
         timed_world::DENSE,
         source_claim(divergent),
     );
-    timed_world::world_holding(
+    timed_world::world(
         &serde_json::to_vec(&package).expect("clock JSON"),
         PROFILES,
         &body,
-        &json!({"v": {"boolean": true}}),
     )
 }
 
-/// The clocks remain live; the postcondition requires the authentic timed
-/// presence frame. A bare-model failure cannot establish absence of a timed
-/// continuation. The unchanged x bounds all time in the first model; the
+/// Setup establishes the optional clock in every original initial variant;
+/// each later post requires the authentic timed presence frame. A bare-model
+/// failure cannot establish absence of a timed continuation. The unchanged x bounds all time in the first model; the
 /// second has a concrete half-unit reset cycle while v keeps its age.
 #[trace("FR-204-AC-43", "FR-204-AC-44", "FR-921-AC-33")]
 #[test]
@@ -182,7 +185,11 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("the timed-context source admits");
         let origin = initial(&timed);
-        assert_eq!(timed.live_clocks(origin.discrete()), 2);
+        assert_eq!(
+            timed.initial().len(),
+            2,
+            "both original optional-clock variants remain"
+        );
         assert!(
             system.actions(origin.discrete()).is_err(),
             "the bare model cannot authenticate the timed post-presence frame"
@@ -193,7 +200,9 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
             .expect("the complete timed action kernel is decided");
         assert_eq!(actions.len(), 1);
         assert!(!actions[0].draws[0].successors.is_empty());
-        assert_concrete_continuation(&timed, &origin, divergent);
+        let after = take(&timed, &wait(&timed, &origin, &ratio(1, 2)), "setup");
+        assert_eq!(timed.live_clocks(after.discrete()), 2);
+        assert_concrete_continuation(&timed, &after, divergent);
         assert_source_value(&world, divergent);
     }
 }
@@ -201,6 +210,12 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
 fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState, divergent: bool) {
     if divergent {
         let mut state = start.clone();
+        if live_clocks(timed, &state)
+            .iter()
+            .any(|(name, _, age)| name == "x" && *age == ratio(1, 2))
+        {
+            state = take(timed, &state, "pulse");
+        }
         for _ in 0..3 {
             let x = live_clocks(timed, &state)
                 .into_iter()
@@ -223,15 +238,24 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
                 .is_none(),
             "unreset x bounds every future delay and operation history"
         );
-        let after = take(timed, &wait(timed, start, &ratio(1, 4)), "pulse");
         let x_before = live_clocks(timed, start)
             .into_iter()
             .find(|(name, _, _)| name == "x")
             .expect("x");
+        let duration = if x_before.2 == ratio(1, 2) {
+            ratio(0, 1)
+        } else {
+            ratio(1, 4)
+        };
+        let after = if duration.is_zero() {
+            take(timed, start, "pulse")
+        } else {
+            take(timed, &wait(timed, start, &duration), "pulse")
+        };
         let x_after = live_clocks(timed, &after)
             .into_iter()
             .find(|(name, _, _)| name == "x")
             .expect("x");
-        assert_eq!(x_after.2, x_before.2.add(&ratio(1, 4)));
+        assert_eq!(x_after.2, x_before.2.add(&duration));
     }
 }
