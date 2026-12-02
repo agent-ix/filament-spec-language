@@ -1662,6 +1662,7 @@ fn native_integer_using(
 /// post-state field (FR-106 check 6.5's post-state rule): an integer outside
 /// its declared range is admitted exactly and recorded there instead of
 /// refused. `None` refuses it.
+#[implements("FR-1040-AC-13", "FR-106-AC-12")]
 fn admit_leaf(
     references: &mut References<'_>,
     form: RawForm<'_>,
@@ -1677,6 +1678,7 @@ fn admit_leaf(
     )
 }
 
+#[implements("FR-1040-AC-13", "FR-106-AC-12")]
 fn admit_leaf_using(
     references: &mut References<'_>,
     form: RawForm<'_>,

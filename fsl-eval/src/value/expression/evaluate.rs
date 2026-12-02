@@ -409,6 +409,7 @@ fn unavailable_clock_origin(origins: &ReferenceOrigins) -> Halt {
     })))
 }
 
+#[implements("FR-262-AC-14")]
 fn integer_copy_using(
     integer: &Integer,
     funding: (&mut dyn filament_exact::Reservation, &dyn Fn() -> Halt),
@@ -1366,6 +1367,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Lend the ordinary native allocator policy to the same task loop.
     /// Callers supply the explicit no-quota capability; physical allocator
     /// failures remain the original native errors.
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     pub(crate) fn with_ordinary_allocation(
         mut self,
         allocation: &'m mut dyn filament_exact::Reservation,
@@ -1374,6 +1376,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self
     }
 
+    #[implements("FR-262-AC-14")]
     fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
         let mut funding = self
             .native_funding
@@ -1407,6 +1410,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-230-AC-71")]
+    #[implements("FR-1040-AC-13")]
     fn clock_place_reference(
         &mut self,
         node: N,
@@ -1445,6 +1449,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         result
     }
 
+    #[implements("FR-1040-AC-13")]
     fn clock_place_reference_using(
         &self,
         node: N,

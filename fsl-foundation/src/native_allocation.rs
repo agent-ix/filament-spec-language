@@ -2,6 +2,7 @@
 //! The ordinary operation's no-quota native allocation policy.
 
 use filament_exact::{Reservation, ReservationDenied};
+use ix_trace_rs::implements;
 
 /// Permit the original native constructor's allocation without a byte quota.
 ///
@@ -13,6 +14,7 @@ use filament_exact::{Reservation, ReservationDenied};
 pub struct NoQuotaReservation;
 
 impl Reservation for NoQuotaReservation {
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
         Ok(())
     }

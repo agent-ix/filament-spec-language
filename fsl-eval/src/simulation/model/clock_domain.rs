@@ -4,6 +4,7 @@
 //! admitted owner populations and the selector range, never from a map key,
 //! an allocation ordinal or a state-node id.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -102,6 +103,7 @@ impl ModelSystem<'_> {
     /// The candidates under the exploration-derived `selectors` when the caller
     /// has them, else the declared maxima. Cached per distinct selector set, so
     /// two timed subjects with different bounds never share one.
+    #[implements("FR-1040-AC-13")]
     pub(super) fn clock_reference_candidates(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
@@ -112,6 +114,7 @@ impl ModelSystem<'_> {
         )
     }
 
+    #[implements("FR-1040-AC-13")]
     fn clock_reference_candidates_using(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
@@ -135,6 +138,7 @@ impl ModelSystem<'_> {
 
     /// The typed clock-place candidates when `value_type` contains one;
     /// `None` when those candidates cannot be enumerated.
+    #[implements("FR-1040-AC-13")]
     pub(super) fn clock_references_for(
         &self,
         value_type: &ValueType,
@@ -209,6 +213,7 @@ impl ModelSystem<'_> {
         ))
     }
 
+    #[implements("FR-1040-AC-13")]
     fn build_clock_reference_candidates(
         &self,
         selectors: Option<&ClockSelectorMaxima>,

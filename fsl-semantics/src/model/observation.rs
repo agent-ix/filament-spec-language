@@ -464,6 +464,7 @@ pub enum AdmissionFailure {
 impl AdmissionFailure {
     /// The original physical allocator request, when this failure carries one.
     /// Configured limits and semantic admission refusals have no such request.
+    #[implements("FR-1040-AC-13")]
     pub fn allocation_requested(&self) -> Option<usize> {
         let record = match self {
             Self::Refused(record) | Self::Incomplete(record) => record,
@@ -2627,6 +2628,7 @@ fn allocation_failed(requested: usize) -> AdmissionFailure {
 
 /// Preserve an original physically refused allocation as the shared record,
 /// with its requested bytes and no configured limit or setting.
+#[implements("FR-1040-AC-13")]
 pub fn allocation_failed_record(requested: usize) -> AdmissionRecord {
     admission_record(Code::ResourceExhausted, ALLOCATION_FAILED.cause())
         .with("requested", requested.to_string())
