@@ -166,10 +166,11 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
 #[test]
 #[trace("FR-355-AC-10")]
 fn obsolete_only_and_mixed_clause_fences_refuse_the_whole_inventory() {
-    for mixed in [false, true] {
+    for language in ["quire", "fsl", "Filament", "QUIRE", "", "unknown", "acme:", ":tla", "acme:tla:extra"] {
+      for mixed in [false, true] {
         let mut artifact = account(&[("obsolete", "true")], false);
         let text = String::from_utf8(artifact.bytes).expect("authored UTF-8");
-        let mut text = text.replace("```filament", "```quire");
+        let mut text = text.replace("```filament", &format!("```{language}"));
         if mixed {
             text.push_str("\n### current\n\n```filament\ntrue\n```\n");
         }
@@ -180,6 +181,7 @@ fn obsolete_only_and_mixed_clause_fences_refuse_the_whole_inventory() {
             panic!("obsolete language must be a typed refusal");
         };
         assert_eq!(cause.code(), fsl_foundation::Code::InvalidModelBinding);
+      }
     }
 }
 
