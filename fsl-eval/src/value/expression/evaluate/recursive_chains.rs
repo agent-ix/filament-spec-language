@@ -84,6 +84,7 @@ mod tests {
     impl<'a> NodeSource<'a> for Chain<'a> {
         type Child = usize;
         type Literal = CheckedLiteral;
+        type Children = std::iter::Empty<Self>;
         fn kind(self) -> &'a NodeKind<usize> {
             &self.nodes[self.index]
         }
@@ -105,7 +106,7 @@ mod tests {
         fn occurrence_ref(self) -> Option<&'a OccurrenceKey> {
             None
         }
-        fn children(self) -> Vec<Self> {
+        fn children(self) -> Self::Children {
             panic!("chain walkers follow their single operand directly")
         }
         fn try_for_each_child<E>(self, _: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
