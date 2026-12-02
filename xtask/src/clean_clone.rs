@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! NFR-017 clean-clone gate.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use ix_trace_rs::implements;
@@ -34,36 +34,75 @@ pub fn run_at(repo: &std::ffi::OsStr, rev: &str, include_examples: bool) -> Outc
 
 #[cfg(test)]
 pub(crate) fn test_tempdir() -> tempfile::TempDir {
-    fn has_ancestor_cargo_config(path: &Path) -> bool {
-        let mut dir = Some(path);
-        while let Some(path) = dir {
-            if ["config.toml", "config"]
-                .into_iter()
-                .any(|name| path.join(".cargo").join(name).exists())
-            {
-                return true;
-            }
-            dir = path.parent();
+    let override_root = std::env::var_os("TMPDIR").map(PathBuf::from);
+    test_tempdir_at(override_root.as_deref()).unwrap_or_else(|error| panic!("{error}"))
+}
+
+#[cfg(test)]
+fn test_tempdir_at(override_root: Option<&Path>) -> Result<tempfile::TempDir, String> {
+    if let Some(base) = override_root {
+        if base.as_os_str().is_empty() {
+            return Err("TMPDIR is set to an empty path".to_owned());
         }
-        false
+        return tempdir_without_ancestor_cargo_config(base);
     }
 
+    let mut failures = Vec::new();
     for base in [Path::new("/tmp"), Path::new("/var/tmp")] {
-        if !base.is_dir() {
-            continue;
-        }
-        let Ok(root) = tempfile::tempdir_in(base) else {
-            continue;
-        };
-        let Ok(path) = root.path().canonicalize() else {
-            continue;
-        };
-        if !has_ancestor_cargo_config(&path) {
-            return root;
+        match tempdir_without_ancestor_cargo_config(base) {
+            Ok(root) => return Ok(root),
+            Err(error) => failures.push(error),
         }
     }
 
-    panic!("no system temporary directory without an ancestor Cargo config")
+    Err(format!(
+        "no system temporary directory without an ancestor Cargo config: {}",
+        failures.join("; ")
+    ))
+}
+
+#[cfg(test)]
+fn tempdir_without_ancestor_cargo_config(base: &Path) -> Result<tempfile::TempDir, String> {
+    let base = base.canonicalize().map_err(|error| {
+        format!(
+            "temporary directory {} is unavailable: {error}",
+            base.display()
+        )
+    })?;
+    if !base.is_dir() {
+        return Err(format!(
+            "temporary directory {} is not a directory",
+            base.display()
+        ));
+    }
+    if has_ancestor_cargo_config(&base) {
+        return Err(format!(
+            "temporary directory {} has an ancestor Cargo config",
+            base.display()
+        ));
+    }
+
+    tempfile::tempdir_in(&base).map_err(|error| {
+        format!(
+            "cannot create a temporary directory in {}: {error}",
+            base.display()
+        )
+    })
+}
+
+#[cfg(test)]
+fn has_ancestor_cargo_config(path: &Path) -> bool {
+    let mut dir = Some(path);
+    while let Some(path) = dir {
+        if ["config.toml", "config"]
+            .into_iter()
+            .any(|name| path.join(".cargo").join(name).exists())
+        {
+            return true;
+        }
+        dir = path.parent();
+    }
+    false
 }
 
 #[cfg(test)]
@@ -664,6 +703,62 @@ mod tests {
                 .is_none(),
             "gate left entries under {}",
             path.display()
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn test_tempdir_uses_the_explicit_override() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let base = fixture.path().join("chosen-temp-root");
+        std::fs::create_dir(&base).expect("override directory");
+
+        let root = test_tempdir_at(Some(&base)).expect("explicit override is used");
+
+        assert_eq!(
+            root.path().parent(),
+            Some(base.canonicalize().expect("canonical override").as_path()),
+            "test temporary directory must be created under the selected TMPDIR"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn test_tempdir_refuses_an_explicit_override_with_ancestor_cargo_config() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let base = fixture.path().join("chosen-temp-root");
+        std::fs::create_dir(&base).expect("override directory");
+        let cargo_config = fixture.path().join(".cargo");
+        std::fs::create_dir(&cargo_config).expect("Cargo config directory");
+        std::fs::write(cargo_config.join("config.toml"), "[net]\noffline = true\n")
+            .expect("Cargo config");
+
+        let error = test_tempdir_at(Some(&base)).expect_err("ancestor config must refuse");
+
+        assert!(
+            error.contains("ancestor Cargo config"),
+            "unexpected override refusal: {error}"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397")]
+    fn test_tempdir_does_not_fall_back_when_an_explicit_override_is_unusable() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let missing = fixture.path().join("missing-temp-root");
+
+        let error = test_tempdir_at(Some(&missing)).expect_err("unusable override must refuse");
+
+        assert!(
+            error.contains(&missing.display().to_string()),
+            "refusal must name the unusable override: {error}"
+        );
+
+        let error = test_tempdir_at(Some(Path::new(""))).expect_err("empty override must refuse");
+
+        assert!(
+            error.contains("TMPDIR is set to an empty path"),
+            "unexpected empty override refusal: {error}"
         );
     }
 
