@@ -11,6 +11,8 @@ use crate::{CheckedPackage, EmitRefusal};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
+mod native;
+
 /// The wire format identifier for an emitted verification plan.
 pub const VERIFICATION_PLAN_FORMAT: &str = "filament.verification-plan/v1";
 
@@ -575,15 +577,23 @@ fn method_semantics(name: &str, bounded: bool) -> VerificationPlanMethod {
 /// Unknown fields, an unsupported format, malformed graph edges and a package
 /// identity mismatch are refused.
 #[ix_trace_rs::string_edge]
+#[implements("FR-753-AC-5")]
 pub fn read_verification_plan(
     package: &CheckedPackage,
     document: &[u8],
 ) -> Result<VerificationPlan, VerificationPlanRefusal> {
-    let plan: VerificationPlan = serde_json::from_slice(document).map_err(|error| {
-        VerificationPlanRefusal::InvalidDocument {
-            reason: error.to_string(),
-        }
-    })?;
+    let plan = native::read(document)?;
+    validate_verification_plan(package, &plan)?;
+    Ok(plan)
+}
+
+/// Re-admit a typed verification plan before executing any step, using the
+/// same format, package identity and graph checks as the document reader.
+#[implements("FR-753-AC-5")]
+pub fn validate_verification_plan(
+    package: &CheckedPackage,
+    plan: &VerificationPlan,
+) -> Result<(), VerificationPlanRefusal> {
     if plan.format != VERIFICATION_PLAN_FORMAT {
         return Err(VerificationPlanRefusal::InvalidDocument {
             reason: alloc::format!("unsupported format {:?}", plan.format),
@@ -593,14 +603,14 @@ pub fn read_verification_plan(
     if plan.package != expected {
         return Err(VerificationPlanRefusal::PackageIdentityMismatch {
             expected: expected.into(),
-            actual: plan.package,
+            actual: plan.package.clone(),
         });
     }
-    validate_graph(&plan)?;
-    Ok(plan)
+    validate_graph(plan)
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-753-AC-5")]
 fn validate_graph(plan: &VerificationPlan) -> Result<(), VerificationPlanRefusal> {
     let mut names = BTreeSet::new();
     for node in &plan.nodes {
