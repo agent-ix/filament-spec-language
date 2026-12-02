@@ -128,7 +128,12 @@ mod tests {
     #[test]
     #[trace("FR-356-AC-14")]
     fn predicate_and_clock_part_debug_preserve_all_derived_modes() {
-        let key = crate::fixture_node(654);
+        let key = filament_exact::NodeKey::new(
+            "predicate-format",
+            vec![filament_exact::PathSegment::Text("claim".into())],
+            0,
+        )
+        .expect("valid semantic predicate identity");
         let package = CheckedPredicate::of_package(
             filament_semantic_value::provenance::OccurrenceKey::new(
                 key.clone(),
