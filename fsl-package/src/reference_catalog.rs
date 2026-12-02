@@ -287,24 +287,25 @@ fn admitted_source_row(
         return Ok(false);
     };
     let package = bare.package();
-    // Reuse the source declaration parser, funding its temporary prefix
-    // before it formats one. The returned name borrows the original row.
-    let prefix_bytes = row
-        .selected_document
-        .len()
-        .checked_add(6)
-        .ok_or(ReferenceCatalogError::Allocation)?;
-    charge(core, NativeJoinChargeKind::Storage, prefix_bytes)?;
+    // Read the normalized source package prefix without allocating or
+    // splitting the complete authored declaration name.
     charge(
         owner,
         NativeJoinChargeKind::Work,
         row.original_identity.len(),
     )?;
-    charge(owner, NativeJoinChargeKind::Work, prefix_bytes)?;
-    let Some(name) = crate::source_operation::source_identity_segment(
-        &row.selected_document,
-        &row.original_identity,
-    ) else {
+    charge(
+        owner,
+        NativeJoinChargeKind::Work,
+        row.selected_document.len(),
+    )?;
+    let Some(name) = row
+        .original_identity
+        .strip_prefix("ix://")
+        .and_then(|identity| identity.strip_prefix(row.selected_document.as_ref()))
+        .and_then(|identity| identity.strip_prefix('/'))
+        .filter(|name| !name.is_empty())
+    else {
         return Ok(false);
     };
     for source in supply.identities.source_objects() {

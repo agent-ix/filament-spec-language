@@ -129,7 +129,7 @@ impl From<crate::ZoneCertificateReferenceError> for ReferenceOutputError {
 ///
 /// # Errors
 /// The original catalog admission or runtime-authentication refusal.
-#[implements("FR-940-AC-61", "FR-277-AC-14")]
+#[implements("FR-940-AC-61", "FR-277-AC-14", "FR-628-AC-4")]
 pub fn with_model_output_context<T>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     cancel: &filament_exact::Cancel,

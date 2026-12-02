@@ -3865,7 +3865,7 @@ mod tests {
         };
         let snapshot = json!({"format": "filament.state.snapshot/v1",
             "identity": {"authority": selected.authority, "identity": selected.identity},
-            "model": {"identity": source.model_selection.identity}, "observation": "current",
+            "observation": "current",
             "anchor": {"kind": "initialization", "name": "start"},
             "populations": [{"population": "bases", "complete": true,
                 "objects": [{"key": "c", "type": "Derived", "fields": {}}]}]});
