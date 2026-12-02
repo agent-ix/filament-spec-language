@@ -26,6 +26,24 @@ pub struct StepPolicy {
     atom: FormulaNodeId,
     kind: Kind,
 }
+
+/// Canonical keys retained for the two states of one eventuality policy
+/// instance. A cache belongs to one immutable policy context and instance in
+/// one source-plan run; callers must not reuse it across either boundary.
+#[derive(Default)]
+pub struct PolicyKeyCache {
+    eventual: [Option<Vec<u8>>; 2],
+}
+
+impl PolicyKeyCache {
+    fn eventual_slot(&mut self, state: PolicyState) -> Option<&mut Option<Vec<u8>>> {
+        match state {
+            PolicyState::Eventually(false) => Some(&mut self.eventual[0]),
+            PolicyState::Eventually(true) => Some(&mut self.eventual[1]),
+            PolicyState::Safety(_) | PolicyState::Bounded(_) => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Safety,
@@ -361,6 +379,13 @@ impl StepPolicy {
             kind: Kind::Bounded { kind, upper },
         })
     }
+
+    /// Whether this policy has a finite state set whose canonical keys can be
+    /// retained for the lifetime of one source-plan run.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
+    pub const fn uses_run_scoped_key_cache(&self) -> bool {
+        matches!(self.kind, Kind::Eventually)
+    }
     #[implements("FR-1012-AC-1")]
     fn owns(&self, state: PolicyState) -> bool {
         match (self.kind, state) {
@@ -585,6 +610,68 @@ impl StepPolicy {
         }
         Ok(output)
     }
+
+    /// Encode using keys retained for this policy's individual instances.
+    /// The cache slots must be bound to the same contexts in the same order
+    /// for their entire lifetime.
+    ///
+    /// # Errors
+    /// Context/state/cache cardinality or shape mismatch, or the original
+    /// accounting, cancellation, identity-byte or allocation/encoding refusal.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
+    pub fn encode_with_key_cache(
+        &self,
+        contexts: &[PolicyContext<'_>],
+        states: &[PolicyState],
+        caches: &mut [PolicyKeyCache],
+        meter: &mut Meter,
+    ) -> Result<Vec<u8>, PolicyStateError> {
+        if !matches!(self.kind, Kind::Eventually) {
+            return self.encode(contexts, states, meter);
+        }
+        let budget = Budget {
+            meter: RefCell::new(meter),
+            stopped: RefCell::new(None),
+        };
+        budget.work(1)?;
+        if contexts.len() != states.len() || contexts.len() != caches.len() {
+            return Err(PolicyStateError::Invalid);
+        }
+        for state in states {
+            budget.work(1)?;
+            if !self.owns(*state) {
+                return Err(PolicyStateError::Invalid);
+            }
+        }
+        let mut output = Vec::new();
+        budget.copy(
+            &mut output,
+            &u64::try_from(states.len())
+                .map_err(|_| PolicyStateError::Invalid)?
+                .to_le_bytes(),
+        )?;
+        for ((context, value), cache) in contexts.iter().zip(states).zip(caches.iter_mut()) {
+            let slot = cache
+                .eventual_slot(*value)
+                .ok_or(PolicyStateError::Invalid)?;
+            if slot.is_none() {
+                *slot = Some(key(context, *value, self.kind, &budget)?);
+            } else {
+                // The state-specific canonical key is unchanged. Charge the
+                // cache lookup, while output byte copies remain fully metered.
+                budget.work(1)?;
+            }
+            let encoded = slot.as_deref().ok_or(PolicyStateError::Invalid)?;
+            budget.copy(
+                &mut output,
+                &u64::try_from(encoded.len())
+                    .map_err(|_| PolicyStateError::Invalid)?
+                    .to_le_bytes(),
+            )?;
+            budget.copy(&mut output, encoded)?;
+        }
+        Ok(output)
+    }
     /// Strictly admit vector framing and every context/state; no local IDs exist.
     ///
     /// # Errors
@@ -633,6 +720,87 @@ impl StepPolicy {
             let body = members.nth(2).ok_or(PolicyStateError::Invalid)?;
             let value = self.read_state(body, &budget)?;
             let expected = key(context, value, self.kind, &budget)?;
+            if expected.len() != octets.len() {
+                return Err(PolicyStateError::Invalid);
+            }
+            for (left, right) in expected.iter().zip(octets) {
+                budget.work(1)?;
+                if left != right {
+                    return Err(PolicyStateError::Invalid);
+                }
+            }
+            budget.growth(&mut states, 1)?;
+            states.push(value);
+        }
+        if !input.is_empty() {
+            return Err(PolicyStateError::Invalid);
+        }
+        Ok(states)
+    }
+
+    /// Strictly admit a vector while reusing canonical keys for this policy's
+    /// individual instances. Input reads and byte comparisons are charged on
+    /// every call, including cache hits.
+    ///
+    /// # Errors
+    /// Malformed, unreachable, noncanonical or foreign state, or the original
+    /// accounting, cancellation, identity-byte or allocation/encoding refusal.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
+    pub fn admit_with_key_cache(
+        &self,
+        contexts: &[PolicyContext<'_>],
+        bytes: &[u8],
+        caches: &mut [PolicyKeyCache],
+        meter: &mut Meter,
+    ) -> Result<Vec<PolicyState>, PolicyStateError> {
+        if !matches!(self.kind, Kind::Eventually) {
+            return self.admit(contexts, bytes, meter);
+        }
+        let budget = Budget {
+            meter: RefCell::new(meter),
+            stopped: RefCell::new(None),
+        };
+        let mut input = bytes;
+        if caches.len() != contexts.len() || take_count(&mut input, &budget)? != contexts.len() {
+            return Err(PolicyStateError::Invalid);
+        }
+        let mut states = Vec::new();
+        for (context, cache) in contexts.iter().zip(caches.iter_mut()) {
+            let count = take_count(&mut input, &budget)?;
+            let octets = input.get(..count).ok_or(PolicyStateError::Invalid)?;
+            input = input.get(count..).ok_or(PolicyStateError::Invalid)?;
+            budget.work(octets.len())?;
+            let document = quire_canonical::read_with_reservation(
+                octets,
+                IdentityLimits::default().input_bytes,
+                &mut Provision(&budget),
+            );
+            if let Some(error) = budget.stopped.borrow_mut().take() {
+                return Err(error);
+            }
+            let document = document.map_err(|error| match error {
+                quire_canonical::ReadError::Limit(limit) => {
+                    PolicyStateError::IdentityLimit { value: limit.bound }
+                }
+                quire_canonical::ReadError::Allocation { requested } => {
+                    PolicyStateError::Encoding(Error::Allocation { requested })
+                }
+                _ => PolicyStateError::Invalid,
+            })?;
+            let Node::Array(mut members) = document.root().node() else {
+                return Err(PolicyStateError::Invalid);
+            };
+            let body = members.nth(2).ok_or(PolicyStateError::Invalid)?;
+            let value = self.read_state(body, &budget)?;
+            let slot = cache
+                .eventual_slot(value)
+                .ok_or(PolicyStateError::Invalid)?;
+            if slot.is_none() {
+                *slot = Some(key(context, value, self.kind, &budget)?);
+            } else {
+                budget.work(1)?;
+            }
+            let expected = slot.as_deref().ok_or(PolicyStateError::Invalid)?;
             if expected.len() != octets.len() {
                 return Err(PolicyStateError::Invalid);
             }
