@@ -372,7 +372,7 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
     let template =
         crate::protocol_compensation::refund("Main::Paid", "touch", 2, "false", "never", "true");
     let body = crate::fill::protocol("Pay", &template, &run, "true")
-        + "\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always[0,1] holds(true) }\n";
+        + "\ninvariant Safe using v on M::Cell at current { true }\n";
     let checked = crate::fill::package_with(
         "profile t0 = \"filament.temporal.event-position.false-extension/v1\";\n",
         &body,
@@ -431,6 +431,10 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
         ws.write("analyze.json", document.to_string().as_bytes());
         let source = analyze(&path);
         let result = source.document();
+        if defaults {
+            assert_eq!(result["items"][0]["claim_name"], "Safe", "{result}");
+            assert_eq!(label(&result["items"][0]), "proved", "{result}");
+        }
         let actual = result["items"]
             .as_array()
             .expect("items")
@@ -820,7 +824,7 @@ fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
 fn unenumerable_activation_records_preserve_the_source_refusal() {
     use fsl_eval::simulation::protocol::{ProtocolRefusal, Unsupported};
 
-    for record_type in ["Integer", "Text[0, 8; nfc]"] {
+    for record_type in ["Integer", "Option<Integer>"] {
         let body = crate::protocol_roles::unit(
             &format!("on each (trigger: {record_type}) when (true)"),
             "",
