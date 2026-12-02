@@ -389,7 +389,9 @@ impl StepPolicy {
             before,
             Some(PolicyState::Eventually(true))
                 | Some(PolicyState::Bounded(
-                    BoundedState::Accept | BoundedState::Reject | BoundedState::Open { remaining: 0 }
+                    BoundedState::Accept
+                        | BoundedState::Reject
+                        | BoundedState::Open { remaining: 0 }
                 ))
         )
     }
@@ -708,7 +710,10 @@ fn unbounded_eventually_atom(clause: &CheckedTemporalClause) -> Option<FormulaNo
         operator: UnaryTemporal::Eventually,
         interval: None,
         operand,
-    } = clause.formula().nodes().get(clause.formula().root().index())?
+    } = clause
+        .formula()
+        .nodes()
+        .get(clause.formula().root().index())?
     else {
         return None;
     };
