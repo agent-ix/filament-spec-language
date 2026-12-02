@@ -226,10 +226,13 @@ impl<'ast> Visit<'ast> for Imports {
     }
 
     fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
-        self.roots.insert(item.ident.to_string());
+        let previous_verifier_cfg = self.verifier_cfg;
+        self.verifier_cfg |= has_verus_keep_ghost_cfg(&item.attrs);
+        self.record_import(&item.ident.to_string());
         if let Some((_, rename)) = &item.rename {
             self.declared.insert(rename.to_string());
         }
+        self.verifier_cfg = previous_verifier_cfg;
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
@@ -409,6 +412,20 @@ fn the_import_scan_reports_only_undeclared_crates() {
     assert_eq!(
         unguarded_verifier_import.unguarded_verifier_imports,
         ["ordinary.rs: `vstd` import is not under `cfg(verus_keep_ghost)`"]
+    );
+
+    let mut guarded_extern_crate = Imports::default();
+    guarded_extern_crate.read(
+        "ghost_extern.rs",
+        "#[cfg(verus_keep_ghost)] extern crate vstd;",
+    );
+    assert!(guarded_extern_crate.unguarded_verifier_imports.is_empty());
+
+    let mut unguarded_extern_crate = Imports::default();
+    unguarded_extern_crate.read("ordinary_extern.rs", "extern crate vstd;");
+    assert_eq!(
+        unguarded_extern_crate.unguarded_verifier_imports,
+        ["ordinary_extern.rs: `vstd` import is not under `cfg(verus_keep_ghost)`"]
     );
 }
 
