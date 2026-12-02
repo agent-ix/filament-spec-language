@@ -539,8 +539,8 @@ pub(in crate::probability_certificate) mod tests {
         for open in [false, true] {
             let world = crate::timed_world::general_free_share_world(
                 open,
-                ">= rational(0, 1)",
-                "<= rational(1, 1)",
+                ">= rational(1, 10)",
+                "<= rational(3, 4)",
             );
             let system = world.system();
             let original = world

@@ -295,7 +295,7 @@ fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper
     package["types"][1]["operations"][0]["params"] = json!([parameter("a", "which")]);
     package["types"][1]["operations"][1]["params"] = json!([parameter("b", "hit")]);
     let activation = if each {
-        "on each (q: M::Call) when holds(q.phase = 1)"
+        "on each (q: M::Call) when (q.phase = 1)"
     } else {
         "on origin"
     };

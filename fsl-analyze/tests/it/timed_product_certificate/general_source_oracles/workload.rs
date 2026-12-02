@@ -48,9 +48,22 @@ fn general_workload_point_and_open_free_proposals_retain_their_objectives() {
         assert_eq!(proof["objective"]["optimization"], "workload");
     }
     let open =
-        timed_world::general_free_share_world(true, ">= rational(0, 1)", "<= rational(1, 1)");
-    let low = general_proof(&open, "Lower", &ratio(0, 1));
-    let high = general_proof(&open, "Upper", &ratio(1, 1));
+        timed_world::general_free_share_world(true, ">= rational(1, 10)", "<= rational(3, 4)");
+    let (low, low_key) = general_refutation_with_initial_key(&open, "Lower");
+    let (high, high_key) = general_refutation_with_initial_key(&open, "Upper");
+    for (proof, key, value) in [(&low, low_key, 0), (&high, high_key, 1)] {
+        let encoded = json!(URL_SAFE_NO_PAD.encode(key.as_bytes()));
+        let row = proof["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["state"] == encoded)
+            .unwrap();
+        assert_eq!(
+            row["value"],
+            json!({"numerator":value.to_string(),"denominator":"1"})
+        );
+    }
     assert_eq!(low["objective"]["optimization"], "workload-minimum");
     assert_eq!(high["objective"]["optimization"], "workload-maximum");
 }
@@ -159,7 +172,7 @@ fn filtered_post_world(unique: bool, every: bool) -> World {
         delay M::Call::pulse ~ discrete {{ 1 ms: 1 }};\n\
         workload One on M {{ weight Call::pulse = 1; }}\n\
         probabilistic Filtered using inf on M over (c: M::Call) under {scheduler} on origin {{ \
-        long_run_fraction holds(c.y >= 0 ms) weighted by delay >= rational(1,1) }}\n",
+        long_run_fraction holds(c.y >= 0 ms) weighted by delay >= rational(1,2) }}\n",
             timed_world::DENSE
         ),
     )
