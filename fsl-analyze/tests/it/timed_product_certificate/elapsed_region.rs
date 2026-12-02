@@ -118,6 +118,16 @@ fn skew_with_prefix(claims: &str, given_prefix: bool) -> World {
 }
 
 fn proof(world: &World, claim: &str, value: Rational, kind: &str) -> Value {
+    proof_checked(world, claim, value, kind, |doc| check(world, claim, doc))
+}
+
+fn proof_checked(
+    world: &World,
+    claim: &str,
+    value: Rational,
+    kind: &str,
+    check: impl FnOnce(&Value) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>,
+) -> Value {
     let record = settle(world, claim);
     assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
     let doc = document(&record);
@@ -128,7 +138,11 @@ fn proof(world: &World, claim: &str, value: Rational, kind: &str) -> Value {
     } else {
         assert_eq!(doc["kind"], kind, "{claim}");
     }
-    assert!(accepted(world, claim, &doc), "independent checker: {claim}");
+    let checked = check(&doc);
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "independent checker: {claim}: {checked:?}"
+    );
     doc
 }
 

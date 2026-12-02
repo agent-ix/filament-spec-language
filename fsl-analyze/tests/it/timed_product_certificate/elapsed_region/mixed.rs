@@ -5,11 +5,11 @@ use super::super::{
     is_refuted, objective_mismatch, relabelled, settle_limited, settle_witness_tampered,
 };
 use super::{
-    accepted, document_limits, key, model, parity, proof, quantile, ratio, refutation,
-    rejected_rule, set_key, settle, skew_with_prefix, structural_refusal, subsystem,
+    document_limits, key, model, parity, quantile, ratio, refutation, set_key, settle,
+    skew_with_prefix, structural_refusal, subsystem,
 };
 use crate::timed_world::{self, World};
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
@@ -19,6 +19,54 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+fn checker_limits(world: &World) -> fsl_replay::ProbabilityDocumentLimits {
+    let mut limits = document_limits();
+    // The success cases offer the checked fixture's actual work allowance.
+    // The one-million-unit control below still exercises the finite stop.
+    limits.accounting.work_units = world.system().meter_limits().work_units;
+    limits
+}
+
+fn check(
+    world: &World,
+    claim: &str,
+    doc: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let claims = world.package.graph().probabilistic_model().claims();
+    let identity = claim_identity(
+        claims
+            .iter()
+            .find(|item| item.name == claim)
+            .expect("checked claim"),
+    )
+    .expect("claim identity");
+    world.checker().check_document(
+        claims,
+        &identity,
+        &serde_json::to_vec(doc).expect("document"),
+        checker_limits(world),
+        &Cancel::new(),
+    )
+}
+
+fn proof(world: &World, claim: &str, value: Rational, kind: &str) -> Value {
+    super::proof_checked(world, claim, value, kind, |doc| check(world, claim, doc))
+}
+
+fn accepted(world: &World, claim: &str, doc: &Value) -> bool {
+    matches!(
+        check(world, claim, doc),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+    )
+}
+
+fn rejected_rule(world: &World, claim: &str, doc: &Value) -> ProbabilityCertificateRule {
+    match check(world, claim, doc) {
+        Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) => rejection.rule,
+        other => panic!("expected rejection, got {other:?}"),
+    }
+}
 
 fn public_keys(doc: &Value) {
     let rows = doc["values"].as_array().expect("values");
@@ -357,11 +405,17 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
     let subject = world.checker();
     let run =
         |limits, cancel: &Cancel| subject.check_document(claims, &identity, &bytes, limits, cancel);
-    let limits = document_limits();
+    let limits = checker_limits(&world);
     assert!(matches!(
         run(limits, &Cancel::new()),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
+    let bounded = run(document_limits(), &Cancel::new());
+    assert!(
+        matches!(bounded, Err(ProbabilityDocumentError::Accounting(ref cause))
+        if cause.limit_kind == filament_exact::LimitKind::WorkUnits && cause.limit == 1_000_000),
+        "the original finite allowance remains a typed work stop: {bounded:?}"
+    );
     for (offered, expected) in [
         (
             fsl_replay::ProbabilityDocumentLimits {
