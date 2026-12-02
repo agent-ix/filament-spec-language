@@ -746,7 +746,6 @@ fn assert_window_refutations(world: &World) {
 /// without a position there.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495 6.4: windows under a workload scheduler are not built (region_built)"]
 fn a_free_delay_instant_is_not_a_predicate_position() {
     for scheduler in ["under every scheduler", "under One"] {
         let world = empty_window_world(scheduler, " and self.x >= 3 ms", "");
@@ -755,8 +754,7 @@ fn a_free_delay_instant_is_not_a_predicate_position() {
     }
 }
 
-/// The free-delay half of the test above under every scheduler, which the
-/// window monitor builds; the workload half waits on QSL-3495 6.4.
+/// The free-delay half of the test above under every scheduler.
 #[trace("FR-204-AC-21")]
 #[test]
 fn a_free_delay_instant_is_not_a_predicate_position_under_every_scheduler() {
@@ -1189,8 +1187,21 @@ fn a_workload_refutation_through_a_resolution_replays() {
 /// `b`.
 #[trace("FR-204-AC-5", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495 6.4: windows under a workload scheduler are not built (region_built)"]
+#[ignore = "QSL-3496: the refutation of a free-delay workload window with two free operations is refused at witness replay (InvalidRuntimeInput)"]
 fn a_workload_refutes_a_window_through_the_step_inside_it() {
+    workload_window_refuted("");
+}
+
+/// The mixed half of the test above: `b` draws its delay while `a` is free,
+/// which no route builds yet (a mixed-delay workload window).
+#[trace("FR-204-AC-5", "FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3496: a mixed-delay window under a workload scheduler is not built (RegionCause::MixedDelays)"]
+fn a_workload_refutes_a_window_through_the_step_inside_it_with_a_drawn_delay() {
+    workload_window_refuted("delay M::Call::b ~ discrete { 2 ms: 1 };\n");
+}
+
+fn workload_window_refuted(delay: &str) {
     let claims = claim_under(
         "Always",
         "under W",
@@ -1202,27 +1213,25 @@ fn a_workload_refutes_a_window_through_the_step_inside_it() {
         "<= 0.5",
         "eventually[1 ms, 2 ms] holds(true)",
     );
-    for delay in ["", "delay M::Call::b ~ discrete { 2 ms: 1 };\n"] {
-        let package_document =
-            timed_world::document(&["x"], &[("a", &["phase", "x"]), ("b", &["phase"])]);
-        let body = format!(
-            "{}\
-             pre CanA using v on M::Call::a {{ self.phase = 0 }}\n\
-             post DidA using v on M::Call::a {{ self.phase = 1 and self.x = 0 ms }}\n\
-             pre CanB using v on M::Call::b {{ self.phase = 1 and self.x >= 2 ms }}\n\
-             post DidB using v on M::Call::b {{ self.phase = 2 }}\n\
-             {delay}\
-             workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
-             time invariant WaitA when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
-             time invariant WaitB when {{ self.phase = 1 }} {{ self.x <= 2 ms }}\n\
-             {claims}",
-            timed_world::DENSE,
-        );
-        let world = timed_world::world(&package_document, super::PROFILES, &body);
-        for claim in ["Always", "Eventually"] {
-            let record = settle(&world, claim);
-            assert!(is_refuted(&record), "{claim} {delay}: {record:#?}");
-        }
+    let package_document =
+        timed_world::document(&["x"], &[("a", &["phase", "x"]), ("b", &["phase"])]);
+    let body = format!(
+        "{}\
+         pre CanA using v on M::Call::a {{ self.phase = 0 }}\n\
+         post DidA using v on M::Call::a {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre CanB using v on M::Call::b {{ self.phase = 1 and self.x >= 2 ms }}\n\
+         post DidB using v on M::Call::b {{ self.phase = 2 }}\n\
+         {delay}\
+         workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+         time invariant WaitA when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+         time invariant WaitB when {{ self.phase = 1 }} {{ self.x <= 2 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(&package_document, super::PROFILES, &body);
+    for claim in ["Always", "Eventually"] {
+        let record = settle(&world, claim);
+        assert!(is_refuted(&record), "{claim} {delay}: {record:#?}");
     }
 }
 

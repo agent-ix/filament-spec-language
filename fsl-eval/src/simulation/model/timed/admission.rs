@@ -396,7 +396,8 @@ pub enum RouteChoice {
 /// free or given delays. A nested window (FR-196's window monitor, QSL-3324) is
 /// built over free or given delays. An `and`/`or` combination of bounded
 /// windows (QSL-3693) is built only over free delays. A workload window is
-/// built only when it is a single window with given delays. Free-delay elapsed
+/// built over free delays (a single or nested window), and over given delays
+/// only when it is a single window. Free-delay elapsed
 /// quantiles use the symbolic region quotient, including later activation and
 /// source time-locks. Workload and fairness capabilities remain distinct. A
 /// claim named and not built stays `incomplete`.
@@ -417,12 +418,11 @@ pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bo
                     && !conditions.fairness)
         }
         RegionCause::SingleWindow => {
-            matches!(conditions.delays, DelayClass::Given)
-                || (matches!(conditions.delays, DelayClass::Free) && !conditions.workload)
+            matches!(conditions.delays, DelayClass::Given | DelayClass::Free)
         }
         RegionCause::NestedWindow => {
-            matches!(conditions.delays, DelayClass::Free | DelayClass::Given)
-                && !conditions.workload
+            matches!(conditions.delays, DelayClass::Free)
+                || (matches!(conditions.delays, DelayClass::Given) && !conditions.workload)
         }
         RegionCause::LaterPosition | RegionCause::OtherElapsed => {
             conditions.elapsed_quantile
@@ -701,18 +701,18 @@ mod tests {
                 Ok(RouteChoice::Region)
             );
         }
-        for delays in [DelayClass::Free, DelayClass::Given] {
-            assert_eq!(
-                en5_route(
-                    RouteConditions {
-                        workload: true,
-                        ..closed(delays, F::NestedWindow, Origin)
-                    },
-                    never
-                ),
-                Ok(RouteChoice::NotBuilt(RegionCause::NestedWindow))
-            );
-        }
+        let workload_nested = |delays| RouteConditions {
+            workload: true,
+            ..closed(delays, F::NestedWindow, Origin)
+        };
+        assert_eq!(
+            en5_route(workload_nested(DelayClass::Free), never),
+            Ok(RouteChoice::Region)
+        );
+        assert_eq!(
+            en5_route(workload_nested(DelayClass::Given), never),
+            Ok(RouteChoice::NotBuilt(RegionCause::NestedWindow))
+        );
         assert_eq!(
             en5_route(closed(DelayClass::Given, F::SingleWindow, Origin), never),
             Ok(RouteChoice::Region)
@@ -751,8 +751,8 @@ mod tests {
     }
 
     /// One window not opening at zero, by hand from the table: closed, no row
-    /// admits it, so the cause is `SingleWindow`, built over free delays with
-    /// no workload and given delays under either scheduler; strict,
+    /// admits it, so the cause is `SingleWindow`, built over free or given
+    /// delays under either scheduler; strict,
     /// `STRICT_GRID_WALK` reads `Region(Strict)` under either delay class.
     #[trace("FSpec-FR-421-AC-8", "FSpec-FR-421-AC-10", "FR-204-AC-47")]
     #[test]
@@ -785,7 +785,7 @@ mod tests {
                 },
                 never
             ),
-            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+            Ok(RouteChoice::Region)
         );
         for delays in [DelayClass::Given, DelayClass::Free] {
             let strict = RouteConditions {
@@ -889,8 +889,8 @@ mod tests {
     }
 
     /// QSL-3495 6.4: a reachable time-lock is built on regions for the
-    /// deadline event, and a single window over free delays; each only under
-    /// no workload. Free elapsed quantiles additionally build later positions
+    /// deadline event (only under no workload), and a single window over free
+    /// delays (under either scheduler, QSL-3496). Free elapsed quantiles additionally build later positions
     /// and source locks. Other later forms and unsupported delay policies
     /// retain their named capability boundary.
     #[trace("FR-921-AC-5")]
@@ -962,7 +962,7 @@ mod tests {
                 },
                 never
             ),
-            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+            Ok(RouteChoice::Region)
         );
         let given = closed(DelayClass::Given, F::SingleWindow, Origin);
         assert_eq!(en5_route(given, never), Ok(RouteChoice::Region));
