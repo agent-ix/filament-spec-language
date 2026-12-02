@@ -29,6 +29,10 @@ use crate::counter::{self, Documents, UNLIMITED};
 use crate::stack_safe_support::{deep_unit, on_small_stack};
 
 const DEPTH: usize = 100_000;
+// Flat-ID sorting and source/use joins charge identifier bytes at O(N log N).
+// This fixed-depth qualification profile grants finite producer work; each
+// test still requires a complete proof and independent acceptance.
+const USE_LOCATION_WORK: u64 = 512 * 1024 * 1024;
 
 /// A right-nested Boolean expression retained inside one `holds` atom.
 /// Temporal occurrence keys store every full operand path, so putting this
@@ -104,13 +108,15 @@ impl Counter {
     }
 
     fn subject(&self) -> ModelSubject<'_> {
-        counter::subject(
+        let mut subject = counter::subject(
             &self.package,
             &self.documents,
             vec![self.initial.clone()],
             &["c"],
             UNLIMITED,
-        )
+        );
+        subject.simulation.emit.use_location_work_units = USE_LOCATION_WORK;
+        subject
     }
 
     fn system(&self) -> ModelSystem<'_> {
@@ -268,6 +274,8 @@ fn stack_safe_prove_provider_deep() {
         item.candidates = vec![candidate.clone()];
         item.options.required = true;
         let subject = world.subject();
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.emit.use_location_work_units = USE_LOCATION_WORK;
         let results = fsl_analyze::provider::run(
             &world.package,
             &SubjectBinding {
@@ -283,7 +291,7 @@ fn stack_safe_prove_provider_deep() {
                 diagnostic: None,
             }],
             &Engines::fsl().expect("the standard engines register"),
-            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &limits,
             &Cancel::new(),
             Default::default(),
         );
