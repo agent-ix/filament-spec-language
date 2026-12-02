@@ -51,7 +51,14 @@ Run steps 1, 3, 4, 6 and the deep half of step 7 on a thread spawned with a
    `fsl-semantics`), compare it with the recursive body it replaced, kept as
    a test oracle, on generated inputs; then run it over an input 100,000
    deep, or at the lower depth its test states with the super-linear cost
-   that sets it.
+   that sets it. For post-condition reads and target discovery, compare
+   complete `TimedSystem::steps` successor records with the recursive chain
+   bodies, and require node-visit counters to show that the deep route
+   reaches its whole chain. For nested options that model documents cannot
+   represent, use the in-module witnessed-read and decode tests on the same
+   small stack. Distinguish decode's 100,000-layer malformed-leaf refusal
+   from its 400-layer successful reconstruction; the latter retains the
+   depth gap FR-356 Behavior 10 states.
 
 ## Expected Results
 
