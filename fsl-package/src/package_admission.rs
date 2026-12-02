@@ -111,7 +111,7 @@ pub(crate) fn admit_checked_package_with_dependencies(
 
 /// The stage limit a reader ceiling is: the `i2.*` setting that raises it,
 /// its configured bound and the count the refused charge reached (FR-255
-/// Behavior 1, FR-255-AC-57).
+/// Behavior 1, FR-255-AC-58).
 #[must_use]
 pub fn incomplete_limit(
     incomplete: &filament_contract_model::CheckedPackageIncomplete,

@@ -1428,11 +1428,11 @@ fn replay_under_work(
     .replay_counterexample(cx)
 }
 
-/// FR-255-AC-57: the caller's `i2.work_units` reaches the replay re-read. At
+/// FR-255-AC-57 and FR-255-AC-58: the caller's `i2.work_units` reaches the replay re-read. At
 /// a bound below what the re-read charges it refuses, naming `i2.work_units`
 /// with the bound and the attempted count (the published default of 1000000
 /// would have admitted it); at a raised bound the counterexample replays.
-#[trace("FR-255-AC-57")]
+#[trace("FR-255-AC-57", "FR-255-AC-58")]
 #[test]
 fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() {
     let world = world();
@@ -1497,36 +1497,31 @@ fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
     );
 }
 
-/// FR-255-AC-57 at every site that builds a replay request: the source of
-/// each carries the run's limits through `replay_stage_limits()` and no
-/// site states an empty `stage_limits`. The state-graph and hyper-route
-/// sites need a whole model-check run to reach; this guards them (and the
+/// FR-255-AC-57 at every site that builds a replay request: each
+/// `stage_limits` member of a replay request in these files is built by
+/// `replay_stage_limits()` of the run's limits, never an empty or default
+/// literal. The count of sites is not pinned. The state-graph and hyper-route
+/// sites need a whole model-check run to reach, so this guards them (and the
 /// shape-based clause site) against reverting to an empty map.
 #[trace("FR-255-AC-57")]
 #[test]
 fn every_replay_request_site_carries_the_runs_stage_limits() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analyze");
     let mut sites = 0;
-    for (file, expected) in [
-        ("clause_item.rs", 2),
-        ("state_graph_item.rs", 1),
-        ("hyper_route.rs", 1),
-    ] {
+    for file in ["clause_item.rs", "state_graph_item.rs", "hyper_route.rs"] {
         let source = std::fs::read_to_string(root.join(file)).expect("the site source");
-        let carried = source.matches("stage_limits: ").count();
-        let forwarded = source
-            .matches("stage_limits: ")
-            .count()
-            .min(source.matches(".replay_stage_limits()").count());
-        assert_eq!(carried, expected, "{file}: replay request sites");
-        assert_eq!(forwarded, expected, "{file}: every site forwards the helper");
-        assert!(
-            !source.contains("stage_limits: std::collections::BTreeMap::new()")
-                && !source.contains("stage_limits: Default::default()")
-                && !source.contains("stage_limits: BTreeMap::new()"),
-            "{file}: an empty stage_limits"
-        );
-        sites += carried;
+        for line in source.lines() {
+            let line = line.trim();
+            let Some(value) = line.strip_prefix("stage_limits:") else {
+                continue;
+            };
+            sites += 1;
+            let value = value.trim().trim_end_matches(',');
+            assert!(
+                value.ends_with(".replay_stage_limits()"),
+                "{file}: a replay request's stage_limits is `{value}`, not the run's replay_stage_limits()"
+            );
+        }
     }
-    assert_eq!(sites, 4);
+    assert!(sites > 0, "the scan found no replay request site");
 }

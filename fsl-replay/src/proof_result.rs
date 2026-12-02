@@ -1234,7 +1234,7 @@ pub enum InconclusiveCause {
     /// `replay.input_bytes` (an `i2.*` reader or native-join limit): the
     /// refusal's code, and the limit itself, which names its setting, its
     /// configured bound and the count the refused charge would have reached
-    /// (FR-255-AC-57, FR-255 Behavior 1).
+    /// (FR-255-AC-58, FR-255 Behavior 1).
     ReplayRefusedAtLimit {
         /// The refusal's catalog code.
         code: Code,

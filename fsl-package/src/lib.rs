@@ -556,8 +556,7 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
-    incomplete_limit,
-    admit_checked_package_with_catalog, checked_package_evidence,
+    admit_checked_package_with_catalog, checked_package_evidence, incomplete_limit,
     read_checked_package_with_extensions, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
