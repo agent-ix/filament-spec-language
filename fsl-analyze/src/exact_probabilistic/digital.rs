@@ -1278,6 +1278,7 @@ fn window_reward(
 impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
+    #[implements("FR-204-AC-58")]
     fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.span,
