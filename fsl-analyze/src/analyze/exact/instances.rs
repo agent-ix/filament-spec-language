@@ -346,6 +346,84 @@ struct WindowDocument {
     roots: Vec<WindowWitnessRoot>,
 }
 
+type ActionGroups<'p> = Vec<(
+    crate::exact_probabilistic::ProductAction,
+    Vec<&'p crate::exact_probabilistic::ProbEdge>,
+)>;
+
+fn action_groups<'p>(
+    product: &'p crate::exact_probabilistic::ProbProduct,
+    ids: &[crate::exact_probabilistic::ProbStateId],
+    index: usize,
+) -> ActionGroups<'p> {
+    let mut groups: ActionGroups<'p> = Vec::new();
+    for edge in product.outgoing(ids[index]) {
+        if let Some((_, edges)) = groups.iter_mut().find(|(action, _)| *action == edge.choice) {
+            edges.push(edge);
+        } else {
+            groups.push((edge.choice.clone(), vec![edge]));
+        }
+    }
+    groups
+}
+
+/// The rank of each reset-process state under the selected choices: the
+/// least number of positive-probability steps to a terminal state. The
+/// fixpoint rescans every state once per round, so each round and each
+/// state scanned is one work unit of the document's accounting (FR-203-AC-29),
+/// and an exhausted ceiling is the typed accounting refusal.
+#[implements("FR-203-AC-29")]
+fn reset_ranks(
+    product: &crate::exact_probabilistic::ProbProduct,
+    terminal: &[Option<filament_exact::Rational>],
+    choices: &[Option<usize>],
+    document_limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<Option<u64>>, fsl_replay::ProbabilityDocumentError> {
+    let ids = product.ids().collect::<Vec<_>>();
+    let mut meter =
+        filament_exact::Meter::new(document_limits.accounting).with_cancel(cancel.clone());
+    let mut ranks = vec![None; product.states.len()];
+    for (index, value) in terminal.iter().enumerate() {
+        if value.is_some() {
+            ranks[index] = Some(0_u64);
+        }
+    }
+    loop {
+        super::model_graph::tick(cancel, &mut meter)?;
+        let mut changed = false;
+        for index in 0..product.states.len() {
+            if ranks[index].is_some() || terminal[index].is_some() {
+                continue;
+            }
+            super::model_graph::tick(cancel, &mut meter)?;
+            let selected = choices
+                .get(index)
+                .copied()
+                .flatten()
+                .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+            let groups = action_groups(product, &ids, index);
+            let (_, edges) = groups
+                .get(selected)
+                .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
+            let rank = edges
+                .iter()
+                .filter(|edge| !edge.probability.is_zero())
+                .filter_map(|edge| ranks.get(edge.to.index()).copied().flatten())
+                .min()
+                .map(|rank| rank.saturating_add(1));
+            if let Some(rank) = rank {
+                ranks[index] = Some(rank);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(ranks)
+}
+
 #[implements("FR-196-AC-16", "FR-204-AC-57")]
 fn reset_certificate(
     system: &ModelSystem<'_>,
@@ -356,6 +434,7 @@ fn reset_certificate(
     )],
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     limits: &crate::exact_probabilistic::ExactProbLimits,
+    document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<OnEachWindowReset, fsl_replay::ProbabilityDocumentError> {
     use crate::exact_probabilistic::{ProductAction, UnboundedObjective};
@@ -407,61 +486,8 @@ fn reset_certificate(
     value_rows.sort_by(|left, right| left.state.cmp(&right.state));
 
     let ids = product.ids().collect::<Vec<_>>();
-    let action_groups = |index: usize| {
-        let mut groups: Vec<(ProductAction, Vec<&crate::exact_probabilistic::ProbEdge>)> =
-            Vec::new();
-        for edge in product.outgoing(ids[index]) {
-            if let Some((_, edges)) = groups.iter_mut().find(|(action, _)| *action == edge.choice) {
-                edges.push(edge);
-            } else {
-                groups.push((edge.choice.clone(), vec![edge]));
-            }
-        }
-        groups
-    };
-    let mut ranks = vec![None; product.states.len()];
-    for (index, value) in terminal.iter().enumerate() {
-        if value.is_some() {
-            ranks[index] = Some(0_u64);
-        }
-    }
-    loop {
-        // The rank fixpoint rescans every state once per round: poll the
-        // item's cancel and stop at its caps, as the other graph passes do.
-        if cancel.poll() {
-            if let Some(cause) = cancel.tripped() {
-                return Err(fsl_replay::ProbabilityDocumentError::Cancelled(cause));
-            }
-        }
-        let mut changed = false;
-        for index in 0..product.states.len() {
-            if ranks[index].is_some() || terminal[index].is_some() {
-                continue;
-            }
-            let selected = choices
-                .get(index)
-                .copied()
-                .flatten()
-                .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
-            let groups = action_groups(index);
-            let (_, edges) = groups
-                .get(selected)
-                .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)?;
-            let rank = edges
-                .iter()
-                .filter(|edge| !edge.probability.is_zero())
-                .filter_map(|edge| ranks.get(edge.to.index()).copied().flatten())
-                .min()
-                .map(|rank| rank.saturating_add(1));
-            if let Some(rank) = rank {
-                ranks[index] = Some(rank);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    let action_groups = |index: usize| action_groups(&product, &ids, index);
+    let ranks = reset_ranks(&product, &terminal, &choices, document_limits, cancel)?;
     let mut policy_rows = Vec::new();
     let mut rank_rows = Vec::new();
     for state in product.ids() {
@@ -645,8 +671,16 @@ fn on_each_window_document(
                 });
                 post_values.push((activation.id, post_value));
             }
-            let reset = reset_certificate(system, &product, &post_values, claim, limits, cancel)
-                .map_err(WindowDocumentFailure::Document)?;
+            let reset = reset_certificate(
+                system,
+                &product,
+                &post_values,
+                claim,
+                limits,
+                document_limits,
+                cancel,
+            )
+            .map_err(WindowDocumentFailure::Document)?;
             roots.push(OnEachWindowRoot {
                 initial_index,
                 initial: initial_key,
@@ -749,6 +783,75 @@ mod tests {
     use crate::analyze::items::{BROKEN, NOT_YET};
     use crate::analyze::Refusal;
     use ix_trace_rs::trace;
+
+    /// FR-203-AC-29: the producer's reset-process rank fixpoint spends the
+    /// document's work accounting. Over a chain of six states, each with one
+    /// step to the next and the last terminal, the ranks are 5, 4, 3, 2, 1, 0
+    /// with an ample grant, and a one-unit grant stops the loop with the typed
+    /// accounting refusal (not a hang, a panic or a ranking).
+    #[trace("FR-203-AC-29")]
+    #[test]
+    fn the_reset_rank_fixpoint_stops_at_its_work_ceiling_with_a_typed_refusal() {
+        use crate::exact_probabilistic::{
+            ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind,
+        };
+        let key = |model: u8| ProbKey {
+            binding: None,
+            activation_binding: None,
+            model: vec![model],
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: None,
+        };
+        let one = || filament_exact::Rational::from_integer(filament_exact::Integer::one());
+        let mut product = ProbProduct {
+            states: (0..6).map(key).collect(),
+            kind: ProductKind::Mdp,
+            edges: Vec::new(),
+            initial: Vec::new(),
+            decided: Vec::new(),
+            labels: vec![Vec::new(); 6],
+            fairness_operations: Vec::new(),
+            fairness: Vec::new(),
+        };
+        let ids = product.ids().collect::<Vec<_>>();
+        product.edges = (0..5)
+            .map(|index| ProbEdge {
+                from: ids[index],
+                choice: ProductAction::UnitDelay,
+                action: None,
+                draw: None,
+                to: ids[index + 1],
+                probability: one(),
+                elapsed: filament_exact::Rational::from_integer(filament_exact::Integer::zero()),
+                rewards: Vec::new(),
+            })
+            .collect();
+        let terminal = (0..6)
+            .map(|index| (index == 5).then(one))
+            .collect::<Vec<_>>();
+        let choices = (0..6)
+            .map(|index| (index < 5).then_some(0))
+            .collect::<Vec<_>>();
+        let limits = |grant| {
+            ProbabilityDocumentLimits::for_exact(
+                &crate::exact_probabilistic::ExactProbLimits::default(),
+                fsl_replay::spine::default_accounting(grant),
+            )
+        };
+        let cancel = Cancel::new();
+        let ranks = super::reset_ranks(&product, &terminal, &choices, limits(u64::MAX), &cancel)
+            .expect("an ample grant ranks the chain");
+        assert_eq!(
+            ranks,
+            vec![Some(5), Some(4), Some(3), Some(2), Some(1), Some(0)]
+        );
+        assert!(matches!(
+            super::reset_ranks(&product, &terminal, &choices, limits(1), &cancel),
+            Err(fsl_replay::ProbabilityDocumentError::Accounting(_))
+        ));
+    }
 
     /// QSL-2850 FR-281 "Engine refusals": the product build reports a first
     /// undefined read itself, so one the checker finds afterwards is a
