@@ -114,13 +114,6 @@
     },
     {
       "kind": "direct-function",
-      "item_path": "fsl_package::emit::timed_order::Graph<'g>::term",
-      "source": "fsl-package/src/emit/timed_order.rs",
-      "reason_code": "depth_guard",
-      "evidence": "guard:TERM_DEPTH"
-    },
-    {
-      "kind": "direct-function",
       "item_path": "fsl_package::emit::timed_order::Graph<'g>::member_key",
       "source": "fsl-package/src/emit/timed_order.rs",
       "reason_code": "structurally_bounded_input",
@@ -139,20 +132,6 @@
       "source": "fsl-package/src/reader_protocol_projection.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:1"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_replay::certificate::alethe::Names::term",
-      "source": "fsl-replay/src/certificate/alethe.rs",
-      "reason_code": "depth_guard",
-      "evidence": "guard:MAX_DEPTH"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_replay::certificate::task_product::wire::typed_value",
-      "source": "fsl-replay/src/certificate/task_product/wire.rs",
-      "reason_code": "depth_guard",
-      "evidence": "guard:MAX_TYPED_DEPTH"
     },
     {
       "kind": "direct-function",
@@ -237,13 +216,6 @@
       "source": "tools/arch-lint/graph.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:4"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "arch_lint::trusted_base::index::Index::step",
-      "source": "tools/arch-lint/trusted_base/index.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:1"
     },
     {
       "kind": "direct-function",
