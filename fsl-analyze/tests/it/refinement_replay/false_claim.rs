@@ -61,10 +61,13 @@ fn a_foreign_same_named_mapping_cannot_refute_the_native_refinement() {
     assert_ne!(source, changed);
     let foreign = World::new(&changed);
     let forged = counterexample(check(&cas(&foreign)));
-    assert!(matches!(
-        forged.refinement,
-        Some(RefinementFailure::NoAbstractMatch { position: 2 })
-    ));
+    assert!(
+        matches!(
+            forged.refinement,
+            Some(RefinementFailure::NoAbstractMatch { position: 2 })
+        ),
+        "the foreign mapping's exact failure: {forged:?}",
+    );
     assert_eq!(forged.prefix.len(), 2);
     assert!(matches!(
         replay(&cas(&foreign), &forged).expect("the foreign claim's honest commit failure replays"),
