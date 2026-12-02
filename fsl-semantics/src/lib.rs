@@ -142,7 +142,7 @@ pub(crate) mod small_stack {
         }
     }
 
-    #[ix_trace_rs::trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[ix_trace_rs::trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_on_small_stack_runs_the_body_on_the_small_stack() {
         // The helper's own check: the body's result comes back, and a
@@ -154,7 +154,7 @@ pub(crate) mod small_stack {
         assert_eq!(on_small_stack(|| depth(100)), 100);
     }
 
-    #[ix_trace_rs::trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[ix_trace_rs::trace("FR-356-AC-11", "TC-902")]
     #[test]
     #[should_panic(expected = "the body panicked")]
     fn stack_safe_on_small_stack_reraises_a_panic() {

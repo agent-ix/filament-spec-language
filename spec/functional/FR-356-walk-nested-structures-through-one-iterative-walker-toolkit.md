@@ -97,7 +97,7 @@ a hand-written stack in each walk.
     zone check, the exact digital route, the operation-contract simulation
     and the liveness components have walks on the toolkit and in-module tests
     on a 512 KiB stack, but no public-entry deep test yet: each is tracked by
-    its own ticket and joins this behavior when its test lands.
+    QSL-4039 and joins this behavior when its test lands.
 11. **Converted walks keep their behaviour.** A walk of `fsl-eval`,
     `fsl-analyze` or `fsl-semantics` over an input-sized structure that runs
     on `fsl_foundation::walk`, an explicit heap stack or a loop in place of
