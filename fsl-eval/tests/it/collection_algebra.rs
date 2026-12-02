@@ -1325,10 +1325,15 @@ mod map_source {
     #[test]
     fn a_source_map_literal_evaluates_to_its_entries() {
         let linked = package(CheckMode::Linked, FUNCTIONS);
-        assert_eq!(
-            call(&linked, "literal", vec![]),
-            Outcome::Completed(map(&[(1, 10), (2, 20)]))
-        );
+        let Outcome::Completed(Value::Map(actual)) = call(&linked, "literal", vec![]) else {
+            panic!("the source map literal completes with a map");
+        };
+        let entries = actual.entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(whole(Outcome::Completed(entries[0].0.clone())), 1);
+        assert_eq!(whole(Outcome::Completed(entries[0].1.clone())), 10);
+        assert_eq!(whole(Outcome::Completed(entries[1].0.clone())), 2);
+        assert_eq!(whole(Outcome::Completed(entries[1].1.clone())), 20);
     }
 
     /// Direct kernel evaluation runs no linking proof, so an index with no
