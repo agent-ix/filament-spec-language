@@ -68,7 +68,6 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
     use serde_json::json;
 
     let document = phase_clock_document();
-    let profile = "profile v = \"filament.model.complete/v1\";\n";
     let clauses = format!(
         "{DIRECT_DENSE}pre Armed using v on M::Call::arm {{ \
          present(self.p.Armed) and value(self.p.Armed) >= 1 ms }}\n\
@@ -80,7 +79,7 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
         let initial_union = json!({"variant": {"type": phase, "case": case}});
         let world = crate::timed_world::world_holding(
             &document,
-            profile,
+            "",
             &clauses,
             &json!({"p": initial_union}),
         );
