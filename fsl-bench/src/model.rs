@@ -409,6 +409,7 @@ mod tests {
     use super::*;
     use fsl_semantics::model::accounting::NormalizationLimitKind;
     use fsl_semantics::model::normalize::normalize_with_meter;
+    use ix_trace_rs::trace;
 
     #[test]
     fn smallest_shape_admits_and_queries() {
@@ -527,6 +528,7 @@ mod tests {
     /// refusal arrives from normalization after all four declaration records
     /// (the type, its field, the population and the operation) are charged.
     /// The operation's frame entry adds no declaration-record charge.
+    #[trace("FR-506-AC-1")]
     #[test]
     fn source_byte_intake_retains_declaration_refusals_until_normalization_charges_records() {
         let mut value: Value = serde_json::from_slice(&document(ModelShape { types: 1, depth: 0 }))
