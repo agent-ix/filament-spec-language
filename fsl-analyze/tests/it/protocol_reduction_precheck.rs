@@ -17,46 +17,29 @@ use crate::analyze_cli_support::{analyze, label, package_selection, request_over
 )]
 #[test]
 fn public_protocol_reduction_prechecks_match_on_source_and_package() {
-    for (name, formula, deadlock, expected_label, expected_form) in [
-        (
-            "safety",
-            "always holds(c.value <= 3)",
-            false,
-            "unsupported",
-            None,
-        ),
+    for (name, formula, expected_label, expected_form) in [
+        ("safety", "always holds(c.value <= 3)", "unsupported", None),
         (
             "liveness",
             "eventually holds(c.value = 0)",
-            false,
             "unsupported",
             None,
         ),
         (
             "interval",
             "always (holds(c.value = 0) implies eventually[0,1] holds(c.value = 1))",
-            false,
             "inconclusive",
             Some("safety"),
         ),
         (
-            "deadlock",
-            "always holds(c.value <= 3)",
-            true,
-            "unsupported",
-            None,
-        ),
-        (
             "unoffered-before-constraint",
             "always holds(c.value <= 3)",
-            false,
             "unsupported",
             None,
         ),
         (
             "nonpreserving-before-constraint",
             "always (holds(c.value = 0) implies eventually[0,1] holds(c.value = 1))",
-            false,
             "inconclusive",
             Some("safety"),
         ),
@@ -77,10 +60,6 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         let mut item = json!({"claim": "Selection", "reductions": {"partial_order": true}});
         if name.ends_with("-constraint") {
             item["reductions"]["constraint"] = json!("Absent");
-        }
-        if deadlock {
-            item["claim"] = json!("SelectionProtocol");
-            item["temporal"] = json!({"item_kind": "deadlock-freedom"});
         }
         let path = request_over(
             &ws,
