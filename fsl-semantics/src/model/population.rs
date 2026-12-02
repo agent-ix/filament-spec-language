@@ -2160,6 +2160,7 @@ pub fn lookup(
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    mod owned_operation_tests;
     use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;
 
