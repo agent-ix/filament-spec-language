@@ -223,7 +223,7 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
         let emitted = fsl_package::emit_checked_with_temporal_selections(
             case.checked(),
             case.temporal_clock_selections(),
-            fsl_package::EmitLimits::default(),
+            fsl_package::EmitLimits::fixture(),
         )
         .expect("the checked SB package emits");
         let value: Json =
