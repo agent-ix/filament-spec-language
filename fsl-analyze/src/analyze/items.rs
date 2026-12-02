@@ -1358,6 +1358,9 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
         ModelCheckRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+        ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(
+            fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause.clone()),
+        ),
         // A refused `holds` evaluation settles as FR-203 and FR-192 settle
         // the same outcome: `failed` with the refusal's own code and cause,
         // and a broken invariant for a refusal that names none or an outcome

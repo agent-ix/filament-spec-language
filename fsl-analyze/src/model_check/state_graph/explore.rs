@@ -465,6 +465,12 @@ impl Exploration<'_, '_, '_> {
                     }
                     return Ok(Ok(()));
                 }
+                Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                    return Ok(Err(Halt {
+                        cause: IncompleteCause::FamilySemanticIncomplete(cause),
+                        limit: None,
+                    }));
+                }
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
         }

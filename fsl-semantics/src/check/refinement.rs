@@ -25,6 +25,7 @@
 //! and [`CheckedRefinement::admit_universes`] checks it against the type of
 //! the row's use once a subject supplies the universes.
 
+use crate::check::Edge;
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 mod catalog;
 mod history;
@@ -47,7 +48,9 @@ use filament_exact::{
     IntegerInterval, NodeKey, Presence, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::declaration::{
+    CompositeShape, FieldDeclaration, TypeEnvironment, UnionMemberDeclaration,
+};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
@@ -61,6 +64,7 @@ use fsl_forms::{
     StepTargetForm,
 };
 use fsl_foundation::selection::AuthoredProfileSelection;
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_foundation::{Code, Span};
 pub use history::{HistoryRow, HistoryUpdate};
 pub use internal_list::{AbstractStepClass, AbstractStepKind, ListDefect, ListDefectKind};
@@ -339,6 +343,23 @@ pub struct RefinementRefusal {
 }
 
 impl RefinementCause {
+    /// One hand-over of [`CheckCause::code`]: the cause a `Check` holds, or
+    /// the code this cause decides itself.
+    pub(super) fn code_step(&self) -> super::refusal::Step<'_, Code> {
+        match self {
+            Self::Check(cause) => super::refusal::Step::Next(cause),
+            other => super::refusal::Step::Done(other.code()),
+        }
+    }
+
+    /// One hand-over of [`CheckCause::cause`].
+    pub(super) fn cause_step(&self) -> super::refusal::TagStep<'_> {
+        match self {
+            Self::Check(cause) => super::refusal::TagStep::Next(cause),
+            other => super::refusal::TagStep::Done(other.cause()),
+        }
+    }
+
     /// The refusal code.
     pub fn code(&self) -> Code {
         match self {
@@ -2179,7 +2200,7 @@ impl Findings {
     fn refuse(&mut self, span: Span, cause: RefinementCause) {
         self.refusals.push(SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                 refinement: self.refinement.clone(),
                 span,
                 cause,
@@ -2330,109 +2351,359 @@ impl LiftedPairing<'_> {
     /// [`lifted_mismatch`] at one position. A reference supplies an abstract
     /// one only through the object row that maps it, even when both sides
     /// share the object type.
+    ///
+    /// The walk is a fold (FR-356-AC-9): the native stack does not grow with
+    /// the nesting of the types, and the path text is built once, at the
+    /// first mismatch, from the components above it.
     fn mismatch(&mut self, actual: &ValueType, required: &ValueType) -> Option<String> {
-        match (actual, required) {
-            (ValueType::Reference(actual), ValueType::Reference(required)) => (!self
-                .lifting
-                .get(required)
-                .is_some_and(|mapped| self.types.conforms(actual.clone(), mapped.clone())))
-            .then(String::new),
-            (ValueType::Option(actual), ValueType::Option(required)) => {
-                self.mismatch(actual, required)
-            }
-            (ValueType::Collection(actual), ValueType::Collection(required)) => {
-                if actual.kind() != required.kind() || actual.bound() != required.bound() {
-                    return Some("[0]".to_owned());
+        let mut walk = PairWalk {
+            site: self,
+            path: Vec::new(),
+        };
+        let root = PairNode::Types {
+            actual,
+            required,
+            head: None,
+        };
+        match fold(&mut walk, root) {
+            Ok(found) => found,
+            Err(never) => match never {},
+        }
+    }
+}
+
+/// A position of the pairing walk.
+enum PairNode<'t> {
+    /// A type pair, entered under `head`, the path component above it.
+    Types {
+        actual: &'t ValueType,
+        required: &'t ValueType,
+        head: Option<String>,
+    },
+    /// A required record field: the checks that name no child run on entry.
+    Field {
+        actual: &'t [FieldDeclaration],
+        required: &'t FieldDeclaration,
+    },
+    /// A required union member: the checks that name no child run on entry.
+    Member {
+        actual: &'t [UnionMemberDeclaration],
+        required: &'t UnionMemberDeclaration,
+    },
+}
+
+/// What a composite pair checks once every child matched.
+enum PairTail<'t> {
+    Nothing,
+    /// An actual field the required record does not name.
+    Record {
+        actual: &'t [FieldDeclaration],
+        required: &'t [FieldDeclaration],
+    },
+    /// Differing lengths of tuples (`[min]`) or unions (`variant`).
+    Tuple {
+        actual: usize,
+        required: usize,
+    },
+    Union {
+        actual: usize,
+        required: usize,
+    },
+}
+
+struct PairFrame<'t> {
+    /// Whether this node pushed its head on the path.
+    pushed: bool,
+    tail: PairTail<'t>,
+}
+
+/// The state of one [`LiftedPairing::mismatch`] walk: the pairing and the
+/// path components above the current node.
+struct PairWalk<'s, 'a> {
+    site: &'s mut LiftedPairing<'a>,
+    path: Vec<String>,
+}
+
+impl<'s, 'a: 's> PairWalk<'s, 'a> {
+    /// The path text of a mismatch `rest` below the current node.
+    fn hit(&self, rest: &str) -> Option<String> {
+        Some(joined_path(&self.path, rest))
+    }
+
+    fn enter_types(
+        &mut self,
+        actual: &'s ValueType,
+        required: &'s ValueType,
+        head: Option<String>,
+        kids: &mut Kids<'_, '_, PairNode<'s>>,
+    ) -> Entered<PairFrame<'s>, Option<String>> {
+        let pushed = head.is_some();
+        self.path.extend(head);
+        match self.pair(actual, required, kids) {
+            Entered::Done(found) => {
+                if pushed {
+                    self.path.pop();
                 }
-                self.mismatch(actual.element(), required.element())
-                    .map(|rest| component_path("[0]", &rest))
+                Entered::Done(found)
             }
-            (ValueType::Map(actual), ValueType::Map(required)) => {
-                if actual.bound() != required.bound() {
-                    return Some("[key]".to_owned());
+            Entered::Open(tail) => Entered::Open(PairFrame { pushed, tail }),
+        }
+    }
+
+    fn pair(
+        &mut self,
+        mut actual: &'s ValueType,
+        mut required: &'s ValueType,
+        kids: &mut Kids<'_, '_, PairNode<'s>>,
+    ) -> Entered<PairTail<'s>, Option<String>> {
+        loop {
+            match (actual, required) {
+                (ValueType::Reference(actual), ValueType::Reference(required)) => {
+                    let supplied = self.site.lifting.get(required).is_some_and(|mapped| {
+                        self.site.types.conforms(actual.clone(), mapped.clone())
+                    });
+                    return Entered::Done((!supplied).then(|| self.hit("")).flatten());
                 }
-                if let Some(rest) = self.mismatch(actual.key(), required.key()) {
-                    return Some(component_path("[key]", &rest));
+                // An option adds no path component.
+                (ValueType::Option(inner_actual), ValueType::Option(inner_required)) => {
+                    actual = inner_actual;
+                    required = inner_required;
                 }
-                self.mismatch(actual.values(), required.values())
-                    .map(|rest| component_path("[value]", &rest))
+                (ValueType::Collection(actual), ValueType::Collection(required)) => {
+                    if actual.kind() != required.kind() || actual.bound() != required.bound() {
+                        return Entered::Done(self.hit("[0]"));
+                    }
+                    kids.push(PairNode::Types {
+                        actual: actual.element(),
+                        required: required.element(),
+                        head: Some("[0]".to_owned()),
+                    });
+                    return Entered::Open(PairTail::Nothing);
+                }
+                (ValueType::Map(actual), ValueType::Map(required)) => {
+                    if actual.bound() != required.bound() {
+                        return Entered::Done(self.hit("[key]"));
+                    }
+                    kids.push(PairNode::Types {
+                        actual: actual.key(),
+                        required: required.key(),
+                        head: Some("[key]".to_owned()),
+                    });
+                    kids.push(PairNode::Types {
+                        actual: actual.values(),
+                        required: required.values(),
+                        head: Some("[value]".to_owned()),
+                    });
+                    return Entered::Open(PairTail::Nothing);
+                }
+                (ValueType::Composite(actual), ValueType::Composite(required)) => {
+                    return self.composite(actual, required, kids);
+                }
+                _ => {
+                    let conforming = conforms(self.site.types, actual, required);
+                    return Entered::Done((!conforming).then(|| self.hit("")).flatten());
+                }
             }
-            (ValueType::Composite(actual), ValueType::Composite(required)) => {
-                self.composite_mismatch(actual, required)
-            }
-            _ => (!conforms(self.types, actual, required)).then(String::new),
         }
     }
 
     /// Composite declarations pair by their declared structure, because the
     /// abstract and concrete sides have separate keys. A declaration both
     /// sides share is walked too: its references still need object rows.
-    fn composite_mismatch(&mut self, actual: &NodeKey, required: &NodeKey) -> Option<String> {
-        if !self.paired.insert((actual.clone(), required.clone())) {
-            return None;
+    fn composite(
+        &mut self,
+        actual: &NodeKey,
+        required: &NodeKey,
+        kids: &mut Kids<'_, '_, PairNode<'s>>,
+    ) -> Entered<PairTail<'s>, Option<String>> {
+        if !self.site.paired.insert((actual.clone(), required.clone())) {
+            return Entered::Done(None);
         }
-        let types = self.types;
+        let types: &'a TypeEnvironment = self.site.types;
         let (Some(actual), Some(required)) = (
             types.composite(actual.clone()),
             types.composite(required.clone()),
         ) else {
-            return Some(String::new());
+            return Entered::Done(self.hit(""));
         };
         match (actual.shape(), required.shape()) {
             (CompositeShape::Record(actual), CompositeShape::Record(required)) => {
-                for field in required {
-                    let Some(paired) = actual.iter().find(|paired| paired.name() == field.name())
-                    else {
-                        return Some(field.name().to_owned());
-                    };
-                    if paired.presence() != field.presence() {
-                        return Some(field.name().to_owned());
-                    }
-                    if let Some(rest) = self.mismatch(paired.value_type(), field.value_type()) {
-                        return Some(component_path(field.name(), &rest));
-                    }
+                kids.extend(required.iter().map(|field| PairNode::Field {
+                    actual,
+                    required: field,
+                }));
+                Entered::Open(PairTail::Record { actual, required })
+            }
+            (CompositeShape::Tuple(actual), CompositeShape::Tuple(required)) => {
+                kids.extend(actual.iter().zip(required).enumerate().map(
+                    |(index, (paired, position))| PairNode::Types {
+                        actual: paired,
+                        required: position,
+                        head: Some(format!("[{index}]")),
+                    },
+                ));
+                Entered::Open(PairTail::Tuple {
+                    actual: actual.len(),
+                    required: required.len(),
+                })
+            }
+            (CompositeShape::Union(actual), CompositeShape::Union(required)) => {
+                kids.extend(required.iter().map(|member| PairNode::Member {
+                    actual,
+                    required: member,
+                }));
+                Entered::Open(PairTail::Union {
+                    actual: actual.len(),
+                    required: required.len(),
+                })
+            }
+            _ => Entered::Done(self.hit("")),
+        }
+    }
+}
+
+impl<'s, 'a: 's> Fold for PairWalk<'s, 'a> {
+    type Node = PairNode<'s>;
+    type Frame = PairFrame<'s>;
+    type Out = Option<String>;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: PairNode<'s>,
+        kids: &mut Kids<'_, '_, PairNode<'s>>,
+    ) -> Result<Entered<PairFrame<'s>, Option<String>>, Self::Err> {
+        Ok(match node {
+            PairNode::Types {
+                actual,
+                required,
+                head,
+            } => self.enter_types(actual, required, head, kids),
+            PairNode::Field { actual, required } => {
+                let name = required.name();
+                let Some(paired) = actual.iter().find(|paired| paired.name() == name) else {
+                    return Ok(Entered::Done(self.hit(name)));
+                };
+                if paired.presence() != required.presence() {
+                    return Ok(Entered::Done(self.hit(name)));
                 }
-                actual
+                self.enter_types(
+                    paired.value_type(),
+                    required.value_type(),
+                    Some(name.to_owned()),
+                    kids,
+                )
+            }
+            PairNode::Member { actual, required } => {
+                let Some(paired) = actual
+                    .iter()
+                    .find(|paired| paired.identifier() == required.identifier())
+                else {
+                    return Ok(Entered::Done(self.hit("variant")));
+                };
+                if paired.positions().len() != required.positions().len() {
+                    return Ok(Entered::Done(self.hit("variant")));
+                }
+                kids.extend(
+                    paired
+                        .positions()
+                        .iter()
+                        .zip(required.positions())
+                        .enumerate()
+                        .map(|(index, (paired, position))| PairNode::Types {
+                            actual: paired,
+                            required: position,
+                            head: Some(format!("variant[{index}]")),
+                        }),
+                );
+                Entered::Open(PairFrame {
+                    pushed: false,
+                    tail: PairTail::Nothing,
+                })
+            }
+        })
+    }
+
+    fn after_child(
+        &mut self,
+        _frame: &mut PairFrame<'s>,
+        child: &Option<String>,
+    ) -> Result<Flow, Self::Err> {
+        Ok(if child.is_some() {
+            Flow::Skip
+        } else {
+            Flow::Continue
+        })
+    }
+
+    fn exit(
+        &mut self,
+        frame: PairFrame<'s>,
+        kids: &mut [Option<String>],
+    ) -> Result<Option<String>, Self::Err> {
+        let found = kids
+            .iter_mut()
+            .find_map(Option::take)
+            .or_else(|| match frame.tail {
+                PairTail::Nothing => None,
+                PairTail::Record { actual, required } => actual
                     .iter()
                     .find(|field| {
                         !required
                             .iter()
                             .any(|required| required.name() == field.name())
                     })
-                    .map(|field| field.name().to_owned())
-            }
-            (CompositeShape::Tuple(actual), CompositeShape::Tuple(required)) => {
-                for (index, (paired, position)) in actual.iter().zip(required).enumerate() {
-                    if let Some(rest) = self.mismatch(paired, position) {
-                        return Some(component_path(&format!("[{index}]"), &rest));
+                    .and_then(|field| self.hit(field.name())),
+                PairTail::Tuple { actual, required } => {
+                    if actual == required {
+                        None
+                    } else {
+                        self.hit(&format!("[{}]", actual.min(required)))
                     }
                 }
-                (actual.len() != required.len())
-                    .then(|| format!("[{}]", actual.len().min(required.len())))
-            }
-            (CompositeShape::Union(actual), CompositeShape::Union(required)) => {
-                for member in required {
-                    let Some(paired) = actual
-                        .iter()
-                        .find(|paired| paired.identifier() == member.identifier())
-                    else {
-                        return Some("variant".to_owned());
-                    };
-                    if paired.positions().len() != member.positions().len() {
-                        return Some("variant".to_owned());
-                    }
-                    let positions = paired.positions().iter().zip(member.positions());
-                    for (index, (paired, position)) in positions.enumerate() {
-                        if let Some(rest) = self.mismatch(paired, position) {
-                            return Some(component_path(&format!("variant[{index}]"), &rest));
-                        }
+                PairTail::Union { actual, required } => {
+                    if actual == required {
+                        None
+                    } else {
+                        self.hit("variant")
                     }
                 }
-                (actual.len() != required.len()).then(|| "variant".to_owned())
-            }
-            _ => Some(String::new()),
+            });
+        if frame.pushed {
+            self.path.pop();
+        }
+        Ok(found)
+    }
+}
+
+/// `rest` under the components `heads`, outermost first: the nesting of
+/// [`component_path`] over them, built in one pass. A component is followed
+/// by nothing when `rest` is empty, directly by an index, and by `.` before
+/// a member.
+fn joined_path(heads: &[String], rest: &str) -> String {
+    // Which separator follows each head, found from the innermost out by
+    // tracking whether the text so far is empty or starts with `[`.
+    let mut empty = rest.is_empty();
+    let mut index = rest.starts_with('[');
+    let mut separators = Vec::with_capacity(heads.len());
+    for head in heads.iter().rev() {
+        let separator = if empty || index { "" } else { "." };
+        separators.push(separator);
+        if !head.is_empty() {
+            empty = false;
+            index = head.starts_with('[');
+        } else if !separator.is_empty() {
+            empty = false;
+            index = false;
         }
     }
+    let mut path = String::with_capacity(heads.iter().map(String::len).sum::<usize>() + rest.len());
+    for (head, separator) in heads.iter().zip(separators.iter().rev()) {
+        path.push_str(head);
+        path.push_str(separator);
+    }
+    path.push_str(rest);
+    path
 }
 
 /// `rest` under the component `head`; an index follows its component directly.
@@ -2446,93 +2717,61 @@ fn component_path(head: &str, rest: &str) -> String {
 }
 
 fn requires_composite_pairing(value_type: &ValueType) -> bool {
-    match value_type {
+    value_type.fold(|node, kids: &[bool]| match node {
         ValueType::Composite(_) => true,
-        ValueType::Option(payload) => requires_composite_pairing(payload),
-        ValueType::Collection(collection) => requires_composite_pairing(collection.element()),
+        ValueType::Option(_) | ValueType::Collection(_) => kids.first().copied().unwrap_or(false),
+        // A map key is a leaf: it pairs only when it is a composite.
         ValueType::Map(map) => {
-            requires_composite_pairing(map.key()) || requires_composite_pairing(map.values())
+            matches!(map.key(), ValueType::Composite(_)) || kids.first().copied().unwrap_or(false)
         }
         _ => false,
-    }
+    })
 }
 
 /// Whether an object row maps every reference `value_type` holds outside a
 /// composite; [`lifted_mismatch`] checks those inside one.
 fn references_mapped(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> bool {
-    match value_type {
+    value_type.fold(|node, kids: &[bool]| match node {
         ValueType::Reference(object) => lifting.contains_key(object),
-        ValueType::Option(payload) => references_mapped(lifting, payload),
-        ValueType::Collection(collection) => references_mapped(lifting, collection.element()),
+        ValueType::Option(_) | ValueType::Collection(_) => kids.first().copied().unwrap_or(true),
+        // A map key is a leaf: a reference key needs its row.
         ValueType::Map(map) => {
-            references_mapped(lifting, map.key()) && references_mapped(lifting, map.values())
+            !matches!(map.key(), ValueType::Reference(object) if !lifting.contains_key(object))
+                && kids.first().copied().unwrap_or(true)
         }
-        ValueType::Boolean
-        | ValueType::Integer
-        | ValueType::Int(_)
-        | ValueType::Rational(_)
-        | ValueType::Decimal(_)
-        | ValueType::Float(_)
-        | ValueType::Quantity(_)
-        | ValueType::BoundedQuantity(_)
-        | ValueType::CarriedQuantity(_)
-        | ValueType::Text(_)
-        | ValueType::String
-        | ValueType::Uuid
-        | ValueType::Timestamp
-        | ValueType::Bytes
-        | ValueType::JsonObject
-        | ValueType::Enum(_)
-        | ValueType::Composite(_)
-        | ValueType::ClockReference
-        | ValueType::Population(_) => true,
-    }
+        _ => true,
+    })
 }
 
 /// `value_type` with each reference to an abstract object type that an
 /// object row maps replaced by a reference to the concrete type it is mapped
 /// from (ADR-020 RM-3 reference lifting).
 fn lift(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> ValueType {
-    match value_type {
-        ValueType::Reference(object) => {
-            ValueType::Reference(lifting.get(object).unwrap_or(object).clone())
-        }
-        ValueType::Option(payload) => ValueType::option(lift(lifting, payload)),
-        ValueType::Collection(collection) => {
+    let lifted_reference =
+        |object: &EffectiveId| ValueType::Reference(lifting.get(object).unwrap_or(object).clone());
+    value_type.fold(|node, kids: &[ValueType]| match (node, kids.first()) {
+        (ValueType::Reference(object), _) => lifted_reference(object),
+        (ValueType::Option(_), Some(payload)) => ValueType::option(payload.clone()),
+        (ValueType::Collection(collection), Some(element)) => {
             ValueType::collection(filament_exact::CollectionType::new(
                 collection.kind(),
-                lift(lifting, collection.element()),
+                element.clone(),
                 collection.bound(),
             ))
         }
-        ValueType::Map(map) => ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(
-                lift(lifting, map.key()),
-                lift(lifting, map.values()),
-                map.bound(),
-            )
-            .expect("a built map key is a leaf"),
-        )),
-        other @ (ValueType::Boolean
-        | ValueType::Integer
-        | ValueType::Int(_)
-        | ValueType::Rational(_)
-        | ValueType::Decimal(_)
-        | ValueType::Float(_)
-        | ValueType::Quantity(_)
-        | ValueType::BoundedQuantity(_)
-        | ValueType::CarriedQuantity(_)
-        | ValueType::Text(_)
-        | ValueType::String
-        | ValueType::Uuid
-        | ValueType::Timestamp
-        | ValueType::Bytes
-        | ValueType::JsonObject
-        | ValueType::Enum(_)
-        | ValueType::Composite(_)
-        | ValueType::ClockReference
-        | ValueType::Population(_)) => other.clone(),
-    }
+        (ValueType::Map(map), Some(values)) => {
+            // A map key is a leaf: only a reference key changes.
+            let key = match map.key() {
+                ValueType::Reference(object) => lifted_reference(object),
+                other => other.clone(),
+            };
+            ValueType::Map(std::sync::Arc::new(
+                filament_exact::MapType::new(key, values.clone(), map.bound())
+                    .expect("a built map key is a leaf"),
+            ))
+        }
+        (other, _) => other.clone(),
+    })
 }
 
 /// What the check of one refinement declaration found.
@@ -3789,7 +4028,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                         };
                         return Err(SemanticCheckRefusal {
                             location: location.clone(),
-                            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+                            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                                 refinement: self.findings.refinement.clone(),
                                 span: root_span,
                                 cause: RefinementCause::CompositeTypeMismatch { path },
@@ -4676,16 +4915,25 @@ fn depends_on_size() -> CheckCause {
 /// bounds were ignored: the shape of a row that only a universe size can
 /// settle.
 fn relaxed_conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
-    match (actual, required) {
-        (ValueType::Integer | ValueType::Int(_), ValueType::Integer | ValueType::Int(_)) => true,
-        (ValueType::Collection(actual), ValueType::Collection(required)) => {
-            actual.kind() == required.kind()
-                && relaxed_conforms(types, actual.element(), required.element())
+    let (mut actual, mut required) = (actual, required);
+    loop {
+        match (actual, required) {
+            (ValueType::Integer | ValueType::Int(_), ValueType::Integer | ValueType::Int(_)) => {
+                return true;
+            }
+            (ValueType::Collection(inner_actual), ValueType::Collection(inner_required)) => {
+                if inner_actual.kind() != inner_required.kind() {
+                    return false;
+                }
+                actual = inner_actual.element();
+                required = inner_required.element();
+            }
+            (ValueType::Option(inner_actual), ValueType::Option(inner_required)) => {
+                actual = inner_actual;
+                required = inner_required;
+            }
+            _ => return conforms(types, actual, required),
         }
-        (ValueType::Option(actual), ValueType::Option(required)) => {
-            relaxed_conforms(types, actual, required)
-        }
-        _ => conforms(types, actual, required),
     }
 }
 
@@ -5036,5 +5284,727 @@ mod tests {
         assert_eq!(mismatch(&actual, &required), None);
         assert_eq!(mismatch(&extra, &required), Some("last".to_owned()));
         assert_eq!(mismatch(&shared, &shared), Some("owner".to_owned()));
+    }
+}
+
+/// FR-356-AC-9, FR-356-AC-11, TC-902: the type walks of the refinement check
+/// keep the native stack constant. The old recursive bodies stay here as the
+/// oracles.
+#[cfg(test)]
+mod stack_safe {
+    use filament_exact::{
+        CardinalityBound, CollectionKind, CollectionType, EffectiveId, Identifier, MapType,
+        NodeKey, OriginalDeclarationKey, PathSegment, Presence,
+    };
+    use filament_semantic_value::declaration::{
+        CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+        UnionMemberDeclaration,
+    };
+    use ix_trace_rs::trace;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+    use crate::small_stack::on_small_stack;
+
+    const DEPTH: usize = 100_000;
+
+    fn node(index: u8) -> NodeKey {
+        NodeKey::new("test", vec![PathSegment::Text(format!("Node{index}"))], 0)
+            .expect("a valid structural key")
+    }
+
+    fn object(index: u8) -> EffectiveId {
+        EffectiveId::new(
+            None,
+            OriginalDeclarationKey::new("test", format!("Object{index}")),
+        )
+    }
+
+    fn reference(index: u8) -> ValueType {
+        ValueType::Reference(object(index))
+    }
+
+    fn composite(index: u8) -> ValueType {
+        ValueType::Composite(node(index))
+    }
+
+    fn field(name: &str, value_type: ValueType, presence: Presence) -> FieldDeclaration {
+        FieldDeclaration::new(name, value_type, presence)
+    }
+
+    fn sequence(element: ValueType) -> ValueType {
+        ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None))
+    }
+
+    fn map(key: ValueType, values: ValueType) -> ValueType {
+        ValueType::Map(std::sync::Arc::new(
+            MapType::new(key, values, None).expect("a leaf key"),
+        ))
+    }
+
+    /// `wrapper` around `inner`: an option, a sequence, a set, a bounded
+    /// sequence, a text-keyed map, a reference-keyed map, a composite-keyed
+    /// map, a bounded map.
+    fn wrap(wrapper: usize, inner: ValueType) -> ValueType {
+        let bound = Some(CardinalityBound::new(1, 3).expect("a bound"));
+        match wrapper {
+            0 => ValueType::option(inner),
+            1 => sequence(inner),
+            2 => ValueType::collection(CollectionType::new(CollectionKind::Set, inner, None)),
+            3 => ValueType::collection(CollectionType::new(CollectionKind::Sequence, inner, bound)),
+            4 => map(ValueType::String, inner),
+            5 => map(reference(1), inner),
+            6 => map(composite(1), inner),
+            _ => ValueType::Map(std::sync::Arc::new(
+                MapType::new(ValueType::String, inner, bound).expect("a leaf key"),
+            )),
+        }
+    }
+
+    /// The declarations the pairing walks over: records that differ by a
+    /// field type, a name, a presence or an extra field, tuples, unions, a
+    /// record and tuple nesting them, and two recursive records.
+    fn environment() -> TypeEnvironment {
+        let record = |key: u8, fields: Vec<FieldDeclaration>| {
+            CompositeDeclaration::new(node(key), format!("R{key}"), CompositeShape::Record(fields))
+        };
+        let tuple = |key: u8, positions: Vec<ValueType>| {
+            CompositeDeclaration::new(
+                node(key),
+                format!("T{key}"),
+                CompositeShape::Tuple(positions),
+            )
+        };
+        let union = |key: u8, members: Vec<(&str, Vec<ValueType>)>| {
+            CompositeDeclaration::new(
+                node(key),
+                format!("U{key}"),
+                CompositeShape::Union(
+                    members
+                        .into_iter()
+                        .map(|(tag, positions)| {
+                            UnionMemberDeclaration::resolved(
+                                Identifier::new(tag).expect("a tag"),
+                                positions,
+                            )
+                        })
+                        .collect(),
+                ),
+            )
+        };
+        let required = Presence::Required;
+        TypeEnvironment::new(
+            [
+                record(
+                    1,
+                    vec![
+                        field("x", ValueType::Integer, required),
+                        field("y", reference(2), required),
+                    ],
+                ),
+                record(
+                    2,
+                    vec![
+                        field("x", ValueType::Integer, required),
+                        field("y", reference(1), required),
+                    ],
+                ),
+                record(
+                    3,
+                    vec![
+                        field("x", ValueType::Integer, required),
+                        field("y", reference(2), required),
+                        field("z", ValueType::Integer, required),
+                    ],
+                ),
+                record(
+                    4,
+                    vec![
+                        field("x", ValueType::Integer, Presence::Optional),
+                        field("y", reference(2), required),
+                    ],
+                ),
+                record(
+                    5,
+                    vec![
+                        field("x", ValueType::String, required),
+                        field("y", reference(2), required),
+                    ],
+                ),
+                tuple(6, vec![ValueType::Integer, reference(2)]),
+                tuple(7, vec![reference(1), ValueType::Integer]),
+                tuple(8, vec![ValueType::Integer]),
+                union(9, vec![("a", vec![ValueType::Integer]), ("b", vec![])]),
+                union(
+                    10,
+                    vec![("a", vec![ValueType::Integer, ValueType::Integer])],
+                ),
+                union(11, vec![("a", vec![ValueType::Integer]), ("c", vec![])]),
+                union(12, vec![("a", vec![reference(2)])]),
+                union(13, vec![("a", vec![reference(1)])]),
+                record(
+                    14,
+                    vec![
+                        field("a", sequence(composite(1)), required),
+                        field("b", map(ValueType::String, composite(6)), required),
+                    ],
+                ),
+                record(
+                    15,
+                    vec![
+                        field("a", sequence(composite(2)), required),
+                        field("b", map(ValueType::String, composite(7)), required),
+                    ],
+                ),
+                record(
+                    16,
+                    vec![
+                        field("next", ValueType::option(composite(16)), required),
+                        field("y", reference(2), required),
+                    ],
+                ),
+                record(
+                    17,
+                    vec![
+                        field("next", ValueType::option(composite(17)), required),
+                        field("y", reference(1), required),
+                    ],
+                ),
+            ],
+            [
+                filament_semantic_value::declaration::ObjectTypeDeclaration::new(
+                    object(1),
+                    "Queue",
+                    vec![],
+                ),
+                filament_semantic_value::declaration::ObjectTypeDeclaration::new(
+                    object(2),
+                    "Ring",
+                    vec![],
+                ),
+            ],
+        )
+        .expect("the declarations admit")
+    }
+
+    fn lifting() -> BTreeMap<EffectiveId, EffectiveId> {
+        BTreeMap::from([(object(1), object(2))])
+    }
+
+    /// Every leaf, and each wrapper around each leaf.
+    fn types() -> Vec<ValueType> {
+        let mut leaves = vec![
+            ValueType::Integer,
+            ValueType::String,
+            ValueType::Boolean,
+            reference(1),
+            reference(2),
+        ];
+        leaves.extend((1..=17).map(composite));
+        let wrapped: Vec<ValueType> = leaves
+            .iter()
+            .flat_map(|leaf| (0..8).map(move |wrapper| wrap(wrapper, leaf.clone())))
+            .collect();
+        leaves.extend(wrapped);
+        leaves
+    }
+
+    /// The types and one more wrapper around each of them.
+    fn deeper_types() -> Vec<ValueType> {
+        let base = types();
+        let more: Vec<ValueType> = base
+            .iter()
+            .flat_map(|inner| (0..8).map(move |wrapper| wrap(wrapper, inner.clone())))
+            .collect();
+        let mut all = base;
+        all.extend(more);
+        all
+    }
+
+    /// A chain of `levels` wrappers (option, sequence, text-keyed map in
+    /// turn) around `base`, and the path text each level adds.
+    fn chain(base: ValueType, levels: usize) -> (ValueType, String) {
+        let mut deep = base;
+        let mut parts = Vec::with_capacity(levels);
+        for level in 0..levels {
+            let wrapper = [0, 1, 4][level % 3];
+            deep = wrap(wrapper, deep);
+            parts.push(["", "[0]", "[value]"][level % 3]);
+        }
+        (deep, parts.iter().rev().copied().collect())
+    }
+
+    impl LiftedPairing<'_> {
+        /// [`lifted_mismatch`] at one position. A reference supplies an abstract
+        /// one only through the object row that maps it, even when both sides
+        /// share the object type.
+        fn mismatch_recursive(
+            &mut self,
+            actual: &ValueType,
+            required: &ValueType,
+        ) -> Option<String> {
+            match (actual, required) {
+                (ValueType::Reference(actual), ValueType::Reference(required)) => (!self
+                    .lifting
+                    .get(required)
+                    .is_some_and(|mapped| self.types.conforms(actual.clone(), mapped.clone())))
+                .then(String::new),
+                (ValueType::Option(actual), ValueType::Option(required)) => {
+                    self.mismatch_recursive(actual, required)
+                }
+                (ValueType::Collection(actual), ValueType::Collection(required)) => {
+                    if actual.kind() != required.kind() || actual.bound() != required.bound() {
+                        return Some("[0]".to_owned());
+                    }
+                    self.mismatch_recursive(actual.element(), required.element())
+                        .map(|rest| component_path("[0]", &rest))
+                }
+                (ValueType::Map(actual), ValueType::Map(required)) => {
+                    if actual.bound() != required.bound() {
+                        return Some("[key]".to_owned());
+                    }
+                    if let Some(rest) = self.mismatch_recursive(actual.key(), required.key()) {
+                        return Some(component_path("[key]", &rest));
+                    }
+                    self.mismatch_recursive(actual.values(), required.values())
+                        .map(|rest| component_path("[value]", &rest))
+                }
+                (ValueType::Composite(actual), ValueType::Composite(required)) => {
+                    self.composite_mismatch_recursive(actual, required)
+                }
+                _ => (!conforms(self.types, actual, required)).then(String::new),
+            }
+        }
+
+        /// Composite declarations pair by their declared structure, because the
+        /// abstract and concrete sides have separate keys. A declaration both
+        /// sides share is walked too: its references still need object rows.
+        fn composite_mismatch_recursive(
+            &mut self,
+            actual: &NodeKey,
+            required: &NodeKey,
+        ) -> Option<String> {
+            if !self.paired.insert((actual.clone(), required.clone())) {
+                return None;
+            }
+            let types = self.types;
+            let (Some(actual), Some(required)) = (
+                types.composite(actual.clone()),
+                types.composite(required.clone()),
+            ) else {
+                return Some(String::new());
+            };
+            match (actual.shape(), required.shape()) {
+                (CompositeShape::Record(actual), CompositeShape::Record(required)) => {
+                    for field in required {
+                        let Some(paired) =
+                            actual.iter().find(|paired| paired.name() == field.name())
+                        else {
+                            return Some(field.name().to_owned());
+                        };
+                        if paired.presence() != field.presence() {
+                            return Some(field.name().to_owned());
+                        }
+                        if let Some(rest) =
+                            self.mismatch_recursive(paired.value_type(), field.value_type())
+                        {
+                            return Some(component_path(field.name(), &rest));
+                        }
+                    }
+                    actual
+                        .iter()
+                        .find(|field| {
+                            !required
+                                .iter()
+                                .any(|required| required.name() == field.name())
+                        })
+                        .map(|field| field.name().to_owned())
+                }
+                (CompositeShape::Tuple(actual), CompositeShape::Tuple(required)) => {
+                    for (index, (paired, position)) in actual.iter().zip(required).enumerate() {
+                        if let Some(rest) = self.mismatch_recursive(paired, position) {
+                            return Some(component_path(&format!("[{index}]"), &rest));
+                        }
+                    }
+                    (actual.len() != required.len())
+                        .then(|| format!("[{}]", actual.len().min(required.len())))
+                }
+                (CompositeShape::Union(actual), CompositeShape::Union(required)) => {
+                    for member in required {
+                        let Some(paired) = actual
+                            .iter()
+                            .find(|paired| paired.identifier() == member.identifier())
+                        else {
+                            return Some("variant".to_owned());
+                        };
+                        if paired.positions().len() != member.positions().len() {
+                            return Some("variant".to_owned());
+                        }
+                        let positions = paired.positions().iter().zip(member.positions());
+                        for (index, (paired, position)) in positions.enumerate() {
+                            if let Some(rest) = self.mismatch_recursive(paired, position) {
+                                return Some(component_path(&format!("variant[{index}]"), &rest));
+                            }
+                        }
+                    }
+                    (actual.len() != required.len()).then(|| "variant".to_owned())
+                }
+                _ => Some(String::new()),
+            }
+        }
+    }
+
+    fn requires_composite_pairing_recursive(value_type: &ValueType) -> bool {
+        match value_type {
+            ValueType::Composite(_) => true,
+            ValueType::Option(payload) => requires_composite_pairing_recursive(payload),
+            ValueType::Collection(collection) => {
+                requires_composite_pairing_recursive(collection.element())
+            }
+            ValueType::Map(map) => {
+                requires_composite_pairing_recursive(map.key())
+                    || requires_composite_pairing_recursive(map.values())
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether an object row maps every reference `value_type` holds outside a
+    /// composite; [`lifted_mismatch`] checks those inside one.
+    fn references_mapped_recursive(
+        lifting: &BTreeMap<EffectiveId, EffectiveId>,
+        value_type: &ValueType,
+    ) -> bool {
+        match value_type {
+            ValueType::Reference(object) => lifting.contains_key(object),
+            ValueType::Option(payload) => references_mapped_recursive(lifting, payload),
+            ValueType::Collection(collection) => {
+                references_mapped_recursive(lifting, collection.element())
+            }
+            ValueType::Map(map) => {
+                references_mapped_recursive(lifting, map.key())
+                    && references_mapped_recursive(lifting, map.values())
+            }
+            ValueType::Boolean
+            | ValueType::Integer
+            | ValueType::Int(_)
+            | ValueType::Rational(_)
+            | ValueType::Decimal(_)
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::Text(_)
+            | ValueType::String
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::Bytes
+            | ValueType::JsonObject
+            | ValueType::Enum(_)
+            | ValueType::Composite(_)
+            | ValueType::ClockReference
+            | ValueType::Population(_) => true,
+        }
+    }
+
+    /// `value_type` with each reference to an abstract object type that an
+    /// object row maps replaced by a reference to the concrete type it is mapped
+    /// from (ADR-020 RM-3 reference lifting).
+    fn lift_recursive(
+        lifting: &BTreeMap<EffectiveId, EffectiveId>,
+        value_type: &ValueType,
+    ) -> ValueType {
+        match value_type {
+            ValueType::Reference(object) => {
+                ValueType::Reference(lifting.get(object).unwrap_or(object).clone())
+            }
+            ValueType::Option(payload) => ValueType::option(lift_recursive(lifting, payload)),
+            ValueType::Collection(collection) => {
+                ValueType::collection(filament_exact::CollectionType::new(
+                    collection.kind(),
+                    lift_recursive(lifting, collection.element()),
+                    collection.bound(),
+                ))
+            }
+            ValueType::Map(map) => ValueType::Map(std::sync::Arc::new(
+                filament_exact::MapType::new(
+                    lift_recursive(lifting, map.key()),
+                    lift_recursive(lifting, map.values()),
+                    map.bound(),
+                )
+                .expect("a built map key is a leaf"),
+            )),
+            other @ (ValueType::Boolean
+            | ValueType::Integer
+            | ValueType::Int(_)
+            | ValueType::Rational(_)
+            | ValueType::Decimal(_)
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::Text(_)
+            | ValueType::String
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::Bytes
+            | ValueType::JsonObject
+            | ValueType::Enum(_)
+            | ValueType::Composite(_)
+            | ValueType::ClockReference
+            | ValueType::Population(_)) => other.clone(),
+        }
+    }
+
+    fn relaxed_conforms_recursive(
+        types: &TypeEnvironment,
+        actual: &ValueType,
+        required: &ValueType,
+    ) -> bool {
+        match (actual, required) {
+            (ValueType::Integer | ValueType::Int(_), ValueType::Integer | ValueType::Int(_)) => {
+                true
+            }
+            (ValueType::Collection(actual), ValueType::Collection(required)) => {
+                actual.kind() == required.kind()
+                    && relaxed_conforms_recursive(types, actual.element(), required.element())
+            }
+            (ValueType::Option(actual), ValueType::Option(required)) => {
+                relaxed_conforms_recursive(types, actual, required)
+            }
+            _ => conforms(types, actual, required),
+        }
+    }
+
+    /// Every pair of two-level types over the declarations: same first
+    /// mismatch text and same pairs entered as the recursive body.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_mismatch_matches_recursive() {
+        let types = environment();
+        let lifting = lifting();
+        let all = types_for_pairs();
+        let (mut pairs, mut mismatches) = (0_usize, 0_usize);
+        for actual in &all {
+            for required in &all {
+                let mut new = LiftedPairing {
+                    types: &types,
+                    lifting: &lifting,
+                    paired: BTreeSet::new(),
+                };
+                let mut old = LiftedPairing {
+                    types: &types,
+                    lifting: &lifting,
+                    paired: BTreeSet::new(),
+                };
+                let found = new.mismatch(actual, required);
+                assert_eq!(
+                    found,
+                    old.mismatch_recursive(actual, required),
+                    "{actual:?} / {required:?}"
+                );
+                assert_eq!(new.paired, old.paired, "{actual:?} / {required:?}");
+                pairs += 1;
+                mismatches += usize::from(found.is_some());
+            }
+        }
+        // The enumeration reaches both outcomes and the paths below fields,
+        // positions and tags.
+        assert!(pairs > 10_000 && mismatches > 1_000 && mismatches < pairs);
+        let nested = |actual: u8, required: u8| {
+            LiftedPairing {
+                types: &types,
+                lifting: &lifting,
+                paired: BTreeSet::new(),
+            }
+            .mismatch(&composite(actual), &composite(required))
+        };
+        // The lifted nested record pairs down to its tuple, whose first
+        // position differs; its own reference never lifts.
+        assert_eq!(nested(14, 15), Some("b[value][0]".to_owned()));
+        assert_eq!(nested(14, 14), Some("a[0].y".to_owned()));
+    }
+
+    fn types_for_pairs() -> Vec<ValueType> {
+        types()
+    }
+
+    /// A mismatch at the bottom of a 100,000-level chain names every level's
+    /// component, and the text is built once.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_mismatch_deep() {
+        on_small_stack(|| {
+            let types = environment();
+            let lifting = lifting();
+            let (actual, path) = chain(ValueType::Integer, DEPTH);
+            let (required, _) = chain(ValueType::String, DEPTH);
+            let mut pairing = LiftedPairing {
+                types: &types,
+                lifting: &lifting,
+                paired: BTreeSet::new(),
+            };
+            assert_eq!(pairing.mismatch(&actual, &required), Some(path));
+            let (same, _) = chain(ValueType::Integer, DEPTH);
+            assert_eq!(pairing.mismatch(&actual, &same), None);
+        });
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_lift_matches_recursive() {
+        let lifting = lifting();
+        let all = deeper_types();
+        assert!(all.len() > 1_000);
+        for value_type in &all {
+            assert!(
+                lift(&lifting, value_type) == lift_recursive(&lifting, value_type),
+                "{value_type:?}"
+            );
+        }
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_lift_deep() {
+        on_small_stack(|| {
+            let lifting = lifting();
+            let (deep, _) = chain(reference(1), DEPTH);
+            let (expected, _) = chain(reference(2), DEPTH);
+            assert!(lift(&lifting, &deep) == expected);
+        });
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_references_mapped_matches_recursive() {
+        let lifting = lifting();
+        let all = deeper_types();
+        let mut unmapped = 0;
+        for value_type in &all {
+            let found = references_mapped(&lifting, value_type);
+            assert_eq!(
+                found,
+                references_mapped_recursive(&lifting, value_type),
+                "{value_type:?}"
+            );
+            unmapped += usize::from(!found);
+        }
+        assert!(unmapped > 0 && unmapped < all.len());
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_references_mapped_deep() {
+        on_small_stack(|| {
+            let lifting = lifting();
+            let (mapped, _) = chain(reference(1), DEPTH);
+            let (unmapped, _) = chain(reference(2), DEPTH);
+            assert!(references_mapped(&lifting, &mapped));
+            assert!(!references_mapped(&lifting, &unmapped));
+        });
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_requires_composite_pairing_matches_recursive() {
+        let all = deeper_types();
+        let mut pairing = 0;
+        for value_type in &all {
+            let found = requires_composite_pairing(value_type);
+            assert_eq!(
+                found,
+                requires_composite_pairing_recursive(value_type),
+                "{value_type:?}"
+            );
+            pairing += usize::from(found);
+        }
+        assert!(pairing > 100 && pairing < all.len());
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_requires_composite_pairing_deep() {
+        on_small_stack(|| {
+            let (with, _) = chain(composite(1), DEPTH);
+            let (without, _) = chain(ValueType::Integer, DEPTH);
+            assert!(requires_composite_pairing(&with));
+            assert!(!requires_composite_pairing(&without));
+        });
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_relaxed_conforms_matches_recursive() {
+        let types = environment();
+        let mut ranges = types_for_relaxed();
+        ranges.extend(deeper_types().into_iter().take(300));
+        let mut agreed = 0;
+        for actual in &ranges {
+            for required in &ranges {
+                let found = relaxed_conforms(&types, actual, required);
+                assert_eq!(
+                    found,
+                    relaxed_conforms_recursive(&types, actual, required),
+                    "{actual:?} / {required:?}"
+                );
+                agreed += usize::from(found);
+            }
+        }
+        assert!(agreed > 100 && agreed < ranges.len() * ranges.len());
+    }
+
+    /// Integer and bounded integer under options and collections of both
+    /// kinds, where the relaxed pairing differs from plain conformance.
+    fn types_for_relaxed() -> Vec<ValueType> {
+        let bounded = ValueType::Int(
+            filament_exact::IntegerInterval::new(
+                filament_exact::Integer::from(0_i64),
+                filament_exact::Integer::from(9_i64),
+            )
+            .expect("an interval"),
+        );
+        let leaves = [ValueType::Integer, bounded, ValueType::String];
+        let mut all: Vec<ValueType> = leaves.to_vec();
+        for _ in 0..2 {
+            let more: Vec<ValueType> = all
+                .iter()
+                .flat_map(|inner| (0..4).map(move |wrapper| wrap(wrapper, inner.clone())))
+                .collect();
+            all.extend(more);
+        }
+        all
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_relaxed_conforms_deep() {
+        on_small_stack(|| {
+            let types = environment();
+            let nest = |base: ValueType| {
+                let mut deep = base;
+                for level in 0..DEPTH {
+                    deep = wrap(level % 2, deep);
+                }
+                deep
+            };
+            let bounded = ValueType::Int(
+                filament_exact::IntegerInterval::new(
+                    filament_exact::Integer::from(0_i64),
+                    filament_exact::Integer::from(9_i64),
+                )
+                .expect("an interval"),
+            );
+            assert!(relaxed_conforms(
+                &types,
+                &nest(ValueType::Integer),
+                &nest(bounded)
+            ));
+            assert!(!relaxed_conforms(
+                &types,
+                &nest(ValueType::Integer),
+                &nest(ValueType::String)
+            ));
+        });
     }
 }

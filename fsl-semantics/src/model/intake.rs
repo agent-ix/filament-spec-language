@@ -40,6 +40,7 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::convert::Infallible;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,7 @@ use agent_ix_extraction_frontend::{
     assemble, extract, is_blocked, lower_bundle, resolve, validate, Bundle, Diagnostic, Envelope,
     ModuleManifest, Refusal,
 };
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use serde_json::Value;
 
 use crate::model::domain_package::{
@@ -2822,13 +2824,52 @@ fn transition_names_another_machines_member(
 /// Whether any node of the document declares `identity`.
 #[ix_trace_rs::string_edge]
 fn document_declares(value: &Value, identity: &str) -> bool {
-    match value {
-        Value::Object(object) => object.iter().any(|(key, child)| {
-            (key == "identity" && child.as_str() == Some(identity))
-                || document_declares(child, identity)
-        }),
-        Value::Array(items) => items.iter().any(|item| document_declares(item, identity)),
-        _ => false,
+    let Ok(declared) = fold(&mut Declares { identity }, (value, false));
+    declared
+}
+
+/// The walk of [`document_declares`] on the heap stack of [`fold`]: a node is
+/// a value and whether it is the value of an object's `identity` member, in
+/// which case a string equal to `identity` declares it. Members and items are
+/// entered in document order and the first declaration ends the walk.
+struct Declares<'a> {
+    identity: &'a str,
+}
+
+impl<'a> Fold for Declares<'a> {
+    type Node = (&'a Value, bool);
+    type Frame = ();
+    type Out = bool;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        (value, named): (&'a Value, bool),
+        kids: &mut Kids<'_, '_, (&'a Value, bool)>,
+    ) -> Result<Entered<(), bool>, Infallible> {
+        if named && value.as_str() == Some(self.identity) {
+            return Ok(Entered::Done(true));
+        }
+        match value {
+            Value::Object(object) => {
+                kids.extend(object.iter().map(|(key, child)| (child, key == "identity")));
+            }
+            Value::Array(items) => kids.extend(items.iter().map(|item| (item, false))),
+            _ => return Ok(Entered::Done(false)),
+        }
+        Ok(Entered::Open(()))
+    }
+
+    fn after_child(&mut self, (): &mut (), declared: &bool) -> Result<Flow, Infallible> {
+        Ok(if *declared {
+            Flow::Skip
+        } else {
+            Flow::Continue
+        })
+    }
+
+    fn exit(&mut self, (): (), kids: &mut [bool]) -> Result<bool, Infallible> {
+        Ok(kids.iter().any(|declared| *declared))
     }
 }
 
@@ -14191,5 +14232,108 @@ mod tests {
                     && *member == MemberPath::type_definition().name("keys")),
             "PM-31: {refusals:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// The old recursive body of [`document_declares`].
+    fn document_declares_recursive(value: &Value, identity: &str) -> bool {
+        match value {
+            Value::Object(object) => object.iter().any(|(key, child)| {
+                (key == "identity" && child.as_str() == Some(identity))
+                    || document_declares_recursive(child, identity)
+            }),
+            Value::Array(items) => items
+                .iter()
+                .any(|item| document_declares_recursive(item, identity)),
+            _ => false,
+        }
+    }
+
+    /// Every value of nesting up to `depth` over the identities `ix://a`,
+    /// `ix://b`, other strings, objects of up to two members named
+    /// `identity` or `other`, and arrays of up to two items.
+    fn documents(depth: usize) -> Vec<Value> {
+        let mut found = vec![json!("ix://a"), json!("ix://b"), json!(1), Value::Null];
+        if depth == 0 {
+            return found;
+        }
+        let inner = documents(depth - 1);
+        for first in &inner {
+            found.push(json!([first]));
+            found.push(json!({"identity": first}));
+            found.push(json!({"other": first}));
+            for second in inner.iter().take(6) {
+                found.push(json!([first, second]));
+                found.push(json!({"identity": first, "other": second}));
+                found.push(json!({"other": first, "identity": second}));
+            }
+        }
+        found
+    }
+
+    /// FR-356-AC-11: the walk of `document_declares` agrees with the
+    /// recursive body on every document of nesting two, for each identity
+    /// (the first declaration ends the walk; an `identity` member that is
+    /// not the identity is still read below).
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_document_declares_matches_recursive() {
+        let (mut declared, mut absent) = (0_usize, 0_usize);
+        for document in documents(2) {
+            for identity in ["ix://a", "ix://b", "ix://c"] {
+                let walked = document_declares(&document, identity);
+                assert_eq!(walked, document_declares_recursive(&document, identity));
+                if walked {
+                    declared += 1;
+                } else {
+                    absent += 1;
+                }
+            }
+        }
+        assert!(declared > 100 && absent > 100, "{declared} {absent}");
+    }
+
+    /// Take a deep document apart from a heap stack: `serde_json::Value`'s
+    /// own drop is recursive.
+    fn dismantle(value: Value) {
+        let mut pending = vec![value];
+        while let Some(value) = pending.pop() {
+            match value {
+                Value::Array(items) => pending.extend(items),
+                Value::Object(object) => pending.extend(object.into_iter().map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+    }
+
+    /// FR-356-AC-11: a document nested 100,000 levels (arrays and objects
+    /// alternating) is searched on a 512 KiB stack, for an identity at the
+    /// bottom and for one it does not declare.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_document_declares_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let mut document = json!({"identity": "ix://bottom"});
+            for level in 0..DEPTH {
+                document = if level % 2 == 0 {
+                    Value::Array(vec![document])
+                } else {
+                    let mut object = serde_json::Map::new();
+                    object.insert("other".to_owned(), document);
+                    Value::Object(object)
+                };
+            }
+            assert!(document_declares(&document, "ix://bottom"));
+            assert!(!document_declares(&document, "ix://missing"));
+            dismantle(document);
+        });
     }
 }

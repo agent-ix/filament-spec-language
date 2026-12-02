@@ -243,6 +243,7 @@ pub fn replay_state_clause(
         ClauseDisposition::Evaluate(CallOutcome::Refused(_)) => (Category::Refusal, None),
         ClauseDisposition::Evaluate(
             CallOutcome::Incomplete(_)
+            | CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_),
         ) => (Category::Incomplete, None),
@@ -758,6 +759,7 @@ fn separate_comparison(
 /// FR-269: why a separation-check evaluation that completed no value
 /// fails its step; `None` for an exhausted meter, which is not a witness
 /// failure.
+#[implements("FR-090-AC-27")]
 pub(crate) fn stopped_reason(
     evaluation: filament_eval::Evaluation,
     graph: &CheckedGraph,
@@ -771,6 +773,9 @@ pub(crate) fn stopped_reason(
             _ => fault("separation-evaluation-maps-to-an-outcome"),
         })?;
     Ok(match outcome {
+        CallOutcome::FamilyIncomplete(cause) => {
+            return Err(ReplayRefusal::FamilyIncomplete(cause));
+        }
         CallOutcome::Incomplete(_)
         | CallOutcome::RelationshipIncomplete(_)
         | CallOutcome::RelationshipLimit(_) => None,

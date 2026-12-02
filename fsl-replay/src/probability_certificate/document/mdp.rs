@@ -1636,12 +1636,25 @@ fn hinted_choices(
     Ok(hints)
 }
 
-/// Whether choice `index` at `key` reaches a positive-valued successor of
-/// strictly smaller rank with positive probability (FSpec FR-412 progress).
+/// Which successors count as progress (FSpec FR-412).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProgressSuccessor {
+    /// A `lower` bound's progress: a successor whose value is positive.
+    Positive,
+    /// A reward or fair-minimum `upper` bound's progress: any successor,
+    /// since the ranking only shows the choice leaves every non-boundary
+    /// state almost surely.
+    Any,
+}
+
+/// Whether choice `index` at `key` reaches a successor of strictly smaller
+/// rank with positive probability, positive-valued where `successor` asks
+/// for it (FSpec FR-412 progress).
 fn progresses(
     state: &CheckerState,
     index: usize,
     rank: u64,
+    successor: ProgressSuccessor,
     values: &Values,
     ranks: &BTreeMap<ProbabilityProductKey, u64>,
     cx: &mut Context<'_, '_>,
@@ -1653,7 +1666,7 @@ fn progresses(
     for edge in choice {
         cx.tick(CyclicMdpProbabilityPhase::Progress)?;
         if edge.probability > rational(0)
-            && (cx.reward
+            && (successor == ProgressSuccessor::Any
                 || values
                     .get(&edge.target)
                     .is_some_and(|value| *value > rational(0)))
@@ -1670,11 +1683,12 @@ fn progresses(
 /// universal side (`lower` of a minimum, `upper` of a maximum) holds under
 /// every action; an existential side holds under the hinted action, or under
 /// the first action in canonical full-product-action order that satisfies
-/// its inequality and, for a positive `lower` value, progress. Returns the
-/// selected action at each existential state, or the first failing rule and
+/// its inequality and the progress its side requires: at a positive `lower`
+/// value, and for a fair-minimum `upper` at every state outside `U` below 1.
+/// Returns the selected action at each existential state, or the first failing rule and
 /// state in key order.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-#[implements("FSpec-FR-412-AC-5")]
+#[implements("FSpec-FR-412-AC-5", "FR-1042-AC-4", "FR-1042-AC-22", "FR-1042-AC-35")]
 fn bound_failure(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,
@@ -1709,6 +1723,14 @@ fn bound_failure(
             _,
         ) => return Err(ProbabilityDocumentError::Unsupported),
     } && !(cx.reward && side == SubsystemBoundKind::Upper);
+    let fair_minimum_upper = cx.fair_mdp
+        && objective == ProbabilityObjective::Minimum
+        && side == SubsystemBoundKind::Upper;
+    let successor = if cx.reward || fair_minimum_upper {
+        ProgressSuccessor::Any
+    } else {
+        ProgressSuccessor::Positive
+    };
     let mut selected = Vec::new();
     for (key, state) in &graph.states {
         cx.tick(CyclicMdpProbabilityPhase::ActionSums)?;
@@ -1734,12 +1756,13 @@ fn bound_failure(
             }
             continue;
         }
+        let in_fair_zero = fair_zero.is_some_and(|states| states.contains(key));
         if cx.fair_mdp && existential {
             let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-            if (*value == rational(0)) != (*rank == 0) {
+            if !fair_minimum_upper && (*value == rational(0)) != (*rank == 0) {
                 return Ok(Err((ProbabilityCertificateRule::RankBroken, key.clone())));
             }
-            if fair_zero.is_some_and(|states| states.contains(key)) && *value != rational(0) {
+            if in_fair_zero && *value != rational(0) {
                 return Ok(Err((
                     ProbabilityCertificateRule::InequalityFails,
                     key.clone(),
@@ -1759,10 +1782,19 @@ fn bound_failure(
                 SubsystemBoundKind::Upper => sum <= value,
             })
         };
-        // On a fair-MDP existential endpoint, progress proves termination
-        // outside the independently reconstructed non-target fair MEC. The
-        // ordinary bounded profile uses progress only for lower documents.
-        let needs_progress = if cx.fair_mdp {
+        // A fair-minimum `upper` (FSpec FR-412 "Fair minimum") is sound when
+        // its policy reaches `U`, the targets or a state of value 1 almost
+        // surely: each has a fair continuation whose value is at most its
+        // bound, and `Q_σ(y) <= y` carries that bound back along the policy.
+        // So every other state, whatever its value, progresses to any
+        // successor of smaller rank; a cycle that leads back to a positive
+        // state is ranked through its exit, not through that state. Over a
+        // fair maximum's `lower` progress proves termination outside the
+        // non-target fair MEC, as for an ordinary lower. The ordinary bounded
+        // profile uses progress only for lower documents.
+        let needs_progress = if fair_minimum_upper {
+            !in_fair_zero && *value < rational(1)
+        } else if cx.fair_mdp {
             existential && *value > rational(0)
         } else {
             cx.reward && side == SubsystemBoundKind::Upper
@@ -1781,7 +1813,8 @@ fn bound_failure(
                         key.clone(),
                     )));
                 }
-                if needs_progress && !progresses(state, index, rank, values, ranks, cx)? {
+                if needs_progress && !progresses(state, index, rank, successor, values, ranks, cx)?
+                {
                     return Ok(Err((ProbabilityCertificateRule::RankBroken, key.clone())));
                 }
             }
@@ -1812,7 +1845,7 @@ fn bound_failure(
                 continue;
             }
             satisfies_inequality = true;
-            if !needs_progress || progresses(state, index, rank, values, ranks, cx)? {
+            if !needs_progress || progresses(state, index, rank, successor, values, ranks, cx)? {
                 choice = Some(index);
                 break;
             }

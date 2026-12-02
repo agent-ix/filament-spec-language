@@ -136,6 +136,15 @@ pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
     ))
 }
 
+/// Preserve a semantic incomplete result as a product result, not a budget
+/// stop or checker refusal (FR-090-AC-27).
+#[implements("FR-090-AC-27")]
+pub(super) fn family_incomplete(
+    cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
+) -> Halt {
+    Halt::Check(TemporalCertificateCheck::FamilyIncomplete(cause))
+}
+
 /// Stop `Cancelled` when `cancel` is cancelled.
 pub(super) fn poll(cancel: &Cancel) -> Step<()> {
     if cancel.poll() {

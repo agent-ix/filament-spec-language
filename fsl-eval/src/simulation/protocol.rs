@@ -1689,7 +1689,7 @@ pub struct ProtocolLoopProofTarget {
 }
 
 /// Why a protocol loop-proof item failed at a reachable decision.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProtocolLoopProofFailure {
     /// The invariant evaluated to false.
     InvariantFalse,
@@ -1701,12 +1701,14 @@ pub enum ProtocolLoopProofFailure {
     VariantBelowFloor,
     /// Evaluation exhausted a named resource before deciding the body.
     EvaluationIncomplete,
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// The checked body refused evaluation.
     EvaluationRefused,
 }
 
 /// A concrete loop-proof refutation found while expanding a state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProtocolLoopProofViolation {
     /// The checked repeat node.
     pub repeat: fsl_semantics::source::ProtocolNodeId,
@@ -2942,7 +2944,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     value_enc(value, self.model.typing()),
                 ));
             }
-            if let Some(violation) = instance.loop_proof_violation {
+            if let Some(violation) = &instance.loop_proof_violation {
                 let node = self
                     .program
                     .text(violation.repeat)
@@ -2961,7 +2963,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                             ),
                             (
                                 "failure",
-                                Enc::text(match violation.failure {
+                                Enc::text(match &violation.failure {
                                     ProtocolLoopProofFailure::InvariantFalse => "invariant-false",
                                     ProtocolLoopProofFailure::Undefined => "undefined",
                                     ProtocolLoopProofFailure::VariantDidNotDecrease => {
@@ -2972,6 +2974,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                                     }
                                     ProtocolLoopProofFailure::EvaluationIncomplete => {
                                         "evaluation-incomplete"
+                                    }
+                                    ProtocolLoopProofFailure::FamilyIncomplete(_) => {
+                                        "family-semantic-incomplete"
                                     }
                                     ProtocolLoopProofFailure::EvaluationRefused => {
                                         "evaluation-refused"
@@ -3278,6 +3283,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
             FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
                 Err(ProtocolLoopProofFailure::EvaluationIncomplete)
+            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                Err(ProtocolLoopProofFailure::FamilyIncomplete(
+                    crate::semantic_incomplete::snapshot(cause.as_ref()),
+                ))
             }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
@@ -3838,6 +3848,9 @@ fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, 
             filament_eval::FamilyResult::Undefined(cause) => {
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
+            filament_eval::FamilyResult::Incomplete(cause) => ClauseOutcome::FamilyIncomplete(
+                crate::semantic_incomplete::snapshot(cause.as_ref()),
+            ),
         }),
         // FR-063: a seam over `FamilyOutcome`, as above.
         #[cfg(seam_probe_eval_downstream)]

@@ -1123,9 +1123,7 @@ fn run_timed(
         fsl_semantics::check::ClaimActivation::Each { .. }
     );
     let holds_at = |start: crate::exact_probabilistic::ProbStateId| {
-        let Some(value) = values.get(start.index()) else {
-            return None;
-        };
+        let value = values.get(start.index())?;
         Some(match (&interval, bound) {
             (Some(interval), Bound::AtMost(threshold)) => interval
                 .upper
@@ -1478,8 +1476,10 @@ pub(super) fn on_each_window_document(
         limits,
         cancel,
         Some(false),
-        vec![start],
-        binding,
+        crate::exact_probabilistic::TimedRoots {
+            states: vec![start],
+            binding,
+        },
     )
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let ProbBuild::Built(product) = built else {
@@ -1519,10 +1519,10 @@ pub(super) fn on_each_window_document(
             terminal[state.index()] = Some(value);
         }
         crate::exact_probabilistic::decide_terminal_values(
-            &product, &terminal, &bound, limits, cancel,
+            &product, &terminal, bound, limits, cancel,
         )
     } else {
-        crate::exact_probabilistic::decide_bounded_event(&product, &bound, limits, cancel)
+        crate::exact_probabilistic::decide_bounded_event(&product, bound, limits, cancel)
     }
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let values = match solved {
@@ -2546,7 +2546,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 )]
 #[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
-#[implements("FR-1041-AC-1", "FR-1041-AC-3")]
+#[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn run(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -2609,7 +2609,7 @@ fn run(
                     proof_bounds: request.subject.proof_bounds.clone(),
                 },
                 claim: request.claim,
-                limits: request.limits.clone(),
+                limits: request.limits,
             };
             let report = run_timed(request, cancel, region, tamper, tamper_witness);
             let unsettled = matches!(
@@ -3361,6 +3361,30 @@ fn run(
         }
         _ => return broken(),
     };
+    // FR-1041: past the budget the exact fair values decide the verdict and
+    // the rounded bounds only certify it. A failing value takes the fair
+    // witness below; a met value whose bounds at `max_precision_bits` still
+    // contain the threshold has no higher precision to try. On a partial
+    // product the values are a lower completion, not the fair value, so the
+    // partial route below settles it.
+    if fair_eventual && !holds && lower_product.is_none() {
+        if let Some(interval) = interval.as_ref() {
+            let exact_holds = match (values.get(start.index()), bound) {
+                (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => value >= threshold,
+                (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
+                _ => return broken(),
+            };
+            if exact_holds {
+                let (Some(lower), Some(upper)) = (
+                    interval.lower.get(start.index()),
+                    interval.upper.get(start.index()),
+                ) else {
+                    return broken();
+                };
+                return precision_budget(lower.rational(), upper.rational(), subject);
+            }
+        }
+    }
     if holds
         && expected_reward
         && values
@@ -3592,7 +3616,7 @@ fn run(
         return broken();
     }
     if !holds {
-        if interval.is_some() {
+        if interval.is_some() && !fair_eventual {
             return rational_bits_limit(&limits, subject);
         }
         if bounded_fair {

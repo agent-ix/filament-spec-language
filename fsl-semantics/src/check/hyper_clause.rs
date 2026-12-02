@@ -14,6 +14,7 @@
 //! abstraction-relation binding it also has a second requirement, the code
 //! claim.
 
+use crate::check::Edge;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -1938,7 +1939,7 @@ impl Found {
                 Location::root(Origin::Expression),
             ),
             Self::Temporal(cause) => (
-                CheckCause::Temporal(Box::new(cause)),
+                CheckCause::Temporal(Edge::new(cause)),
                 Location::root(Origin::Expression),
             ),
             Self::Typed(cause, location) => (CheckCause::Hyper(Box::new(cause)), location),

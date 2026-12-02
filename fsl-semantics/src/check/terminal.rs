@@ -15,6 +15,7 @@
 //! exactly when it holds for every object of that population, as an
 //! invariant's does.
 
+use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
@@ -211,7 +212,7 @@ pub(crate) fn check_terminal<'a>(
     )
     .map_err(|refusal| SemanticCheckRefusal {
         location: refusal.location,
-        cause: Box::new(CheckCause::Terminal(Box::new(TerminalRefusal {
+        cause: Box::new(CheckCause::Terminal(Edge::new(TerminalRefusal {
             declaration: index,
             cause: *refusal.cause,
         }))),

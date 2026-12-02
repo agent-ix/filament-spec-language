@@ -673,6 +673,7 @@ fn classify_outcome(outcome: &CallOutcome) -> Classification {
             vec![RefusalCause::new(Code::ResourceExhausted, None)
                 .reaching(Some(accounting_limit(incomplete)))],
         ),
+        CallOutcome::FamilyIncomplete(_) => Classification::new(Incomplete, Vec::new()),
         CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_) => {
             Classification::new(Incomplete, Vec::new())
         }
@@ -690,6 +691,7 @@ fn accounting_limit(incomplete: &CallIncomplete) -> ReachedLimit {
 mod deep_cause_tests {
     use super::check_limit;
     use fsl_foundation::Setting;
+    use fsl_semantics::check::Edge;
     use fsl_semantics::check::{
         CheckCause, CheckingLimitKind, CheckingStage, StageLimitCause, TerminalRefusal,
     };
@@ -713,14 +715,13 @@ mod deep_cause_tests {
                     region: None,
                 }));
                 for _ in 0..100_000 {
-                    cause = CheckCause::Terminal(Box::new(TerminalRefusal {
+                    cause = CheckCause::Terminal(Edge::new(TerminalRefusal {
                         declaration: 0,
                         cause,
                     }));
                 }
                 let reached = check_limit(&cause).expect("the leaf limit is reported");
                 assert_eq!((reached.name, reached.bound), (Setting::S3Nodes.name(), 10));
-                std::mem::forget(cause);
             })
             .expect("the thread starts")
             .join()

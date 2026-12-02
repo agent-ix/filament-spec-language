@@ -87,6 +87,12 @@ mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
 mod shared_wire_conformance;
+mod stack_safe_analysis_request;
+mod stack_safe_operation_contract;
+mod stack_safe_recording;
+mod stack_safe_statistical;
+mod stack_safe_support;
+mod stack_safe_window;
 #[path = "../support/state_space_catalogue.rs"]
 mod state_space_catalogue;
 mod state_space_oracle;

@@ -1430,6 +1430,8 @@ enum TypeFrame<'v> {
     Collection(&'v CollectionType),
     /// A map's nodes: its built key node, waiting for its value's node.
     Map(&'v MapType, NodeRef),
+    /// A map whose key type is being built, before its values' type.
+    MapKey(&'v MapType),
     /// A declared record or tuple, waiting for its next member's node.
     Composite(CompositeFrame<'v>),
 }
@@ -1538,6 +1540,8 @@ enum Operands<'n> {
     Two(&'n NodeId, &'n NodeId),
     Three(&'n NodeId, &'n NodeId, &'n NodeId),
     Each(&'n [NodeId]),
+    /// A map's source-ordered key/value operands.
+    Map(&'n [(NodeId, NodeId)]),
     FirstThenEach(&'n NodeId, &'n [NodeId]),
     /// A dispatch call's receiver, then its arguments.
     Receiver(&'n NodeId, &'n [NodeId]),
@@ -1550,6 +1554,7 @@ impl<'n> Operands<'n> {
             Self::Two(..) => 2,
             Self::Three(..) => 3,
             Self::Each(nodes) => nodes.len(),
+            Self::Map(entries) => entries.len().saturating_mul(2),
             Self::FirstThenEach(_, nodes) => nodes.len() + 1,
             Self::Receiver(_, arguments) => arguments.len() + 1,
         }
@@ -1563,6 +1568,11 @@ impl<'n> Operands<'n> {
             (Self::Two(_, second) | Self::Three(_, second, _), 1) => Some(second),
             (Self::Three(_, _, third), 2) => Some(third),
             (Self::Each(nodes), index) => nodes.get(index),
+            (Self::Map(entries), index) => {
+                entries
+                    .get(index / 2)
+                    .map(|(key, value)| if index % 2 == 0 { key } else { value })
+            }
             (Self::FirstThenEach(_, nodes), index) => nodes.get(index.checked_sub(1)?),
             (Self::Receiver(_, arguments), index) => arguments.get(index.checked_sub(1)?),
             (Self::One(_) | Self::Two(..) | Self::Three(..), _) => None,
@@ -1578,6 +1588,8 @@ enum Keyed {
     /// A `value` node of this form, typed at this type node, whose body
     /// aggregates the operands.
     Value(&'static str, NodeRef),
+    /// A map value, whose source-ordered key/value pairs are grouped in its body.
+    MapValue(NodeRef),
     /// A union construction (FSpec FR-440 "Union value node"): the
     /// `union_value` node typed at the union's type node, whose body is one
     /// binding of the active member's name over the payload terms.
@@ -3156,6 +3168,10 @@ impl<'a> Lowering<'a> {
                     Some(TypeFrame::Map(map, map_key)) => {
                         TypeStep::Built(self.map_type(map, map_key, key, location)?)
                     }
+                    Some(TypeFrame::MapKey(map)) => {
+                        frames.push(TypeFrame::Map(map, key));
+                        TypeStep::Descend(map.values())
+                    }
                     Some(TypeFrame::Composite(mut composite)) => {
                         composite.accept(key);
                         self.advance(composite, location, &mut frames)?
@@ -3193,10 +3209,15 @@ impl<'a> Lowering<'a> {
                 // builds one node and recurses no deeper.
                 // A String key, the only key a package map has (FR-357), is
                 // the bare Text scalar node: Contract IR reads a map row's
-                // key node as that scalar (FSpec FR-322).
-                let key = self.map_key_node(map.key(), location)?;
-                frames.push(TypeFrame::Map(map, key));
-                return Ok(TypeStep::Descend(map.values()));
+                // key node as that scalar (FSpec FR-322). Any other key type
+                // is built by this loop, under a `MapKey` frame.
+                if matches!(map.key(), ValueType::String) {
+                    let key = NodeRef::from(self.scalar("text", location)?);
+                    frames.push(TypeFrame::Map(map, key));
+                    return Ok(TypeStep::Descend(map.values()));
+                }
+                frames.push(TypeFrame::MapKey(map));
+                return Ok(TypeStep::Descend(map.key()));
             }
             ValueType::Composite(declaration) => {
                 return match self.open_composite(declaration.clone(), location)? {
@@ -6034,6 +6055,12 @@ impl<'a> Lowering<'a> {
                     Operands::Each(elements),
                 )
             }
+            NodeKind::Map { map_type, entries } => {
+                let key = self.map_key_node(map_type.key(), node.location())?;
+                let value = self.build_type_node(map_type.values(), node.location())?;
+                let semantic_type = self.map_type(map_type, key, value, node.location())?;
+                (Keyed::MapValue(semantic_type), Operands::Map(entries))
+            }
             NodeKind::ConvertCollection { target, operand } => {
                 let member =
                     self.type_argument(&ValueType::collection(target.clone()), node.location())?;
@@ -6707,7 +6734,7 @@ impl<'a> Lowering<'a> {
         mut frame: Box<OperandsFrame<'n>>,
         frames: &mut Vec<LowerFrame<'n>>,
     ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
-        if let Some(operand) = frame.operands.get(frame.next) {
+        while let Some(operand) = frame.operands.get(frame.next) {
             frame.next += 1;
             let mut operand = frame.node.at(operand);
             // QSL-2178 retains a selected collection Index beneath a
@@ -6728,7 +6755,7 @@ impl<'a> Lowering<'a> {
                     {
                         let term = self.integer_literal(value.clone(), operand.location())?;
                         frame.terms.push(CapturedLeaf::atomic(term));
-                        return self.next_operand(frame, frames);
+                        continue;
                     }
                 }
             }
@@ -6738,7 +6765,7 @@ impl<'a> Lowering<'a> {
                 if let Some(term) = self.member_compared_literal(node, operand, node.at(*other))? {
                     self.retain_checked_node(operand, &term);
                     frame.terms.push(CapturedLeaf::atomic(term));
-                    return self.next_operand(frame, frames);
+                    continue;
                 }
             }
             frames.push(LowerFrame::Operands(frame));
@@ -6832,6 +6859,25 @@ impl<'a> Lowering<'a> {
                             .map(|term| MemberTerm::Leaf(term.term))
                             .collect(),
                     ),
+                    children,
+                )
+            }
+            Keyed::MapValue(semantic_type) => {
+                let children = terms.iter().filter_map(|term| term.edge).collect();
+                let entries = terms
+                    .chunks_exact(2)
+                    .map(|pair| {
+                        MemberTerm::Group(GroupTerm::new(vec![
+                            GroupMember::Leaf(pair[0].term.clone()),
+                            GroupMember::Leaf(pair[1].term.clone()),
+                        ]))
+                    })
+                    .collect();
+                self.captured_value_node(
+                    node,
+                    "map_value",
+                    semantic_type,
+                    BodyTerm::aggregate(entries),
                     children,
                 )
             }
@@ -7887,6 +7933,7 @@ impl<'a> Lowering<'a> {
             | Value::Reference(_)
             | Value::ClockReference(_)
             | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence
             | Value::Union(_) => return Err(fault(location, KeyFault::UnbuiltLiteral)),
             Value::Map(_) => return Err(Self::unbuilt_map_literal(location)),
             Value::Uuid(value) => LiteralValue::Uuid(*value),
@@ -8660,7 +8707,10 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
         Some(())
     }
     fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
-        for member in &term.members {
+        // A pending stack of members: a nested aggregate's members are pushed
+        // in reverse, so they come before the members that follow it.
+        let mut pending: Vec<&MemberTerm> = term.members.iter().rev().collect();
+        while let Some(member) = pending.pop() {
             match member {
                 MemberTerm::Leaf(term) => leaf(term, out)?,
                 MemberTerm::Group(term) => group(term, out)?,
@@ -8669,7 +8719,9 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
                     match &binding.value {
                         BindingValue::Leaf(term) => leaf(term, out)?,
                         BindingValue::Group(term) => group(term, out)?,
-                        BindingValue::Aggregate(term) => aggregate(term, out)?,
+                        BindingValue::Aggregate(term) => {
+                            pending.extend(term.members.iter().rev());
+                        }
                         BindingValue::Tuple(tuple) => {
                             for member in &tuple.members {
                                 match member {
@@ -8936,32 +8988,36 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             }
         }
         fn member(&mut self, member: &MemberTerm) {
-            match member {
-                MemberTerm::Leaf(leaf) => self.leaf(leaf),
-                MemberTerm::Group(group) => self.group(group),
-                MemberTerm::Binding(binding) => {
-                    self.text(&binding.name);
-                    // A `let`'s binder is part of its identity, read or not.
-                    if let Some(binder) = &binding.binder {
-                        self.node(binder);
-                    }
-                    match &binding.value {
-                        BindingValue::Leaf(leaf) => self.leaf(leaf),
-                        BindingValue::Group(group) => self.group(group),
-                        BindingValue::Tuple(tuple) => {
-                            for member in &tuple.members {
-                                match member {
-                                    TupleMember::Leaf(leaf) => self.leaf(leaf),
-                                    TupleMember::Group(group) => self.group(group),
+            // A pending stack, so a nested aggregate does not recurse: its
+            // members are pushed in reverse and so are walked in order,
+            // before the members that follow it.
+            let mut pending = vec![member];
+            while let Some(member) = pending.pop() {
+                match member {
+                    MemberTerm::Leaf(leaf) => self.leaf(leaf),
+                    MemberTerm::Group(group) => self.group(group),
+                    MemberTerm::Binding(binding) => {
+                        self.text(&binding.name);
+                        // A `let`'s binder is part of its identity, read or not.
+                        if let Some(binder) = &binding.binder {
+                            self.node(binder);
+                        }
+                        match &binding.value {
+                            BindingValue::Leaf(leaf) => self.leaf(leaf),
+                            BindingValue::Group(group) => self.group(group),
+                            BindingValue::Tuple(tuple) => {
+                                for member in &tuple.members {
+                                    match member {
+                                        TupleMember::Leaf(leaf) => self.leaf(leaf),
+                                        TupleMember::Group(group) => self.group(group),
+                                    }
                                 }
                             }
-                        }
-                        BindingValue::Aggregate(aggregate) => {
-                            for member in &aggregate.members {
-                                self.member(member);
+                            BindingValue::Aggregate(aggregate) => {
+                                pending.extend(aggregate.members.iter().rev());
                             }
+                            BindingValue::ExecutionPoint(_) => {}
                         }
-                        BindingValue::ExecutionPoint(_) => {}
                     }
                 }
             }
@@ -9407,3 +9463,1171 @@ pub(crate) mod test_support;
 
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests;
+
+/// FR-356-AC-9: the lowering walks over operands, member terms and map key
+/// types keep the native stack constant, and agree with the recursive walks
+/// they replaced.
+#[cfg(test)]
+mod stack_safe {
+    use super::*;
+    use crate::check::family::fixtures::{fixture_source, scope_with};
+    use crate::check::ir::CheckedBody;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::{MapType, PathSegment, Presence};
+    use filament_semantic_value::declaration::{
+        CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    };
+    use ix_trace_rs::trace;
+
+    /// The recursive walk `next_operand` replaced, kept as the oracle.
+    impl<'a> Lowering<'a> {
+        fn next_operand_recursive<'n>(
+            &mut self,
+            mut frame: Box<OperandsFrame<'n>>,
+            frames: &mut Vec<LowerFrame<'n>>,
+        ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+            if let Some(operand) = frame.operands.get(frame.next) {
+                frame.next += 1;
+                let mut operand = frame.node.at(operand);
+                // QSL-2178 retains a selected collection Index beneath a
+                // PlaceReference so the definedness walk can prove that the
+                // element exists. The emitted place identity still carries the
+                // selector itself, not the indexed element value.
+                if frame.next > 1 && matches!(frame.node.kind(), NodeKind::PlaceReference { .. }) {
+                    if let NodeKind::Index { index, .. } = operand.kind() {
+                        operand = frame.node.at(*index);
+                    }
+                }
+                // FR-358, ADR-013 O-09: an integer literal operand of an FR-357
+                // scalar operator or of an integer `eq`/`ne` is a literal term in
+                // the application's argument, never a node of its own.
+                if let Keyed::Application(_, operation) = &frame.keyed {
+                    if takes_inline_integer_literals(&operation.identity) {
+                        if let NodeKind::Literal(CheckedLiteral(Value::Integer(value))) =
+                            operand.kind()
+                        {
+                            let term = self.integer_literal(value.clone(), operand.location())?;
+                            frame.terms.push(CapturedLeaf::atomic(term));
+                            return self.next_operand_recursive(frame, frames);
+                        }
+                    }
+                }
+                let node = frame.node;
+                if let NodeKind::IeeeNumericEquality(left, right) = node.kind() {
+                    let other = if frame.next == 1 { right } else { left };
+                    if let Some(term) =
+                        self.member_compared_literal(node, operand, node.at(*other))?
+                    {
+                        self.retain_checked_node(operand, &term);
+                        frame.terms.push(CapturedLeaf::atomic(term));
+                        return self.next_operand_recursive(frame, frames);
+                    }
+                }
+                frames.push(LowerFrame::Operands(frame));
+                return Ok(LowerStep::Descend(operand));
+            }
+            let OperandsFrame {
+                node, terms, keyed, ..
+            } = *frame;
+            match keyed {
+                Keyed::Application(operator, operation) => {
+                    let equality_producer = node.equality_producer().cloned();
+                    let location = node.location();
+                    let dispatch_operation = match node.kind() {
+                        NodeKind::Dispatch { operation, .. } => Some(*operation),
+                        _ => None,
+                    };
+                    let arguments = terms.into_iter().map(CapturedLeaf::member).collect();
+                    let term = self.captured_application(node, operator, operation, arguments)?;
+                    if let Some(data) = equality_producer {
+                        let LeafTerm::Reference {
+                            target: NodeRef::Admitted(key),
+                        } = &term.term
+                        else {
+                            return Err(fault(location, KeyFault::UnresolvedDraft));
+                        };
+                        let identity =
+                            self.equality_identity(node, key.clone(), location.clone(), &data)?;
+                        let data = data_at_lowered_types(node, data);
+                        self.equality_producer_data
+                            .insert((key.clone(), location.clone()), data);
+                        self.equality_producer_identities
+                            .insert((key.clone(), location.clone()), identity);
+                    }
+                    if let Some(operation_index) = dispatch_operation {
+                        let LeafTerm::Reference {
+                            target: NodeRef::Admitted(application),
+                        } = &term.term
+                        else {
+                            return Err(fault(location, KeyFault::UnresolvedDraft));
+                        };
+                        let selected = self
+                            .scope
+                            .dispatch_operations()
+                            .get(operation_index)
+                            .cloned()
+                            .ok_or_else(|| {
+                                fault(
+                                    location,
+                                    KeyFault::DispatchOperationOutOfRange {
+                                        index: operation_index,
+                                    },
+                                )
+                            })?;
+                        let table = self
+                            .dispatch_tables
+                            .get(selected.table)
+                            .cloned()
+                            .ok_or_else(|| {
+                                fault(
+                                    location,
+                                    KeyFault::DispatchTableOutOfRange {
+                                        index: selected.table,
+                                    },
+                                )
+                            })?;
+                        let declaring_node =
+                            self.object_node(selected.selected_operation_owner.clone(), location)?;
+                        let context_node =
+                            self.object_node(selected.receiver_type.clone(), location)?;
+                        self.dispatch_producer_decisions.insert(
+                            (application.clone(), location.clone()),
+                            DispatchProducerDecision {
+                                operation: selected,
+                                table,
+                                declaring_node,
+                                context_node,
+                            },
+                        );
+                    }
+                    Ok(term)
+                }
+                Keyed::Value(form, semantic_type) => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    self.captured_value_node(
+                        node,
+                        form,
+                        semantic_type,
+                        BodyTerm::aggregate(
+                            terms
+                                .into_iter()
+                                .map(|term| MemberTerm::Leaf(term.term))
+                                .collect(),
+                        ),
+                        children,
+                    )
+                }
+                Keyed::UnionValue {
+                    semantic_type,
+                    member,
+                } => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    let payload = GroupTerm::new(
+                        terms
+                            .into_iter()
+                            .map(|term| GroupMember::Leaf(term.term))
+                            .collect(),
+                    );
+                    self.captured_value_node(
+                        node,
+                        "union_value",
+                        semantic_type,
+                        BodyTerm::aggregate(vec![MemberTerm::binding(
+                            member,
+                            BindingValue::Group(payload),
+                        )]),
+                        children,
+                    )
+                }
+                Keyed::OptionValue(semantic_type) => {
+                    let child = terms
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?;
+                    self.captured_value_node(
+                        node,
+                        "option_value",
+                        semantic_type,
+                        BodyTerm::aggregate(vec![MemberTerm::binding(
+                            "value",
+                            BindingValue::Leaf(child.term),
+                        )]),
+                        child.edge.into_iter().collect(),
+                    )
+                }
+            }
+            .map(LowerStep::Lowered)
+        }
+    }
+
+    fn walked_operands_recursive(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
+        use filament_exact::PathSegment;
+        struct Walk {
+            seen: HashSet<PathSegment>,
+            operands: Vec<PathSegment>,
+            /// Whether a repeated text operand is kept: integer and decimal ranges
+            /// retain each named bound even when its text equals another bound's,
+            /// so only a repeated node is dropped.
+            keep_text_repeats: bool,
+            /// Whether every operand position is kept (a computation node).
+            keep_repeats: bool,
+        }
+        impl Walk {
+            fn push(&mut self, segment: PathSegment) {
+                let repeatable = self.keep_repeats
+                    || (self.keep_text_repeats && matches!(segment, PathSegment::Text(_)));
+                if repeatable || self.seen.insert(segment.clone()) {
+                    self.operands.push(segment);
+                }
+            }
+            fn text(&mut self, text: &str) {
+                self.push(PathSegment::Text(text.to_owned()));
+            }
+            fn node(&mut self, node: &NodeRef) {
+                if let NodeRef::Admitted(key) = node {
+                    self.push(PathSegment::Node(key.clone()));
+                }
+            }
+            /// A dependency's declaration is no node of this graph, so it is
+            /// named by its package and declaration path, all strings (FSpec
+            /// FR-322 "Operand index segments": an index segment names a node
+            /// of the same graph).
+            fn dependency(&mut self, node: &NodeRef) {
+                let NodeRef::Admitted(key) = node else {
+                    return;
+                };
+                if !self.keep_repeats && !self.seen.insert(PathSegment::Node(key.clone())) {
+                    return;
+                }
+                self.operands
+                    .push(PathSegment::Text(key.package().to_owned()));
+                self.operands.extend(key.path());
+            }
+            fn leaf(&mut self, leaf: &LeafTerm) {
+                match leaf {
+                    LeafTerm::Literal { ty, value } => {
+                        self.node(ty);
+                        self.text(&literal_operand_text(value));
+                    }
+                    LeafTerm::Reference { target } => self.node(target),
+                    LeafTerm::DependencyReference { node } => self.dependency(node),
+                }
+            }
+            fn group(&mut self, group: &GroupTerm) {
+                for member in &group.members {
+                    match member {
+                        GroupMember::Leaf(leaf) => self.leaf(leaf),
+                        GroupMember::Binding(binding) => {
+                            self.text(&binding.name);
+                            self.leaf(&binding.value);
+                        }
+                    }
+                }
+            }
+            fn member(&mut self, member: &MemberTerm) {
+                match member {
+                    MemberTerm::Leaf(leaf) => self.leaf(leaf),
+                    MemberTerm::Group(group) => self.group(group),
+                    MemberTerm::Binding(binding) => {
+                        self.text(&binding.name);
+                        // A `let`'s binder is part of its identity, read or not.
+                        if let Some(binder) = &binding.binder {
+                            self.node(binder);
+                        }
+                        match &binding.value {
+                            BindingValue::Leaf(leaf) => self.leaf(leaf),
+                            BindingValue::Group(group) => self.group(group),
+                            BindingValue::Tuple(tuple) => {
+                                for member in &tuple.members {
+                                    match member {
+                                        TupleMember::Leaf(leaf) => self.leaf(leaf),
+                                        TupleMember::Group(group) => self.group(group),
+                                    }
+                                }
+                            }
+                            BindingValue::Aggregate(aggregate) => {
+                                for member in &aggregate.members {
+                                    self.member(member);
+                                }
+                            }
+                            BindingValue::ExecutionPoint(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+        let mut walk = Walk {
+            seen: HashSet::new(),
+            operands: Vec::new(),
+            keep_text_repeats: retains_bound_text(content),
+            keep_repeats: matches!(content.node_tag, NodeTag::Expression | NodeTag::Temporal),
+        };
+        match &content.body {
+            BodyTerm::Leaf(leaf) => walk.leaf(leaf),
+            BodyTerm::Aggregate(aggregate) => {
+                for member in &aggregate.members {
+                    walk.member(member);
+                }
+            }
+            BodyTerm::Application(application) => {
+                for argument in &application.arguments {
+                    walk.member(argument);
+                }
+                let operation = &application.operation;
+                walk.text(operation.identity());
+                match operation.member() {
+                    Some(Member::Fairness { target, .. }) => match target {
+                        crate::value::member::FairnessTarget::Operation { declaration, name }
+                        | crate::value::member::FairnessTarget::HybridTransition {
+                            declaration,
+                            name,
+                        } => {
+                            // The declaring node and member name retain the
+                            // historical semantic key. The wire target kind
+                            // distinguishes the checked union arm, while the
+                            // typed node identity already distinguishes these
+                            // declarations for interning.
+                            walk.push(PathSegment::Node(declaration.clone()));
+                            walk.text(name.as_str());
+                        }
+                        crate::value::member::FairnessTarget::ProtocolRoot { node } => {
+                            walk.text("protocol_root");
+                            walk.push(PathSegment::Node(node.clone()));
+                        }
+                        crate::value::member::FairnessTarget::AttemptNode { node } => {
+                            walk.text("attempt_node");
+                            walk.push(PathSegment::Node(node.clone()));
+                        }
+                        crate::value::member::FairnessTarget::ParallelBranch {
+                            parallel,
+                            branch,
+                        } => {
+                            walk.text("parallel_branch");
+                            walk.push(PathSegment::Node(parallel.clone()));
+                            walk.text(branch.as_str());
+                        }
+                        crate::value::member::FairnessTarget::CompensationTemplate { node } => {
+                            walk.text("compensation_template");
+                            walk.push(PathSegment::Node(node.clone()));
+                        }
+                    },
+                    // FSpec FR-498: an operator's interval is part of its
+                    // identity, so `always[0,2]` and `always[0,3]` are two nodes.
+                    Some(Member::TemporalInterval {
+                        interval: Some(interval),
+                    }) => walk.text(&interval_spelling(*interval)),
+                    Some(Member::TimedInterval(timed)) => {
+                        walk.text(&timed_interval_spelling(timed))
+                    }
+                    // FSpec FR-322 "Named type arguments": the declaration is the
+                    // member's operand, and an alias follows it.
+                    Some(Member::TypeArgument { declaration, alias }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        if let Some(alias) = alias {
+                            walk.text(&alias.node);
+                        }
+                    }
+                    // FSpec FR-322: a model member is named by its declaring node
+                    // and its name, and a history read's path holds both.
+                    Some(
+                        Member::Operation { declaration, name }
+                        | Member::History { declaration, name },
+                    ) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        walk.text(name.as_str());
+                    }
+                    // FSpec FR-322 "Population link of a `reaches`": the end is
+                    // named by the relationship node and its role, and the
+                    // population follows when present. `destination_type` is no
+                    // operand: its node may be absent from the graph.
+                    Some(Member::RelationshipEnd {
+                        declaration,
+                        name,
+                        destination_type: _,
+                        population,
+                    }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        walk.text(name.as_str());
+                        if let Some(population) = population {
+                            walk.push(PathSegment::Node(population.clone()));
+                        }
+                    }
+                    Some(Member::Position {
+                        declaration,
+                        position,
+                    }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        walk.text(&position.to_string());
+                    }
+                    Some(Member::Element { declaration }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                    }
+                    // FSpec FR-322: an operator name is a string operand.
+                    Some(Member::ProfileOperator { operator }) => walk.text(operator.as_str()),
+                    // FSpec FR-322: a field member's operands are its declaring
+                    // node and its field name, so two fields are two nodes.
+                    Some(Member::Field {
+                        declaration,
+                        name,
+                        explicit_deref,
+                        population,
+                    }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        walk.text(name.as_str());
+                        // FR-322 read_form is a checked semantic distinction,
+                        // so equal operands and result types must not alias its
+                        // bare and explicit source forms under one node key.
+                        if let Some(explicit_deref) = explicit_deref {
+                            walk.text(if *explicit_deref {
+                                "explicit_deref"
+                            } else {
+                                "bare"
+                            });
+                        }
+                        // FSpec FR-322 "Population link of a `reaches`": the
+                        // population is part of the path when present.
+                        if let Some(population) = population {
+                            walk.push(PathSegment::Node(population.clone()));
+                        }
+                    }
+                    // A state clause's path is built by `derived_operands`, and an
+                    // unbounded temporal operator contributes no interval operand.
+                    Some(
+                        Member::StateClause { .. } | Member::TemporalInterval { interval: None },
+                    )
+                    | None => {}
+                }
+                for law in operation.laws() {
+                    walk.text(&law.definition.identity);
+                }
+                walk.text(application.operator.wire_name());
+                walk.node(&application.result_type);
+            }
+            BodyTerm::Frame(_)
+            | BodyTerm::Abstraction(_)
+            | BodyTerm::Extension(_)
+            | BodyTerm::ImplementationGuarantee(_)
+            | BodyTerm::Composition(_) => {}
+        }
+        // FSpec FR-772: a slot domain's path ends in the result type's operand
+        // segment once, and its `semantic_type` is that same node.
+        let names_result_type = matches!(
+            &content.body,
+            BodyTerm::Application(application)
+                if application.operator == Operator::Slots
+                    && content.semantic_type.as_ref() == Some(&application.result_type)
+        );
+        if let Some(semantic_type) = &content.semantic_type {
+            if !names_result_type {
+                walk.node(semantic_type);
+            }
+        }
+        walk.operands
+    }
+
+    fn timed_body_operands_recursive(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+        use filament_exact::PathSegment;
+
+        fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+            match term {
+                LeafTerm::Reference {
+                    target: NodeRef::Admitted(key),
+                } => crate::check::push_timed_reference(out, key),
+                LeafTerm::Literal {
+                    ty: NodeRef::Admitted(ty),
+                    value,
+                } => crate::check::push_timed_literal(out, ty, &literal_operand_text(value)),
+                _ => return None,
+            }
+            Some(())
+        }
+        fn group(term: &GroupTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+            for member in &term.members {
+                match member {
+                    GroupMember::Leaf(term) => leaf(term, out)?,
+                    GroupMember::Binding(binding) => {
+                        crate::check::push_timed_binding(out, &binding.name);
+                        leaf(&binding.value, out)?;
+                    }
+                }
+            }
+            Some(())
+        }
+        fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+            for member in &term.members {
+                match member {
+                    MemberTerm::Leaf(term) => leaf(term, out)?,
+                    MemberTerm::Group(term) => group(term, out)?,
+                    MemberTerm::Binding(binding) => {
+                        crate::check::push_timed_binding(out, &binding.name);
+                        match &binding.value {
+                            BindingValue::Leaf(term) => leaf(term, out)?,
+                            BindingValue::Group(term) => group(term, out)?,
+                            BindingValue::Aggregate(term) => aggregate(term, out)?,
+                            BindingValue::Tuple(tuple) => {
+                                for member in &tuple.members {
+                                    match member {
+                                        TupleMember::Leaf(term) => leaf(term, out)?,
+                                        TupleMember::Group(term) => group(term, out)?,
+                                    }
+                                }
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
+            }
+            Some(())
+        }
+        let BodyTerm::Aggregate(term) = body else {
+            return None;
+        };
+        let mut operands = Vec::new();
+        aggregate(term, &mut operands)?;
+        Some(operands)
+    }
+
+    /// Run `body` over a fresh lowering of `scope`.
+    fn with_lowering<T>(scope: &Scope, body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
+        let owner = SourceOwner::from(&fixture_source());
+        let mut occurrences = OccurrenceMap::default();
+        let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let mut lowering = Lowering::new_with_source_owners(
+            scope,
+            &owner,
+            &std::collections::BTreeMap::new(),
+            &[],
+            &[],
+            scope.types().units().clone(),
+            None,
+            0,
+            &mut occurrences,
+            &mut meter,
+            "fixture",
+        );
+        body(&mut lowering)
+    }
+
+    fn node_key(name: &str, ordinal: u64) -> NodeKey {
+        NodeKey::new(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(name.to_owned())],
+            ordinal,
+        )
+        .expect("a structural fixture key")
+    }
+
+    // ---- next_operand
+
+    #[derive(Debug, PartialEq)]
+    enum Step {
+        Descend(NodeId, usize, usize),
+        Lowered(LeafTerm, Option<usize>),
+        Refused(String),
+    }
+
+    /// `operands` are `1` (an integer literal, lowered inline), or `s` (a
+    /// string literal, which has a node of its own).
+    fn operand_body(operands: &str) -> (CheckedBody, Vec<NodeId>) {
+        let mut nodes = vec![
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(1_i64)))),
+                ValueType::Integer,
+            ),
+            (
+                NodeKind::Literal(CheckedLiteral(Value::String("s".to_owned()))),
+                ValueType::String,
+            ),
+        ];
+        nodes.push(nodes[0].clone());
+        let ids = operands
+            .chars()
+            .map(|operand| CheckedBody::id_at(usize::from(operand == 's')))
+            .collect();
+        (CheckedBody::from_nodes(nodes), ids)
+    }
+
+    fn operand_step(
+        lowering: &mut Lowering<'_>,
+        body: &CheckedBody,
+        ids: &[NodeId],
+        recursive: bool,
+    ) -> Step {
+        let frame = Box::new(OperandsFrame {
+            node: body.root(),
+            operands: Operands::Each(ids),
+            next: 0,
+            terms: Vec::new(),
+            keyed: Keyed::Application(
+                Operator::Binary,
+                Operation::plain("filament.op.integer.add"),
+            ),
+        });
+        let mut frames = Vec::new();
+        let step = if recursive {
+            lowering.next_operand_recursive(frame, &mut frames)
+        } else {
+            lowering.next_operand(frame, &mut frames)
+        };
+        match step {
+            Ok(LowerStep::Descend(node)) => {
+                let Some(LowerFrame::Operands(frame)) = frames.pop() else {
+                    panic!("a descent leaves its frame");
+                };
+                Step::Descend(node.id(), frame.next, frame.terms.len())
+            }
+            Ok(LowerStep::Lowered(leaf)) => Step::Lowered(leaf.term, leaf.edge),
+            Err(refusal) => Step::Refused(format!("{refusal:?}")),
+        }
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_next_operand_matches_recursive() {
+        let scope = scope_with(TypeEnvironment::default(), Vec::new());
+        let mut shapes = vec![String::new()];
+        for length in 1..=4_usize {
+            for bits in 0..(1_usize << length) {
+                shapes.push(
+                    (0..length)
+                        .map(|at| if bits >> at & 1 == 1 { 's' } else { '1' })
+                        .collect(),
+                );
+            }
+        }
+        let (mut inline, mut descended) = (0, 0);
+        for shape in shapes {
+            let (body, ids) = operand_body(&shape);
+            let new = with_lowering(&scope, |lowering| {
+                operand_step(lowering, &body, &ids, false)
+            });
+            let old = with_lowering(&scope, |lowering| operand_step(lowering, &body, &ids, true));
+            assert_eq!(new, old, "{shape:?}");
+            if matches!(new, Step::Descend(..)) {
+                descended += 1;
+            } else {
+                inline += 1;
+            }
+        }
+        assert!(inline >= 2 && descended >= 16, "{inline} {descended}");
+    }
+
+    /// `100,000` integer literal operands are lowered inline by one loop.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_next_operand_deep() {
+        on_small_stack(|| {
+            let scope = scope_with(TypeEnvironment::default(), Vec::new());
+            let (body, _) = operand_body("");
+            let ids = vec![CheckedBody::id_at(0); 100_000];
+            let step = with_lowering(&scope, |lowering| {
+                operand_step(lowering, &body, &ids, false)
+            });
+            assert!(!matches!(step, Step::Descend(..)), "{step:?}");
+        });
+    }
+
+    // ---- member term walks
+
+    /// Levels `0..depth`, each `[ref k, "b" = aggregate(next), ref t]` and
+    /// at the bottom `[ref k]`; `group` adds a group member to each level and
+    /// `dependency` ends the bottom with a dependency reference.
+    fn nested(depth: usize, group: bool, dependency: bool) -> BodyTerm {
+        let key = |level: usize, form: &str| node_key(&format!("{form}{}", level % 3), 0);
+        let mut inner = vec![MemberTerm::reference(key(depth, "k"))];
+        if dependency {
+            inner.push(MemberTerm::Leaf(LeafTerm::DependencyReference {
+                node: NodeRef::from(key(depth, "d")),
+            }));
+        }
+        for level in (0..depth).rev() {
+            let mut members = vec![MemberTerm::reference(key(level, "k"))];
+            if group {
+                members.push(MemberTerm::Group(GroupTerm::new(vec![GroupMember::Leaf(
+                    LeafTerm::reference_node(NodeRef::from(key(level, "g"))),
+                )])));
+            }
+            members.push(MemberTerm::binding(
+                format!("b{}", level % 2),
+                BindingValue::Aggregate(AggregateTerm::new(inner)),
+            ));
+            members.push(MemberTerm::reference(key(level, "t")));
+            inner = members;
+        }
+        BodyTerm::aggregate(inner)
+    }
+
+    fn content(tag: NodeTag, body: BodyTerm) -> NodeContent {
+        NodeContent {
+            node_tag: tag,
+            semantic_form: "fixture",
+            semantic_type: None,
+            declaration: None,
+            owner: None,
+            owner_model: None,
+            body,
+        }
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_walk_member_matches_recursive() {
+        let mut compared = 0;
+        for tag in [NodeTag::Expression, NodeTag::CompositeType] {
+            for depth in 0..=7 {
+                for (group, dependency) in [(false, false), (true, false), (true, true)] {
+                    let content = content(tag, nested(depth, group, dependency));
+                    assert_eq!(
+                        walked_operands(&content),
+                        walked_operands_recursive(&content),
+                        "{depth} {group} {dependency}"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+        assert_eq!(compared, 48);
+    }
+
+    /// A member `100,000` aggregates deep is walked in order by one loop.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_walk_member_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let content = content(NodeTag::Expression, nested(DEPTH, false, false));
+            let operands = walked_operands(&content);
+            let node = |level: usize, form: &str| {
+                PathSegment::Node(node_key(&format!("{form}{}", level % 3), 0))
+            };
+            let mut expected = Vec::new();
+            for level in 0..DEPTH {
+                expected.push(node(level, "k"));
+                expected.push(PathSegment::Text(format!("b{}", level % 2)));
+            }
+            expected.push(node(DEPTH, "k"));
+            for level in (0..DEPTH).rev() {
+                expected.push(node(level, "t"));
+            }
+            assert_eq!(operands, expected);
+        });
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_timed_aggregate_matches_recursive() {
+        let (mut some, mut none) = (0, 0);
+        for depth in 0..=7 {
+            for (group, dependency) in [(false, false), (true, false), (false, true)] {
+                let body = nested(depth, group, dependency);
+                let new = timed_body_operands(&body);
+                assert_eq!(
+                    new,
+                    timed_body_operands_recursive(&body),
+                    "{depth} {group} {dependency}"
+                );
+                if new.is_some() {
+                    some += 1;
+                } else {
+                    none += 1;
+                }
+            }
+        }
+        assert!(some > 4 && none > 4, "{some} {none}");
+    }
+
+    /// A closed timed body `100,000` aggregates deep keys in body order.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_timed_aggregate_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let body = nested(DEPTH, false, false);
+            let operands = timed_body_operands(&body).expect("the body is closed");
+            let key = |level: usize, form: &str| node_key(&format!("{form}{}", level % 3), 0);
+            let mut expected = Vec::new();
+            for level in 0..DEPTH {
+                crate::check::push_timed_reference(&mut expected, &key(level, "k"));
+                crate::check::push_timed_binding(&mut expected, &format!("b{}", level % 2));
+            }
+            crate::check::push_timed_reference(&mut expected, &key(DEPTH, "k"));
+            for level in (0..DEPTH).rev() {
+                crate::check::push_timed_reference(&mut expected, &key(level, "t"));
+            }
+            assert_eq!(operands, expected);
+        });
+    }
+
+    // ---- map key types
+
+    fn map_of(key: ValueType, values: ValueType) -> ValueType {
+        ValueType::Map(std::sync::Arc::new(
+            MapType::new(key, values, None).expect("a leaf key"),
+        ))
+    }
+
+    fn record(level: usize, fields: Vec<FieldDeclaration>) -> CompositeDeclaration {
+        CompositeDeclaration::new(
+            node_key(&format!("r{level}"), 0),
+            format!("R{level}"),
+            CompositeShape::Record(fields),
+        )
+    }
+
+    /// The type-node walk as it was before the map key was a frame of the
+    /// loop (base 499f9b3ddc, verbatim but for the names): the oracle.
+    impl<'a> Lowering<'a> {
+        fn build_type_node_recursive<'v>(
+            &mut self,
+            value_type: &'v ValueType,
+            location: &Location,
+        ) -> Result<NodeRef, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            let mut frames: Vec<TypeFrame<'v>> = Vec::new();
+            let mut step = TypeStep::Descend(value_type);
+            loop {
+                step = match step {
+                    TypeStep::Descend(value_type) => {
+                        self.descend_recursive(value_type, location, &mut frames)?
+                    }
+                    TypeStep::Built(key) => match frames.pop() {
+                        None => return Ok(key),
+                        Some(TypeFrame::Option) => {
+                            TypeStep::Built(self.option_type(key, location)?)
+                        }
+                        Some(TypeFrame::Collection(collection)) => {
+                            TypeStep::Built(self.collection_type(collection, key, location)?)
+                        }
+                        Some(TypeFrame::Map(map, map_key)) => {
+                            TypeStep::Built(self.map_type(map, map_key, key, location)?)
+                        }
+                        Some(TypeFrame::MapKey(_)) => unreachable!("the old walk has no key frame"),
+                        Some(TypeFrame::Composite(mut composite)) => {
+                            composite.accept(key);
+                            self.advance(composite, location, &mut frames)?
+                        }
+                    },
+                };
+            }
+        }
+
+        /// Start `value_type`'s node: a type with no type inside it
+        /// is built now; an `option`, a collection or a composite not yet built
+        /// pushes its frame and descends into its first inner type.
+        fn descend_recursive<'v>(
+            &mut self,
+            value_type: &'v ValueType,
+            location: &Location,
+            frames: &mut Vec<TypeFrame<'v>>,
+        ) -> Result<TypeStep<'v>, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            let key = match value_type {
+                ValueType::Option(payload) => {
+                    frames.push(TypeFrame::Option);
+                    return Ok(TypeStep::Descend(payload));
+                }
+                ValueType::Collection(collection) => {
+                    frames.push(TypeFrame::Collection(collection));
+                    return Ok(TypeStep::Descend(collection.element()));
+                }
+                ValueType::Map(map) => {
+                    // FSpec FR-322 "Derived type forms": the `key` binding is
+                    // the node of the map's declared key type (FR-386), built
+                    // before the value type. A key nests no type, so this
+                    // builds one node and recurses no deeper.
+                    // A String key, the only key a package map has (FR-357), is
+                    // the bare Text scalar node: Contract IR reads a map row's
+                    // key node as that scalar (FSpec FR-322).
+                    let key = self.map_key_node_recursive(map.key(), location)?;
+                    frames.push(TypeFrame::Map(map, key));
+                    return Ok(TypeStep::Descend(map.values()));
+                }
+                ValueType::Composite(declaration) => {
+                    return match self.open_composite(declaration.clone(), location)? {
+                        OpenComposite::Built(key) => Ok(TypeStep::Built(key)),
+                        OpenComposite::Open(composite) => self.advance(composite, location, frames),
+                    };
+                }
+                ValueType::Boolean => self.scalar("boolean", location).map(NodeRef::from),
+                ValueType::Integer => self.scalar("integer", location).map(NodeRef::from),
+                ValueType::Int(interval) => {
+                    let base = self.scalar("integer", location)?;
+                    let min = self.integer_literal(interval.lower().clone(), location)?;
+                    let max = self.integer_literal(interval.upper().clone(), location)?;
+                    let node = self.bounded(
+                        "integer_range",
+                        base,
+                        vec![("min", min), ("max", max)],
+                        location,
+                    )?;
+                    let key = require_admitted(node.clone(), location)?;
+                    self.graph
+                        .integer_intervals
+                        .insert((interval.lower().clone(), interval.upper().clone()), key);
+                    Ok(node)
+                }
+                ValueType::Rational(domain) => {
+                    let base = self.scalar("rational", location)?;
+                    let numerator_min =
+                        self.integer_literal(domain.numerator().lower().clone(), location)?;
+                    let numerator_max =
+                        self.integer_literal(domain.numerator().upper().clone(), location)?;
+                    let denominator_min =
+                        self.integer_literal(domain.denominator().lower().clone(), location)?;
+                    let denominator_max =
+                        self.integer_literal(domain.denominator().upper().clone(), location)?;
+                    self.bounded(
+                        "rational_range",
+                        base,
+                        vec![
+                            ("numerator_min", numerator_min),
+                            ("numerator_max", numerator_max),
+                            ("denominator_min", denominator_min),
+                            ("denominator_max", denominator_max),
+                        ],
+                        location,
+                    )
+                }
+                ValueType::Decimal(decimal) => {
+                    let base = self.scalar("decimal", location)?;
+                    let coefficient_min =
+                        self.integer_literal(decimal.lower().clone(), location)?;
+                    let coefficient_max =
+                        self.integer_literal(decimal.upper().clone(), location)?;
+                    let scale_min = self
+                        .integer_literal(Integer::from(u64::from(decimal.min_scale())), location)?;
+                    let scale_max = self
+                        .integer_literal(Integer::from(u64::from(decimal.max_scale())), location)?;
+                    let rounding = self.text_literal(decimal.rounding().as_str(), location)?;
+                    self.bounded(
+                        "decimal_range",
+                        base,
+                        vec![
+                            ("coefficient_min", coefficient_min),
+                            ("coefficient_max", coefficient_max),
+                            ("scale_min", scale_min),
+                            ("scale_max", scale_max),
+                            ("rounding", rounding),
+                        ],
+                        location,
+                    )
+                }
+                ValueType::Float(float) => {
+                    let form = match float.width() {
+                        filament_exact::IeeeWidth::Binary32 => "float32",
+                        filament_exact::IeeeWidth::Binary64 => "float64",
+                    };
+                    let base = self.scalar(form, location)?;
+                    let rounding = self.text_literal(float.rounding().as_str(), location)?;
+                    self.bounded(
+                        "float_rounding",
+                        base,
+                        vec![("rounding", rounding)],
+                        location,
+                    )
+                }
+                ValueType::Text(text) => {
+                    let base = self.scalar("text", location)?;
+                    let min = self.integer_literal(Integer::from(text.min()), location)?;
+                    let max = self.integer_literal(Integer::from(text.max()), location)?;
+                    let profile = self.text_literal(text.profile().as_str(), location)?;
+                    self.bounded(
+                        "text_bounds",
+                        base,
+                        vec![("min", min), ("max", max), ("text_profile", profile)],
+                        location,
+                    )
+                }
+                ValueType::Enum(shape) => {
+                    // FR-092 rule 1: an enum type is its FSpec nominal
+                    // declaration node, `value::enumeration`'s key.
+                    let scope: &'a Scope = self.scope;
+                    if let Some(binding) = scope.enum_binding_of(shape) {
+                        Ok(NodeRef::from(binding.declaration.key()))
+                    } else if let Some(variant) = scope.variant_type_of(shape) {
+                        // FR-360 item 12: a model variant type is its
+                        // `model`/`variant_type` node.
+                        self.variant_type_nodes(variant, location)
+                            .map(NodeRef::from)
+                    } else {
+                        Err(refuse(
+                            location,
+                            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
+                        ))
+                    }
+                }
+                ValueType::Quantity(unit) => self
+                    .quantity_type(unit.clone(), location)
+                    .map(NodeRef::from),
+                ValueType::CarriedQuantity(carried) => self
+                    .carried_quantity_type(carried, location)
+                    .map(NodeRef::from),
+                ValueType::BoundedQuantity(bounded) => self
+                    .bounded_quantity_type(bounded, location)
+                    .map(NodeRef::from),
+                ValueType::Reference(target) => self
+                    .reference_type(target.clone(), location)
+                    .map(NodeRef::from),
+                // FR-230-AC-71: the clock-place reference is its own native
+                // scalar node, never a reference to an object type.
+                ValueType::ClockReference => {
+                    self.scalar("clock_reference", location).map(NodeRef::from)
+                }
+                // FR-094: a `Population<T>[N]` node is built from its binding's
+                // resolved type form ([`Self::binder_type`]); the checked type
+                // alone carries no `T`.
+                ValueType::Population(_) => Err(fault(location, KeyFault::UntargetedPopulation)),
+                // FR-056: the native String, UUID and Timestamp each a distinct
+                // bare scalar node, as a record or event field carries them.
+                ValueType::String => self.scalar("string", location).map(NodeRef::from),
+                ValueType::Uuid => self.scalar("uuid", location).map(NodeRef::from),
+                ValueType::Timestamp => self.scalar("timestamp", location).map(NodeRef::from),
+                ValueType::Bytes => self.scalar("bytes", location).map(NodeRef::from),
+                ValueType::JsonObject => self.scalar("json_object", location).map(NodeRef::from),
+            }?;
+            Ok(TypeStep::Built(key))
+        }
+        fn map_key_node_recursive<'v>(
+            &mut self,
+            key: &'v ValueType,
+            location: &Location,
+        ) -> Result<NodeRef, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            match key {
+                ValueType::String => Ok(NodeRef::from(self.scalar("text", location)?)),
+                other => self.build_type_node_recursive(other, location),
+            }
+        }
+    }
+
+    /// The map's node as the old walk built it.
+    fn map_node_recursive(
+        lowering: &mut Lowering<'_>,
+        whole: &ValueType,
+        location: &Location,
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
+        let node = lowering.build_type_node_recursive(whole, location)?;
+        require_admitted(node, location)
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_map_key_node_matches_recursive() {
+        let point = node_key("r0", 0);
+        let scope = scope_with(
+            TypeEnvironment::new(
+                [
+                    record(
+                        0,
+                        vec![FieldDeclaration::new(
+                            "x",
+                            ValueType::Integer,
+                            Presence::Required,
+                        )],
+                    ),
+                    // `R1` holds a map keyed by `R0`, so a key that is a
+                    // record nests a map whose key is a record: the arm the
+                    // key frame serves.
+                    record(
+                        1,
+                        vec![FieldDeclaration::new(
+                            "m",
+                            map_of(ValueType::Composite(point.clone()), ValueType::Integer),
+                            Presence::Required,
+                        )],
+                    ),
+                ],
+                [],
+            )
+            .expect("the record admits"),
+            Vec::new(),
+        );
+        let keys = [
+            ValueType::String,
+            ValueType::Integer,
+            ValueType::Boolean,
+            ValueType::Composite(point),
+            ValueType::Composite(node_key("r1", 0)),
+        ];
+        let values = [
+            ValueType::Integer,
+            ValueType::String,
+            ValueType::option(ValueType::Boolean),
+            map_of(ValueType::String, ValueType::Integer),
+            map_of(
+                ValueType::Integer,
+                map_of(ValueType::Boolean, ValueType::String),
+            ),
+        ];
+        let location = generated_location();
+        let mut built = std::collections::BTreeSet::new();
+        for key in &keys {
+            for value in &values {
+                let whole = map_of(key.clone(), value.clone());
+                let (new, old) = with_lowering(&scope, |lowering| {
+                    let new = lowering.type_node(&whole, &location);
+                    let old = map_node_recursive(lowering, &whole, &location);
+                    (new, old)
+                });
+                assert_eq!(
+                    new.as_ref()
+                        .map(ToString::to_string)
+                        .map_err(|e| format!("{e:?}")),
+                    old.as_ref()
+                        .map(ToString::to_string)
+                        .map_err(|e| format!("{e:?}")),
+                    "{whole:?}"
+                );
+                built.insert(new.expect("the map keys").to_string());
+            }
+        }
+        assert_eq!(built.len(), keys.len() * values.len());
+    }
+
+    /// A map whose key is a record holding a map keyed by a record, `100,000`
+    /// records deep, builds its type node in one loop.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_map_key_node_deep() {
+        const DEPTH: usize = 100_000;
+        let mut records = vec![record(
+            0,
+            vec![FieldDeclaration::new(
+                "x",
+                ValueType::Integer,
+                Presence::Required,
+            )],
+        )];
+        for level in 1..=DEPTH {
+            records.push(record(
+                level,
+                vec![FieldDeclaration::new(
+                    "m",
+                    map_of(
+                        ValueType::Composite(node_key(&format!("r{}", level - 1), 0)),
+                        ValueType::Integer,
+                    ),
+                    Presence::Required,
+                )],
+            ));
+        }
+        let types = TypeEnvironment::new(records, []).expect("the records admit");
+        on_small_stack(move || {
+            let scope = scope_with(types, Vec::new());
+            let top = map_of(
+                ValueType::Composite(node_key(&format!("r{DEPTH}"), 0)),
+                ValueType::Integer,
+            );
+            let location = generated_location();
+            with_lowering(&scope, |lowering| {
+                lowering.type_node(&top, &location).expect("the map keys");
+            });
+        });
+    }
+}

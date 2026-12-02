@@ -1107,6 +1107,9 @@ impl Shared<'_, '_, '_> {
             | TemporalOutcome::MissingFairnessPremise { .. }
             | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => return Err(broken()),
+            TemporalOutcome::FamilyIncomplete(cause) => {
+                return Err(SampleHalt::FamilyIncomplete(cause));
+            }
         })
     }
 }

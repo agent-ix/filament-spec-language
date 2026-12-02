@@ -102,6 +102,7 @@ pub(crate) fn read_object(node: CheckedNode<'_>) -> Option<EffectiveId> {
         | NodeKind::UnionValue { .. }
         | NodeKind::Record { .. }
         | NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
         | NodeKind::ConvertCollection { .. }
         | NodeKind::Query { .. }
         | NodeKind::Flatten(_)

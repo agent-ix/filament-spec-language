@@ -1499,12 +1499,12 @@ pub fn replay_on_each_witness_with_work_scope(
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     let claim = bind_claim(claims, item, cancel)?;
     if matches!(claim.activation, ClaimActivation::Each { .. })
-        && super::timed::is_window_claim(&claim)
+        && super::timed::is_window_claim(claim)
         && evidence.instance.is_some()
         && evidence.subsystem.is_some()
     {
         return replay_on_each_window_subsystem(
-            system, claims, &claim, item, evidence, limits, cancel, work,
+            system, claims, claim, item, evidence, limits, cancel, work,
         );
     }
     let subject = subject(system, claims, item, cancel)?;
@@ -2052,8 +2052,8 @@ fn replay_on_each_window_subsystem(
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
     let violates = match bound {
-        Bound::AtLeast(threshold) => value < &threshold,
-        Bound::AtMost(threshold) => value > &threshold,
+        Bound::AtLeast(threshold) => value < threshold,
+        Bound::AtMost(threshold) => value > threshold,
     };
     if !violates {
         return Ok(Replay::Parity);
@@ -3043,7 +3043,7 @@ fn check_timed_windows_mode(
     }
     let claim = bind_claim(claims, item, cancel)?;
     if !matches!(claim.activation, ClaimActivation::Each { .. })
-        || !super::timed::is_window_claim(&claim)
+        || !super::timed::is_window_claim(claim)
         || !matches!(claim.scheduler, ProbScheduler::Workload(_))
         || !claim.fairness.is_empty()
     {
@@ -3055,9 +3055,9 @@ fn check_timed_windows_mode(
     };
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    let scale = super::timed::window_digital_scale(system, &timed, &claim, limits, cancel)?;
+    let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
     let starts = timed.initial();
-    let instances = Instances::of(system, &claim)?;
+    let instances = Instances::of(system, claim)?;
     if starts.len() != instances.initials.len() {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -3114,7 +3114,7 @@ fn check_timed_windows_mode(
                 let (prefix_graph, activation_roots) = super::timed::activation_prefix(
                     system,
                     &timed,
-                    &claim,
+                    claim,
                     initial.clone(),
                     reference,
                     references,

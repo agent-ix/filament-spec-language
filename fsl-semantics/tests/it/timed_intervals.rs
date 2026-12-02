@@ -119,7 +119,7 @@ fn checked(body: &str) -> (String, CheckedTemporalClause) {
 fn cause_of(outcome: Outcome) -> TemporalCause {
     match outcome {
         Err(StageFailure::Refused(refusal)) => match *refusal.cause {
-            CheckCause::Temporal(cause) => *cause,
+            CheckCause::Temporal(cause) => cause.into_inner(),
             other => panic!("a temporal refusal, not {other:?}"),
         },
         other => panic!("a temporal refusal, not {other:?}"),

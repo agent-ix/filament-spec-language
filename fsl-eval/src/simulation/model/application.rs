@@ -672,6 +672,7 @@ impl<'a> ModelSystem<'a> {
                 clock_selectors: None,
                 post_presence: None,
                 candidate_visitor: None,
+                omitted_preconditions: None,
                 visitor_stopped: std::cell::Cell::new(false),
                 retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
             }),
