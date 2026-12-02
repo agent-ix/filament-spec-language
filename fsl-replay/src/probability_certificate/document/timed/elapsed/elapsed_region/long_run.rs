@@ -615,6 +615,92 @@ struct SourceAction {
 }
 
 impl SourceAction {
+    /// Preserve the complete action and physical-observation history under
+    /// the original caller's byte, scalar and canonical Schedule owners.
+    #[implements("FR-204-AC-45")]
+    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        budget.work(1)?;
+        let choice = match &self.choice {
+            ProductAction::Identity(schedule) => {
+                ProductAction::Identity(Self::fork_schedule(schedule, budget)?)
+            }
+            ProductAction::PostState(key) => ProductAction::PostState(
+                ProbabilityProductKey::from_canonical_bytes(budget.copy_slice(key.as_bytes())?),
+            ),
+            ProductAction::Reset => ProductAction::Reset,
+            ProductAction::TerminalStutter => ProductAction::TerminalStutter,
+            ProductAction::UnitDelay => ProductAction::UnitDelay,
+            ProductAction::EnterIdleDelay => ProductAction::EnterIdleDelay,
+            ProductAction::EnterIdleTail => ProductAction::EnterIdleTail,
+            ProductAction::IdleDelay => ProductAction::IdleDelay,
+            ProductAction::IdleObserve => ProductAction::IdleObserve,
+            ProductAction::WorkloadResolve { schedule, delay } => ProductAction::WorkloadResolve {
+                schedule: Self::fork_schedule(schedule, budget)?,
+                delay: *delay,
+            },
+            ProductAction::FreeDelays(rows) => {
+                let mut copied = budget.vector(rows.len())?;
+                for row in rows {
+                    budget.work(1)?;
+                    copied.push(crate::FreeDelayActionRow {
+                        given: Self::fork_delays(&row.given, budget)?,
+                        free: Self::fork_delays(&row.free, budget)?,
+                    });
+                }
+                ProductAction::FreeDelays(copied)
+            }
+        };
+        let mut successors = budget.vector(self.successors.len())?;
+        for (target, probability) in &self.successors {
+            budget.work(1)?;
+            successors.push((
+                ProbabilityProductKey::from_canonical_bytes(budget.copy_slice(target.as_bytes())?),
+                budget.rational_copy(timed, probability)?,
+            ));
+        }
+        Ok(Self {
+            choice,
+            successors,
+            elapsed: budget.rational_copy(timed, &self.elapsed)?,
+            taken: self
+                .taken
+                .as_ref()
+                .map(|schedule| Self::fork_schedule(schedule, budget))
+                .transpose()?,
+            observed: self.observed,
+        })
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn fork_schedule(schedule: &Schedule, budget: &mut Budget<'_>) -> Result<Schedule, Error> {
+        let mut admission = ProbabilityKeyAdmission::new(
+            budget.meter,
+            budget.storage,
+            budget.limits.storage_bytes,
+            budget.cancel,
+        );
+        Schedule::read_canonical_with_budget(
+            schedule.as_bytes(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut admission,
+            budget.cancel,
+        )
+        .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn fork_delays(
+        delays: &[(Schedule, u64)],
+        budget: &mut Budget<'_>,
+    ) -> Result<Vec<(Schedule, u64)>, Error> {
+        let mut copied = budget.vector(delays.len())?;
+        for (schedule, delay) in delays {
+            budget.work(1)?;
+            copied.push((Self::fork_schedule(schedule, budget)?, *delay));
+        }
+        Ok(copied)
+    }
+
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-19")]
     fn deterministic(
         choice: ProductAction,
@@ -1330,7 +1416,7 @@ impl SourceGraph {
         }
         Ok(None)
     }
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-14")]
     fn admit(
         &mut self,
         timed: &TimedSystem<'_, '_>,
@@ -1387,12 +1473,15 @@ impl SourceGraph {
         budget.retain(
             key.as_bytes()
                 .len()
-                .saturating_mul(3)
                 .saturating_add(std::mem::size_of::<SourceNode>())
                 .saturating_add(node.frame.live_slots.len().saturating_mul(192)),
         )?;
-        self.nodes.insert(key.clone(), node);
-        self.pending_nodes.push_back(key.clone());
+        let stored_key =
+            ProbabilityProductKey::from_canonical_bytes(budget.copy_slice(key.as_bytes())?);
+        let pending_key =
+            ProbabilityProductKey::from_canonical_bytes(budget.copy_slice(key.as_bytes())?);
+        self.nodes.insert(stored_key, node);
+        self.pending_nodes.push_back(pending_key);
         Ok(key)
     }
 
@@ -1645,7 +1734,14 @@ fn enumerate_stages(
             pending: original.pending.clone(),
             tail: original.tail,
             payload: original.payload.clone(),
-            actions: original.actions.clone(),
+            actions: {
+                let mut actions = budget.vector(original.actions.len())?;
+                for action in &original.actions {
+                    budget.work(1)?;
+                    actions.push(action.fork(timed_system, budget)?);
+                }
+                actions
+            },
         };
         let held = current.control.held();
         let zero = Rational::from_integer(Integer::from(0_u64));
@@ -2463,6 +2559,194 @@ mod tests {
             admission.refusal(error),
             Error::Cancelled(filament_exact::CancelCause::Deadline)
         ));
+    }
+
+    fn original_action_copy_source(
+        cancel: &crate::Cancel,
+        check: impl FnOnce(&TimedSystem<'_, '_>, SourceAction, &mut Budget<'_>),
+    ) {
+        let world =
+            crate::timed_world::general_waiting_lock_world(">= rational(3,4)", "<= rational(3,4)");
+        let system = world.system();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let limits = crate::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = limits.accounting_meter(cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        let action = graph
+            .nodes
+            .into_values()
+            .flat_map(|node| node.actions)
+            .find(|action| action.observed && action.taken.is_some())
+            .unwrap();
+        assert!(matches!(action.choice, ProductAction::PostState(_)));
+        check(&timed, action, &mut budget);
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_action_fork_preserves_owned_fields_and_original_spent_prefix() {
+        let cancel = crate::Cancel::new();
+        original_action_copy_source(&cancel, |timed, action, budget| {
+            let schedule = action.taken.as_ref().unwrap();
+            let key = &action.successors[0].0;
+            let choices = [
+                ProductAction::Identity(schedule.clone()),
+                ProductAction::PostState(key.clone()),
+                ProductAction::Reset,
+                ProductAction::TerminalStutter,
+                ProductAction::UnitDelay,
+                ProductAction::EnterIdleDelay,
+                ProductAction::EnterIdleTail,
+                ProductAction::IdleDelay,
+                ProductAction::IdleObserve,
+                ProductAction::WorkloadResolve {
+                    schedule: schedule.clone(),
+                    delay: 7,
+                },
+                ProductAction::FreeDelays(vec![crate::FreeDelayActionRow {
+                    given: vec![(schedule.clone(), 3)],
+                    free: vec![(schedule.clone(), 5)],
+                }]),
+            ];
+            for choice in choices {
+                let source = SourceAction {
+                    choice,
+                    successors: action.successors.clone(),
+                    elapsed: action.elapsed.clone(),
+                    taken: action.taken.clone(),
+                    observed: action.observed,
+                };
+                let copied = source.fork(timed, budget).unwrap();
+                assert_eq!(copied.choice, source.choice);
+                assert_eq!(copied.successors, source.successors);
+                assert_eq!(copied.elapsed, source.elapsed);
+                assert_eq!(copied.taken, source.taken);
+                assert_eq!(copied.observed, source.observed);
+            }
+            budget.work(7).unwrap();
+            let prefix = *budget.storage;
+            assert!(prefix > 0);
+            let original_ceiling = budget.limits.storage_bytes;
+            let copied = action.fork(timed, budget).unwrap();
+            let copy_bytes = *budget.storage - prefix;
+            assert!(copy_bytes > 0);
+            let spent = *budget.storage;
+            budget.limits.storage_bytes = spent + copy_bytes - 1;
+            assert!(
+                matches!(action.fork(timed, budget),
+                Err(Error::Limit { limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual })
+                    if bound == spent + copy_bytes - 1 && actual == spent + copy_bytes),
+                "the final native request uses the already consumed original prefix"
+            );
+            assert!(*budget.storage >= spent && *budget.storage < spent + copy_bytes);
+            assert_eq!(action.successors, copied.successors);
+            assert_eq!(action.taken, copied.taken);
+            let exact_ceiling = *budget.storage + copy_bytes;
+            assert!(exact_ceiling <= original_ceiling);
+            budget.limits.storage_bytes = exact_ceiling;
+            action.fork(timed, budget).unwrap();
+            assert_eq!(*budget.storage, exact_ceiling);
+            let spent = *budget.storage;
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            assert!(matches!(
+                action.fork(timed, budget),
+                Err(Error::Cancelled(filament_exact::CancelCause::Requested))
+            ));
+            assert_eq!(
+                *budget.storage, spent,
+                "pre-cancel precedes the storage ceiling"
+            );
+        });
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_action_fork_keeps_first_denial_and_late_cancel() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, OnceLock};
+        let armed = Arc::new(AtomicBool::new(false));
+        let polls = Arc::new(AtomicUsize::new(0));
+        let token = Arc::new(OnceLock::<std::sync::Weak<crate::Cancel>>::new());
+        let cancel = Arc::new(crate::Cancel::observing({
+            let armed = armed.clone();
+            let polls = polls.clone();
+            let token = token.clone();
+            move || {
+                if armed.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 11 {
+                    token
+                        .get()
+                        .unwrap()
+                        .upgrade()
+                        .unwrap()
+                        .cancel(filament_exact::CancelCause::Deadline);
+                }
+            }
+        }));
+        token.set(Arc::downgrade(&cancel)).unwrap();
+        original_action_copy_source(&cancel, |timed, action, budget| {
+            let original_ceiling = budget.limits.storage_bytes;
+            let spent = *budget.storage;
+            budget.limits.storage_bytes = spent;
+            armed.store(true, Ordering::SeqCst);
+            assert!(
+                matches!(
+                    action.fork(timed, budget),
+                    Err(Error::Limit {
+                        limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                        ..
+                    })
+                ),
+                "the first byte request fails before the later Schedule parser"
+            );
+            assert_eq!(*budget.storage, spent);
+            assert!(polls.load(Ordering::SeqCst) < 12);
+            assert_eq!(
+                cancel.cause(),
+                None,
+                "denial stops before the later callback"
+            );
+            armed.store(false, Ordering::SeqCst);
+            polls.store(0, Ordering::SeqCst);
+            budget.limits.storage_bytes = original_ceiling;
+            armed.store(true, Ordering::SeqCst);
+            assert!(matches!(
+                action.fork(timed, budget),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            assert!(
+                *budget.storage > spent,
+                "late cancellation retains prior paid stages"
+            );
+            let after_cancel = *budget.storage;
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            assert!(matches!(
+                action.fork(timed, budget),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            assert_eq!(
+                *budget.storage, after_cancel,
+                "the first cause prevents every subsequent field copy"
+            );
+        });
     }
 
     #[trace("FR-204-AC-45", "FR-921-AC-33")]

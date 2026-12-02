@@ -1221,7 +1221,7 @@ fn waiting_lock_world(
     package["types"][1]["operations"][0]["params"] = json!([boolean_parameter("branch", "hit")]);
     let (scheduler, branch_guard, branch_post, activate_guard, invariants, delays) = if workload {
         (
-            "workload W",
+            "W",
             "self.phase = 0",
             "(if hit then self.phase = 1 else self.phase = 2) and self.inflight = hit",
             "self.phase = 2",

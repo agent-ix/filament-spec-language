@@ -1685,8 +1685,8 @@ mod tests {
                 ranking: Vec::new(),
                 policy: Vec::new(),
                 conditional: Some(ProbabilityConditional::Ratio {
-                    numerator: serde_json::value::RawValue::from_string("null".into()).unwrap(),
-                    denominator: serde_json::value::RawValue::from_string("null".into()).unwrap(),
+                    numerator: b"null".to_vec(),
+                    denominator: b"null".to_vec(),
                 }),
             };
             assert!(
