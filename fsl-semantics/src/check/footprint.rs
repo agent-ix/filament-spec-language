@@ -1704,7 +1704,7 @@ mod stack_safe {
 
         fn dispatch_functions(self, _graph: Option<&'a FslCheckedGraph>) -> Option<Vec<usize>> {
             match self.kind() {
-                NodeKind::Dispatch { table, .. } => Some(self.arena.tables[*table].clone()),
+                NodeKind::Dispatch { table, .. } => self.arena.tables.get(*table).cloned(),
                 _ => None,
             }
         }
@@ -2015,6 +2015,16 @@ mod stack_safe {
                     arguments: Vec::new(),
                 })
             }
+            // A dispatch whose table names no functions: the refusal.
+            8 => {
+                let receiver = arena.push(NodeKind::Local(0));
+                arena.push(NodeKind::Dispatch {
+                    receiver,
+                    table: usize::MAX,
+                    operation: 0,
+                    arguments: Vec::new(),
+                })
+            }
             _ => {
                 let call = arena.call(target);
                 let named = arena.named_population();
@@ -2029,7 +2039,10 @@ mod stack_safe {
         }
     }
 
-    /// Every three-function call graph over the body shapes and targets,
+    /// Every three-function call graph over the body shapes and targets (the
+    /// fourth target names no function, and one shape dispatches through a
+    /// table of none, so both refusals and the `visiting` release after the
+    /// first are compared),
     /// with a root call of function 0, run through the new walks and the old
     /// recursive bodies: same result, same reads in the same order, same
     /// `visiting` afterwards, and the same answer of the call scan for each
@@ -2037,8 +2050,8 @@ mod stack_safe {
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_call_reads_matches_recursive() {
-        const SHAPES: usize = 8;
-        let options = SHAPES * 3;
+        const SHAPES: usize = 9;
+        let options = SHAPES * 4;
         let mut checked = 0_usize;
         with_reader(|reader| {
             for code in 0..options.pow(3) {

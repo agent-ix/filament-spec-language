@@ -5160,7 +5160,11 @@ mod stack_safe {
     }
 
     /// A clock `10,000` records below a field is one place, found without a
-    /// native frame per record.
+    /// native frame per record. The depth is set by cost, not by the stack:
+    /// each record on the path clones the place built so far (its `path` and
+    /// `members` grow by one step per record), so the walk is cubic-ish in
+    /// the depth over all the records; 10,000 is the depth that runs in about
+    /// ten seconds. The recursive walk it replaced cloned the same way.
     #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_places_below_deep() {
@@ -5172,11 +5176,13 @@ mod stack_safe {
             let places = model.clock_places();
             assert_eq!(places.len(), 1);
             assert_eq!(places[0].path.len(), DEPTH + 2);
-            std::mem::forget(model);
         });
     }
 
-    /// The record type `10,000` records above a clock bears it.
+    /// The record type `10,000` records above a clock bears it. The depth is
+    /// set by cost: each level scans every record and `visiting` (quadratic
+    /// in the depth), and building the model walks the same chain for its
+    /// places (the clone cost above); the recursive walk had the same cost.
     #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_type_bears_clock_deep() {
@@ -5188,7 +5194,6 @@ mod stack_safe {
             let top = key(&format!("R{DEPTH}"));
             assert!(model.type_bears_clock(&top, &mut Vec::new()));
             assert!(!model.type_bears_clock(&key("Call"), &mut Vec::new()));
-            std::mem::forget(model);
         });
     }
 
@@ -5224,7 +5229,6 @@ mod stack_safe {
                 ">".repeat(DEPTH + 1)
             );
             assert_eq!(text, expected);
-            std::mem::forget(model);
         });
     }
 }
