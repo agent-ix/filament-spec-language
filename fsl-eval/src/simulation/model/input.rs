@@ -422,6 +422,27 @@ impl<'a> ModelCheckInput<'a> {
             })
     }
 
+    /// Whether this input's selected protocol definition activates `on each`.
+    /// The package counterpart reads the admitted trigger, retaining the same
+    /// instance-bound rules as a source definition without rebuilding its form.
+    pub fn protocol_activates_on_each(&self, definition: &ProtocolDefinition<'_>) -> bool {
+        match definition {
+            ProtocolDefinition::Source(protocol) => {
+                crate::simulation::protocol::activates_on_each(protocol)
+            }
+            ProtocolDefinition::Package(form) => self
+                .admitted_package()
+                .and_then(|package| {
+                    fsl_package::protocol_view::clause_activation_trigger(
+                        package,
+                        form.protocol.clause(),
+                    )
+                    .ok()
+                })
+                .is_some_and(|trigger| trigger.is_some()),
+        }
+    }
+
     /// The packages an admission of this package's observations
     /// re-normalizes: [`Self::model_selections`] and [`Self::source_packages`].
     #[implements("FR-940-AC-61")]

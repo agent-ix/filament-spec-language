@@ -103,10 +103,10 @@ use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    activates_on_each, check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    Capacities, DataRace, MemoryModel, PackageProtocolProgram, ProtocolFairnessError,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
-    UnboundCapacity, WeakAccessShape,
+    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
+    DataRace, MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory, UnboundCapacity,
+    WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
@@ -1340,6 +1340,11 @@ pub(crate) fn check_protocol_retaining(
                 protocol: subject.protocol.clone(),
             })
         })?;
+    let on_each = subject
+        .model
+        .simulation
+        .input
+        .protocol_activates_on_each(&definition);
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1370,11 +1375,9 @@ pub(crate) fn check_protocol_retaining(
             .map_err(not_simulated)?;
     }
     let live_instances = live_instance_bound(request.max_live_instances);
-    let instance_bound = source_protocol
-        .is_some_and(activates_on_each)
-        .then_some(InstanceBound {
-            value: live_instances,
-        });
+    let instance_bound = on_each.then_some(InstanceBound {
+        value: live_instances,
+    });
     let (instances, root_cancelled) = if certified {
         let instances = request.item.instances_for(
             &subject.model,
@@ -1565,6 +1568,11 @@ fn check_protocol_liveness(
                 protocol: subject.protocol.clone(),
             })
         })?;
+    let on_each = subject
+        .model
+        .simulation
+        .input
+        .protocol_activates_on_each(&definition);
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1600,11 +1608,9 @@ fn check_protocol_liveness(
         request.max_messages,
     );
     let live_instances = live_instance_bound(request.max_live_instances);
-    let instance_bound = source_protocol
-        .is_some_and(activates_on_each)
-        .then_some(InstanceBound {
-            value: live_instances,
-        });
+    let instance_bound = on_each.then_some(InstanceBound {
+        value: live_instances,
+    });
     let channel_bound = request
         .max_messages
         .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);

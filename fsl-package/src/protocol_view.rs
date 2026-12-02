@@ -256,8 +256,9 @@ pub struct ProtocolView<'p> {
 #[derive(Clone, Debug)]
 pub struct ProtocolControlView<'p> {
     /// The admitted declaration ordinal, including leading compensation
-    /// templates and structural branch/case declarations. Legacy packages
-    /// without declaration regions retain their physical tree position.
+    /// templates and structural branch/case declarations. The defensive
+    /// fallback uses the physical tree position when regions are absent;
+    /// reader admission still requires declaration provenance.
     /// Use identity lookup instead of indexing the control vector with this value.
     pub id: ProtocolNodeId,
     /// The checked package node for this control.

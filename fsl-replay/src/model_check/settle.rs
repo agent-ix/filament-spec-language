@@ -50,7 +50,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
-    activates_on_each, live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
+    live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
     PackageProtocolProgram, ProtocolRefusal, ProtocolTransition, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::{ExpansionStop, SubjectTransition};
@@ -586,22 +586,9 @@ pub fn settle_protocol_check(
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
     let input = &certificate.subject.model.simulation.input;
-    let on_each = match input.protocol_definition(&certificate.subject.protocol) {
-        Some(fsl_eval::simulation::model::ProtocolDefinition::Source(protocol)) => {
-            activates_on_each(protocol)
-        }
-        Some(fsl_eval::simulation::model::ProtocolDefinition::Package(form)) => input
-            .admitted_package()
-            .and_then(|package| {
-                fsl_package::protocol_view::clause_activation_trigger(
-                    package,
-                    form.protocol.clause(),
-                )
-                .ok()
-            })
-            .is_some_and(|trigger| trigger.is_some()),
-        None => false,
-    };
+    let on_each = input
+        .protocol_definition(&certificate.subject.protocol)
+        .is_some_and(|definition| input.protocol_activates_on_each(&definition));
     record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
