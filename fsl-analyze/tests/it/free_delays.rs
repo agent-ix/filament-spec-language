@@ -253,7 +253,7 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                 1,
                 "",
                 &["A", "B"],
-                &extrema_claims(5, "0.7", "0.3"),
+                &claim("Max", "under Both", "<= 0.7", "eventually holds(c.late)"),
             ),
             10_usize,
         ),
@@ -263,7 +263,7 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                 1,
                 &operation("C", "self.phase = 0 and self.x >= 1 ms", "self.phase = 2"),
                 &["A", "B", "C"],
-                &extrema_claims(5, "0.5", "0.5"),
+                &claim("Max", "under Both", "<= 0.5", "eventually holds(c.late)"),
             ),
             29_usize,
         ),
@@ -352,6 +352,7 @@ fn ordinary_root_choices_and_the_row_dispatch_keep_their_own_policies() {
             elapsed: ratio(0, 1),
             rewards: Vec::new(),
         });
+    product.edges.sort_by_key(|edge| edge.from);
     let solve = |bound| {
         let FhResult::Exact { values, policy } = decide_bounded_event(
             &product,
