@@ -746,14 +746,14 @@ impl SourceGraph {
             source_clock_identities.reserve_exact(caps.len());
             for at in 0..caps.len() {
                 source_clock_identities.push(
-                    fsl_replay::RegionClock::identity_from_timed_with_budget(
-                        &timed,
-                        at,
-                        IdentityLimits::default(),
-                        &mut admission,
-                        cancel,
-                    )
-                    .map_err(|error| Builder::admission_error(admission.refusal(error)))?,
+                    timed
+                        .ordinary_clock_place_identity_bytes_with_budget(
+                            at,
+                            IdentityLimits::default(),
+                            &mut admission,
+                            cancel,
+                        )
+                        .map_err(|error| Builder::admission_error(admission.refusal(error)))?,
                 );
             }
             // The ordinary source identity has no collection-slot component.

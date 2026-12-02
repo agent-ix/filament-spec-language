@@ -49,14 +49,16 @@ impl SourceGraph {
         };
         let cancel = admission.cancel();
         for (at, expected) in self.clock_identities.iter().enumerate() {
-            let actual = RegionClock::identity_from_timed_with_budget(
-                timed,
-                at,
-                IdentityLimits::default(),
-                admission,
-                cancel,
-            )
-            .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
+            let actual = timed
+                .ordinary_clock_place_identity_bytes_with_budget(
+                    at,
+                    IdentityLimits::default(),
+                    admission,
+                    cancel,
+                )
+                .map_err(|error| {
+                    super::super::source_admission_refusal(admission.refusal(error))
+                })?;
             admission
                 .work(
                     u64::try_from(actual.len().min(expected.len()))

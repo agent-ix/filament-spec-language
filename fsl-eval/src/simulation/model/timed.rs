@@ -2852,6 +2852,23 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         )
     }
 
+    /// The ordinary region clock identity from its original declaring field
+    /// and receiver, through the caller's existing canonical admission.
+    ///
+    /// # Errors
+    /// Missing original places and the caller's identity, storage, work and
+    /// cancellation refusals remain typed.
+    #[implements("FR-196-AC-6", "FR-204-AC-45")]
+    pub fn ordinary_clock_place_identity_bytes_with_budget(
+        &self,
+        index: usize,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, super::ModelKeyError> {
+        super::encode::bounded::ordinary_clock_place_bytes(self, index, identity, budget, cancel)
+    }
+
     /// Write the source clock identity through the caller's admitted canonical
     /// writer, borrowing its original object, declaration and resolved path.
     ///

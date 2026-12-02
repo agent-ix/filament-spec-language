@@ -1128,6 +1128,44 @@ pub(crate) fn clock_place_bytes(
     sink.finish_bytes()
 }
 
+/// The ordinary region identity borrows its original declaration and receiver;
+/// the canonical scope admits output before retaining any transport bytes.
+#[implements("FR-196-AC-6", "FR-204-AC-45")]
+pub(crate) fn ordinary_clock_place_bytes(
+    timed: &super::super::TimedSystem<'_, '_>,
+    index: usize,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    scope.poll()?;
+    let place = timed
+        .places()
+        .get(index)
+        .ok_or(ModelKeyError::Unsupported("original source clock place"))?;
+    let field = timed
+        .model()
+        .clock(place.clock())
+        .ok_or(ModelKeyError::Unsupported("original source clock field"))?;
+    let owner = field.owner();
+    let original = owner.original();
+    let declaring = fsl_semantics::model::key::ModelNodeIdentity::new(
+        original.package(),
+        "model",
+        "object_type",
+        original.node(),
+    )
+    .map_err(|_| ModelKeyError::Unsupported("original source clock declaration"))?;
+    scope.canonical(|writer| {
+        writer.begin_array()?;
+        declaring.encode_into(writer)?;
+        writer.string(field.name())?;
+        super::encode_reference(place.object(), writer)?;
+        writer.end_array()
+    })
+}
+
 #[implements("FR-120-AC-16")]
 pub(crate) fn value_bytes(
     value: &Value,

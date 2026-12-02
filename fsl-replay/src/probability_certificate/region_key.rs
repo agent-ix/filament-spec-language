@@ -52,60 +52,6 @@ pub struct RegionClock {
     pub place: ClockPlace,
 }
 
-impl RegionClock {
-    /// Original ordinary-region clock identity, encoded directly from its
-    /// declaring model field and receiver under the caller's admission.
-    ///
-    /// # Errors
-    /// Original identity, storage, work, cancellation and missing-place refusals.
-    #[implements("FR-196-AC-6", "FR-204-AC-45")]
-    pub fn identity_from_timed_with_budget(
-        timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-        index: usize,
-        identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
-    ) -> Result<Vec<u8>, ModelKeyError> {
-        ModelKeyScope::new(identity, budget, cancel).encode(&OrdinaryClockIdentity { timed, index })
-    }
-}
-
-struct OrdinaryClockIdentity<'a, 's, 'm> {
-    timed: &'a fsl_eval::simulation::model::TimedSystem<'s, 'm>,
-    index: usize,
-}
-
-impl Encode for OrdinaryClockIdentity<'_, '_, '_> {
-    #[implements("FR-196-AC-6", "FR-204-AC-45")]
-    fn encode_into<S: Sink + ?Sized>(
-        &self,
-        writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
-        let malformed =
-            || quire_canonical::Error::Serialize("original source clock identity".into());
-        let place = self.timed.places().get(self.index).ok_or_else(malformed)?;
-        let field = self
-            .timed
-            .model()
-            .clock(place.clock())
-            .ok_or_else(malformed)?;
-        let owner = field.owner();
-        let original = owner.original();
-        let declaring = fsl_semantics::model::key::ModelNodeIdentity::new(
-            original.package(),
-            "model",
-            "object_type",
-            original.node(),
-        )
-        .map_err(|_| malformed())?;
-        writer.begin_array()?;
-        declaring.encode_into(writer)?;
-        writer.string(field.name())?;
-        fsl_eval::simulation::model::encode_reference(place.object(), writer)?;
-        writer.end_array()
-    }
-}
-
 /// A clock the claim adds: a list in the key type so that step 7 adds no wire
 /// change. At most one entry is encodable today.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

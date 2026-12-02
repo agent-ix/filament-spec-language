@@ -456,7 +456,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-12",
         "fsl_replay::product_action::ProductAction::parse",
-        5,
+        6,
     ),
     shared(
         "S-12",
