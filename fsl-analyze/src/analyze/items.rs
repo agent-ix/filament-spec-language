@@ -844,6 +844,7 @@ fn derived_graph_limits(limits: &DerivedLimits) -> fsl_eval::simulation::Limits 
 /// item settles `inconclusive`, never `refuted`.
 /// A run or check over a package that does not hold `derived`'s anchor
 /// refuses [`DerivedItemMismatch::OtherAnchor`].
+#[implements("FSpec-FR-368-AC-17", "FR-1051-AC-4")]
 pub fn derived_model_item<'a>(
     derived: &RequestItem,
     obligation: &ItemObligation<SubjectIdentity>,
@@ -907,6 +908,7 @@ pub fn derived_model_item<'a>(
 /// [`DerivedItemMismatch`] when `derived` is no `deadlock-freedom` or
 /// `race-freedom` item, or `item`'s run or its certificate check decides
 /// another item or is over other resolved models than `obligation`'s.
+#[implements("FSpec-FR-368-AC-17", "FR-1051-AC-4")]
 pub fn derived_protocol_item<'a, S>(
     derived: &RequestItem,
     obligation: &ItemObligation<S>,
@@ -1019,6 +1021,7 @@ pub fn derived_protocol_item<'a, S>(
 /// its replay then refuses as [`derived_model_item`]'s does. A run or check
 /// over a package that does not hold `derived`'s anchor refuses
 /// [`DerivedItemMismatch::OtherAnchor`].
+#[implements("FSpec-FR-368-AC-17", "FR-1051-AC-4")]
 pub fn derived_zone_item<'a, S: Clone + Eq + 'a>(
     derived: &RequestItem,
     mut item: TimedItem<'a, S>,
