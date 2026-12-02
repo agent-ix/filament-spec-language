@@ -275,7 +275,11 @@ fn qualified_core_membership_is_read_from_the_runtime_policy() {
     let root = root(&dir);
     let denied = qualified_core(&root);
     assert_eq!(denied.status.code(), Some(1), "{}", stdout(&denied));
-    assert!(stdout(&denied).contains("fsl-eval -> fsl-analyze"));
+    assert!(
+        stdout(&denied).contains("(fsl-eval, fsl-analyze)"),
+        "{}",
+        stdout(&denied)
+    );
     let path = root.join("spec/architecture/layering.toml");
     let policy = fs::read_to_string(&path).unwrap();
     let changed = policy.replace(
