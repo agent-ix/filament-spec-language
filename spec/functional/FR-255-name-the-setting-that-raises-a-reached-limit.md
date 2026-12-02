@@ -170,6 +170,10 @@ engine limits and the typed inspection operation's limit have their own table
 | `export.output_bytes` | export | input bytes | the export limits' output_bytes: the bytes of the TLA+ or Lean target text (FR-1015) | 16777216 bytes |
 | `export.nodes` | export | node count | the export limits' nodes: the nodes of the dependency closures the mapper reads | 100000 nodes |
 | `export.work_units` | export | work budget | the export limits' work: one unit per node mapped and per region written | 16777216 units |
+| `export_evidence.max_wall_time` | export_evidence | work budget | the evidence limits' max_wall_time: whole seconds of wall clock a target tool run may take (FR-1022) | 120 seconds |
+| `export_evidence.max_memory` | export_evidence | input bytes | the evidence limits' max_memory: the peak summed resident bytes of the tool's process group (FR-1022) | 2147483648 bytes |
+| `export_evidence.max_output` | export_evidence | input bytes | the evidence limits' max_output: the bytes of a tool's standard output and error (FR-1022) | 4194304 bytes |
+| `export_evidence.max_artifact` | export_evidence | input bytes | the evidence limits' max_artifact: the bytes of each artifact or trace file read (FR-1022) | 16777216 bytes |
 | `explore.states` | exploration | node count | exploration `Limits` max_states | 10000000 states |
 | `explore.transitions` | exploration | edge count | exploration `Limits` max_transitions | 100000000 transitions |
 | `evaluation.live_occurrences` | S6a evaluation | occurrence count | the evaluator's live-occurrence bound (NFR-130): call frames in progress and their bound argument values | 1048576 occurrences |
@@ -245,6 +249,19 @@ compile emits also exports under the defaults, and a caller who raised a
 compile limit raises the matching export limit by the same rule. An export
 request sets them in its `export.limits` member by these names, and
 `fsl export` through `--limit`. Each is a `u64` allowance, used as given.
+
+The `export_evidence.*` settings bound one run of a target tool over an export
+(FR-1022): `export_evidence.max_wall_time` is wall-clock whole seconds,
+`export_evidence.max_memory` the peak summed resident bytes of the tool's process
+group as sampled, `export_evidence.max_output` the bytes of its output and
+`export_evidence.max_artifact` the bytes of each artifact or trace read. They are
+`export_evidence`-stage settings, read by no compile stage, and an
+`export_evidence` run applies them and every other route refuses them
+(Behavior 16). Unlike the counters of every other stage, the wall-clock and
+memory bounds depend on the host's speed and load, so a run that reaches one is
+not reproducible: two runs of the same request can differ in whether they
+reach it, and a result under them never claims determinism. A nested `export.limits` entry and a caller value of the same `export.*` setting are refused as
+Behavior 15 states.
 
 Both native-join bounds are `u64` allowances and accept every value from zero
 through `u64::MAX`. A native join that cannot admit its next work or storage
@@ -678,6 +695,7 @@ these names through the same operand grammar as the stage settings
    | `TemporalEvidenceLimits` and the progress ledger capacity (FR-523, FR-502) | no catalog code: the call returns `Incomplete(LimitReached{limit, value, setting})` with `limit` one of `node count`, `work budget`, `input bytes` or `tick count` (the kind of `temporal_evidence.history_span`) and the call's stop scope as FR-523 states | `temporal_evidence.*`, `progress.covered_positions` |
    | an engine's limits type | no catalog code: the engine stops and the item settles `incomplete`, `LimitReached{limit, value, setting}` (FR-127 V-7, FSpec FR-461 Behavior 5) | the engine table's names |
    | the export limits (FR-1015) | no catalog code: the export stops with `status` `incomplete` naming the setting, no package and no target file, category incomplete (FSpec FR-817) | `export.output_bytes`, `export.nodes`, `export.work_units` |
+   | the export evidence limits (FR-1022) | no catalog code: the evidence run stops `incomplete`, exit 22, `limit-reached{limit, value, setting}`, never a verdict; the tool process group is killed | `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output`, `export_evidence.max_artifact` |
    | `PrepareLimits`, an execution backend's prepare limits (FR-294) | `stage_limit_exceeded`, carried as `PrepareFailure::Limit` and, from `execute`, as `CallFailure::Limit(PrepareLimitReached)` | `prepare.compile_work_units`, `prepare.code_bytes` |
 
    Each `stage_limit_exceeded` outcome carries `kind`, `bound`, `actual` and
@@ -906,6 +924,7 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-56 | The synthesis claim bodies of FR-255-AC-54 check under `s3.nodes` at the least bound that holds all of them, and are refused naming `s3.nodes` at one unit below it: the bound is the package's total, not each body's (NFR-011). | Test |
 | FR-255-AC-57 | When an `analyze` run is given `--limit i2.work_units=B` (or any other `i2.*` setting), the system shall start every replay re-read of a package it emitted under the replay request's `stage_limits` holding the run's `i2.*` bounds, so that a model whose counterexample replay needs more than the published default and fewer than `B` replays and settles as the violation, and the re-read never runs under the published default in place of the caller's bound (QSL-4020). | Test |
 | FR-255-AC-58 | If a replay re-read exhausts an `i2.*` budget, then the system shall settle the item `inconclusive` `replay_refused` naming the setting (such as `i2.work_units`), its configured bound and the attempted count, and shall not report the bare code `stage_limit_exceeded` alone (QSL-4020). | Test |
+| FR-255-AC-59 | The settings operation lists `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output` and `export_evidence.max_artifact` with defaults 120, 2147483648, 4194304 and 16777216; an `export_evidence` run given each of them applies it and a run of every other route, the ordinary export included, given one is refused `invalid-request` naming it, exit 20; a `native-replay/1` request, `analyze` and `monitor` refuse them as unavailable settings. | Test (TC-2872) |
 
 ## Status
 
