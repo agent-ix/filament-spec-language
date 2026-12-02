@@ -13396,7 +13396,7 @@ fn write_index_segments(
                             &holder,
                             id,
                             target_packages.get(&id_key).map(|package| package.as_ref()),
-                            holder != *id,
+                            key != &id_key,
                         )?;
                         if seen.insert(keys.key(id).map_err(invariant)?) {
                             changes.push((id.clone(), new.clone()));
@@ -13470,7 +13470,7 @@ fn write_index_segments(
                     &holder,
                     id,
                     target_packages.get(&id_key).map(|package| package.as_ref()),
-                    holder != *id,
+                    key != &id_key,
                 ) {
                     Ok(replacement) => {
                         #[cfg(feature = "test-support")]
