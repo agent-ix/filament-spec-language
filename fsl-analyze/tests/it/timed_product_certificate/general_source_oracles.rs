@@ -1738,7 +1738,10 @@ fn general_each_waiting_lock_can_end_or_continue_before_activation() {
         "one canonical initial root, not a distribution over roots"
     );
     let before = timed.delay(&initials[0], &ratio(1, 1)).unwrap().unwrap();
-    let actions = timed.actions(before.discrete()).unwrap().unwrap();
+    let actions = timed
+        .actions_with_cancel(before.discrete(), &Cancel::new())
+        .unwrap()
+        .unwrap();
     assert_eq!(actions.len(), 1);
     assert_eq!(actions[0].draws.len(), 2);
     assert!(
