@@ -2,6 +2,7 @@
 //! Fair reachability keeps exact evidence when its values fit the rational
 //! budget; only values past it take FR-1042's interval route.
 
+use base64::Engine as _;
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{
     analyze_items, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
@@ -394,10 +395,12 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                 let ProbabilityCertificateLocus::ProductState(at) = &rejection.at else {
                     panic!("{claim}: rejected at a product state: {rejection:?}");
                 };
+                let forged_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(state.as_str().expect("a base64url product key"))
+                    .expect("an unpadded base64url product key");
                 assert_eq!(
-                    &serde_json::from_slice::<serde_json::Value>(at.as_bytes())
-                        .expect("product key JSON"),
-                    state,
+                    at.as_bytes(),
+                    forged_key.as_slice(),
                     "{claim}: rejected at the forged state"
                 );
             }
