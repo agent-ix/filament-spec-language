@@ -1832,10 +1832,18 @@ fn general_each_bounded_positive_races_keep_later_activation_and_source_lock_pay
 }
 
 fn forced_loser_source(undefined_wins: bool) -> World {
-    forced_loser_source_with_predicate(undefined_wins, "quotient(2 - c.phase) > 0 and c.y >= 0 ms")
+    forced_loser_source_with_predicate(
+        undefined_wins,
+        "quotient(2 - c.phase) > 0 and c.y >= 0 ms",
+        ">= rational(3, 4)",
+    )
 }
 
-fn forced_loser_source_with_predicate(undefined_wins: bool, predicate: &str) -> World {
+fn forced_loser_source_with_predicate(
+    undefined_wins: bool,
+    predicate: &str,
+    comparison: &str,
+) -> World {
     let package = timed_world::document(
         &["x", "y"],
         &[
@@ -1857,7 +1865,7 @@ fn forced_loser_source_with_predicate(undefined_wins: bool, predicate: &str) -> 
         time invariant Boundary when {{ true }} {{ self.x <= 2 ms }}\n\
         {}",
         timed_world::DENSE,
-        every_claim("Source", predicate, "", ">= rational(3, 4)"),
+        every_claim("Source", predicate, "", comparison),
     );
     timed_world::world_with_mode(
         &package,
@@ -2177,47 +2185,50 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
     assert!(record.exact_probabilistic.is_none());
 }
 
-/// P is undefined halfway through the physical wait, where no source
-/// observation occurs. Only B's actual post at time one is the failed read.
-#[trace("FR-196-AC-30", "FR-202-AC-24", "FR-202-AC-26", "FSpec-FR-725-AC-16")]
+/// Every actual observation has x=0; x crosses P during each recurring
+/// mandatory wait. Reading those virtual positions would invent positive gain.
+#[trace("FR-196-AC-30", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 #[test]
-fn general_undefined_replay_does_not_read_p_at_virtual_wait_positions() {
-    let world = forced_loser_source_with_predicate(
-        true,
-        "c.y >= rational(1, 2) ms and quotient(c.phase * (2 - c.phase)) > 0",
-    );
-    let record = settle(&world, "Source");
-    assert!(is_refuted(&record), "{:?}", record.settlement);
-    let undefined = record
-        .probabilistic_counterexample
-        .as_ref()
-        .unwrap()
-        .found
-        .undefined()
+fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
+    use fsl_eval::simulation::model::PredicateReading;
+    use fsl_semantics::check::ProbForm;
+
+    let world = forced_loser_source_with_predicate(false, "c.x >= rational(1, 2) ms", "<= 0");
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("original source");
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Source")
         .unwrap();
+    let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        panic!("original fraction predicate");
+    };
+    let binding = world.reference("c");
+    let read = |state: &TimedState| {
+        timed
+            .claim_readings(state, &[(predicate, Some(&binding))])
+            .unwrap()
+            .pop()
+            .unwrap()
+            .at(state.clocks())
+    };
+    let origin = initial(&timed);
+    assert_eq!(read(&origin), PredicateReading::False);
     assert_eq!(
-        undefined.evaluation.site.time.as_ref().unwrap().stamp,
-        ratio(1, 1)
+        read(&wait(&timed, &origin, &ratio(1, 2))),
+        PredicateReading::True
     );
-    let mut elapsed = ratio(0, 1);
-    let mut passed_unobserved_half = false;
-    for step in &undefined.path.paths[0].steps {
-        elapsed = elapsed.add(&step.elapsed);
-        if step.action.is_none() && elapsed == ratio(1, 2) {
-            passed_unobserved_half = true;
-        }
+    let mut actual = take(&timed, &wait(&timed, &origin, &ratio(1, 1)), "a");
+    for _ in 0..3 {
+        assert_eq!(read(&actual), PredicateReading::False);
+        assert_eq!(
+            read(&wait(&timed, &actual, &ratio(1, 2))),
+            PredicateReading::True
+        );
+        actual = take(&timed, &wait(&timed, &actual, &ratio(1, 1)), "c");
     }
-    assert!(
-        passed_unobserved_half,
-        "the transported primitive really crosses the undefined non-observation"
-    );
-    assert!(matches!(
-        world.checker().replay_undefined(
-            &undefined.path.item,
-            undefined,
-            &ExactProbLimits::default(),
-            &Cancel::new()
-        ),
-        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
-    ));
+    let proof = general_proof(&world, "Source", &ratio(0, 1));
+    rejects_changed_bound(&world, "Source", &proof);
 }
