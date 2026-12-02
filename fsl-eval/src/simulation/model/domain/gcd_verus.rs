@@ -82,6 +82,12 @@ pub proof fn euclidean_gcd_int_has_bezout(left: int, right: int)
     }
 }
 
+pub proof fn u128_remainder_cast(left: u128, right: u128)
+    requires right > 0,
+    ensures (left % right) as int == (left as int) % (right as int),
+{
+}
+
 pub open spec fn divides(divisor: nat, value: nat) -> bool {
     exists|quotient: nat| value == #[trigger] (divisor * quotient)
 }
