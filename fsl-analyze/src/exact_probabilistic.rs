@@ -252,7 +252,9 @@ pub fn decide_reset_process_for_test(
 }
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{every_delay_free, every_delay_given, region_product, timed_route, TimedRoute};
+pub(crate) use route::{
+    every_delay_free, every_delay_given, region_product, timed_route, TimedRoute,
+};
 pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
@@ -614,9 +616,6 @@ pub enum ProductAction {
     /// The resolution of a draw with several post-states: the complete
     /// target key (SCH-2).
     PostState(Box<ProbKey>),
-    /// The FR-196 reset process returns from a waiting end component to its
-    /// instance's initial product key.
-    Reset,
     /// The untimed terminal stutter step (ADR-018 SM-4).
     TerminalStutter,
     /// A timed product's ordinary running delay by one digital unit
