@@ -479,8 +479,9 @@ fn run_hybrid_plan(
     };
     let model_name = checked
         .grammar_name()
-        .rsplit_once("::")
-        .map(|(_, name)| name)
+        .rsplit("::")
+        .next()
+        .filter(|name| !name.is_empty())
         .ok_or_else(|| method_failure("the checked hybrid grammar has no model name"))?;
     let Some(model) = package
         .graph()
