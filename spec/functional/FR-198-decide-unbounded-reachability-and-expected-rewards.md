@@ -106,10 +106,17 @@ checked on the original subject continuation, not an absorbed goal sink.
   the threshold, or at `max_iterations` sweeps. With a fairness set, a fair
   reachability result is exact when every value fits `max_rational_bits`;
   when an exact fair value exceeds it, EN-5 SHALL round the exact values
-  outward to dyadic bounds at `max_precision_bits` and settle `ValueBounds`
-  with a `Lower` and an `Upper` certificate
-  ([FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md)), and the
-  rule that a solve past the budget keeps none of its values does not apply.
+  outward to dyadic bounds at `max_precision_bits`, and the rule that a
+  solve past the budget keeps none of its values does not apply
+  ([FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md)). When
+  those bounds at the initial state lie on the claim's side of the
+  threshold, an end point equal to it included, it SHALL settle
+  `ValueBounds` with a `Lower` and an `Upper` certificate (a rejected
+  document and a partial product's `lower` proof settle as
+  [FR-1042](FR-1042-certify-value-bounds-with-lower-and-upper-certificates.md)
+  states); otherwise, a failing bound or an interval that contains the
+  threshold, it SHALL settle `Incomplete(LimitReached{max_rational_bits})`
+  with no certificate.
 - `holds(A) until holds(B)` SHALL fix 0 at states where neither holds and
   read `B` states as targets; `always holds(P)` SHALL be decided as
   `1 − Pr(eventually holds(not P))` with minimum and maximum exchanged.
