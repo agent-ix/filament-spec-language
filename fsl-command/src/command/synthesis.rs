@@ -716,6 +716,7 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 #[implements("FR-255-AC-32", "FR-255-AC-33")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
+#[implements("FR-1010-AC-3")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -911,6 +912,7 @@ pub(super) fn run_bytes(
                 libraries: &library_sources,
                 spine,
                 settle,
+                started,
             })?;
         return Ok(Some(result));
     }
