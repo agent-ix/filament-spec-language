@@ -4481,12 +4481,10 @@ fn each_over_binding_has_its_own_initial_for_every_subject_initial() {
 #[trace("FR-203-AC-26")]
 #[test]
 fn exact_reachability_accepts_all_product_initial_roots() {
-    let claims = format!(
-        "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin {{ probability >= 0.9 [ eventually holds(true) ] }}\n\
-         probabilistic Upper using inf on M over (p: M::Proc) under every scheduler on origin {{ probability <= 0.1 [ eventually holds(false) ] }}\n\
-         probabilistic Failing using inf on M over (p: M::Proc) under every scheduler on origin {{ probability >= 0.9 [ eventually holds(false) ] }}"
-    );
-    let model = prob_world::process_coin2(&claims);
+    let claims = "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.9 [ eventually holds(true) ] }\n\
+         probabilistic Upper using inf on M over (p: M::Proc) under every scheduler on origin { probability <= 0.1 [ eventually holds(false) ] }\n\
+         probabilistic Failing using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.9 [ eventually holds(false) ] }";
+    let model = prob_world::process_coin2(claims);
     let world = World::with_object_initials(
         &model,
         &["p", "q"],

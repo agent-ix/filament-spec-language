@@ -233,11 +233,9 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
 #[trace("TC-3219", "FR-621-AC-25")]
 #[test]
 fn the_state_graph_request_constraint_reaches_instance_record_selection() {
-    let claims = format!(
-        "constraint AllStates using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}\n\
-         always possible AlwaysReachesTwo using v over (c: Config::ConfigVersion) {{ c.versionNumber = 2 }}\n"
-    );
-    let world = config_world(&claims, &[(0, 0)]);
+    let claims = "constraint AllStates using v on Config::ConfigVersion at current { self.versionNumber >= 0 }\n\
+         always possible AlwaysReachesTwo using v over (c: Config::ConfigVersion) { c.versionNumber = 2 }\n";
+    let world = config_world(claims, &[(0, 0)]);
     let settle = |state_constraint: bool| {
         let mut request = world.request(AB, vec![world.item("AlwaysReachesTwo")], no_samples());
         if state_constraint {

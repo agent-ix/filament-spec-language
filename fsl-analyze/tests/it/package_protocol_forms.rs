@@ -182,14 +182,14 @@ fn with_graphs(
     with_case_routes(&case, protocol, |source, package, _| {
         let source_system = ProtocolSystem::new(
             ModelSystem::new(source.model.simulation.clone()).expect("source model"),
-            &source,
+            source,
             Sc,
         )
         .expect("source protocol")
         .with_max_live_instances(2);
         let package_system = ProtocolSystem::new_package(
             ModelSystem::new(package.model.simulation.clone()).expect("package model"),
-            &package,
+            package,
             Sc,
         )
         .expect("package protocol")

@@ -801,68 +801,6 @@ fn reading(outcome: &FamilyOutcome<Value>) -> Result<AtomReading, AtomStop> {
     }
 }
 
-#[cfg(test)]
-mod family_incomplete_atom_tests {
-    use super::reading;
-    use crate::model_subject::AtomStop;
-    use crate::temporal::LetterStop;
-    use filament_eval::{FamilyOutcome, FamilyResult};
-    use filament_exact::{ChargePoint, Incomplete, LimitKind, Outcome};
-    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
-    use filament_semantic_value::incomplete::UnavailableObservation;
-    use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
-
-    #[derive(Debug)]
-    struct RefusedCause;
-
-    impl CatalogCoded for RefusedCause {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("unsupported_projection", "not-markov")
-        }
-
-        fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-            None
-        }
-    }
-
-    #[test]
-    #[trace("FR-090-AC-27")]
-    fn reading_preserves_semantic_incomplete_at_the_atom_boundary() {
-        let outcome = FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
-            UnavailableObservation::new(2),
-        )));
-        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome) else {
-            panic!("a semantic incomplete remains distinct at the atom boundary")
-        };
-
-        assert_eq!(cause.code, "unavailable_observation");
-        assert_eq!(cause.cause, "missing-required-valuation");
-        assert_eq!(cause.occurrence_index, Some(2));
-        assert_eq!(cause.fields, None);
-        assert_eq!(
-            LetterStop::from(AtomStop::FamilyIncomplete(cause.clone())),
-            LetterStop::FamilyIncomplete(cause)
-        );
-    }
-
-    #[test]
-    #[trace("FR-090-AC-27")]
-    fn meter_and_refusal_siblings_keep_their_atom_stop_kinds() {
-        let meter = FamilyOutcome::Evaluated(Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 1,
-            consumed: 1,
-            next_charge: filament_exact::Integer::from(1_u64),
-            charge_point: ChargePoint::FunctionCall,
-        }));
-        assert!(matches!(reading(&meter), Err(AtomStop::Incomplete(_))));
-
-        let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
-        assert!(matches!(reading(&refused), Err(AtomStop::Refused(_))));
-    }
-}
-
 impl ModelLetters for ClauseLetters<'_, '_> {
     /// # Errors
     ///
@@ -1075,5 +1013,67 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         let mut reads = self.system.atom_reads(node.clause().over(), condition)?;
         self.add_reference_literal_reads(condition, &mut reads);
         Ok(reads)
+    }
+}
+
+#[cfg(test)]
+mod family_incomplete_atom_tests {
+    use super::reading;
+    use crate::model_subject::AtomStop;
+    use crate::temporal::LetterStop;
+    use filament_eval::{FamilyOutcome, FamilyResult};
+    use filament_exact::{ChargePoint, Incomplete, LimitKind, Outcome};
+    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+    use filament_semantic_value::incomplete::UnavailableObservation;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[derive(Debug)]
+    struct RefusedCause;
+
+    impl CatalogCoded for RefusedCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("unsupported_projection", "not-markov")
+        }
+
+        fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+            None
+        }
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn reading_preserves_semantic_incomplete_at_the_atom_boundary() {
+        let outcome = FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
+            UnavailableObservation::new(2),
+        )));
+        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome) else {
+            panic!("a semantic incomplete remains distinct at the atom boundary")
+        };
+
+        assert_eq!(cause.code, "unavailable_observation");
+        assert_eq!(cause.cause, "missing-required-valuation");
+        assert_eq!(cause.occurrence_index, Some(2));
+        assert_eq!(cause.fields, None);
+        assert_eq!(
+            LetterStop::from(AtomStop::FamilyIncomplete(cause.clone())),
+            LetterStop::FamilyIncomplete(cause)
+        );
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn meter_and_refusal_siblings_keep_their_atom_stop_kinds() {
+        let meter = FamilyOutcome::Evaluated(Outcome::Incomplete(Incomplete {
+            limit_kind: LimitKind::WorkUnits,
+            limit: 1,
+            consumed: 1,
+            next_charge: filament_exact::Integer::from(1_u64),
+            charge_point: ChargePoint::FunctionCall,
+        }));
+        assert!(matches!(reading(&meter), Err(AtomStop::Incomplete(_))));
+
+        let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
+        assert!(matches!(reading(&refused), Err(AtomStop::Refused(_))));
     }
 }
