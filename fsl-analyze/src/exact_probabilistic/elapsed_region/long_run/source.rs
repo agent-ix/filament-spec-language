@@ -46,6 +46,10 @@ mod planner;
 #[path = "source/given.rs"]
 mod given;
 
+#[path = "source/free.rs"]
+mod free;
+pub(crate) use free::support_predecessors;
+
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
@@ -1463,6 +1467,7 @@ where
             }
         }
     }
+    builder.qualify_free_prefixes()?;
     Ok(builder.source)
 }
 

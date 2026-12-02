@@ -26,7 +26,7 @@ mod grid;
 pub(crate) use grid::derive as derive_grid;
 pub(crate) use grid::Grid;
 pub(crate) use source::{
-    every_free_native, Error as SourceError, Source, Subject as SourceSubject,
+    every_free_native, support_predecessors, Error as SourceError, Source, Subject as SourceSubject,
 };
 
 /// The current live source coordinates, followed by COMMIT while a plan is

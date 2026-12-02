@@ -135,25 +135,10 @@ fn project(
 #[implements("FR-196-AC-16", "FSpec-FR-725-AC-15")]
 fn predecessors(
     product: &ProbProduct,
-    mut reached: Vec<bool>,
+    reached: Vec<bool>,
     candidate: &mut CandidateBudget<'_>,
 ) -> Result<Vec<bool>, ProbabilityDocumentError> {
-    loop {
-        let mut changed = false;
-        for edge in &product.edges {
-            tick(candidate)?;
-            if edge.probability > Rational::from_integer(filament_exact::Integer::from(0_u64))
-                && reached[edge.to.index()]
-                && !reached[edge.from.index()]
-            {
-                reached[edge.from.index()] = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            return Ok(reached);
-        }
-    }
+    kernel::support_predecessors(product, reached, |_| true, &mut candidate.admission())
 }
 
 #[implements("FR-196-AC-16", "FR-196-AC-18", "FSpec-FR-725-AC-15")]

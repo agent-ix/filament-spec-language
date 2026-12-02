@@ -1521,8 +1521,6 @@ impl<'a> Graph<'a> {
                     .iter()
                     .fold(zero(), |sum, edge| sum.add(&edge.probability));
                 if mass != one() {
-                    #[cfg(feature = "test-support")]
-                    eprintln!("General conditional invalid mass state={} phase={:?} action={:?} edges={:?}", state.index(), serde_json::from_slice::<serde_json::Value>(&product.states[state.index()].model).ok().and_then(|value| value.get(3).cloned()), std::mem::discriminant(&group.edges[0].choice), group.edges.iter().map(|edge| (edge.to.index(), edge.probability.to_string())).collect::<Vec<_>>());
                     return Err(UnboundedError::InvalidProbability);
                 }
             }

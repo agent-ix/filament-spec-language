@@ -5,6 +5,7 @@ mod activation;
 mod approximation;
 mod check;
 mod continuation;
+mod free;
 mod given;
 mod grid;
 mod law_cell;
@@ -643,9 +644,6 @@ impl SourceGraph {
         Ok(())
     }
 
-    // Authored for insertion into the existing private SourceGraph impl after the
-    // joint compile freeze. This file is not included in the shared worktree.
-
     /// Qualify the narrow operation-free flow-to-lock case from its original
     /// complete Ready inventory and physical terminal classification. Other
     /// locks remain unavailable until independently established.
@@ -662,64 +660,83 @@ impl SourceGraph {
             if !node.actions.is_empty() {
                 continue;
             }
-            let GeneralLongRunControl::Free { ready, .. } = &node.control else {
-                return Err(unavailable());
-            };
-            let original = self.nodes.get(ready).ok_or_else(unavailable)?;
-            // Free accounting can pass a mandatory earlier proposal's entire
-            // legal window. Such a dead corner is not a complete source race.
-            // The registered inventory was rebuilt at the original Ready,
-            // before any virtual waiting, and must prove that no race exists.
-            if !matches!(original.control, GeneralLongRunControl::Ready { .. })
-                || original.binding != node.binding
-                || original.activation != node.activation
-                || original.control.held() != node.control.held()
-                || !self.ready_plans.get(ready).is_some_and(Vec::is_empty)
-            {
-                return Err(unavailable());
-            }
-            let point = original.frame.physical(timed, scale, budget)?;
-            budget.work(1)?;
-            let terminal = timed
-                .terminal_class(&point)
-                .map_err(reset_long_run::timed_stop);
-            budget.work(0)?;
-            if !matches!(
-                terminal?,
-                fsl_eval::simulation::model::TimedTerminalClass::TimeLock
-            ) {
-                return Err(unavailable());
-            }
-            // Only a fully enumerated Free source position can end a finite
-            // physical continuation. Missing draw/dispatch/idle rows are not
-            // time-lock evidence.
-            if node.tail != DigitalTail::Running
-                || !node.frame.lawful_region(timed, scale, budget)?
-                || timed
-                    .is_quiescent(&node.frame.state)
-                    .map_err(reset_long_run::timed_stop)?
-                || node.frame.wait_successor(timed, scale, budget)?.is_some()
-                || !physical_choices(&node.frame, timed, scale, budget)?.is_empty()
-            {
-                return Err(unavailable());
-            }
-            // The original law proves operation-free bounded flow. Retain the
-            // local lawful endpoint checks; an unreachable strict invariant
-            // boundary is still not fabricated as a terminal state.
-            let urgent = timed
-                .is_urgent(&node.frame.state)
-                .map_err(reset_long_run::timed_stop)?;
-            let invariants = timed
-                .invariants(&node.frame.state)
-                .map_err(reset_long_run::timed_stop)?;
-            budget.work(invariants.len())?;
-            if !urgent && invariants.is_empty() {
+            if !self.proven_physical_lock(node, timed, scale, budget)? {
                 return Err(unavailable());
             }
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             locks.insert(key.clone());
         }
         Ok(locks)
+    }
+
+    /// A sufficient proof of the narrow original operation-free lock case.
+    /// False means unestablished, never a complementary numerical payoff.
+    #[implements("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    fn proven_physical_lock(
+        &self,
+        node: &SourceNode,
+        timed: &TimedSystem<'_, '_>,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        if !node.actions.is_empty() {
+            return Ok(false);
+        }
+        let GeneralLongRunControl::Free { ready, .. } = &node.control else {
+            return Ok(false);
+        };
+        let original = self.nodes.get(ready).ok_or_else(unavailable)?;
+        // Free accounting can pass a mandatory earlier proposal's entire
+        // legal window. Such a dead corner is not a complete source race.
+        // The registered inventory was rebuilt at the original Ready,
+        // before any virtual waiting, and must prove that no race exists.
+        if !matches!(original.control, GeneralLongRunControl::Ready { .. })
+            || original.binding != node.binding
+            || original.activation != node.activation
+            || original.control.held() != node.control.held()
+            || !self.ready_plans.get(ready).is_some_and(Vec::is_empty)
+        {
+            return Ok(false);
+        }
+        let point = original.frame.physical(timed, scale, budget)?;
+        budget.work(1)?;
+        let terminal = timed
+            .terminal_class(&point)
+            .map_err(reset_long_run::timed_stop);
+        budget.work(0)?;
+        if !matches!(
+            terminal?,
+            fsl_eval::simulation::model::TimedTerminalClass::TimeLock
+        ) {
+            return Ok(false);
+        }
+        // Only a fully enumerated Free source position can end a finite
+        // physical continuation. Missing draw/dispatch/idle rows are not
+        // time-lock evidence.
+        if node.tail != DigitalTail::Running
+            || !node.frame.lawful_region(timed, scale, budget)?
+            || timed
+                .is_quiescent(&node.frame.state)
+                .map_err(reset_long_run::timed_stop)?
+            || node.frame.wait_successor(timed, scale, budget)?.is_some()
+            || !physical_choices(&node.frame, timed, scale, budget)?.is_empty()
+        {
+            return Ok(false);
+        }
+        // The original law proves operation-free bounded flow. Retain the
+        // local lawful endpoint checks; an unreachable strict invariant
+        // boundary is still not fabricated as a terminal state.
+        let urgent = timed
+            .is_urgent(&node.frame.state)
+            .map_err(reset_long_run::timed_stop)?;
+        let invariants = timed
+            .invariants(&node.frame.state)
+            .map_err(reset_long_run::timed_stop)?;
+        budget.work(invariants.len())?;
+        if !urgent && invariants.is_empty() {
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// Check source-complete Bellman bounds and a proper selected routing
@@ -1405,6 +1422,20 @@ fn enumerate_every_free(
     "FSpec-FR-725-AC-18"
 )]
 fn enumerate_every(
+    timed_system: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    scale: u64,
+    caps: &[u64],
+    budget: &mut Budget<'_>,
+) -> Result<SourceGraph, Error> {
+    let mut graph = enumerate_stages(timed_system, claim, scale, caps, budget)?;
+    free::qualify(&mut graph, timed_system, scale, budget)?;
+    Ok(graph)
+}
+
+/// Reconstruct the complete primitive stages before original-law qualification.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn enumerate_stages(
     timed_system: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     scale: u64,
@@ -2523,7 +2554,13 @@ mod tests {
             );
         }
     }
-    #[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    #[trace(
+        "FR-204-AC-44",
+        "FR-196-AC-29",
+        "FR-921-AC-33",
+        "FR-924-AC-10",
+        "FSpec-FR-725-AC-16"
+    )]
     #[test]
     fn general_lock_requires_an_empty_original_race_inventory() {
         use fsl_eval::simulation::model::TimedTerminalClass;
@@ -2567,7 +2604,7 @@ mod tests {
             };
             let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
             let mut graph =
-                enumerate_every(&timed, claim, grid.scale, &grid.caps, &mut budget).unwrap();
+                enumerate_stages(&timed, claim, grid.scale, &grid.caps, &mut budget).unwrap();
             let (dead_key, dead) = graph
                 .nodes
                 .iter()
@@ -2621,6 +2658,14 @@ mod tests {
                     locks.contains(&dead_key),
                     "the independently established operation-free flow retains lock payoff zero"
                 );
+                let count = graph.nodes.len();
+                free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
+                assert_eq!(
+                    graph.nodes.len(),
+                    count,
+                    "lawful operation-free prefixes are retained"
+                );
+                assert!(graph.nodes.contains_key(&dead_key));
                 graph.ready_plans.remove(&ready);
                 assert!(
                     graph
@@ -2636,6 +2681,41 @@ mod tests {
                 assert_eq!(original_class, TimedTerminalClass::NotTerminal);
                 assert!(graph.physical_lock_keys(&timed, grid.scale, &mut budget).is_err(),
                     "passing the mandatory proposal window does not create a payoff-zero source choice");
+                let actual = graph
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| !matches!(node.control, GeneralLongRunControl::Free { .. }))
+                    .map(|(key, _)| key.clone())
+                    .collect::<Vec<_>>();
+                let fires = graph.ready_plans[&ready].clone();
+                let first = fires
+                    .first()
+                    .expect("the complete original race has a Fire")
+                    .clone();
+                let law = graph.law_cells.remove(&first).unwrap();
+                assert!(free::qualify(&mut graph, &timed, grid.scale, &mut budget).is_err(),
+                    "a canonical Fire without its independently reconstructed whole-law cell is not a lawful finish");
+                graph.law_cells.insert(first, law);
+                free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
+                assert!(
+                    !graph.nodes.contains_key(&dead_key),
+                    "an expired prefix cannot complete the original proposal law"
+                );
+                assert!(
+                    actual.iter().all(|key| graph.nodes.contains_key(key)),
+                    "actual and committed stages survive lawful-prefix qualification"
+                );
+                assert_eq!(
+                    graph.ready_plans[&ready], fires,
+                    "the complete original race inventory is unchanged"
+                );
+                assert!(
+                    graph
+                        .physical_lock_keys(&timed, grid.scale, &mut budget)
+                        .unwrap()
+                        .is_empty(),
+                    "pruning invalid accounting prefixes creates no lock payoff"
+                );
             }
         }
     }

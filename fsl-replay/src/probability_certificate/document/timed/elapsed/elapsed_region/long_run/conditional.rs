@@ -6,6 +6,7 @@ use crate::{
     ExactProbabilityValue, GeneralLongRunDocument, LongRunResetAction, ProbabilityCertificatePart,
     ProbabilityConditional,
 };
+use ix_trace_rs::implements;
 
 fn zero() -> Rational {
     Rational::from_integer(Integer::from(0_u64))
@@ -135,51 +136,12 @@ fn phase_graph(
 }
 
 #[implements("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
-fn predecessors(
+pub(super) fn predecessors(
     graph: &SourceGraph,
     targets: BTreeSet<ProbabilityProductKey>,
     budget: &mut Budget<'_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
-    let mut reverse = BTreeMap::<&ProbabilityProductKey, Vec<&ProbabilityProductKey>>::new();
-    for (source, node) in &graph.nodes {
-        for action in &node.actions {
-            for (target, probability) in &action.successors {
-                budget.work(1)?;
-                if probability > &zero() {
-                    budget.retain(32)?;
-                    reverse.entry(target).or_default().push(source);
-                }
-            }
-        }
-    }
-    let mut reached = targets;
-    budget.retain(
-        reached
-            .iter()
-            .map(|key| key.as_bytes().len().saturating_add(128))
-            .sum(),
-    )?;
-    let mut pending = reached.iter().cloned().collect::<VecDeque<_>>();
-    while let Some(target) = pending.pop_front() {
-        budget.work(1)?;
-        if let Some(sources) = reverse.get(&target) {
-            for source in sources {
-                budget.work(1)?;
-                if !reached.contains(*source) {
-                    budget.retain(
-                        source
-                            .as_bytes()
-                            .len()
-                            .saturating_mul(2)
-                            .saturating_add(256),
-                    )?;
-                    reached.insert((*source).clone());
-                    pending.push_back((*source).clone());
-                }
-            }
-        }
-    }
-    Ok(reached)
+    continuation::predecessors_where(graph, targets, |_, _| true, budget)
 }
 
 fn root_key(

@@ -84,10 +84,9 @@ pub(crate) fn solve(
     )?;
     reserve(
         &mut admission,
-        product
-            .edges
-            .len()
-            .saturating_mul(2 * std::mem::size_of::<&ProbEdge>()),
+        product.edges.len().saturating_mul(
+            2 * (std::mem::size_of::<Choice<'_>>() + std::mem::size_of::<&ProbEdge>()),
+        ),
     )?;
     let graph = Graph::with_terminals(product, terminal)?;
     let mut rank = terminal

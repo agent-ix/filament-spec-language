@@ -114,6 +114,10 @@ fn general_mixed_persistent_offset_preserves_given_setup_then_free_cycle() {
 }
 
 fn each_cycle(activation: &str, comparison: &str, retry: bool) -> World {
+    each_cycle_with_laws(activation, comparison, retry, "")
+}
+
+fn each_cycle_with_laws(activation: &str, comparison: &str, retry: bool, laws: &str) -> World {
     let mut operations = vec![("up", &["phase", "x"][..]), ("down", &["phase", "x"][..])];
     if retry {
         operations.push(("retry", &["x"][..]));
@@ -133,7 +137,7 @@ fn each_cycle(activation: &str, comparison: &str, retry: bool) -> World {
         post Lowered using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}\n\
         time invariant TrueTime when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
         time invariant FalseTime when {{ self.phase = 1 }} {{ self.x <= 2 ms }}\n\
-        {retry}\
+        {retry}{laws}\
         probabilistic Each using inf on M over (c: M::Call) under every scheduler \
         {activation} {{ long_run_fraction holds(q.phase = 0) weighted by delay {comparison} }}\n",
         timed_world::DENSE
@@ -1286,4 +1290,282 @@ fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
             .expect("the original strong physical-fairness reader"),
         "the physical A-only loop does not take its repeatedly enabled B"
     );
+}
+#[trace(
+    "FR-196-AC-15",
+    "FR-196-AC-16",
+    "FR-204-AC-46",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15"
+)]
+#[test]
+fn general_each_keeps_over_binding_distinct_from_the_activation_instance() {
+    let package = timed_world::document(&["x"], &[]);
+    let body = format!(
+        "{}\
+        probabilistic Each using inf on M over (c: M::Call) under every scheduler \
+        on each (q: M::Call) when (q.inflight) \
+        {{ long_run_fraction holds(c.inflight) weighted by delay >= rational(1, 10) }}\n",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world_armed(&package, PROFILES, &body, &["a", "b"], &["b"]);
+    let record = settle(&world, "Each");
+    assert!(is_refuted(&record), "{record:#?}");
+    let witness = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap()
+        .found
+        .evidence();
+    assert_eq!(witness.binding.as_ref().unwrap().object().as_str(), "a");
+    assert_eq!(witness.instance.as_ref().unwrap().object().as_str(), "b");
+    assert!(matches!(
+        world.checker().replay_witness(
+            &witness.item,
+            witness,
+            &ExactProbLimits::default(),
+            &Cancel::new()
+        ),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    let proof: Value =
+        serde_json::from_slice(witness.subsystem.as_ref().unwrap().as_bytes()).unwrap();
+    let values = proof["values"].as_array().unwrap();
+    assert_eq!(
+        values.len(),
+        2,
+        "q=a is independently vacuous for both over bindings"
+    );
+    assert!(values
+        .iter()
+        .any(|row| row["value"] == json!({"numerator":"0", "denominator":"1"})));
+    assert!(values
+        .iter()
+        .any(|row| row["value"] == json!({"numerator":"1", "denominator":"1"})));
+    assert!(numerically_checked(&world, "Each", &proof));
+}
+
+#[trace(
+    "FR-196-AC-16",
+    "FR-204-AC-46",
+    "FR-924-AC-10",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15"
+)]
+#[test]
+fn general_each_fairness_excludes_a_waiting_retry_cover_without_inventing_zero() {
+    let world = each_cycle(
+        "fair strong Call::up on each (q: M::Call) when (q.phase = 1)",
+        ">= rational(1, 3)",
+        true,
+    );
+    each_proof(&world, &ratio(1, 3));
+}
+
+fn bounded_general_lock() -> World {
+    let package = timed_world::document(&["x"], &[("never", &["x"])]);
+    let claims = every_claim("Upper", "c.x >= 0 ms", "", "<= rational(1, 10)")
+        + &every_claim("Lower", "c.x >= 0 ms", "", ">= rational(1, 10)");
+    let body = format!(
+        "{}\
+        pre Never using v on M::Call::never {{ self.x > 3 ms }}\n\
+        post Unreachable using v on M::Call::never {{ self.x = 0 ms }}\n\
+        time invariant Bound when {{ true }} {{ self.x <= 2 ms }}\n\
+        {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+#[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+#[test]
+fn general_original_bounded_lock_pays_zero_even_when_the_last_predicate_is_true() {
+    let world = bounded_general_lock();
+    let proof = general_proof(&world, "Upper", &ratio(0, 1));
+    assert_eq!(proof["components"], json!([]));
+    rejects_changed_bound(&world, "Upper", &proof);
+    general_refutation(&world, "Lower");
+}
+
+#[trace(
+    "FR-196-AC-28",
+    "FR-204-AC-44",
+    "FR-921-AC-33",
+    "FR-924-AC-10",
+    "FSpec-FR-725-AC-16"
+)]
+#[test]
+fn general_mandatory_race_window_cannot_be_skipped_into_a_virtual_zero_payoff() {
+    let package = timed_world::document(&["x"], &[("tick", &["phase", "x"])]);
+    let claims = every_claim("Lower", "c.x >= 0 ms", "", ">= rational(9, 10)")
+        + &every_claim("Upper", "c.x >= 0 ms", "", "<= rational(9, 10)");
+    let body = format!(
+        "{}\
+        pre Tick using v on M::Call::tick {{ self.phase = 0 and self.x = 1 ms }}\n\
+        post Ticked using v on M::Call::tick {{ self.phase = 1 and self.x = 0 ms }}\n\
+        time invariant Bound when {{ self.phase = 0 }} {{ self.x <= 2 ms }}\n\
+        {claims}",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(&package, PROFILES, &body);
+    general_proof(&world, "Lower", &ratio(1, 1));
+    general_refutation(&world, "Upper");
+}
+#[trace(
+    "FR-196-AC-16",
+    "FR-196-AC-18",
+    "FR-204-AC-46",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15",
+    "FSpec-FR-412-AC-35"
+)]
+#[test]
+fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_converge() {
+    let package = timed_world::document(
+        &["x"],
+        &[
+            ("normalize", &["phase", "retried", "x"]),
+            ("up", &["phase", "x"]),
+            ("down", &["phase", "x"]),
+        ],
+    );
+    let body = format!(
+        "{}\
+        pre Normalize using v on M::Call::normalize {{ self.phase = 0 and self.x = 0 ms }}\n\
+        post Normalized using v on M::Call::normalize {{ self.phase = 1 and not self.retried and self.x = 0 ms }}\n\
+        pre Up using v on M::Call::up {{ self.phase = 1 and self.x = 1 ms }}\n\
+        post Upped using v on M::Call::up {{ self.phase = 2 and self.x = 0 ms }}\n\
+        pre Down using v on M::Call::down {{ self.phase = 2 and self.x = 2 ms }}\n\
+        post Downed using v on M::Call::down {{ self.phase = 1 and self.x = 0 ms }}\n\
+        time invariant Initial when {{ self.phase = 0 }} {{ self.x <= 0 ms }}\n\
+        time invariant TrueTime when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+        time invariant FalseTime when {{ self.phase = 2 }} {{ self.x <= 2 ms }}\n\
+        probabilistic Each using inf on M over (c: M::Call) under every scheduler \
+        on each (q: M::Call) when (q.phase = 2) \
+        {{ long_run_fraction holds(q.phase = 1) weighted by delay >= rational(1, 3) }}\n",
+        timed_world::DENSE,
+    );
+    let mut world = timed_world::world(&package, PROFILES, &body);
+    let mut second: Value =
+        serde_json::from_slice(world.snapshots.values().next().unwrap()).unwrap();
+    second["identity"]["identity"] = json!("s1");
+    second["populations"][0]["objects"][0]["fields"]["retried"] = json!({"boolean":true});
+    let bytes = serde_json::to_vec(&second).unwrap();
+    let reference = fsl_semantics::model::observation::document_reference(&bytes).unwrap();
+    world.snapshots.insert(reference.clone(), bytes);
+    let mut original = request(&world, "Each");
+    original.subject.simulation.initial.push(reference.clone());
+    let identity = claim_identity(original.claim).unwrap();
+    let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &original.limits,
+        original.subject.simulation.meter,
+    );
+    let engines = Engines::fsl().unwrap();
+    let item = exact_probabilistic_item(RequestIndex::new(0), original);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(proved_value(&record), ratio(1, 3));
+    let proof = document(&record);
+    assert_eq!(proof["values"].as_array().unwrap().len(), 2);
+    let mut input = world.subject_input();
+    input.initial.push(reference);
+    let checker =
+        fsl_replay::ProbabilityCheckSubject::from_checked(&world.package, input, &Cancel::new())
+            .unwrap();
+    let checked = |offered: &Value| {
+        checker.check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &identity,
+            &serde_json::to_vec(offered).unwrap(),
+            document_limits,
+            &Cancel::new(),
+        )
+    };
+    assert!(matches!(
+        checked(&proof),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+    ));
+    let rows = proof["conditional"]["reset"]["values"].as_array().unwrap();
+    let mut roots_by_source = std::collections::BTreeMap::<Vec<u8>, Vec<u64>>::new();
+    for row in rows {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(row["state"].as_str().unwrap())
+            .unwrap();
+        let mut key: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(key.len(), 9);
+        let root = key.pop().unwrap().as_u64().unwrap();
+        roots_by_source
+            .entry(serde_json::to_vec(&key).unwrap())
+            .or_default()
+            .push(root);
+    }
+    assert!(
+        roots_by_source.values().any(|roots| roots == &[0, 1]),
+        "converged waiting keys retain both original reset targets"
+    );
+    let mut omitted = proof.clone();
+    for member in ["values", "policy", "ranking"] {
+        omitted["conditional"]["reset"][member]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| {
+                let bytes = URL_SAFE_NO_PAD
+                    .decode(row["state"].as_str().unwrap())
+                    .unwrap();
+                let key: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
+                key.last() != Some(&json!(1))
+            });
+    }
+    assert!(
+        !matches!(
+            checked(&omitted),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ),
+        "each original root requires its complete independent reset proof"
+    );
+}
+
+#[trace(
+    "FR-196-AC-15",
+    "FR-196-AC-28",
+    "FR-196-AC-31",
+    "FR-204-AC-46",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15"
+)]
+#[test]
+fn general_each_given_and_mixed_activation_keep_the_original_causal_history() {
+    for laws in [
+        "delay M::Call::up ~ discrete { 1 ms: 1 };\n",
+        "delay M::Call::up ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::down ~ discrete { 2 ms: 1 };\n",
+    ] {
+        for comparison in [">= rational(1, 3)", "<= rational(1, 3)"] {
+            let world = each_cycle_with_laws(
+                "on each (q: M::Call) when (q.phase = 1)",
+                comparison,
+                false,
+                laws,
+            );
+            let proof = each_proof(&world, &ratio(1, 3));
+            let mut premature = proof.clone();
+            let row = &mut premature["values"][0];
+            let bytes = URL_SAFE_NO_PAD
+                .decode(row["state"].as_str().unwrap())
+                .unwrap();
+            let mut key: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(key[3], "waiting");
+            key[3] = json!("active");
+            row["state"] = json!(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&key).unwrap()));
+            assert!(
+                !general_accepted(&world, "Each", &premature),
+                "the original first activation cannot be replaced by an active origin"
+            );
+        }
+    }
 }
