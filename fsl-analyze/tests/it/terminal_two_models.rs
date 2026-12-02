@@ -1671,6 +1671,7 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
+            invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &Cancel::new(),

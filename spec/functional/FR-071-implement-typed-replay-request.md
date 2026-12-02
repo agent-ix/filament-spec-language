@@ -98,8 +98,9 @@ key or request `over` member on that arm.
 ## Behavior
 
 - The request type SHALL carry exactly the ADR-013 O-26 members (the O-25
-  packet plus the FR-070 envelope members) and SHALL invent no additional
-  member; a construct → serialize → read round trip SHALL preserve the
+  packet plus the FR-070 envelope members), plus the function-only invocation
+  identity required below, and SHALL invent no other member; a construct →
+  serialize → read round trip SHALL preserve the
   package reference (its own `package_id`, every source
   (authority, identity) pair), the replay members (`ReplaySource`, `QualifiedName`, a `function`
   request's occurrence key, arguments
@@ -153,6 +154,28 @@ key or request `over` member on that arm.
   `wrong-value-kind` for a member that is not an object, or an `identity` of
   the wrong JSON kind; `missing-member` for a missing `identity`; and
   `unknown-member` for any other member, naming the first in document order.
+- A function request SHALL carry the product invocation `DocumentRef` at
+  `invocation`. The reference SHALL have exactly four non-empty string labels:
+  `authority`, `identity`, `revision_namespace`, and `revision`. A function
+  request whose `ReplaySource` is `Witness` or `Input` SHALL also carry the
+  exact four-label invocation `DocumentRef` selected by that source at
+  `source.invocation`; it SHALL equal the product `invocation` across all
+  four labels. A `ClaimFree` source has no source invocation reference. The
+  decoder SHALL refuse a missing product reference with
+  `invalid_runtime_input`/`missing-member` at `/replay/invocation`; a missing
+  Witness/Input source reference with the same cause at
+  `/replay/source/invocation`; malformed labels with
+  `invalid_runtime_input`/`invalid-value` at their pointer; and a well-shaped
+  Witness/Input mismatch with `invalid_runtime_input`/`invalid-value` at
+  `/replay/invocation`, before evaluation. A source invocation member on a
+  `ClaimFree` source, or either invocation member on a frame-operation or
+  state-clause request, the replay request decoder SHALL refuse as
+  `invalid_runtime_input`/`unknown-member` at its pointer. Function parameter
+  value paths SHALL use the product invocation identity and parameter
+  spelling; they SHALL NOT infer an invocation identity from the request id,
+  function target, or object environment. When minimizing a Witness/Input
+  source, the replay request builder SHALL retain the identity of the
+  invocation it represents.
 - The byte provision SHALL be complete at construction: every source
   (authority, identity) the package reference names SHALL have a matching
   byte-provision entry; a request whose package reference names a source
@@ -273,6 +296,7 @@ key or request `over` member on that arm.
 | FR-071-AC-24 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-25 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-26 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
+| FR-071-AC-33 | A function request always carries the exact four-label product invocation reference; Witness/Input additionally carry the independently selected source invocation reference and require exact equality, while ClaimFree carries no source invocation member. Missing product or Witness/Input source references refuse `missing-member` at their respective pointers; malformed labels refuse `invalid-value` at their pointer; a well-shaped Witness/Input mismatch refuses `invalid-value` at `/replay/invocation`; and a source invocation on ClaimFree refuses `unknown-member`. A frame-operation or state-clause request carries neither reference and refuses either as `unknown-member`. A function parameter path is rooted at the product invocation identity, including its revision, and a minimized Witness/Input candidate retains its source identity. | Test (TC-185, TC-429) |
 | FR-071-AC-27 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-28 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-29 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |

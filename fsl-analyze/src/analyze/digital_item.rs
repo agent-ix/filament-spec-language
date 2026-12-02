@@ -119,6 +119,7 @@ pub(super) fn digital_clause_item<'a>(
                         digital: true,
                     }),
                     stutter_closure: false,
+                    invocation: analysis.invocation.as_ref(),
                 };
                 // The closure checker reads no digital-clock product: the
                 // proof settles `uncertified` with no certificate (FR-625).

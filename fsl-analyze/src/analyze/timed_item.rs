@@ -166,6 +166,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             digital: false,
         }),
         stutter_closure: false,
+        invocation: analysis.invocation.as_ref(),
     };
     let reductions = form.reductions.clone();
     let item = TimedItem {
@@ -414,6 +415,7 @@ pub(super) fn zone_derived_item<'a>(
                         digital: false,
                     }),
                     stutter_closure: false,
+                    invocation: analysis.invocation.as_ref(),
                 };
                 let reductions = form.reductions.clone();
                 let (zone_item, certified, obligation) = match kind {

@@ -313,6 +313,9 @@ pub struct PreparedAnalyze {
 pub struct AnalyzeInput {
     /// The program source.
     pub source: FormalSource,
+    /// The caller-selected identity for function-target replay, when the
+    /// selected items can produce one (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     /// The caller's domain-package selections, compile request members and
     /// libraries, compiled as FR-027 compiles them.
     compile: wire::CompileRequest,
@@ -497,6 +500,7 @@ fn run_package(
         documents,
         mut subject,
         limits,
+        invocation,
     } = *members;
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
@@ -527,6 +531,7 @@ fn run_package(
             certification_override,
             &admitted.lock().profile_selections,
         ),
+        invocation,
     };
     let mut settled = with_deadline(cancel, deadline_ms, || {
         settle_package_run(run, negotiate, cancel).map_err(Box::new)
@@ -992,6 +997,7 @@ fn read<'d>(
         documents,
         mut subject,
         limits,
+        invocation,
     } = read_run_members(&request, &mut intake, caller)?;
     subject.memory.clone_from(&memory);
     let compile = wire::CompileRequest {
@@ -1022,6 +1028,7 @@ fn read<'d>(
             deadline_ms: request.deadline_ms,
             certification_override: certification,
             integer_division,
+            invocation,
         }),
         intake,
     ))
@@ -1307,6 +1314,7 @@ fn run_input(
         deadline_ms,
         certification_override,
         integer_division,
+        invocation,
     } = input;
     let routed = RoutedItems {
         documents,
@@ -1316,6 +1324,7 @@ fn run_input(
         limits,
         deadline_ms,
         certification: certification_override,
+        invocation,
     };
     let sources = std::slice::from_ref(&source);
     check_sources(
@@ -1371,6 +1380,8 @@ pub(super) struct RoutedItems {
     pub deadline_ms: Option<u64>,
     /// Which proofs settle `proved` (FR-1052).
     pub certification: Option<CertificationPolicy>,
+    /// The caller-selected function invocation identity, when required.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -1385,6 +1396,7 @@ pub(super) struct RoutedItems {
 /// A whole-request refusal (FR-624) of the subject binding or source
 /// provision, or an internal fault.
 #[implements("FR-480-AC-2")]
+#[implements("FR-620-AC-17")]
 pub(super) fn settle_items<'u>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1431,6 +1443,20 @@ pub(super) fn settle_items<'u>(
         &binding,
         &routed.limits,
     );
+    if resolved.iter().any(|resolved| match resolved {
+        ResolvedItem::Claim(claim) => {
+            fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
+        }
+        ResolvedItem::Simulation(_)
+        | ResolvedItem::Composition(_)
+        | ResolvedItem::Settled { .. } => false,
+    }) && routed.invocation.is_none()
+    {
+        return Err(invalid(
+            "invocation",
+            "a selected function-target replay requires the caller-selected invocation DocumentRef",
+        ));
+    }
     routed
         .limits
         .engines
@@ -1453,6 +1479,7 @@ pub(super) fn settle_items<'u>(
             routed.certification,
             package.graph().assurance_profile_selected(),
         ),
+        invocation: routed.invocation.clone(),
     };
     let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
         settle_run(run, settle.negotiate, settle.cancel)
@@ -1795,6 +1822,7 @@ struct RunMembers {
     documents: DocumentProvision,
     subject: SubjectSelection,
     limits: AnalyzeLimits,
+    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// Read `request`'s [`RunMembers`] through `intake`, refusing a malformed
@@ -1802,6 +1830,7 @@ struct RunMembers {
 /// universe as FR-620 states.
 #[implements("FR-1050-AC-9")]
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FR-620-AC-17")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
@@ -1824,6 +1853,7 @@ fn read_run_members(
         documents,
         subject,
         limits,
+        invocation: request.invocation_document_ref()?,
     })
 }
 

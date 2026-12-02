@@ -268,6 +268,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
         ),
         items,
         certification: Default::default(),
+        invocation: None,
     };
 
     let result = analyze_request(
@@ -842,6 +843,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
             provision: world.provision.clone(),
             items: vec![routed_service_item(&world)],
             certification: Default::default(),
+            invocation: None,
         },
         &engines,
         &limits,
@@ -1268,6 +1270,7 @@ fn analyze_joins_required_items_to_the_aggregate() {
                 provision: world.provision.clone(),
                 items,
                 certification: Default::default(),
+                invocation: None,
             },
             engines,
             &limits,

@@ -809,6 +809,18 @@ impl DeepSum {
                 .expect("actual emitted replay package"),
             replay_target: self.target.clone(),
             source,
+            invocation: self
+                .target
+                .members
+                .function
+                .as_ref()
+                .map(|_| crate::test_invocation_ref()),
+            source_invocation: self
+                .target
+                .members
+                .function
+                .as_ref()
+                .map(|_| crate::test_invocation_ref()),
             certificate: None,
             profile_selections: vec![],
             dependencies: vec![],

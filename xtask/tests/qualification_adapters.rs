@@ -467,17 +467,34 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         function.identity,
         fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
     );
-    let native_request = fsl_replay::PluginReplayContext::new(&checked, &emitted, &models, limits)
-        .request(
-            &declaration,
-            &[],
-            &fsl_foundation::BackendId::new("fixture"),
-            vec![fsl_replay::CanonicalAssignment {
-                parameter,
-                value: fsl_replay::WitnessValue::Integer(1),
-            }],
-        )
-        .expect("the actual function declaration issues its replay request");
+    let native_request = fsl_replay::PluginReplayContext::new(
+        &checked,
+        &emitted,
+        &models,
+        limits,
+        fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        },
+        fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        },
+    )
+    .request(
+        &declaration,
+        &[],
+        &fsl_foundation::BackendId::new("fixture"),
+        vec![fsl_replay::CanonicalAssignment {
+            parameter,
+            value: fsl_replay::WitnessValue::Integer(1),
+        }],
+    )
+    .expect("the actual function declaration issues its replay request");
     replay_fixture_request(source, native_request)
 }
 

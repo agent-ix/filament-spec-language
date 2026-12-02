@@ -232,6 +232,7 @@ impl World {
                 provision: self.provision.clone(),
                 items,
                 certification: Default::default(),
+                invocation: None,
             },
             engines,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),

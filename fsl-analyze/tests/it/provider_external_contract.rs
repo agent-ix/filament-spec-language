@@ -208,6 +208,7 @@ fn both_entries_under(
         provision: SourceProvision::single(fixture.package.graph().source(), &fixture.source),
         items: vec![fixture.item(engines, extent)],
         certification,
+        invocation: None,
     };
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let analyze_cancel = Cancel::new();

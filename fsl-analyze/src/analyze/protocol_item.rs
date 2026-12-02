@@ -340,6 +340,7 @@ pub(super) fn protocol_clause_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: None,
                     stutter_closure: false,
+                    invocation: analysis.invocation.as_ref(),
                 };
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
                     replay_protocol(&inputs, &trace, node, &claim, payload, letters)

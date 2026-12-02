@@ -282,6 +282,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         engines: &engines,
         limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
         certification: Default::default(),
+        invocation: None,
     };
     let base_run = settle_run_with_temporal_smt_outcomes(
         make_run(),
@@ -424,6 +425,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         engines: &engines,
         limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
         certification: Default::default(),
+        invocation: None,
     };
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(

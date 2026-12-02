@@ -838,6 +838,7 @@ impl Execution<'_> {
                 diagnostic,
             }],
             certification: inputs.certification,
+            invocation: None,
         };
         let outcome = match analyze(package, &request, engines, limits, cancel) {
             Ok(staged) => staged.into_value(),

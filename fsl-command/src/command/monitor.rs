@@ -591,6 +591,7 @@ fn read_routed(
         items: Some(items),
         limits,
         deadline_ms: request.deadline_ms,
+        invocation: None,
     }))
 }
 

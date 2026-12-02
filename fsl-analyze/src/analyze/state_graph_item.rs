@@ -1870,6 +1870,8 @@ fn replay_instance(
         dependencies,
         replay_target: RequestTargetWire::default(),
         source: ReplaySource::ModelGraph(Box::new(envelope)),
+        invocation: None,
+        source_invocation: None,
         obligation_identity: obligation,
         backend: en1::BACKEND_ID.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),

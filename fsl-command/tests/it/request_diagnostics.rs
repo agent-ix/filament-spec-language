@@ -184,14 +184,18 @@ fn a_monitor_request_lists_the_monitor_members() {
         &json!({"missing": ["/request/records"]}),
     );
     let replay = json!({"format": "native-replay/1", "request": {}});
-    let fourteen: Vec<String> = fsl_command::replay_request::MEMBERS
+    let required_members: Vec<String> = fsl_command::replay_request::MEMBERS
         .iter()
         .map(|member| format!("/request/{member}"))
         .collect();
     let (value, exit) = refusal(Entry::Run, &replay);
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["stage"], "request", "{value}");
-    assert_eq!(value["details"], json!({"missing": fourteen}), "{value}");
+    assert_eq!(
+        value["details"],
+        json!({"missing": required_members}),
+        "{value}"
+    );
 }
 
 /// FR-1047-AC-4: missing members at depth, before any file is read.

@@ -28,9 +28,10 @@ use fsl_replay::{
     call_site, compile_package, replay, run_with_replay_context, run_with_requirements, BackendId,
     Call, CallArgument, CallOutcome, CallSiteUnit, CallerLimits, CanonicalAssignment,
     DependencyInput, DomainKey, DomainKind, FiniteBound, Identifier, InconclusiveCause, Integer,
-    NodeKey, ObjectEnvironment, PluginReplayContext, PluginReplayRefusal, ProofBound,
-    QualifiedName, ReplayLimits, ReplayRequestWire, RequestIndex, RunRefusal, RunWithReplayContext,
-    SourceIdentity, SpineLimits, TerminalRecord, TerminalValue, Value, WitnessValue,
+    InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayContext, PluginReplayRefusal,
+    ProofBound, QualifiedName, ReplayLimits, ReplayRequestWire, RequestIndex, RunRefusal,
+    RunWithReplayContext, SourceIdentity, SpineLimits, TerminalRecord, TerminalValue, Value,
+    WitnessValue,
 };
 use ix_trace_rs::trace;
 
@@ -88,10 +89,21 @@ fn run(
         &BTreeMap::new(),
         &DependencyInput::default(),
         limits,
+        invocation_ref("source"),
+        invocation_ref("product"),
         call,
         &ObjectEnvironment::default(),
         cancel,
     )
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }
 
 fn run_q(source: &str) -> RunWithReplayContext {
@@ -135,7 +147,14 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
         .expect("packages")
         .into_value();
-    PluginReplayContext::new(&checked, &emitted, &models, limits)
+    PluginReplayContext::new(
+        &checked,
+        &emitted,
+        &models,
+        limits,
+        invocation_ref("source"),
+        invocation_ref("product"),
+    )
 }
 
 fn bound() -> ProofBound {

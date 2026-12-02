@@ -310,6 +310,8 @@ pub struct PackageRun<'a> {
     pub budget: filament_contract_model::NativeJoinBudget,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
+    /// The caller-selected function invocation identity.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// One item as the package's name tables resolve it.
@@ -497,6 +499,7 @@ pub fn settle_package_call(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
+#[implements("FR-620-AC-17")]
 #[implements("FR-1048-AC-4")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
@@ -515,6 +518,7 @@ fn settle_package_run_inner(
         limits,
         mut budget,
         certification,
+        invocation,
     } = run;
     let explicit_items = items.is_some();
     let defaults = items
@@ -541,6 +545,24 @@ fn settle_package_run_inner(
     } else {
         resolve_names(package, items)?
     };
+    let needs_invocation = named.iter().any(|named| {
+        matches!(
+            named,
+            Named::Deadlock { .. } | Named::ProtocolFreedom { .. }
+        )
+    });
+    if needs_invocation
+        && invocation
+            .as_ref()
+            .is_none_or(|reference| !reference.is_named())
+    {
+        return Err(AnalyzeDocumentError::Refused(if invocation.is_some() {
+            super::super::AnalyzeRefusal::InvocationInvalid
+        } else {
+            super::super::AnalyzeRefusal::InvocationRequired
+        })
+        .into());
+    }
     let runnable = named
         .iter()
         .any(|named| !matches!(named, Named::Settled(_)));
@@ -4159,6 +4181,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         form,
                         protocol,
                         index: item.request_index,
+                        invocation: invocation.clone(),
                     },
                 )
             }
@@ -4166,7 +4189,7 @@ impl<'a> WorkInputs<'_, 'a> {
                 if item.kind == Capability::TemporalSatisfaction
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
-                PackageDeadlockSubject::new(
+                PackageDeadlockSubject::new_with_invocation(
                     self.input,
                     self.package_bytes,
                     self.supply,
@@ -4174,6 +4197,7 @@ impl<'a> WorkInputs<'_, 'a> {
                     self.limits,
                     &item.claim,
                     form,
+                    invocation.clone(),
                 )
                 .item(item.request_index)
             }

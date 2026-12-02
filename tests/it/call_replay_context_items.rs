@@ -14,8 +14,8 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     replay, run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
-    DependencyInput, InconclusiveCause, Integer, ObjectEnvironment, ReplayLimits, TerminalRecord,
-    TerminalValue, Value, WitnessValue,
+    DependencyInput, InconclusiveCause, Integer, InvocationDocumentRef, ObjectEnvironment,
+    ReplayLimits, TerminalRecord, TerminalValue, Value, WitnessValue,
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
@@ -56,6 +56,8 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         &BTreeMap::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
+        invocation_ref("source"),
+        invocation_ref("product"),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
@@ -128,4 +130,13 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
     assert_eq!(record.backend(), Some(&plugin));
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }
