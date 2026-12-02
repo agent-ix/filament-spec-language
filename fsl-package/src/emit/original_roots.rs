@@ -18,6 +18,124 @@ struct RootSeed<'a> {
     key: &'a NodeKey,
 }
 
+/// A package address locates a guarded producer fact, never a semantic rank.
+/// None is a permanently ambiguous address and always takes the old reader.
+pub(super) struct OriginalRoots<'a> {
+    by_package: HashMap<usize, Option<RootSeed<'a>>>,
+}
+
+impl<'a> OriginalRoots<'a> {
+    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
+    pub(super) fn new<'g>(
+        order: &[&'a Candidate<'g>],
+        budget: &mut UseEmissionBudget<'_>,
+    ) -> Result<Self, EmitRefusal> {
+        Self::build(
+            order.len(),
+            |index| {
+                let candidate = order[index];
+                // Use the final pair: an interned alias rekeys both fields.
+                RootSeed {
+                    id: &candidate.id,
+                    key: &candidate.key,
+                }
+            },
+            budget,
+        )
+    }
+
+    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
+    fn build(
+        count: usize,
+        mut seed: impl FnMut(usize) -> RootSeed<'a>,
+        budget: &mut UseEmissionBudget<'_>,
+    ) -> Result<Self, EmitRefusal> {
+        let locus = SourceUseLocus::Root(0);
+        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        count
+            .checked_mul(std::mem::size_of::<(usize, Option<RootSeed<'a>>)>())
+            .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
+        budget.metadata_items(count, locus)?;
+        let mut by_package = HashMap::new();
+        by_package.try_reserve(count).map_err(|source| {
+            EmitRefusal::UseLocationEntryAllocation {
+                additional: count as u128,
+                source,
+                locus,
+            }
+        })?;
+        for index in 0..count {
+            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            let seed = seed(index);
+            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            let address = Arc::as_ptr(&seed.id.package).cast::<()>() as usize;
+            let entry = by_package.entry(address);
+            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            match entry {
+                Entry::Vacant(entry) => {
+                    entry.insert(Some(seed));
+                }
+                Entry::Occupied(mut entry) => {
+                    entry.insert(None);
+                }
+            }
+        }
+        Ok(Self { by_package })
+    }
+
+    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
+    pub(super) fn key(
+        &self,
+        id: &CheckedNodeId,
+        budget: &mut UseEmissionBudget<'_>,
+        locus: SourceUseLocus,
+    ) -> Result<Option<NodeKey>, EmitRefusal> {
+        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        let address = Arc::as_ptr(&id.package).cast::<()>() as usize;
+        let Some(seed) = self.by_package.get(&address).copied().flatten() else {
+            return Ok(None);
+        };
+        if !Self::same_header(seed.id, id, budget, locus)? {
+            return Ok(None);
+        }
+        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        Ok(Some(seed.key.clone()))
+    }
+
+    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
+    fn same_header(
+        original: &CheckedNodeId,
+        current: &CheckedNodeId,
+        budget: &mut UseEmissionBudget<'_>,
+        locus: SourceUseLocus,
+    ) -> Result<bool, EmitRefusal> {
+        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        if !Arc::ptr_eq(&original.package, &current.package)
+            || original.package.len() != current.package.len()
+            || original.ordinal != current.ordinal
+            || original.path.len() != current.path.len()
+        {
+            return Ok(false);
+        }
+        for (original, current) in original.path.iter().zip(&current.path) {
+            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            let same = match (original, current) {
+                (CheckedNodePathSegment::Name(a), CheckedNodePathSegment::Name(b)) => {
+                    Arc::ptr_eq(a, b) && a.len() == b.len()
+                }
+                (CheckedNodePathSegment::Node(a), CheckedNodePathSegment::Node(b)) => {
+                    Arc::ptr_eq(a, b)
+                }
+                _ => false,
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,123 +321,5 @@ mod tests {
             };
             assert!(limit.actual() > u128::from(limit.configured_bound()));
         }
-    }
-}
-
-/// A package address locates a guarded producer fact, never a semantic rank.
-/// None is a permanently ambiguous address and always takes the old reader.
-pub(super) struct OriginalRoots<'a> {
-    by_package: HashMap<usize, Option<RootSeed<'a>>>,
-}
-
-impl<'a> OriginalRoots<'a> {
-    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
-    pub(super) fn new<'g>(
-        order: &[&'a Candidate<'g>],
-        budget: &mut UseEmissionBudget<'_>,
-    ) -> Result<Self, EmitRefusal> {
-        Self::build(
-            order.len(),
-            |index| {
-                let candidate = order[index];
-                // Use the final pair: an interned alias rekeys both fields.
-                RootSeed {
-                    id: &candidate.id,
-                    key: &candidate.key,
-                }
-            },
-            budget,
-        )
-    }
-
-    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
-    fn build(
-        count: usize,
-        mut seed: impl FnMut(usize) -> RootSeed<'a>,
-        budget: &mut UseEmissionBudget<'_>,
-    ) -> Result<Self, EmitRefusal> {
-        let locus = SourceUseLocus::Root(0);
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        count
-            .checked_mul(std::mem::size_of::<(usize, Option<RootSeed<'a>>)>())
-            .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
-        budget.metadata_items(count, locus)?;
-        let mut by_package = HashMap::new();
-        by_package.try_reserve(count).map_err(|source| {
-            EmitRefusal::UseLocationEntryAllocation {
-                additional: count as u128,
-                source,
-                locus,
-            }
-        })?;
-        for index in 0..count {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-            let seed = seed(index);
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-            let address = Arc::as_ptr(&seed.id.package).cast::<()>() as usize;
-            let entry = by_package.entry(address);
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-            match entry {
-                Entry::Vacant(entry) => {
-                    entry.insert(Some(seed));
-                }
-                Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
-        }
-        Ok(Self { by_package })
-    }
-
-    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
-    pub(super) fn key(
-        &self,
-        id: &CheckedNodeId,
-        budget: &mut UseEmissionBudget<'_>,
-        locus: SourceUseLocus,
-    ) -> Result<Option<NodeKey>, EmitRefusal> {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        let address = Arc::as_ptr(&id.package).cast::<()>() as usize;
-        let Some(seed) = self.by_package.get(&address).copied().flatten() else {
-            return Ok(None);
-        };
-        if !Self::same_header(seed.id, id, budget, locus)? {
-            return Ok(None);
-        }
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        Ok(Some(seed.key.clone()))
-    }
-
-    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
-    fn same_header(
-        original: &CheckedNodeId,
-        current: &CheckedNodeId,
-        budget: &mut UseEmissionBudget<'_>,
-        locus: SourceUseLocus,
-    ) -> Result<bool, EmitRefusal> {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        if !Arc::ptr_eq(&original.package, &current.package)
-            || original.package.len() != current.package.len()
-            || original.ordinal != current.ordinal
-            || original.path.len() != current.path.len()
-        {
-            return Ok(false);
-        }
-        for (original, current) in original.path.iter().zip(&current.path) {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-            let same = match (original, current) {
-                (CheckedNodePathSegment::Name(a), CheckedNodePathSegment::Name(b)) => {
-                    Arc::ptr_eq(a, b) && a.len() == b.len()
-                }
-                (CheckedNodePathSegment::Node(a), CheckedNodePathSegment::Node(b)) => {
-                    Arc::ptr_eq(a, b)
-                }
-                _ => false,
-            };
-            if !same {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 }
