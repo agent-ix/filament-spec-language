@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ghost mathematical binomial count and its exact transition identity.
 
-use vstd::prelude::*;
-use vstd::calc;
+use super::arrangements_verus;
+use super::gcd_step_impl::gcd_verus;
+use vstd::arithmetic::div_mod::{
+    lemma_fundamental_div_mod, lemma_mod_division_less_than_divisor, lemma_mod_multiples_basic,
+    lemma_mod_pos_bound,
+};
 use vstd::arithmetic::mul::{
     lemma_mul_is_associative, lemma_mul_is_commutative, lemma_mul_is_distributive_add,
 };
-use vstd::arithmetic::div_mod::{
-    lemma_fundamental_div_mod, lemma_mod_division_less_than_divisor,
-    lemma_mod_multiples_basic, lemma_mod_pos_bound,
-};
-use super::arrangements_verus;
-use super::gcd_step_impl::gcd_verus;
+use vstd::calc;
+use vstd::prelude::*;
 
 verus! {
 
@@ -29,6 +29,59 @@ pub open spec fn binomial_count(n: int, k: int) -> int
         1
     } else {
         binomial_count(n - 1, k - 1) + binomial_count(n - 1, k)
+    }
+}
+
+pub open spec fn combinations_count(base: int, count: int, repeat: bool) -> int {
+    if !repeat {
+        if count > base {
+            0
+        } else {
+            saturate_u128(binomial_count(base, count))
+        }
+    } else if base == 0 {
+        if count == 0 { 1 } else { 0 }
+    } else if base == 1 {
+        1
+    } else if base + count > u128::MAX as int {
+        u128::MAX as int
+    } else {
+        saturate_u128(binomial_count(base + count - 1, count))
+    }
+}
+
+pub proof fn combinations_count_matches_pool(
+    base: int,
+    count: int,
+    repeat: bool,
+    pool: int,
+)
+    requires
+        base >= 0,
+        count >= 0,
+        count <= pool,
+        (!repeat && pool == base)
+            || (repeat && base >= 2 && base + count <= u128::MAX as int
+                && pool == base + count - 1),
+    ensures
+        combinations_count(base, count, repeat)
+            == saturate_u128(binomial_count(pool, count)),
+{
+    if repeat {
+        assert(base != 0 && base != 1);
+        assert(base + count <= u128::MAX as int);
+        assert(pool == base + count - 1);
+        assert(combinations_count(base, count, repeat)
+            == saturate_u128(binomial_count(base + count - 1, count)));
+        assert(combinations_count(base, count, repeat)
+            == saturate_u128(binomial_count(pool, count)));
+    } else {
+        assert(pool == base);
+        assert(count <= base);
+        assert(combinations_count(base, count, repeat)
+            == saturate_u128(binomial_count(base, count)));
+        assert(combinations_count(base, count, repeat)
+            == saturate_u128(binomial_count(pool, count)));
     }
 }
 
@@ -291,6 +344,41 @@ pub proof fn saturated_binomial_prefix_step(
     }
     assert(next >= u128::MAX as int);
     assert(saturate_u128(next) == u128::MAX as int);
+}
+
+pub proof fn saturated_binomial_tail(pool: int, step: int, count: int)
+    requires
+        0 <= step <= count,
+        0 <= pool <= u128::MAX as int,
+        count <= pool - count,
+        saturate_u128(binomial_count(pool, step)) == u128::MAX as int,
+    ensures saturate_u128(binomial_count(pool, count)) == u128::MAX as int,
+    decreases count - step,
+{
+    if step < count {
+        assert(saturate_u128(binomial_count(pool, step)) == u128::MAX as int);
+        saturated_binomial_prefix_step(
+            pool as u128,
+            step as u128,
+            count as u128,
+            u128::MAX,
+        );
+        saturated_binomial_tail(pool, step + 1, count);
+    }
+}
+
+pub proof fn saturation_respects_binomial_equality(
+    pool: int,
+    left_count: int,
+    right_count: int,
+)
+    requires
+        binomial_count(pool, left_count) == binomial_count(pool, right_count),
+        saturate_u128(binomial_count(pool, left_count)) == u128::MAX as int,
+    ensures
+        saturate_u128(binomial_count(pool, right_count)) == u128::MAX as int,
+{
+    assert(saturate_u128(binomial_count(pool, right_count)) == u128::MAX as int);
 }
 
 pub proof fn binomial_exact_step_product(
@@ -1234,6 +1322,103 @@ pub proof fn binomial_complement_symmetry(n: int, k: int)
                 binomial_count(n - 1, k)
                     == binomial_count(n - 1, n - k - 1),
         ;
+    }
+}
+
+pub proof fn binomial_count_at_least_n(n: int, k: int)
+    requires n >= 2, 1 <= k < n,
+    ensures binomial_count(n, k) >= n,
+    decreases n,
+{
+    if k == 1 {
+        binomial_one(n);
+        assert(binomial_count(n, k) == n);
+    } else if k == n - 1 {
+        binomial_complement_symmetry(n, k);
+        binomial_one(n);
+        assert(n - k == 1) by (nonlinear_arith)
+            requires k == n - 1;
+        assert(binomial_count(n, k) == n);
+    } else {
+        assert(n >= 4) by (nonlinear_arith)
+            requires n >= 2, 1 < k < n - 1;
+        binomial_count_at_least_n(n - 1, k - 1);
+        binomial_count_at_least_n(n - 1, k);
+        assert(binomial_count(n, k)
+            == binomial_count(n - 1, k - 1) + binomial_count(n - 1, k));
+        assert(binomial_count(n, k) >= n) by (nonlinear_arith)
+            requires
+                binomial_count(n - 1, k - 1) >= n - 1,
+                binomial_count(n - 1, k) >= n - 1,
+                binomial_count(n, k)
+                    == binomial_count(n - 1, k - 1) + binomial_count(n - 1, k),
+                n >= 2,
+        ;
+    }
+}
+
+pub proof fn combinations_subset_complement_nonsaturated(base: int, count: int)
+    requires
+        base >= 0,
+        0 <= count <= base,
+        combinations_count(base, count, false) < u128::MAX as int,
+    ensures
+        binomial_count(base, count) == binomial_count(base, base - count),
+        combinations_count(base, count, false)
+            == combinations_count(base, base - count, false),
+        combinations_count(base, base - count, false) < u128::MAX as int,
+{
+    binomial_complement_symmetry(base, count);
+    assert(combinations_count(base, count, false)
+        == saturate_u128(binomial_count(base, count)));
+    assert(combinations_count(base, base - count, false)
+        == saturate_u128(binomial_count(base, base - count)));
+}
+
+pub proof fn combinations_stars_and_bars_representable_nonsaturated(
+    base: int,
+    count: int,
+)
+    requires
+        base >= 0,
+        count >= 0,
+        0 < base + count <= u128::MAX as int,
+        combinations_count(base, count, true) < u128::MAX as int,
+    ensures
+        combinations_count(base, count, true)
+            == combinations_count(base + count - 1, count, false),
+{
+    let transformed_pool = base + count - 1;
+    if base == 0 {
+        assert(count > 0) by (nonlinear_arith)
+            requires 0 < base + count, base == 0;
+        assert(transformed_pool == count - 1);
+        assert(count > transformed_pool);
+        assert(combinations_count(base, count, true) == 0);
+        assert(combinations_count(transformed_pool, count, false) == 0);
+    } else if base == 1 {
+        assert(transformed_pool == count);
+        assert(binomial_count(transformed_pool, count) == 1);
+        assert(combinations_count(base, count, true) == 1);
+        assert(combinations_count(transformed_pool, count, false) == 1);
+    } else {
+        assert(base >= 2);
+        assert(count <= transformed_pool) by (nonlinear_arith)
+            requires transformed_pool == base + count - 1, base >= 1;
+        combinations_count_matches_pool(
+            base,
+            count,
+            true,
+            transformed_pool,
+        );
+        combinations_count_matches_pool(
+            transformed_pool,
+            count,
+            false,
+            transformed_pool,
+        );
+        assert(combinations_count(base, count, true)
+            == combinations_count(transformed_pool, count, false));
     }
 }
 

@@ -2,28 +2,26 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 //! One verified Euclid remainder transition shared by GCD and Kani.
 
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
+#[cfg(not(verus_keep_ghost))]
+use ix_trace_rs::implements;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::lemma_mod_multiples_basic;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::mul::lemma_mul_is_commutative;
-#[cfg(not(verus_keep_ghost))]
-use ix_trace_rs::implements;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[path = "exact_division.rs"]
+mod exact_division_impl;
 #[cfg(verus_keep_ghost)]
 #[path = "gcd_verus.rs"]
 pub(super) mod gcd_verus;
-#[path = "exact_division.rs"]
-mod exact_division_impl;
 
 #[cfg_attr(not(verus_keep_ghost), implements("FR-120-AC-26", "FR-120-AC-28"))]
 #[cfg_attr(
     verus_keep_ghost,
     verus_spec(next =>
         requires right > 0,
-        ensures next.0 == right && next.1 == left % right
-            && gcd_verus::euclidean_gcd_int(left as int, right as int)
-                == gcd_verus::euclidean_gcd_int(next.0 as int, next.1 as int),
+        ensures next.0 == right && next.1 == left % right,
     )
 )]
 #[cfg_attr(kani, inline(never))]

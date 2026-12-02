@@ -3,11 +3,11 @@
 //! Shared combinations implementation with Verus loop invariants.
 
 #[cfg(not(verus_keep_ghost))]
-use super::gcd_step_impl;
+use super::arrangements_impl::arrangements_multiply_step;
 #[cfg(not(verus_keep_ghost))]
 use super::exact_division_impl;
 #[cfg(not(verus_keep_ghost))]
-use super::arrangements_impl::arrangements_multiply_step;
+use super::gcd_step_impl;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -16,14 +16,14 @@ mod arrangements_shared;
 #[cfg(verus_keep_ghost)]
 use arrangements_shared::arrangements_multiply_step;
 #[cfg(verus_keep_ghost)]
-#[path = "exact_division.rs"]
-mod exact_division_impl;
-#[cfg(verus_keep_ghost)]
 #[path = "verus_proofs.rs"]
 mod arrangements_verus;
 #[cfg(verus_keep_ghost)]
 #[path = "combinations_verus.rs"]
 mod combinations_verus;
+#[cfg(verus_keep_ghost)]
+#[path = "exact_division.rs"]
+mod exact_division_impl;
 #[cfg(verus_keep_ghost)]
 #[path = "gcd_step.rs"]
 mod gcd_step_impl;
@@ -34,34 +34,177 @@ use ix_trace_rs::implements;
 /// `count`-element multisets when `repeat`, saturating at `u128::MAX`.
 #[cfg_attr(not(verus_keep_ghost), implements("FR-120-AC-26", "FR-120-AC-28"))]
 #[inline(always)]
-pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
+#[cfg_attr(
+    verus_keep_ghost,
+    verus_spec(result =>
+        ensures result as int
+            == combinations_verus::combinations_count(
+                base as int,
+                requested_count as int,
+                repeat,
+            ),
+    )
+)]
+pub(crate) fn combinations(base: u128, requested_count: u128, repeat: bool) -> u128 {
+    #[cfg(verus_keep_ghost)]
+    let original_count = requested_count;
+    let count = requested_count;
     let pool = if repeat {
         if base == 0 {
-            return u128::from(count == 0);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(combinations_verus::combinations_count(
+                    base as int,
+                    original_count as int,
+                    repeat,
+                ) == if original_count == 0 { 1int } else { 0int });
+                assert((if count == 0 { 1u128 } else { 0u128 }) as int
+                    == combinations_verus::combinations_count(
+                        base as int,
+                        original_count as int,
+                        repeat,
+                    ));
+            }
+            return if count == 0 { 1 } else { 0 };
         }
         if base == 1 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(combinations_verus::combinations_count(
+                    base as int,
+                    original_count as int,
+                    repeat,
+                ) == 1);
+            }
             return 1;
         }
         if base > u128::MAX - count {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let mathematical_pool = base as int + original_count as int - 1;
+                assert(base as int + original_count as int > u128::MAX as int)
+                    by (nonlinear_arith)
+                    requires base > u128::MAX - original_count;
+                assert(mathematical_pool >= u128::MAX as int) by (nonlinear_arith)
+                    requires
+                        mathematical_pool == base as int + original_count as int - 1,
+                        base as int + original_count as int > u128::MAX as int,
+                ;
+                assert(original_count > 0) by {
+                    if original_count == 0 {
+                        assert(base <= u128::MAX);
+                        assert(base > u128::MAX);
+                        assert(false);
+                    }
+                }
+                assert(mathematical_pool - original_count as int
+                    == base as int - 1);
+                assert((original_count as int) >= 1) by (nonlinear_arith)
+                    requires original_count > 0;
+                assert((original_count as int) < mathematical_pool)
+                    by (nonlinear_arith)
+                    requires
+                        base >= 2,
+                        mathematical_pool - original_count as int == base as int - 1,
+                ;
+                combinations_verus::binomial_count_at_least_n(
+                    mathematical_pool,
+                    original_count as int,
+                );
+                assert(combinations_verus::binomial_count(
+                    mathematical_pool,
+                    original_count as int,
+                ) >= u128::MAX as int);
+                assert(combinations_verus::saturate_u128(
+                    combinations_verus::binomial_count(
+                        mathematical_pool,
+                        original_count as int,
+                    ),
+                ) == u128::MAX as int);
+                assert(combinations_verus::combinations_count(
+                    base as int,
+                    original_count as int,
+                    repeat,
+                ) == u128::MAX as int);
+            }
             return u128::MAX;
         }
         let total = base + count;
         if total == 0 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(base >= 2);
+                assert(total as int == base as int + original_count as int);
+                assert(total as int >= 2);
+                assert(false);
+            }
             return u128::from(count == 0);
         }
         total - 1
     } else {
         base
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if repeat {
+            assert(base >= 2);
+            assert(pool as int == base as int + original_count as int - 1);
+            assert(base as int + original_count as int <= u128::MAX as int);
+        } else {
+            assert(pool == base);
+        }
+    }
     if count > pool {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if repeat {
+                assert(count <= pool);
+                assert(false);
+            } else {
+                assert(pool == base);
+                assert(original_count == count);
+                assert(combinations_verus::combinations_count(
+                    base as int,
+                    original_count as int,
+                    repeat,
+                ) == 0);
+            }
+        }
         return 0;
     }
     let count = count.min(pool - count);
     #[cfg(verus_keep_ghost)]
     proof! {
         assert(count <= pool - count);
+        combinations_verus::binomial_complement_symmetry(
+            pool as int,
+            original_count as int,
+        );
+        if original_count <= pool - original_count {
+            assert(count == original_count);
+        } else {
+            assert(count == pool - original_count);
+        }
+        assert(combinations_verus::binomial_count(pool as int, count as int)
+            == combinations_verus::binomial_count(pool as int, original_count as int));
     }
     if count <= 3 {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            combinations_verus::combinations_count_matches_pool(
+                base as int,
+                original_count as int,
+                repeat,
+                pool as int,
+            );
+            assert(combinations_verus::combinations_count(
+                base as int,
+                original_count as int,
+                repeat,
+            ) == combinations_verus::saturate_u128(
+                combinations_verus::binomial_count(pool as int, count as int),
+            ));
+        }
         return small_binomial(pool, count);
     }
     let mut total = 1u128;
@@ -75,7 +218,17 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         verus_spec(
             invariant
                 step <= count,
+                count <= pool - count,
                 remaining == count - step,
+                (!repeat && pool == base)
+                    || (repeat && base >= 2 && base <= u128::MAX - requested_count
+                        && pool as int
+                            == base as int + requested_count as int - 1),
+                combinations_verus::binomial_count(pool as int, count as int)
+                    == combinations_verus::binomial_count(
+                        pool as int,
+                        requested_count as int,
+                    ),
                 total as int == combinations_verus::saturate_u128(
                     combinations_verus::binomial_count(pool as int, step as int),
                 ),
@@ -105,9 +258,20 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
                 == numerator as int);
             assert(residual_denominator as int * first_common as int
                 == initial_denominator as int);
-            assert(residual_denominator > 0);
+            assert(residual_denominator > 0) by (nonlinear_arith)
+                requires
+                    residual_denominator as int * first_common as int
+                        == initial_denominator as int,
+                    first_common > 0,
+                    initial_denominator > 0,
+            ;
         }
         if first_common == 0 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(first_common > 0);
+                assert(false);
+            }
             return u128::MAX;
         }
 
@@ -177,22 +341,40 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
             }
         }
         if second_common == 0 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(second_common > 0);
+                assert(false);
+            }
             return u128::MAX;
         }
         if final_denominator != 1 {
             #[cfg(verus_keep_ghost)]
-            proof! {
-                if previous_total == u128::MAX {
-                    combinations_verus::saturated_binomial_prefix_step(
-                        pool,
-                        step,
-                        count,
-                        previous_total,
-                    );
-                } else {
-                    assert(final_denominator == 1);
-                    assert(false);
+            if previous_total == u128::MAX {
+                let fallback_result = saturated_combinations_result(
+                    base,
+                    requested_count,
+                    repeat,
+                    pool,
+                    count,
+                    step,
+                    previous_total,
+                );
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(fallback_result as int
+                        == combinations_verus::combinations_count(
+                            base as int,
+                            requested_count as int,
+                            repeat,
+                        ));
                 }
+                return fallback_result;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(final_denominator == 1);
+                assert(false);
             }
             return u128::MAX;
         }
@@ -244,7 +426,12 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
                 assert(second_common == residual_denominator);
                 assert(reduced_total as int * residual_denominator as int
                     == u128::MAX as int);
-                assert(reduced_total as int > 0);
+                assert(reduced_total as int > 0) by (nonlinear_arith)
+                    requires
+                        reduced_total as int * residual_denominator as int
+                            == u128::MAX as int,
+                        residual_denominator > 0,
+                ;
                 assert((reduced_total as int) * (reduced_numerator as int)
                     >= u128::MAX as int) by (nonlinear_arith)
                     requires
@@ -272,7 +459,92 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         step += 1;
         remaining -= 1;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(step == count) by (nonlinear_arith)
+            requires step <= count, remaining == count - step, remaining == 0;
+        combinations_verus::binomial_complement_symmetry(
+            pool as int,
+            original_count as int,
+        );
+        combinations_verus::combinations_count_matches_pool(
+            base as int,
+            original_count as int,
+            repeat,
+            pool as int,
+        );
+        assert(total as int == combinations_verus::saturate_u128(
+            combinations_verus::binomial_count(pool as int, count as int),
+        ));
+        assert(combinations_verus::combinations_count(
+            base as int,
+            original_count as int,
+            repeat,
+        ) == total as int);
+    }
     total
+}
+
+/// Return the saturated result when the real fold's current prefix is already maxed.
+#[cfg(verus_keep_ghost)]
+#[cfg_attr(
+    verus_keep_ghost,
+    verus_spec(result =>
+        requires
+            total == u128::MAX,
+            total as int == combinations_verus::saturate_u128(
+                combinations_verus::binomial_count(pool as int, step as int),
+            ),
+            step < count,
+            count <= pool - count,
+            combinations_verus::binomial_count(pool as int, count as int)
+                == combinations_verus::binomial_count(
+                    pool as int,
+                    original_count as int,
+                ),
+            (!repeat && pool == base)
+                || (repeat
+                    && base >= 2
+                    && base <= u128::MAX - original_count
+                    && pool as int
+                        == base as int + original_count as int - 1),
+        ensures result as int
+            == combinations_verus::combinations_count(
+                base as int,
+                original_count as int,
+                repeat,
+            ),
+    )
+)]
+fn saturated_combinations_result(
+    base: u128,
+    original_count: u128,
+    repeat: bool,
+    pool: u128,
+    count: u128,
+    step: u128,
+    total: u128,
+) -> u128 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        combinations_verus::saturated_binomial_tail(
+            pool as int,
+            step as int,
+            count as int,
+        );
+        combinations_verus::saturation_respects_binomial_equality(
+            pool as int,
+            count as int,
+            original_count as int,
+        );
+        combinations_verus::combinations_count_matches_pool(
+            base as int,
+            original_count as int,
+            repeat,
+            pool as int,
+        );
+    }
+    u128::MAX
 }
 
 #[inline(always)]
@@ -367,7 +639,11 @@ pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
                     assert(2_u128 > 0);
                     assert(factors[0] % 2 == 0);
                 }
-                (exact_division_impl::divide_exact_u128(factors[0], 2), factors[1], factors[2])
+                (
+                    exact_division_impl::divide_exact_u128(factors[0], 2),
+                    factors[1],
+                    factors[2],
+                )
             } else if factors[1] % 2 == 0 {
                 #[cfg(kani)]
                 assert!(2_u128 > 0 && factors[1] % 2 == 0);
@@ -376,7 +652,11 @@ pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
                     assert(2_u128 > 0);
                     assert(factors[1] % 2 == 0);
                 }
-                (factors[0], exact_division_impl::divide_exact_u128(factors[1], 2), factors[2])
+                (
+                    factors[0],
+                    exact_division_impl::divide_exact_u128(factors[1], 2),
+                    factors[2],
+                )
             } else {
                 #[cfg(kani)]
                 assert!(2_u128 > 0 && factors[2] % 2 == 0);
@@ -385,7 +665,11 @@ pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
                     assert(2_u128 > 0);
                     assert(factors[2] % 2 == 0);
                 }
-                (factors[0], factors[1], exact_division_impl::divide_exact_u128(factors[2], 2))
+                (
+                    factors[0],
+                    factors[1],
+                    exact_division_impl::divide_exact_u128(factors[2], 2),
+                )
             };
             #[cfg(verus_keep_ghost)]
             let (half_a, half_b, half_c) = (a, b, c);
