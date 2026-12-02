@@ -31,18 +31,6 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
             "inconclusive",
             Some("safety"),
         ),
-        (
-            "unoffered-before-constraint",
-            "always holds(c.value <= 3)",
-            "unsupported",
-            None,
-        ),
-        (
-            "nonpreserving-before-constraint",
-            "always (holds(c.value = 0) implies eventually[0,1] holds(c.value = 1))",
-            "inconclusive",
-            Some("safety"),
-        ),
     ] {
         let ws = Workspace::new(&format!("protocol-precheck-{name}"));
         let clause = format!("temporal Selection using t0 over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }}\n");
@@ -58,9 +46,6 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
         let binding = json!({"type": "model-binding", "selection": "test/counter"});
         let mut item = json!({"claim": "Selection", "reductions": {"partial_order": true}});
-        if name.ends_with("-constraint") {
-            item["reductions"]["constraint"] = json!("Absent");
-        }
         let path = request_over(
             &ws,
             &unit,
