@@ -2383,8 +2383,14 @@ enum PairTail<'t> {
         required: &'t [FieldDeclaration],
     },
     /// Differing lengths of tuples (`[min]`) or unions (`variant`).
-    Tuple { actual: usize, required: usize },
-    Union { actual: usize, required: usize },
+    Tuple {
+        actual: usize,
+        required: usize,
+    },
+    Union {
+        actual: usize,
+        required: usize,
+    },
 }
 
 struct PairFrame<'t> {
@@ -2504,11 +2510,10 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
         };
         match (actual.shape(), required.shape()) {
             (CompositeShape::Record(actual), CompositeShape::Record(required)) => {
-                kids.extend(
-                    required
-                        .iter()
-                        .map(|field| PairNode::Field { actual, required: field }),
-                );
+                kids.extend(required.iter().map(|field| PairNode::Field {
+                    actual,
+                    required: field,
+                }));
                 Entered::Open(PairTail::Record { actual, required })
             }
             (CompositeShape::Tuple(actual), CompositeShape::Tuple(required)) => {
@@ -2525,11 +2530,10 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
                 })
             }
             (CompositeShape::Union(actual), CompositeShape::Union(required)) => {
-                kids.extend(
-                    required
-                        .iter()
-                        .map(|member| PairNode::Member { actual, required: member }),
-                );
+                kids.extend(required.iter().map(|member| PairNode::Member {
+                    actual,
+                    required: member,
+                }));
                 Entered::Open(PairTail::Union {
                     actual: actual.len(),
                     required: required.len(),
@@ -2619,27 +2623,34 @@ impl<'s, 'a: 's> Fold for PairWalk<'s, 'a> {
         frame: PairFrame<'s>,
         kids: &mut [Option<String>],
     ) -> Result<Option<String>, Self::Err> {
-        let found = kids.iter_mut().find_map(Option::take).or_else(|| match frame.tail {
-            PairTail::Nothing => None,
-            PairTail::Record { actual, required } => actual
-                .iter()
-                .find(|field| !required.iter().any(|required| required.name() == field.name()))
-                .and_then(|field| self.hit(field.name())),
-            PairTail::Tuple { actual, required } => {
-                if actual == required {
-                    None
-                } else {
-                    self.hit(&format!("[{}]", actual.min(required)))
+        let found = kids
+            .iter_mut()
+            .find_map(Option::take)
+            .or_else(|| match frame.tail {
+                PairTail::Nothing => None,
+                PairTail::Record { actual, required } => actual
+                    .iter()
+                    .find(|field| {
+                        !required
+                            .iter()
+                            .any(|required| required.name() == field.name())
+                    })
+                    .and_then(|field| self.hit(field.name())),
+                PairTail::Tuple { actual, required } => {
+                    if actual == required {
+                        None
+                    } else {
+                        self.hit(&format!("[{}]", actual.min(required)))
+                    }
                 }
-            }
-            PairTail::Union { actual, required } => {
-                if actual == required {
-                    None
-                } else {
-                    self.hit("variant")
+                PairTail::Union { actual, required } => {
+                    if actual == required {
+                        None
+                    } else {
+                        self.hit("variant")
+                    }
                 }
-            }
-        });
+            });
         if frame.pushed {
             self.path.pop();
         }
@@ -2718,9 +2729,8 @@ fn references_mapped(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &
 /// object row maps replaced by a reference to the concrete type it is mapped
 /// from (ADR-020 RM-3 reference lifting).
 fn lift(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> ValueType {
-    let lifted_reference = |object: &EffectiveId| {
-        ValueType::Reference(lifting.get(object).unwrap_or(object).clone())
-    };
+    let lifted_reference =
+        |object: &EffectiveId| ValueType::Reference(lifting.get(object).unwrap_or(object).clone());
     value_type.fold(|node, kids: &[ValueType]| match (node, kids.first()) {
         (ValueType::Reference(object), _) => lifted_reference(object),
         (ValueType::Option(_), Some(payload)) => ValueType::option(payload.clone()),
@@ -5341,7 +5351,11 @@ mod stack_safe {
             CompositeDeclaration::new(node(key), format!("R{key}"), CompositeShape::Record(fields))
         };
         let tuple = |key: u8, positions: Vec<ValueType>| {
-            CompositeDeclaration::new(node(key), format!("T{key}"), CompositeShape::Tuple(positions))
+            CompositeDeclaration::new(
+                node(key),
+                format!("T{key}"),
+                CompositeShape::Tuple(positions),
+            )
         };
         let union = |key: u8, members: Vec<(&str, Vec<ValueType>)>| {
             CompositeDeclaration::new(
@@ -5363,8 +5377,20 @@ mod stack_safe {
         let required = Presence::Required;
         TypeEnvironment::new(
             [
-                record(1, vec![field("x", ValueType::Integer, required), field("y", reference(2), required)]),
-                record(2, vec![field("x", ValueType::Integer, required), field("y", reference(1), required)]),
+                record(
+                    1,
+                    vec![
+                        field("x", ValueType::Integer, required),
+                        field("y", reference(2), required),
+                    ],
+                ),
+                record(
+                    2,
+                    vec![
+                        field("x", ValueType::Integer, required),
+                        field("y", reference(1), required),
+                    ],
+                ),
                 record(
                     3,
                     vec![
@@ -5373,13 +5399,28 @@ mod stack_safe {
                         field("z", ValueType::Integer, required),
                     ],
                 ),
-                record(4, vec![field("x", ValueType::Integer, Presence::Optional), field("y", reference(2), required)]),
-                record(5, vec![field("x", ValueType::String, required), field("y", reference(2), required)]),
+                record(
+                    4,
+                    vec![
+                        field("x", ValueType::Integer, Presence::Optional),
+                        field("y", reference(2), required),
+                    ],
+                ),
+                record(
+                    5,
+                    vec![
+                        field("x", ValueType::String, required),
+                        field("y", reference(2), required),
+                    ],
+                ),
                 tuple(6, vec![ValueType::Integer, reference(2)]),
                 tuple(7, vec![reference(1), ValueType::Integer]),
                 tuple(8, vec![ValueType::Integer]),
                 union(9, vec![("a", vec![ValueType::Integer]), ("b", vec![])]),
-                union(10, vec![("a", vec![ValueType::Integer, ValueType::Integer])]),
+                union(
+                    10,
+                    vec![("a", vec![ValueType::Integer, ValueType::Integer])],
+                ),
                 union(11, vec![("a", vec![ValueType::Integer]), ("c", vec![])]),
                 union(12, vec![("a", vec![reference(2)])]),
                 union(13, vec![("a", vec![reference(1)])]),
@@ -5397,12 +5438,32 @@ mod stack_safe {
                         field("b", map(ValueType::String, composite(7)), required),
                     ],
                 ),
-                record(16, vec![field("next", ValueType::option(composite(16)), required), field("y", reference(2), required)]),
-                record(17, vec![field("next", ValueType::option(composite(17)), required), field("y", reference(1), required)]),
+                record(
+                    16,
+                    vec![
+                        field("next", ValueType::option(composite(16)), required),
+                        field("y", reference(2), required),
+                    ],
+                ),
+                record(
+                    17,
+                    vec![
+                        field("next", ValueType::option(composite(17)), required),
+                        field("y", reference(1), required),
+                    ],
+                ),
             ],
             [
-                filament_semantic_value::declaration::ObjectTypeDeclaration::new(object(1), "Queue", vec![]),
-                filament_semantic_value::declaration::ObjectTypeDeclaration::new(object(2), "Ring", vec![]),
+                filament_semantic_value::declaration::ObjectTypeDeclaration::new(
+                    object(1),
+                    "Queue",
+                    vec![],
+                ),
+                filament_semantic_value::declaration::ObjectTypeDeclaration::new(
+                    object(2),
+                    "Ring",
+                    vec![],
+                ),
             ],
         )
         .expect("the declarations admit")
@@ -5459,7 +5520,11 @@ mod stack_safe {
         /// [`lifted_mismatch`] at one position. A reference supplies an abstract
         /// one only through the object row that maps it, even when both sides
         /// share the object type.
-        fn mismatch_recursive(&mut self, actual: &ValueType, required: &ValueType) -> Option<String> {
+        fn mismatch_recursive(
+            &mut self,
+            actual: &ValueType,
+            required: &ValueType,
+        ) -> Option<String> {
             match (actual, required) {
                 (ValueType::Reference(actual), ValueType::Reference(required)) => (!self
                     .lifting
@@ -5496,7 +5561,11 @@ mod stack_safe {
         /// Composite declarations pair by their declared structure, because the
         /// abstract and concrete sides have separate keys. A declaration both
         /// sides share is walked too: its references still need object rows.
-        fn composite_mismatch_recursive(&mut self, actual: &NodeKey, required: &NodeKey) -> Option<String> {
+        fn composite_mismatch_recursive(
+            &mut self,
+            actual: &NodeKey,
+            required: &NodeKey,
+        ) -> Option<String> {
             if !self.paired.insert((actual.clone(), required.clone())) {
                 return None;
             }
@@ -5510,14 +5579,17 @@ mod stack_safe {
             match (actual.shape(), required.shape()) {
                 (CompositeShape::Record(actual), CompositeShape::Record(required)) => {
                     for field in required {
-                        let Some(paired) = actual.iter().find(|paired| paired.name() == field.name())
+                        let Some(paired) =
+                            actual.iter().find(|paired| paired.name() == field.name())
                         else {
                             return Some(field.name().to_owned());
                         };
                         if paired.presence() != field.presence() {
                             return Some(field.name().to_owned());
                         }
-                        if let Some(rest) = self.mismatch_recursive(paired.value_type(), field.value_type()) {
+                        if let Some(rest) =
+                            self.mismatch_recursive(paired.value_type(), field.value_type())
+                        {
                             return Some(component_path(field.name(), &rest));
                         }
                     }
@@ -5568,9 +5640,12 @@ mod stack_safe {
         match value_type {
             ValueType::Composite(_) => true,
             ValueType::Option(payload) => requires_composite_pairing_recursive(payload),
-            ValueType::Collection(collection) => requires_composite_pairing_recursive(collection.element()),
+            ValueType::Collection(collection) => {
+                requires_composite_pairing_recursive(collection.element())
+            }
             ValueType::Map(map) => {
-                requires_composite_pairing_recursive(map.key()) || requires_composite_pairing_recursive(map.values())
+                requires_composite_pairing_recursive(map.key())
+                    || requires_composite_pairing_recursive(map.values())
             }
             _ => false,
         }
@@ -5578,13 +5653,19 @@ mod stack_safe {
 
     /// Whether an object row maps every reference `value_type` holds outside a
     /// composite; [`lifted_mismatch`] checks those inside one.
-    fn references_mapped_recursive(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> bool {
+    fn references_mapped_recursive(
+        lifting: &BTreeMap<EffectiveId, EffectiveId>,
+        value_type: &ValueType,
+    ) -> bool {
         match value_type {
             ValueType::Reference(object) => lifting.contains_key(object),
             ValueType::Option(payload) => references_mapped_recursive(lifting, payload),
-            ValueType::Collection(collection) => references_mapped_recursive(lifting, collection.element()),
+            ValueType::Collection(collection) => {
+                references_mapped_recursive(lifting, collection.element())
+            }
             ValueType::Map(map) => {
-                references_mapped_recursive(lifting, map.key()) && references_mapped_recursive(lifting, map.values())
+                references_mapped_recursive(lifting, map.key())
+                    && references_mapped_recursive(lifting, map.values())
             }
             ValueType::Boolean
             | ValueType::Integer
@@ -5611,7 +5692,10 @@ mod stack_safe {
     /// `value_type` with each reference to an abstract object type that an
     /// object row maps replaced by a reference to the concrete type it is mapped
     /// from (ADR-020 RM-3 reference lifting).
-    fn lift_recursive(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> ValueType {
+    fn lift_recursive(
+        lifting: &BTreeMap<EffectiveId, EffectiveId>,
+        value_type: &ValueType,
+    ) -> ValueType {
         match value_type {
             ValueType::Reference(object) => {
                 ValueType::Reference(lifting.get(object).unwrap_or(object).clone())
@@ -5654,9 +5738,15 @@ mod stack_safe {
         }
     }
 
-    fn relaxed_conforms_recursive(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
+    fn relaxed_conforms_recursive(
+        types: &TypeEnvironment,
+        actual: &ValueType,
+        required: &ValueType,
+    ) -> bool {
         match (actual, required) {
-            (ValueType::Integer | ValueType::Int(_), ValueType::Integer | ValueType::Int(_)) => true,
+            (ValueType::Integer | ValueType::Int(_), ValueType::Integer | ValueType::Int(_)) => {
+                true
+            }
             (ValueType::Collection(actual), ValueType::Collection(required)) => {
                 actual.kind() == required.kind()
                     && relaxed_conforms_recursive(types, actual.element(), required.element())
@@ -5667,7 +5757,6 @@ mod stack_safe {
             _ => conforms(types, actual, required),
         }
     }
-
 
     /// Every pair of two-level types over the declarations: same first
     /// mismatch text and same pairs entered as the recursive body.
@@ -5691,7 +5780,11 @@ mod stack_safe {
                     paired: BTreeSet::new(),
                 };
                 let found = new.mismatch(actual, required);
-                assert_eq!(found, old.mismatch_recursive(actual, required), "{actual:?} / {required:?}");
+                assert_eq!(
+                    found,
+                    old.mismatch_recursive(actual, required),
+                    "{actual:?} / {required:?}"
+                );
                 assert_eq!(new.paired, old.paired, "{actual:?} / {required:?}");
                 pairs += 1;
                 mismatches += usize::from(found.is_some());
@@ -5746,7 +5839,10 @@ mod stack_safe {
         let all = deeper_types();
         assert!(all.len() > 1_000);
         for value_type in &all {
-            assert!(lift(&lifting, value_type) == lift_recursive(&lifting, value_type), "{value_type:?}");
+            assert!(
+                lift(&lifting, value_type) == lift_recursive(&lifting, value_type),
+                "{value_type:?}"
+            );
         }
     }
 
@@ -5769,7 +5865,11 @@ mod stack_safe {
         let mut unmapped = 0;
         for value_type in &all {
             let found = references_mapped(&lifting, value_type);
-            assert_eq!(found, references_mapped_recursive(&lifting, value_type), "{value_type:?}");
+            assert_eq!(
+                found,
+                references_mapped_recursive(&lifting, value_type),
+                "{value_type:?}"
+            );
             unmapped += usize::from(!found);
         }
         assert!(unmapped > 0 && unmapped < all.len());
@@ -5794,7 +5894,11 @@ mod stack_safe {
         let mut pairing = 0;
         for value_type in &all {
             let found = requires_composite_pairing(value_type);
-            assert_eq!(found, requires_composite_pairing_recursive(value_type), "{value_type:?}");
+            assert_eq!(
+                found,
+                requires_composite_pairing_recursive(value_type),
+                "{value_type:?}"
+            );
             pairing += usize::from(found);
         }
         assert!(pairing > 100 && pairing < all.len());
@@ -5821,7 +5925,11 @@ mod stack_safe {
         for actual in &ranges {
             for required in &ranges {
                 let found = relaxed_conforms(&types, actual, required);
-                assert_eq!(found, relaxed_conforms_recursive(&types, actual, required), "{actual:?} / {required:?}");
+                assert_eq!(
+                    found,
+                    relaxed_conforms_recursive(&types, actual, required),
+                    "{actual:?} / {required:?}"
+                );
                 agreed += usize::from(found);
             }
         }
@@ -5869,8 +5977,16 @@ mod stack_safe {
                 )
                 .expect("an interval"),
             );
-            assert!(relaxed_conforms(&types, &nest(ValueType::Integer), &nest(bounded)));
-            assert!(!relaxed_conforms(&types, &nest(ValueType::Integer), &nest(ValueType::String)));
+            assert!(relaxed_conforms(
+                &types,
+                &nest(ValueType::Integer),
+                &nest(bounded)
+            ));
+            assert!(!relaxed_conforms(
+                &types,
+                &nest(ValueType::Integer),
+                &nest(ValueType::String)
+            ));
         });
     }
 }

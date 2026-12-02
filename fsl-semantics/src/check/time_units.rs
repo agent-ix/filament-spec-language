@@ -811,8 +811,11 @@ mod stack_safe {
             let nodes: BTreeMap<NodeKey, TimeNominalNode> = (0..DEPTH)
                 .map(|at| {
                     let next = name(at + 1);
-                    let dependencies: Vec<&str> =
-                        if at + 1 < DEPTH { vec![next.as_str()] } else { Vec::new() };
+                    let dependencies: Vec<&str> = if at + 1 < DEPTH {
+                        vec![next.as_str()]
+                    } else {
+                        Vec::new()
+                    };
                     (key(&name(at)), nominal(&name(at), &dependencies))
                 })
                 .collect();
@@ -917,7 +920,8 @@ mod stack_safe {
                             unit(at, target, scale, offset)
                         })
                         .collect();
-                    let new = package_unit_nominal_nodes(&units[0], &units, dimension.clone(), "id");
+                    let new =
+                        package_unit_nominal_nodes(&units[0], &units, dimension.clone(), "id");
                     let old = package_unit_nominal_nodes_recursive(
                         &units[0],
                         &units,

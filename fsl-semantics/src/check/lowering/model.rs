@@ -4411,8 +4411,7 @@ impl<'m> Fold for ClockWalk<'_, 'm> {
                 };
                 self.visiting.push(key);
                 let mut bears = false;
-                match crate::model::domain_package::unaliased(named, |key| model.records.get(key))
-                {
+                match crate::model::domain_package::unaliased(named, |key| model.records.get(key)) {
                     Some((ValueTypeRef::Clock, _)) => bears = true,
                     Some((ValueTypeRef::Package(inner), _)) => kids.push(inner),
                     _ => {}
@@ -4437,7 +4436,6 @@ impl<'m> Fold for ClockWalk<'_, 'm> {
     }
 }
 
-
 /// FR-356-AC-9: the clock-place walks of the admitted model keep the native
 /// stack constant however deeply the package's types nest, and agree with the
 /// recursive walks they replaced on every shallow type.
@@ -4457,7 +4455,10 @@ mod stack_safe {
 
     /// The recursive walks the folds replaced, kept as the oracle.
     impl AdmittedModel {
-        fn rendered_recursive(&self, value_type: &crate::model::domain_package::ValueTypeRef) -> Option<String> {
+        fn rendered_recursive(
+            &self,
+            value_type: &crate::model::domain_package::ValueTypeRef,
+        ) -> Option<String> {
             use crate::model::domain_package::ValueTypeRef;
             let mut wrappers = 0_usize;
             let mut named = value_type;
@@ -4472,7 +4473,9 @@ mod stack_safe {
                     ValueTypeRef::Unit(name) => break Some(name.clone()),
                     ValueTypeRef::Resolved(value_type) => break self.resolved_identity(value_type),
                     ValueTypeRef::Package(key) => match self.records.get(key) {
-                        Some(DomainPackageRecord::AliasType(alias)) if steps <= self.records.len() => {
+                        Some(DomainPackageRecord::AliasType(alias))
+                            if steps <= self.records.len() =>
+                        {
                             named = &alias.target;
                         }
                         Some(DomainPackageRecord::SequenceType(sequence))
@@ -4537,7 +4540,15 @@ mod stack_safe {
             let above = at.optional;
             let own = matches!(field.presence, filament_exact::Presence::Optional);
             at.optional |= own;
-            self.places_below_recursive(&field.value_type, at, reached, above, own, visiting, places);
+            self.places_below_recursive(
+                &field.value_type,
+                at,
+                reached,
+                above,
+                own,
+                visiting,
+                places,
+            );
         }
 
         /// The places a value of type `value_ref` holds below `at`, which already
@@ -4577,7 +4588,9 @@ mod stack_safe {
                         at.aliases.push(key.clone());
                         &alias.target
                     }
-                    Some(DomainPackageRecord::SequenceType(sequence)) if sequence.items != *named => {
+                    Some(DomainPackageRecord::SequenceType(sequence))
+                        if sequence.items != *named =>
+                    {
                         &sequence.items
                     }
                     _ => break,
@@ -4614,7 +4627,9 @@ mod stack_safe {
                         .records
                         .values()
                         .filter_map(|record| match record {
-                            DomainPackageRecord::TuplePosition(position) if &position.owner == key => {
+                            DomainPackageRecord::TuplePosition(position)
+                                if &position.owner == key =>
+                            {
                                 Some(position)
                             }
                             _ => None,
@@ -4708,7 +4723,15 @@ mod stack_safe {
                         return;
                     };
                     at.members.push((values.clone(), None));
-                    self.places_below_recursive(&map.values, at, values, above, false, visiting, places);
+                    self.places_below_recursive(
+                        &map.values,
+                        at,
+                        values,
+                        above,
+                        false,
+                        visiting,
+                        places,
+                    );
                     visiting.pop();
                 }
                 _ => {}
@@ -4746,7 +4769,9 @@ mod stack_safe {
                         owner == key
                             && match value_type {
                                 ValueTypeRef::Clock => true,
-                                ValueTypeRef::Package(inner) => self.type_bears_clock_recursive(inner, visiting),
+                                ValueTypeRef::Package(inner) => {
+                                    self.type_bears_clock_recursive(inner, visiting)
+                                }
                                 ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => false,
                                 ValueTypeRef::Resolved(value_type) => {
                                     self.resolved_bears_clock(value_type)
@@ -4919,9 +4944,21 @@ mod stack_safe {
             field("Rec", "x", ValueTypeRef::Clock, required, false),
             field("Rec", "next", package_ref("Rec"), optional, false),
             field("Rec", "m", package_ref("M"), required, false),
-            field("Rec", "n", ValueTypeRef::Native(NativeValueType::Integer), required, false),
+            field(
+                "Rec",
+                "n",
+                ValueTypeRef::Native(NativeValueType::Integer),
+                required,
+                false,
+            ),
             record_type("Plain"),
-            field("Plain", "n", ValueTypeRef::Native(NativeValueType::Integer), required, false),
+            field(
+                "Plain",
+                "n",
+                ValueTypeRef::Native(NativeValueType::Integer),
+                required,
+                false,
+            ),
             DomainPackageRecord::TupleValueType(TupleValueTypeRecord { key: key("T") }),
             DomainPackageRecord::TuplePosition(TuplePositionRecord {
                 key: key("T/p1"),
@@ -4978,12 +5015,32 @@ mod stack_safe {
                 key: key("O"),
                 inner: package_ref("Rec"),
             }),
-            map_type("M", ValueTypeRef::Native(NativeValueType::Text), ValueTypeRef::Clock),
-            map_type("MR", ValueTypeRef::Native(NativeValueType::Integer), package_ref("Rec")),
-            map_type("MM", ValueTypeRef::Native(NativeValueType::Text), package_ref("M")),
-            map_type("MS", ValueTypeRef::Native(NativeValueType::Text), package_ref("SS")),
+            map_type(
+                "M",
+                ValueTypeRef::Native(NativeValueType::Text),
+                ValueTypeRef::Clock,
+            ),
+            map_type(
+                "MR",
+                ValueTypeRef::Native(NativeValueType::Integer),
+                package_ref("Rec"),
+            ),
+            map_type(
+                "MM",
+                ValueTypeRef::Native(NativeValueType::Text),
+                package_ref("M"),
+            ),
+            map_type(
+                "MS",
+                ValueTypeRef::Native(NativeValueType::Text),
+                package_ref("SS"),
+            ),
             map_type("MU", ValueTypeRef::Clock, ValueTypeRef::Clock),
-            map_type("MP", ValueTypeRef::Native(NativeValueType::Text), package_ref("Plain")),
+            map_type(
+                "MP",
+                ValueTypeRef::Native(NativeValueType::Text),
+                package_ref("Plain"),
+            ),
         ];
         let held = [
             "Rec", "Plain", "T", "E", "A", "B", "S", "SS", "SR", "O", "M", "MR", "MM", "MS", "MU",
@@ -4992,7 +5049,13 @@ mod stack_safe {
         for (index, name) in held.iter().enumerate() {
             let own = if index % 2 == 0 { required } else { optional };
             records.push(field("Call", name, package_ref(name), own, index % 3 == 0));
-            records.push(field("Call", &format!("{name}Many"), package_ref(name), required, true));
+            records.push(field(
+                "Call",
+                &format!("{name}Many"),
+                package_ref(name),
+                required,
+                true,
+            ));
         }
         records.push(field("Call", "clock", ValueTypeRef::Clock, optional, false));
         package(records)
@@ -5010,7 +5073,12 @@ mod stack_safe {
             ValueTypeRef::Native(NativeValueType::Text),
             ValueTypeRef::Unit("u".to_owned()),
         ];
-        references.extend(package.records.iter().map(|record| ValueTypeRef::Package(record.key().clone())));
+        references.extend(
+            package
+                .records
+                .iter()
+                .map(|record| ValueTypeRef::Package(record.key().clone())),
+        );
         references
     }
 
@@ -5047,7 +5115,11 @@ mod stack_safe {
         for record in &package.records {
             let key = record.key();
             let new = model.type_bears_clock(key, &mut Vec::new());
-            assert_eq!(new, model.type_bears_clock_recursive(key, &mut Vec::new()), "{key:?}");
+            assert_eq!(
+                new,
+                model.type_bears_clock_recursive(key, &mut Vec::new()),
+                "{key:?}"
+            );
             if new {
                 bears += 1;
             } else {
@@ -5060,7 +5132,13 @@ mod stack_safe {
     /// `R0` holds a clock; `Ri` holds `R(i-1)`; the object type holds `Rn`.
     fn chain_package(depth: usize) -> DomainPackage {
         let mut records = vec![call(), record_type("R0")];
-        records.push(field("R0", "f", ValueTypeRef::Clock, Presence::Required, false));
+        records.push(field(
+            "R0",
+            "f",
+            ValueTypeRef::Clock,
+            Presence::Required,
+            false,
+        ));
         for level in 1..=depth {
             records.push(record_type(&format!("R{level}")));
             records.push(field(
@@ -5071,7 +5149,13 @@ mod stack_safe {
                 false,
             ));
         }
-        records.push(field("Call", "top", package_ref(&format!("R{depth}")), Presence::Required, false));
+        records.push(field(
+            "Call",
+            "top",
+            package_ref(&format!("R{depth}")),
+            Presence::Required,
+            false,
+        ));
         package(records)
     }
 
@@ -5115,7 +5199,11 @@ mod stack_safe {
     fn stack_safe_rendered_deep() {
         const DEPTH: usize = 100_000;
         let mut records = vec![call()];
-        records.push(map_type("M0", ValueTypeRef::Native(NativeValueType::Text), ValueTypeRef::Clock));
+        records.push(map_type(
+            "M0",
+            ValueTypeRef::Native(NativeValueType::Text),
+            ValueTypeRef::Clock,
+        ));
         for level in 1..=DEPTH {
             records.push(map_type(
                 &format!("M{level}"),

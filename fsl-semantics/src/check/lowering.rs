@@ -9445,180 +9445,183 @@ mod stack_safe {
 
     /// The recursive walk `next_operand` replaced, kept as the oracle.
     impl<'a> Lowering<'a> {
-    fn next_operand_recursive<'n>(
-        &mut self,
-        mut frame: Box<OperandsFrame<'n>>,
-        frames: &mut Vec<LowerFrame<'n>>,
-    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
-        if let Some(operand) = frame.operands.get(frame.next) {
-            frame.next += 1;
-            let mut operand = frame.node.at(operand);
-            // QSL-2178 retains a selected collection Index beneath a
-            // PlaceReference so the definedness walk can prove that the
-            // element exists. The emitted place identity still carries the
-            // selector itself, not the indexed element value.
-            if frame.next > 1 && matches!(frame.node.kind(), NodeKind::PlaceReference { .. }) {
-                if let NodeKind::Index { index, .. } = operand.kind() {
-                    operand = frame.node.at(*index);
+        fn next_operand_recursive<'n>(
+            &mut self,
+            mut frame: Box<OperandsFrame<'n>>,
+            frames: &mut Vec<LowerFrame<'n>>,
+        ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+            if let Some(operand) = frame.operands.get(frame.next) {
+                frame.next += 1;
+                let mut operand = frame.node.at(operand);
+                // QSL-2178 retains a selected collection Index beneath a
+                // PlaceReference so the definedness walk can prove that the
+                // element exists. The emitted place identity still carries the
+                // selector itself, not the indexed element value.
+                if frame.next > 1 && matches!(frame.node.kind(), NodeKind::PlaceReference { .. }) {
+                    if let NodeKind::Index { index, .. } = operand.kind() {
+                        operand = frame.node.at(*index);
+                    }
                 }
-            }
-            // FR-358, ADR-013 O-09: an integer literal operand of an FR-357
-            // scalar operator or of an integer `eq`/`ne` is a literal term in
-            // the application's argument, never a node of its own.
-            if let Keyed::Application(_, operation) = &frame.keyed {
-                if takes_inline_integer_literals(&operation.identity) {
-                    if let NodeKind::Literal(CheckedLiteral(Value::Integer(value))) = operand.kind()
+                // FR-358, ADR-013 O-09: an integer literal operand of an FR-357
+                // scalar operator or of an integer `eq`/`ne` is a literal term in
+                // the application's argument, never a node of its own.
+                if let Keyed::Application(_, operation) = &frame.keyed {
+                    if takes_inline_integer_literals(&operation.identity) {
+                        if let NodeKind::Literal(CheckedLiteral(Value::Integer(value))) =
+                            operand.kind()
+                        {
+                            let term = self.integer_literal(value.clone(), operand.location())?;
+                            frame.terms.push(CapturedLeaf::atomic(term));
+                            return self.next_operand_recursive(frame, frames);
+                        }
+                    }
+                }
+                let node = frame.node;
+                if let NodeKind::IeeeNumericEquality(left, right) = node.kind() {
+                    let other = if frame.next == 1 { right } else { left };
+                    if let Some(term) =
+                        self.member_compared_literal(node, operand, node.at(*other))?
                     {
-                        let term = self.integer_literal(value.clone(), operand.location())?;
+                        self.retain_checked_node(operand, &term);
                         frame.terms.push(CapturedLeaf::atomic(term));
                         return self.next_operand_recursive(frame, frames);
                     }
                 }
+                frames.push(LowerFrame::Operands(frame));
+                return Ok(LowerStep::Descend(operand));
             }
-            let node = frame.node;
-            if let NodeKind::IeeeNumericEquality(left, right) = node.kind() {
-                let other = if frame.next == 1 { right } else { left };
-                if let Some(term) = self.member_compared_literal(node, operand, node.at(*other))? {
-                    self.retain_checked_node(operand, &term);
-                    frame.terms.push(CapturedLeaf::atomic(term));
-                    return self.next_operand_recursive(frame, frames);
-                }
-            }
-            frames.push(LowerFrame::Operands(frame));
-            return Ok(LowerStep::Descend(operand));
-        }
-        let OperandsFrame {
-            node, terms, keyed, ..
-        } = *frame;
-        match keyed {
-            Keyed::Application(operator, operation) => {
-                let equality_producer = node.equality_producer().cloned();
-                let location = node.location();
-                let dispatch_operation = match node.kind() {
-                    NodeKind::Dispatch { operation, .. } => Some(*operation),
-                    _ => None,
-                };
-                let arguments = terms.into_iter().map(CapturedLeaf::member).collect();
-                let term = self.captured_application(node, operator, operation, arguments)?;
-                if let Some(data) = equality_producer {
-                    let LeafTerm::Reference {
-                        target: NodeRef::Admitted(key),
-                    } = &term.term
-                    else {
-                        return Err(fault(location, KeyFault::UnresolvedDraft));
+            let OperandsFrame {
+                node, terms, keyed, ..
+            } = *frame;
+            match keyed {
+                Keyed::Application(operator, operation) => {
+                    let equality_producer = node.equality_producer().cloned();
+                    let location = node.location();
+                    let dispatch_operation = match node.kind() {
+                        NodeKind::Dispatch { operation, .. } => Some(*operation),
+                        _ => None,
                     };
-                    let identity =
-                        self.equality_identity(node, key.clone(), location.clone(), &data)?;
-                    let data = data_at_lowered_types(node, data);
-                    self.equality_producer_data
-                        .insert((key.clone(), location.clone()), data);
-                    self.equality_producer_identities
-                        .insert((key.clone(), location.clone()), identity);
+                    let arguments = terms.into_iter().map(CapturedLeaf::member).collect();
+                    let term = self.captured_application(node, operator, operation, arguments)?;
+                    if let Some(data) = equality_producer {
+                        let LeafTerm::Reference {
+                            target: NodeRef::Admitted(key),
+                        } = &term.term
+                        else {
+                            return Err(fault(location, KeyFault::UnresolvedDraft));
+                        };
+                        let identity =
+                            self.equality_identity(node, key.clone(), location.clone(), &data)?;
+                        let data = data_at_lowered_types(node, data);
+                        self.equality_producer_data
+                            .insert((key.clone(), location.clone()), data);
+                        self.equality_producer_identities
+                            .insert((key.clone(), location.clone()), identity);
+                    }
+                    if let Some(operation_index) = dispatch_operation {
+                        let LeafTerm::Reference {
+                            target: NodeRef::Admitted(application),
+                        } = &term.term
+                        else {
+                            return Err(fault(location, KeyFault::UnresolvedDraft));
+                        };
+                        let selected = self
+                            .scope
+                            .dispatch_operations()
+                            .get(operation_index)
+                            .cloned()
+                            .ok_or_else(|| {
+                                fault(
+                                    location,
+                                    KeyFault::DispatchOperationOutOfRange {
+                                        index: operation_index,
+                                    },
+                                )
+                            })?;
+                        let table = self
+                            .dispatch_tables
+                            .get(selected.table)
+                            .cloned()
+                            .ok_or_else(|| {
+                                fault(
+                                    location,
+                                    KeyFault::DispatchTableOutOfRange {
+                                        index: selected.table,
+                                    },
+                                )
+                            })?;
+                        let declaring_node =
+                            self.object_node(selected.selected_operation_owner.clone(), location)?;
+                        let context_node =
+                            self.object_node(selected.receiver_type.clone(), location)?;
+                        self.dispatch_producer_decisions.insert(
+                            (application.clone(), location.clone()),
+                            DispatchProducerDecision {
+                                operation: selected,
+                                table,
+                                declaring_node,
+                                context_node,
+                            },
+                        );
+                    }
+                    Ok(term)
                 }
-                if let Some(operation_index) = dispatch_operation {
-                    let LeafTerm::Reference {
-                        target: NodeRef::Admitted(application),
-                    } = &term.term
-                    else {
-                        return Err(fault(location, KeyFault::UnresolvedDraft));
-                    };
-                    let selected = self
-                        .scope
-                        .dispatch_operations()
-                        .get(operation_index)
-                        .cloned()
-                        .ok_or_else(|| {
-                            fault(
-                                location,
-                                KeyFault::DispatchOperationOutOfRange {
-                                    index: operation_index,
-                                },
-                            )
-                        })?;
-                    let table = self
-                        .dispatch_tables
-                        .get(selected.table)
-                        .cloned()
-                        .ok_or_else(|| {
-                            fault(
-                                location,
-                                KeyFault::DispatchTableOutOfRange {
-                                    index: selected.table,
-                                },
-                            )
-                        })?;
-                    let declaring_node =
-                        self.object_node(selected.selected_operation_owner.clone(), location)?;
-                    let context_node =
-                        self.object_node(selected.receiver_type.clone(), location)?;
-                    self.dispatch_producer_decisions.insert(
-                        (application.clone(), location.clone()),
-                        DispatchProducerDecision {
-                            operation: selected,
-                            table,
-                            declaring_node,
-                            context_node,
-                        },
-                    );
+                Keyed::Value(form, semantic_type) => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    self.captured_value_node(
+                        node,
+                        form,
+                        semantic_type,
+                        BodyTerm::aggregate(
+                            terms
+                                .into_iter()
+                                .map(|term| MemberTerm::Leaf(term.term))
+                                .collect(),
+                        ),
+                        children,
+                    )
                 }
-                Ok(term)
-            }
-            Keyed::Value(form, semantic_type) => {
-                let children = terms.iter().filter_map(|term| term.edge).collect();
-                self.captured_value_node(
-                    node,
-                    form,
+                Keyed::UnionValue {
                     semantic_type,
-                    BodyTerm::aggregate(
+                    member,
+                } => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    let payload = GroupTerm::new(
                         terms
                             .into_iter()
-                            .map(|term| MemberTerm::Leaf(term.term))
+                            .map(|term| GroupMember::Leaf(term.term))
                             .collect(),
-                    ),
-                    children,
-                )
-            }
-            Keyed::UnionValue {
-                semantic_type,
-                member,
-            } => {
-                let children = terms.iter().filter_map(|term| term.edge).collect();
-                let payload = GroupTerm::new(
-                    terms
+                    );
+                    self.captured_value_node(
+                        node,
+                        "union_value",
+                        semantic_type,
+                        BodyTerm::aggregate(vec![MemberTerm::binding(
+                            member,
+                            BindingValue::Group(payload),
+                        )]),
+                        children,
+                    )
+                }
+                Keyed::OptionValue(semantic_type) => {
+                    let child = terms
                         .into_iter()
-                        .map(|term| GroupMember::Leaf(term.term))
-                        .collect(),
-                );
-                self.captured_value_node(
-                    node,
-                    "union_value",
-                    semantic_type,
-                    BodyTerm::aggregate(vec![MemberTerm::binding(
-                        member,
-                        BindingValue::Group(payload),
-                    )]),
-                    children,
-                )
+                        .next()
+                        .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?;
+                    self.captured_value_node(
+                        node,
+                        "option_value",
+                        semantic_type,
+                        BodyTerm::aggregate(vec![MemberTerm::binding(
+                            "value",
+                            BindingValue::Leaf(child.term),
+                        )]),
+                        child.edge.into_iter().collect(),
+                    )
+                }
             }
-            Keyed::OptionValue(semantic_type) => {
-                let child = terms
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?;
-                self.captured_value_node(
-                    node,
-                    "option_value",
-                    semantic_type,
-                    BodyTerm::aggregate(vec![MemberTerm::binding(
-                        "value",
-                        BindingValue::Leaf(child.term),
-                    )]),
-                    child.edge.into_iter().collect(),
-                )
-            }
+            .map(LowerStep::Lowered)
         }
-        .map(LowerStep::Lowered)
-    }
     }
 
     fn walked_operands_recursive(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
@@ -9759,7 +9762,10 @@ mod stack_safe {
                             walk.text("attempt_node");
                             walk.push(PathSegment::Node(node.clone()));
                         }
-                        crate::value::member::FairnessTarget::ParallelBranch { parallel, branch } => {
+                        crate::value::member::FairnessTarget::ParallelBranch {
+                            parallel,
+                            branch,
+                        } => {
                             walk.text("parallel_branch");
                             walk.push(PathSegment::Node(parallel.clone()));
                             walk.text(branch.as_str());
@@ -9774,7 +9780,9 @@ mod stack_safe {
                     Some(Member::TemporalInterval {
                         interval: Some(interval),
                     }) => walk.text(&interval_spelling(*interval)),
-                    Some(Member::TimedInterval(timed)) => walk.text(&timed_interval_spelling(timed)),
+                    Some(Member::TimedInterval(timed)) => {
+                        walk.text(&timed_interval_spelling(timed))
+                    }
                     // FSpec FR-322 "Named type arguments": the declaration is the
                     // member's operand, and an alias follows it.
                     Some(Member::TypeArgument { declaration, alias }) => {
@@ -9786,7 +9794,8 @@ mod stack_safe {
                     // FSpec FR-322: a model member is named by its declaring node
                     // and its name, and a history read's path holds both.
                     Some(
-                        Member::Operation { declaration, name } | Member::History { declaration, name },
+                        Member::Operation { declaration, name }
+                        | Member::History { declaration, name },
                     ) => {
                         walk.push(PathSegment::Node(declaration.clone()));
                         walk.text(name.as_str());
@@ -9847,7 +9856,9 @@ mod stack_safe {
                     }
                     // A state clause's path is built by `derived_operands`, and an
                     // unbounded temporal operator contributes no interval operand.
-                    Some(Member::StateClause { .. } | Member::TemporalInterval { interval: None })
+                    Some(
+                        Member::StateClause { .. } | Member::TemporalInterval { interval: None },
+                    )
                     | None => {}
                 }
                 for law in operation.laws() {
@@ -10011,7 +10022,10 @@ mod stack_safe {
             operands: Operands::Each(ids),
             next: 0,
             terms: Vec::new(),
-            keyed: Keyed::Application(Operator::Binary, Operation::plain("filament.op.integer.add")),
+            keyed: Keyed::Application(
+                Operator::Binary,
+                Operation::plain("filament.op.integer.add"),
+            ),
         });
         let mut frames = Vec::new();
         let step = if recursive {
@@ -10048,7 +10062,9 @@ mod stack_safe {
         let (mut inline, mut descended) = (0, 0);
         for shape in shapes {
             let (body, ids) = operand_body(&shape);
-            let new = with_lowering(&scope, |lowering| operand_step(lowering, &body, &ids, false));
+            let new = with_lowering(&scope, |lowering| {
+                operand_step(lowering, &body, &ids, false)
+            });
             let old = with_lowering(&scope, |lowering| operand_step(lowering, &body, &ids, true));
             assert_eq!(new, old, "{shape:?}");
             if matches!(new, Step::Descend(..)) {
@@ -10068,7 +10084,9 @@ mod stack_safe {
             let scope = scope_with(TypeEnvironment::default(), Vec::new());
             let (body, _) = operand_body("");
             let ids = vec![CheckedBody::id_at(0); 100_000];
-            let step = with_lowering(&scope, |lowering| operand_step(lowering, &body, &ids, false));
+            let step = with_lowering(&scope, |lowering| {
+                operand_step(lowering, &body, &ids, false)
+            });
             assert!(!matches!(step, Step::Descend(..)), "{step:?}");
         });
     }
@@ -10089,9 +10107,9 @@ mod stack_safe {
         for level in (0..depth).rev() {
             let mut members = vec![MemberTerm::reference(key(level, "k"))];
             if group {
-                members.push(MemberTerm::Group(GroupTerm::new(vec![
-                    GroupMember::Leaf(LeafTerm::reference_node(NodeRef::from(key(level, "g")))),
-                ])));
+                members.push(MemberTerm::Group(GroupTerm::new(vec![GroupMember::Leaf(
+                    LeafTerm::reference_node(NodeRef::from(key(level, "g"))),
+                )])));
             }
             members.push(MemberTerm::binding(
                 format!("b{}", level % 2),
@@ -10169,7 +10187,11 @@ mod stack_safe {
             for (group, dependency) in [(false, false), (true, false), (false, true)] {
                 let body = nested(depth, group, dependency);
                 let new = timed_body_operands(&body);
-                assert_eq!(new, timed_body_operands_recursive(&body), "{depth} {group} {dependency}");
+                assert_eq!(
+                    new,
+                    timed_body_operands_recursive(&body),
+                    "{depth} {group} {dependency}"
+                );
                 if new.is_some() {
                     some += 1;
                 } else {
@@ -10240,7 +10262,11 @@ mod stack_safe {
             TypeEnvironment::new(
                 [record(
                     0,
-                    vec![FieldDeclaration::new("x", ValueType::Integer, Presence::Required)],
+                    vec![FieldDeclaration::new(
+                        "x",
+                        ValueType::Integer,
+                        Presence::Required,
+                    )],
                 )],
                 [],
             )
@@ -10258,7 +10284,10 @@ mod stack_safe {
             ValueType::String,
             ValueType::option(ValueType::Boolean),
             map_of(ValueType::String, ValueType::Integer),
-            map_of(ValueType::Integer, map_of(ValueType::Boolean, ValueType::String)),
+            map_of(
+                ValueType::Integer,
+                map_of(ValueType::Boolean, ValueType::String),
+            ),
         ];
         let location = generated_location();
         let mut built = std::collections::BTreeSet::new();
@@ -10275,8 +10304,12 @@ mod stack_safe {
                     (new, old)
                 });
                 assert_eq!(
-                    new.as_ref().map(ToString::to_string).map_err(|e| format!("{e:?}")),
-                    old.as_ref().map(ToString::to_string).map_err(|e| format!("{e:?}")),
+                    new.as_ref()
+                        .map(ToString::to_string)
+                        .map_err(|e| format!("{e:?}")),
+                    old.as_ref()
+                        .map(ToString::to_string)
+                        .map_err(|e| format!("{e:?}")),
                     "{whole:?}"
                 );
                 built.insert(new.expect("the map keys").to_string());
@@ -10293,7 +10326,11 @@ mod stack_safe {
         const DEPTH: usize = 100_000;
         let mut records = vec![record(
             0,
-            vec![FieldDeclaration::new("x", ValueType::Integer, Presence::Required)],
+            vec![FieldDeclaration::new(
+                "x",
+                ValueType::Integer,
+                Presence::Required,
+            )],
         )];
         for level in 1..=DEPTH {
             records.push(record(

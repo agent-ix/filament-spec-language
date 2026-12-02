@@ -930,7 +930,11 @@ impl<'a> Reader<'a> {
                     let mut actuals = Vec::with_capacity(arguments.len() + 1);
                     actuals.push(*receiver);
                     actuals.extend(arguments.iter().copied());
-                    pending.extend(actuals.iter().map(|actual| ReadWork::Node(node.at(*actual))));
+                    pending.extend(
+                        actuals
+                            .iter()
+                            .map(|actual| ReadWork::Node(node.at(*actual))),
+                    );
                     let Some(functions) = node.dispatch_functions(self.graph) else {
                         return Err(unsupported("dispatched call"));
                     };
@@ -1097,8 +1101,7 @@ struct CallFrame {
     unsafe_body: bool,
 }
 
-impl<'a, N: ReadNode<'a>> Fold for CallReads<'_, 'a, '_, N>
-{
+impl<'a, N: ReadNode<'a>> Fold for CallReads<'_, 'a, '_, N> {
     type Node = (N, usize);
     type Frame = CallFrame;
     type Out = bool;
@@ -1153,7 +1156,6 @@ impl<'a, N: ReadNode<'a>> Fold for CallReads<'_, 'a, '_, N>
     }
 }
 
-
 /// One function body a read derivation is walking: what is left to read, and
 /// the holders its parameters were bound to.
 struct ReadFrame<N> {
@@ -1175,7 +1177,6 @@ enum ReadWork<N> {
     /// The body of this call is read: release its key.
     Leave((usize, Vec<Holder>)),
 }
-
 
 /// One clause body a derivation reads, with the operation it is anchored on.
 struct DerivationClause<'a, N> {
@@ -1694,10 +1695,7 @@ mod stack_safe {
         }
 
         fn callee(self, _graph: Option<&'a FslCheckedGraph>, function: usize) -> Option<Self> {
-            self.arena
-                .bodies
-                .get(function)
-                .map(|root| self.at(*root))
+            self.arena.bodies.get(function).map(|root| self.at(*root))
         }
 
         fn dispatch_functions(self, _graph: Option<&'a FslCheckedGraph>) -> Option<Vec<usize>> {
@@ -1744,24 +1742,25 @@ mod stack_safe {
                 visiting.remove(&index);
                 return false;
             };
-            let safe = std::iter::once(body)
-                .chain(descendants(body))
-                .all(|node| match node.kind() {
-                    NodeKind::Attribute { .. }
-                    | NodeKind::Reaches { .. }
-                    | NodeKind::AllInstances { .. }
-                    | NodeKind::Lookup { .. }
-                    | NodeKind::ReferenceLiteral { .. }
-                    | NodeKind::Navigate { .. }
-                    | NodeKind::ReachesEnd { .. }
-                    | NodeKind::ProtocolReference { .. }
-                    | NodeKind::ImportedCall { .. }
-                    | NodeKind::Dispatch { .. } => false,
-                    NodeKind::Call { function, .. } => {
-                        self.call_reads_recursive(node, *function, visiting)
-                    }
-                    _ => true,
-                });
+            let safe =
+                std::iter::once(body)
+                    .chain(descendants(body))
+                    .all(|node| match node.kind() {
+                        NodeKind::Attribute { .. }
+                        | NodeKind::Reaches { .. }
+                        | NodeKind::AllInstances { .. }
+                        | NodeKind::Lookup { .. }
+                        | NodeKind::ReferenceLiteral { .. }
+                        | NodeKind::Navigate { .. }
+                        | NodeKind::ReachesEnd { .. }
+                        | NodeKind::ProtocolReference { .. }
+                        | NodeKind::ImportedCall { .. }
+                        | NodeKind::Dispatch { .. } => false,
+                        NodeKind::Call { function, .. } => {
+                            self.call_reads_recursive(node, *function, visiting)
+                        }
+                        _ => true,
+                    });
             visiting.remove(&index);
             safe
         }
@@ -1830,10 +1829,9 @@ mod stack_safe {
                         object_type,
                         identity,
                     } => {
-                        if let Some(populations) = self
-                            .reference_literals
-                            .and_then(|literals| literals.get(&(object_type.clone(), identity.clone())))
-                        {
+                        if let Some(populations) = self.reference_literals.and_then(|literals| {
+                            literals.get(&(object_type.clone(), identity.clone()))
+                        }) {
                             reads.extend(populations.iter().map(|population| {
                                 (
                                     SymbolicLocation::AnyMembership {
@@ -1977,7 +1975,6 @@ mod stack_safe {
             }
             Ok(())
         }
-
     }
 
     /// One function body shape of the enumeration, calling `target`.
@@ -2063,13 +2060,7 @@ mod stack_safe {
                 }
                 let (mut new_visiting, mut old_visiting) = (BTreeSet::new(), BTreeSet::new());
                 let (mut new_reads, mut old_reads) = (Vec::new(), Vec::new());
-                let new = reader.walk_reads(
-                    &scope(),
-                    tree,
-                    &[],
-                    &mut new_visiting,
-                    &mut new_reads,
-                );
+                let new = reader.walk_reads(&scope(), tree, &[], &mut new_visiting, &mut new_reads);
                 let old = reader.walk_reads_recursive(
                     &scope(),
                     tree,
@@ -2150,10 +2141,7 @@ mod stack_safe {
     }
 
     fn object(name: &str) -> EffectiveId {
-        EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("p", name),
-        )
+        EffectiveId::new(None, filament_exact::OriginalDeclarationKey::new("p", name))
     }
 
     /// `wrapper` (0 option, 1 sequence, 2 map) around `inner`.
@@ -2166,8 +2154,7 @@ mod stack_safe {
                 None,
             )),
             _ => ValueType::Map(std::sync::Arc::new(
-                filament_exact::MapType::new(ValueType::String, inner, None)
-                    .expect("a leaf key"),
+                filament_exact::MapType::new(ValueType::String, inner, None).expect("a leaf key"),
             )),
         }
     }
