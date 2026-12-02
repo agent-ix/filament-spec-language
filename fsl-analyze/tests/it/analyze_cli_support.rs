@@ -126,6 +126,17 @@ pub(crate) fn package_selection_named_with_mode(
     package_name: &str,
     mode: filament_semantic_value::checking::CheckMode,
 ) -> (Value, Vec<u8>) {
+    package_selection_with_read_work_units(ws, request, package_name, mode, None)
+}
+
+/// The same public handoff boundary with an explicit I2 work read allowance.
+pub(crate) fn package_selection_with_read_work_units(
+    ws: &Workspace,
+    request: &Value,
+    package_name: &str,
+    mode: filament_semantic_value::checking::CheckMode,
+    i2_work_units: Option<u64>,
+) -> (Value, Vec<u8>) {
     let mut compiled = json!({
         "models": request["models"], "program": request["program"],
         "handoff": {"directory": HANDOFF, "package_name": package_name,
@@ -141,7 +152,20 @@ pub(crate) fn package_selection_named_with_mode(
     }
     let compile = json!({"format": "native-compile/1", "request": compiled});
     let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
-    let package = fsl_command::command::compile(&compile_path).expect("the program compiles");
+    let package = if let Some(work_units) = i2_work_units {
+        let limits = std::collections::BTreeMap::from([(
+            fsl_foundation::Setting::I2WorkUnits,
+            work_units,
+        )]);
+        let overrides = fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        };
+        fsl_command::command::compile_with_overrides(&compile_path, &overrides)
+            .expect("the program compiles under its stated reader bound")
+    } else {
+        fsl_command::command::compile(&compile_path).expect("the program compiles")
+    };
     let written = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
         .expect("the handoff holds its package");
     assert_eq!(written, package, "the handoff holds the compiled package");

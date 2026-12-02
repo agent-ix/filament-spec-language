@@ -4,7 +4,9 @@
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze, label, litmus_request, package_selection, Workspace};
+use crate::analyze_cli_support::{
+    analyze, label, litmus_request, package_selection_with_read_work_units, Workspace,
+};
 use crate::litmus::{sb_unit, NO_BOTH_ZERO};
 
 /// Preserving safety/liveness and deadlock requests name the unoffered
@@ -115,7 +117,13 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         let source = analyze(&path);
         let request: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
-        let (members, _) = package_selection(&ws, &request["request"]);
+        let (members, _) = package_selection_with_read_work_units(
+            &ws,
+            &request["request"],
+            "analyze-unit",
+            filament_semantic_value::checking::CheckMode::Linked,
+            Some(2_000_000),
+        );
         let package_path = ws.write(
             "analyze-package.json",
             json!({
