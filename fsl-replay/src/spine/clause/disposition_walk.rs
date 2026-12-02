@@ -216,4 +216,39 @@ mod tests {
             .join()
             .expect("mapping, formatting and normal cleanup complete");
     }
+
+    #[test]
+    #[trace("FR-356-AC-14")]
+    fn owned_extraction_keeps_fault_admission_and_original_progress_payloads() {
+        use crate::spine::clause::{
+            ContradictedDimension, ProgressContradiction, ProgressRefusal, ProgressValue,
+        };
+        use filament_semantic_value::catalog::InternalFault;
+        use fsl_semantics::model::observation::AdmissionFailure;
+
+        let fault =
+            InternalFault::new("stage", "original").with_named(vec![("field", "retained".into())]);
+        let mut disposition = ClauseDisposition::EvaluateFault(fault.clone());
+        assert_eq!(disposition.take_fault(), Some(fault.clone()));
+        let mut disposition = ClauseDisposition::Admit(AdmissionFailure::Fault(fault.clone()));
+        assert_eq!(
+            disposition.take_admission(),
+            Some(AdmissionFailure::Fault(fault))
+        );
+        let refusal = Box::new(ProgressRefusal::from(ProgressContradiction {
+            dimension: ContradictedDimension::Watermark,
+            clock: "original-clock".into(),
+            retained: ProgressValue::Watermark(17),
+            asserted: ProgressValue::Watermark(16),
+        }));
+        let address = refusal.as_ref() as *const ProgressRefusal;
+        let expected = refusal.contradiction.clone();
+        let mut disposition = ClauseDisposition::ProgressContradiction(refusal);
+        let extracted = disposition
+            .take_progress_refusal()
+            .expect("progress payload is held");
+        assert_eq!(extracted.as_ref() as *const ProgressRefusal, address);
+        assert_eq!(extracted.contradiction, expected);
+        assert_eq!(extracted.record.fields["clock"], "original-clock");
+    }
 }

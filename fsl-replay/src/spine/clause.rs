@@ -859,6 +859,100 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
 }
 
 impl ClauseDisposition {
+    /// Move a call outcome out, leaving a hollow value for destruction only.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_evaluation(&mut self) -> Option<CallOutcome> {
+        match self {
+            Self::Evaluate(outcome) => Some(core::mem::replace(
+                outcome,
+                CallOutcome::Completed(CallValue::Boolean(false)),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Move an admission failure out before this disposition is discarded or
+    /// replaced. The hollow fault is never an emitted result.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_admission(&mut self) -> Option<AdmissionFailure> {
+        match self {
+            Self::Admit(failure) | Self::SnapshotAdmission { failure, .. } => {
+                Some(core::mem::replace(
+                    failure,
+                    AdmissionFailure::Fault(InternalFault::new("clause", "taken-disposition")),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Move an evaluation fault out before discarding this disposition.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_fault(&mut self) -> Option<InternalFault> {
+        match self {
+            Self::EvaluateFault(fault) => Some(core::mem::replace(
+                fault,
+                InternalFault::new("clause", "taken-disposition"),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Move the frame witness out without copying its fields or allocating.
+    /// Its hollow replacement is destroyed with this disposition.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_frame_witness(&mut self) -> Option<FrameWitness> {
+        match self {
+            Self::FrameViolation(witness) => {
+                let empty_document = || DocumentRef {
+                    authority: String::new(),
+                    identity: String::new(),
+                };
+                let empty = FrameWitness {
+                    code: witness.code,
+                    cause: witness.cause,
+                    invocation: empty_document(),
+                    pre: empty_document(),
+                    post: empty_document(),
+                    population: String::new(),
+                    change: fsl_semantics::model::observation::FrameChange::FieldWrite {
+                        object: String::new(),
+                        field: String::new(),
+                        modifies: Vec::new(),
+                    },
+                };
+                Some(core::mem::replace(witness.as_mut(), empty))
+            }
+            _ => None,
+        }
+    }
+
+    /// Move the original progress refusal allocation out before discarding
+    /// this disposition. No input-sized field is copied.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_progress_refusal(&mut self) -> Option<Box<ProgressRefusal>> {
+        match self {
+            Self::ProgressContradiction(refusal) => {
+                let empty = ProgressRefusal {
+                    contradiction: ProgressContradiction {
+                        dimension: refusal.contradiction.dimension,
+                        clock: String::new(),
+                        retained: ProgressValue::Watermark(0),
+                        asserted: ProgressValue::Watermark(0),
+                    },
+                    record: AdmissionRecord {
+                        catalog: refusal.record.catalog,
+                        fields: BTreeMap::new(),
+                        path: Vec::new(),
+                        kernel: None,
+                    },
+                };
+                Some(core::mem::replace(refusal, Box::new(empty)))
+            }
+            _ => None,
+        }
+    }
+
     /// Consume this disposition and return its compile refusal, if present.
     /// Other variants are released normally. Retained consuming-slot wrappers
     /// remain distinct from a direct compile disposition.
@@ -3132,7 +3226,12 @@ fn check_clause_with_path(
     snapshot_path: Option<&str>,
 ) -> ClauseRunReport {
     let mut checked = check_clause_admitted(run, clause, selection);
-    if let ClauseDisposition::Admit(failure) = checked.report.disposition {
+    if matches!(&checked.report.disposition, ClauseDisposition::Admit(_)) {
+        let failure = checked
+            .report
+            .disposition
+            .take_admission()
+            .expect("matched admission disposition");
         if let ClauseSelectionInput::Current { snapshot, .. } = &selection.input {
             checked.report.disposition = ClauseDisposition::SnapshotAdmission {
                 failure,

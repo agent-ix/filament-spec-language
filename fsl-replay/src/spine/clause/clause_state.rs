@@ -1437,7 +1437,8 @@ impl<'a> ClauseState<'a> {
                 report
             };
             cancelled(cancel)?;
-            if let ClauseDisposition::ProgressContradiction(refusal) = report.disposition {
+            let mut report = report;
+            if let Some(refusal) = report.disposition.take_progress_refusal() {
                 return Err(ClauseRefusal::Contradiction(refusal));
             }
             let report = Arc::new(report);
@@ -1486,7 +1487,8 @@ impl<'a> ClauseState<'a> {
             }
         };
         cancelled(cancel)?;
-        if let ClauseDisposition::ProgressContradiction(refusal) = report.disposition {
+        let mut report = report;
+        if let Some(refusal) = report.disposition.take_progress_refusal() {
             return Err(ClauseRefusal::Contradiction(refusal));
         }
         let report = Arc::new(report);

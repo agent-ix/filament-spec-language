@@ -2126,8 +2126,10 @@ pub(crate) fn admit_wire_arguments(
             parameter: name.clone(),
         }));
     }
-    let mut supplied = call.arguments.clone();
-    let mut canonical = BTreeMap::new();
+    let mut read_arguments = ReadArguments {
+        arguments: call.arguments.clone(),
+        canonical: BTreeMap::new(),
+    };
     for (position, (name, value_type)) in parameters.iter().enumerate() {
         let Some(wire) = call
             .wire_arguments
@@ -2146,7 +2148,7 @@ pub(crate) fn admit_wire_arguments(
             forms
                 .read_canonical_with_form(&wire.value, value_type, position, run)
                 .map(|(value, form)| {
-                    canonical.insert(name.clone(), form);
+                    read_arguments.canonical.insert(name.clone(), form);
                     value
                 })
         } else {
@@ -2182,15 +2184,12 @@ pub(crate) fn admit_wire_arguments(
                 )
                 .map_err(|failure| convert_call_failure(failure.into()))?;
         }
-        supplied.push(CallArgument {
+        read_arguments.arguments.push(CallArgument {
             parameter: name.clone(),
             value,
         });
     }
-    Ok(ReadArguments {
-        arguments: supplied,
-        canonical,
-    })
+    Ok(read_arguments)
 }
 
 /// Join each argument to the parameter of the same declared name (refusing
@@ -2348,6 +2347,15 @@ pub(crate) fn argument_value(
 pub(crate) struct ReadArguments {
     pub(crate) arguments: Vec<CallArgument>,
     pub(crate) canonical: BTreeMap<String, serde_json::Value>,
+}
+
+impl Drop for ReadArguments {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        for form in std::mem::take(&mut self.canonical).into_values() {
+            fsl_foundation::node_wire::discard_node_json(form);
+        }
+    }
 }
 
 /// What a call supplied as wire arguments, and how it was read.
@@ -2784,3 +2792,6 @@ pub(in crate::spine) mod tests;
 
 #[cfg(test)]
 mod execution_tests;
+
+#[cfg(test)]
+mod argument_owner_tests;

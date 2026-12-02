@@ -582,7 +582,13 @@ impl Forms<'_> {
                     if object["name"] != declaration_form(owner)? {
                         return Err(wrong_kind_at(path, "name"));
                     }
-                    Ok(json!({"variant": {"type": name, "case": object["member"]}}))
+                    Ok(single(
+                        "variant",
+                        pair([
+                            ("type", Json::String(name.to_owned())),
+                            ("case", clone_form(&object["member"])),
+                        ]),
+                    ))
                 }
                 ValueType::Composite(key) => {
                     plan = Some(self.canonical_composite(object, key, path, position, kids)?);
@@ -607,8 +613,18 @@ impl Forms<'_> {
                     let unit = crate::id_text::unit_from_text(unit)
                         .and_then(|unit| self.unit_name(&unit))
                         .ok_or_else(|| wrong_kind_at(path, "unit"))?;
-                    Ok(json!({"kind": "quantity", "unit": unit,
-                    "magnitude": {"kind": "rational", "numerator": object["numerator"], "denominator": object["denominator"]}}))
+                    Ok(pair([
+                        ("kind", Json::String("quantity".into())),
+                        ("unit", Json::String(unit)),
+                        (
+                            "magnitude",
+                            pair([
+                                ("kind", Json::String("rational".into())),
+                                ("numerator", clone_form(&object["numerator"])),
+                                ("denominator", clone_form(&object["denominator"])),
+                            ]),
+                        ),
+                    ]))
                 }
                 ValueType::Reference(_) => self.canonical_reference(
                     form,

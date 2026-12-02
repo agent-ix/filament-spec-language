@@ -1111,10 +1111,6 @@ impl<'a> Forms<'a> {
             .ok_or_else(|| defect(Code::InvalidRuntimeInput, "wrong-role-mapping", path))
     }
 
-    /// FR-650's typed Map value form, with duplicate keys refused at the
-    /// later entry's key member.
-    #[ix_trace_rs::string_edge]
-
     fn read_enum(
         &self,
         object: &Map<String, Json>,
