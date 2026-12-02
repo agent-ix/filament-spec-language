@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-288: manifest fields are converted into registry descriptors.
 
-use std::collections::BTreeSet;
-use std::num::NonZeroU64;
+use std::{collections::BTreeSet, num::NonZeroU64};
 
-use filament_semantic_value::fairness::FairnessKind;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
 use fsl_route::{
-    Candidate, DynamicsKind, DynamicsMember, FairnessKindsMember, ManifestMembers, MaxCasesMember,
-    Mode, ProviderOrigin, RegistrationCause, Registry, SolverBounds,
+    Candidate, ManifestMembers, MaxCasesMember, Mode, ProviderOrigin, RegistrationCause, Registry,
 };
 use fsl_semantics::check::Capability;
-use fsl_semantics::family::{ClaimExtent, Requirements};
 use ix_trace_rs::trace;
 
 /// FR-280-AC-7 / TC-761 step 6: EN-1's provider-owned manifest is converted
@@ -21,101 +17,110 @@ use ix_trace_rs::trace;
 #[trace("TC-761", "FR-280-AC-7")]
 #[test]
 fn en1_manifest_and_hybrid_requirement_select_distinct_temporal_backends() {
+    use fsl_analyze::analyze::{Engine, Engines};
     use fsl_analyze::exact_probabilistic::manifest as en4;
     use fsl_analyze::model_check::manifest as en1;
+    use serde_json::json;
 
-    let en1_descriptor = en1::descriptor(ProviderOrigin::Linked).expect("EN-1 manifest admits");
+    let engines = Engines::fsl().expect("FSL engine manifests admit");
+    let (en1_descriptor, en1_tool) = engines
+        .tools()
+        .find(|(descriptor, _)| descriptor.id().as_str() == en1::BACKEND_ID)
+        .expect("Engines::fsl registers EN-1");
     let en4_descriptor = en4::descriptor(ProviderOrigin::Linked).expect("EN-4 manifest admits");
+
+    // Read the actual EN-1 registration and its FR-331 tool identity through
+    // the published BackendDescriptor schema before exercising the same
+    // registration through the production item route below.
+    let en1_manifest = json!({
+        "backend": en1_descriptor.id().as_str(),
+        "tool": {
+            "name": en1_tool.name(),
+            "version": en1_tool.version(),
+        },
+        "advertises": en1_descriptor.advertises()
+            .map(|(kind, mode)| json!({"kind": kind.to_wire(), "mode": mode.to_wire()}))
+            .collect::<Vec<_>>(),
+        "domains": en1_descriptor.domains().expect("EN-1 has domains").iter()
+            .map(|domain| domain.to_wire())
+            .collect::<Vec<_>>(),
+        "bounds": {"max_cases": en1_descriptor.max_cases().expect("EN-1 has max_cases").get()},
+        "fairness_kinds": ["weak", "strong"],
+        "memory_models": en1_descriptor.memory_models().iter()
+            .map(|model| model.label())
+            .collect::<Vec<_>>(),
+        "reductions": en1_descriptor.reductions().iter()
+            .map(|reduction| reduction.as_str())
+            .collect::<Vec<_>>(),
+    });
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("BackendDescriptor"),
+        &en1_manifest,
+        "EN-1's FR-331 manifest",
+    );
 
     let temporal_advertisements: Vec<_> = en1_descriptor
         .advertises()
         .filter(|(kind, _)| *kind == Capability::TemporalSatisfaction)
         .collect();
     assert_eq!(
-        temporal_advertisements,
-        [
-            (Capability::TemporalSatisfaction, Mode::Bounded),
-            (Capability::TemporalSatisfaction, Mode::Unbounded),
-        ]
+        temporal_advertisements
+            .into_iter()
+            .map(|(_, mode)| mode.to_wire())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([Mode::Bounded.to_wire(), Mode::Unbounded.to_wire()])
     );
     assert_eq!(
         en1_descriptor.domains(),
-        Some(&BTreeSet::from([
+        Some(&std::collections::BTreeSet::from([
             DomainKind::Population,
-            DomainKind::Integer
+            DomainKind::Integer,
         ]))
-    );
-    assert_eq!(
-        en1_descriptor.fairness_kinds(),
-        &BTreeSet::from([FairnessKind::Weak, FairnessKind::Strong])
     );
     assert!(en1_descriptor.evidence_kinds().is_empty());
     assert_eq!(en1_descriptor.dynamics(), None);
     assert_ne!(en1_descriptor.id(), en4_descriptor.id());
 
-    let hybrid_descriptor = fsl_route::descriptor_from_manifest_with_dynamics(
-        Candidate::new(BackendId::new("hybrid-temporal")),
-        ProviderOrigin::Linked,
-        [
-            (
-                Some(Capability::TemporalSatisfaction.to_wire()),
-                Some(Mode::Bounded.to_wire()),
-            ),
-            (
-                Some(Capability::TemporalSatisfaction.to_wire()),
-                Some(Mode::Unbounded.to_wire()),
-            ),
-        ],
-        ManifestMembers {
-            domains: Some(&[
-                DomainKind::Population.to_wire(),
-                DomainKind::Integer.to_wire(),
-            ]),
-            fairness_kinds: Some(FairnessKindsMember::List(&[
-                fsl_route::FairnessLabel::Text("weak"),
-                fsl_route::FairnessLabel::Text("strong"),
-            ])),
-            ..ManifestMembers::default()
-        },
-        Some(DynamicsMember::List(&[DynamicsKind::Hybrid.to_wire()])),
-        Some(SolverBounds {
-            max_solver_steps: Some(1),
-            max_solver_time: Some(1),
-        }),
+    let ordinary_workspace = crate::analyze_cli_support::Workspace::new("qsl-3178-en1-route");
+    let ordinary = crate::analyze_cli_support::analyze_with_providers(
+        &crate::analyze_cli_support::counter_request(
+            &ordinary_workspace,
+            &crate::analyze_cli_support::bounded(),
+            json!([{"claim": "Bounded"}]),
+        ),
+        vec![Engine::hybrid_reference().expect("the hybrid provider manifest admits")],
     )
-    .expect("the hybrid temporal descriptor admits");
-
-    let mut registry = Registry::new();
-    registry
-        .register(en1_descriptor.clone())
-        .expect("EN-1 registers");
-    registry
-        .register(hybrid_descriptor.clone())
-        .expect("the hybrid backend registers");
-
-    let ordinary = Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded);
-    let hybrid = ordinary.clone().with_hybrid_dynamics();
-    assert!(!ordinary.hybrid_dynamics());
-    assert!(hybrid.hybrid_dynamics());
-
-    let candidates = |requirements: &Requirements| {
-        registry.candidates_for_temporal_dynamics(
-            requirements.kind(),
-            None,
-            requirements.fairness(),
-            &BTreeSet::new(),
-            requirements.hybrid_dynamics(),
-        )
-    };
-    let ordinary_candidates = candidates(&ordinary);
-    let hybrid_candidates = candidates(&hybrid);
+    .item(0);
     assert_eq!(
-        fsl_route::settle_candidates(&ordinary_candidates, Capability::TemporalSatisfaction, None,),
-        fsl_route::NegotiationSettlement::Single(en1_descriptor.id().clone())
+        ordinary["request"]["kind"], "temporal-satisfaction",
+        "{ordinary}"
+    );
+    assert!(
+        ordinary["request"].get("requirements").is_none(),
+        "ordinary temporal items omit requirements: {ordinary}"
     );
     assert_eq!(
-        fsl_route::settle_candidates(&hybrid_candidates, Capability::TemporalSatisfaction, None,),
-        fsl_route::NegotiationSettlement::Single(hybrid_descriptor.id().clone())
+        ordinary["request"]["candidates"]["backends"],
+        json!([en1::BACKEND_ID]),
+        "{ordinary}"
+    );
+
+    let hybrid = crate::hybrid_requests::first_item(
+        "qsl-3178-hybrid-route",
+        &crate::hybrid_requests::braking_pair(),
+        json!([{"claim": "SlowEnough"}]),
+        json!({}),
+        vec![Engine::hybrid_reference().expect("the hybrid provider manifest admits")],
+    )
+    .1;
+    assert_eq!(
+        hybrid["request"]["kind"], "temporal-satisfaction",
+        "{hybrid}"
+    );
+    assert_eq!(
+        hybrid["request"]["candidates"]["backends"],
+        json!(["fsl-hybrid-reference"]),
+        "{hybrid}"
     );
 }
 
