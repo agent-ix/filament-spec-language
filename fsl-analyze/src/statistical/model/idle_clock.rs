@@ -14,6 +14,7 @@ use fsl_replay::statistical::{MeasureHorizon, MeasureValue};
 use fsl_semantics::check::{
     CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
+use ix_trace_rs::implements;
 
 use super::{judged, MeasureJudge};
 use crate::statistical::Sample;
@@ -22,6 +23,7 @@ use crate::statistical::Sample;
 /// position where `B`, constant on the tail, holds or does not: the value 0
 /// where it holds (no time passes and no step is taken between `A` and `B`,
 /// and a stutter has reward 0), censored where it does not.
+#[implements("FSpec-FR-410-AC-7")]
 pub(super) fn activated_reading(
     judge: &MeasureJudge,
     until: bool,
@@ -43,6 +45,7 @@ pub(super) fn activated_reading(
 /// reading `activated`, or activate it nowhere: the empty completion, which
 /// adds no stutter position, is always one of the latter. `None` where the
 /// two differ, so the sample is not stochastic on its idle tail.
+#[implements("FSpec-FR-410-AC-7")]
 pub(super) fn settled_over(
     judge: &MeasureJudge,
     activated: Sample,

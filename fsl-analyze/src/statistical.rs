@@ -422,6 +422,7 @@ impl Tally {
     }
 
     /// Keep one counted sample's `measure`.
+    #[implements("FSpec-FR-410-AC-7")]
     fn measured(&mut self, measure: &MeasureValue) {
         match measure {
             MeasureValue::Value(value) => {
@@ -438,6 +439,7 @@ impl Tally {
     /// The nearest-rank `q`-quantile of the measures kept (ADR-024 WA-3):
     /// the `⌈q · n⌉`-th smallest of the `n` counted. `None` when none was
     /// kept.
+    #[implements("FSpec-FR-410-AC-7")]
     fn quantile(&self, q: &Rational) -> Option<MeasureValue> {
         let kept = self
             .measures

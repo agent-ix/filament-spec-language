@@ -619,6 +619,7 @@ impl Shared<'_, '_, '_> {
     /// every completion is censored as the sampled positions read it; where
     /// it holds after some, the reading is not decided yet (FR-254
     /// "Undecided completions").
+    #[implements("FSpec-FR-410-AC-7")]
     fn clock_tail_measure(
         &self,
         run: &TimedSample,

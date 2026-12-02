@@ -1503,6 +1503,7 @@ fn compares(bound: &CheckedBound, value: &MeasureValue) -> bool {
 
 /// The sample a bounded measure's reading counts: its value, censored where
 /// it was activated and never ended, or not activated.
+#[implements("FSpec-FR-410-AC-7")]
 fn judged(
     judge: &MeasureJudge,
     value: Option<MeasureValue>,
