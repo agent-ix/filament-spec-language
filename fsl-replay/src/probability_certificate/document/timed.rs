@@ -19,6 +19,7 @@ use serde_json::{json, Value as JsonValue};
 mod admission;
 mod chain;
 mod chain_replay;
+mod class_race;
 mod elapsed;
 pub(in crate::probability_certificate) use elapsed::{
     check_general_long_run, replay_general_long_run,
@@ -4744,6 +4745,7 @@ pub(super) fn check_window_reset(
 )]
 #[implements("FR-204-AC-21", "FR-922-AC-10")]
 #[implements("FR-204-AC-47")]
+#[implements("FR-204-AC-9", "FR-204-AC-11")]
 fn enumerate_region_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -4807,6 +4809,7 @@ fn enumerate_region_deadline(
     let mut pending = VecDeque::from([first_key.clone()]);
     let mut reached = BTreeMap::from([(first_key.clone(), first)]);
     let mut states = BTreeMap::new();
+    let mut scheduler_actions = BTreeMap::new();
     let mut edges = 0_u64;
     // FR-196 item 6: the states every tail search counted, on top of the
     // product's own.
@@ -5129,7 +5132,12 @@ fn enumerate_region_deadline(
             if picks.is_empty() {
                 return Err(ProbabilityDocumentError::Malformed);
             }
-            let choices = picks.into_iter().map(|(_, edges)| edges).collect();
+            let (identities, choices): (Vec<_>, Vec<_>) = picks.into_iter().unzip();
+            let aliases = identities
+                .iter()
+                .map(|identity| identity_action(system, identity).map(|action| vec![action]))
+                .collect::<Result<Vec<_>, _>>()?;
+            scheduler_actions.insert(key.clone(), aliases);
             insert_checker_state(
                 key,
                 CheckerState {
@@ -5142,6 +5150,80 @@ fn enumerate_region_deadline(
             )?;
             continue;
         }
+        // Mixed rows are rebuilt from symbolic classes before the legacy
+        // all-given expansion, which has no free-delay assignments.
+        let mixed_actions = system
+            .actions_with_cancel(current.timed.discrete(), cancel)
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        let has_given = mixed_actions
+            .iter()
+            .any(|action| discrete_delay(system, &action.identity.operation).is_some());
+        let has_free = mixed_actions
+            .iter()
+            .any(|action| discrete_delay(system, &action.identity.operation).is_none());
+        if has_free
+            && (has_given
+                || matches!(
+                    claim.scheduler,
+                    fsl_semantics::check::ProbScheduler::Workload(_)
+                ))
+        {
+            admit_workload(system, claim, &mixed_actions)?;
+            let race = class_race::Race {
+                run: WorkloadRun {
+                    system,
+                    timed,
+                    claim,
+                    watch,
+                    binding,
+                    caps: &caps,
+                    scale: key_scale,
+                    deadline,
+                    limits,
+                    cancel,
+                },
+                base: base_scale,
+                subdivisions,
+            };
+            let (choices, actions) = race.choices(
+                &current,
+                &mixed_actions,
+                meter,
+                storage,
+                &mut reached,
+                &mut pending,
+            )?;
+            edges = edges.saturating_add(
+                choices
+                    .iter()
+                    .map(|choice| choice.len() as u64)
+                    .sum::<u64>(),
+            );
+            if edges > limits.edges as u64 {
+                return Err(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::Edges,
+                    bound: limits.edges as u64,
+                    actual: edges,
+                });
+            }
+            if !choices.is_empty() {
+                if !actions.is_empty() {
+                    scheduler_actions.insert(key.clone(), actions);
+                }
+                insert_checker_state(
+                    key,
+                    CheckerState {
+                        terminal: None,
+                        choices,
+                    },
+                    &mut states,
+                    storage,
+                    limits,
+                )?;
+                continue;
+            }
+        }
         // A race over given draws, when some enabled operation draws one; an
         // operation with a free delay is read by the region delay below. A
         // clock-disabled identity can become enabled at its drawn delay, so
@@ -5153,11 +5235,11 @@ fn enumerate_region_deadline(
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?;
             admit_workload(system, claim, &actions)?;
-            Some(actions).filter(|actions| {
-                actions
-                    .iter()
-                    .any(|action| discrete_delay(system, &action.identity.operation).is_some())
-            })
+            let given = actions
+                .into_iter()
+                .filter(|action| discrete_delay(system, &action.identity.operation).is_some())
+                .collect::<Vec<_>>();
+            (!given.is_empty()).then_some(given)
         };
         if let Some(actions) = given_actions {
             let race = region_given_race(
@@ -5474,7 +5556,7 @@ fn enumerate_region_deadline(
     Ok(CheckerGraph {
         initial: first_key,
         states,
-        scheduler_actions: Default::default(),
+        scheduler_actions,
         actions_by_state: None,
     })
 }

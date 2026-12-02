@@ -192,6 +192,7 @@ impl Reached {
 }
 
 /// The members of one digital or region product key.
+#[derive(Clone)]
 struct Keyed {
     members: Vec<JsonValue>,
     /// Whether the monitor member is FR-196's `["window",residual]`, whose
@@ -199,6 +200,7 @@ struct Keyed {
     window: bool,
     monitor: Option<JsonValue>,
     accumulator: Option<JsonValue>,
+    pending: Option<JsonValue>,
 }
 
 impl Keyed {
@@ -218,6 +220,7 @@ impl Keyed {
             window,
             monitor: root.get(5).cloned(),
             accumulator: root.get(6).cloned(),
+            pending: root.get(7).cloned(),
         })
     }
 
@@ -443,6 +446,7 @@ fn schedules(
 /// What `step` states it does, when its choice, action, transition, draw,
 /// delay and post-key tail agree with each other as one product edge does.
 #[ix_trace_rs::string_edge]
+#[implements("FR-202-AC-8")]
 fn operations(
     subject: &RunSubject<'_, '_, '_>,
     step: &super::super::super::ProbabilityWitnessStep,
@@ -509,6 +513,9 @@ fn operations(
                 .is_some_and(|action| schedules(system, schedule, action)))
         .then_some(Operations::Recorded),
         ProductAction::FreeDelays(rows) => {
+            if subject.route != TimedProbabilityRoute::Digital {
+                return None;
+            }
             let [row] = rows.as_slice() else {
                 return None;
             };
@@ -534,6 +541,280 @@ fn operations(
             ))
         }
     }
+}
+
+/// Independently read a class row at the predecessor region, then require its
+/// concrete delay to land in the selected clock cell before firing anything.
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
+fn class_operations(
+    subject: &RunSubject<'_, '_, '_>,
+    before: &Keyed,
+    from: &Reached,
+    step: &super::super::super::ProbabilityWitnessStep,
+    post: &Keyed,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+) -> Result<Option<Operations>, ProbabilityDocumentError> {
+    let crate::ProductAction::FreeDelays(rows) = &step.choice else {
+        return Ok(None);
+    };
+    let [row] = rows.as_slice() else {
+        return Ok(None);
+    };
+    if subject.route != TimedProbabilityRoute::Region
+        || row.free.is_empty()
+        || step.action.is_some()
+        || step.transition.is_some()
+        || step.draw.is_some()
+        || post.tail() != Some("running")
+    {
+        return Ok(None);
+    }
+    let classes = row
+        .free
+        .iter()
+        .map(|(_, delay)| match delay {
+            crate::FreeDelay::Class(class) => Some(*class),
+            crate::FreeDelay::Tick(_) => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(classes) = classes else {
+        return Ok(None);
+    };
+    let (base, subdivisions) = region_scale_parts(subject.timed, subject.claim, subject.grid)?;
+    let number = |value: &JsonValue| value.as_str()?.parse::<u64>().ok();
+    let place = |integer: u64, rank: u64, cap: u64| -> Option<crate::ClockPlace> {
+        Some(if integer >= cap {
+            crate::ClockPlace::Saturated
+        } else if rank == 0 {
+            crate::ClockPlace::Integer(integer)
+        } else {
+            crate::ClockPlace::Open {
+                integer,
+                class: u32::try_from(rank).ok()?,
+            }
+        })
+    };
+    let mut caps = Vec::new();
+    let mut places = Vec::new();
+    let Some(model) = before.members.get(4).and_then(JsonValue::as_array) else {
+        return Ok(None);
+    };
+    for clock in model {
+        let Some(cap) = clock.get(1).and_then(number) else {
+            return Ok(None);
+        };
+        let Some(integer) = clock.get(2).and_then(number) else {
+            return Ok(None);
+        };
+        let Some(rank) = clock.get(3).and_then(number) else {
+            return Ok(None);
+        };
+        let Some(cell) = place(integer, rank, cap) else {
+            return Ok(None);
+        };
+        caps.push(cap);
+        places.push(cell);
+    }
+    if before.window {
+        let Some((_, Watch::Residual { clause, .. })) =
+            window_event(subject.claim, subject.grid, subdivisions)
+        else {
+            return Ok(None);
+        };
+        let Some(member) = before.monitor.as_ref().and_then(|member| member.get(1)) else {
+            return Ok(None);
+        };
+        let ranks = places
+            .iter()
+            .map(|place| match place {
+                crate::ClockPlace::Open { class, .. } => *class,
+                _ => 0,
+            })
+            .collect::<Vec<_>>();
+        let Ok(owed) = residual::read_window_member(&clause, member, &ranks) else {
+            return Ok(None);
+        };
+        let Some(extra) = residual::race_places(&clause, &owed) else {
+            return Ok(None);
+        };
+        for (place, cap) in extra {
+            places.push(place);
+            caps.push(cap);
+        }
+    } else if let Some(claim) = before.claim() {
+        let Some(cap) = claim
+            .get(1)
+            .and_then(number)
+            .and_then(|bound| bound.checked_add(1))
+        else {
+            return Ok(None);
+        };
+        if let Some(integer) = claim.get(2).and_then(number) {
+            let Some(rank) = claim.get(3).and_then(number) else {
+                return Ok(None);
+            };
+            let Some(cell) = place(integer, rank, cap) else {
+                return Ok(None);
+            };
+            caps.push(cap);
+            places.push(cell);
+        }
+    }
+    let actions = subject
+        .system
+        .actions_with_cancel(from.timed.discrete(), cancel)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let mut timer = 0;
+    for action in actions {
+        if let Some(support) = discrete_delay(subject.system, &action.identity.operation) {
+            for (delay, _) in support {
+                timer = timer
+                    .max(time_units(&delay, base).ok_or(ProbabilityDocumentError::Unsupported)?);
+            }
+        }
+    }
+    let Some(mut region) = region::CheckerRegion::from_places(&caps, &places)
+        .and_then(|region| region.with_race_clock(timer.checked_add(1)?))
+    else {
+        return Ok(None);
+    };
+    let Some(maximum) = classes.iter().map(|class| class.steps).max() else {
+        return Ok(None);
+    };
+    let mut chain = Vec::new();
+    let given_max = row.given.iter().map(|(_, delay)| *delay).max().unwrap_or(0);
+    // Continue until every stated given draw has its own timer boundary too.
+    loop {
+        charge_work(meter, cancel, 1)?;
+        let done = chain.len()
+            >= usize::try_from(maximum).map_err(|_| ProbabilityDocumentError::Malformed)?
+            && region.race_integer().is_some_and(|time| time >= given_max);
+        let next = region.successor();
+        let saturated = next == region;
+        chain.push(region);
+        if done || saturated {
+            break;
+        }
+        region = next;
+    }
+    let mut least = classes
+        .iter()
+        .copied()
+        .min()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let mut draws = Vec::new();
+    for (schedule, delay) in &row.given {
+        let Some(at) = chain
+            .iter()
+            .position(|region| region.race_integer() == Some(*delay))
+        else {
+            return Ok(None);
+        };
+        let Ok(steps) = u32::try_from(at) else {
+            return Ok(None);
+        };
+        let class = crate::ClassDelta { steps, rank: 0 };
+        least = least.min(class);
+        draws.push((schedule, class));
+    }
+    let Some(selected) =
+        chain.get(usize::try_from(least.steps).map_err(|_| ProbabilityDocumentError::Malformed)?)
+    else {
+        return Ok(None);
+    };
+    let Some(timer_place) = selected.places().last().copied() else {
+        return Ok(None);
+    };
+    let elapsed = step.elapsed.mul(&whole(base));
+    let timer_matches = match timer_place {
+        crate::ClockPlace::Integer(value) => elapsed == whole(value),
+        crate::ClockPlace::Open { integer, .. } => {
+            elapsed > whole(integer) && elapsed < whole(integer.saturating_add(1))
+        }
+        crate::ClockPlace::Saturated => elapsed > whole(timer),
+    };
+    if !timer_matches {
+        return Ok(None);
+    }
+    let Some(delayed) = subject
+        .timed
+        .delay(&from.timed, &step.elapsed)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+    else {
+        return Ok(None);
+    };
+    let reached = Reached {
+        timed: delayed,
+        discrete: from.discrete.clone(),
+        claim: from.claim.as_ref().map(|claim| claim.add(&step.elapsed)),
+        elapsed: from.elapsed.add(&step.elapsed),
+        steps: from.steps.clone(),
+    };
+    let phase = if before.claim_kind() == Some("deadline") {
+        Phase::Pending
+    } else if before.claim_active() {
+        Phase::Active
+    } else {
+        Phase::Unmeasured
+    };
+    let actual = region_state_key(subject, &reached, phase)?;
+    let Some(actual) = Keyed::read(&actual) else {
+        return Ok(None);
+    };
+    let mut expected = before.clone();
+    let target = selected.places();
+    let Some(model) = expected
+        .members
+        .get_mut(4)
+        .and_then(JsonValue::as_array_mut)
+    else {
+        return Ok(None);
+    };
+    for ((clock, place), cap) in model.iter_mut().zip(&target).zip(&caps) {
+        let (integer, rank) = match place {
+            crate::ClockPlace::Integer(integer) => (*integer, 0),
+            crate::ClockPlace::Open { integer, class } => (*integer, u64::from(*class)),
+            crate::ClockPlace::Saturated => (*cap, 0),
+        };
+        let Some(integer_member) = clock.get_mut(2) else {
+            return Ok(None);
+        };
+        *integer_member = json!(integer.to_string());
+        let Some(rank_member) = clock.get_mut(3) else {
+            return Ok(None);
+        };
+        *rank_member = json!(rank.to_string());
+    }
+    if actual.model_ranked() != expected.model_ranked() {
+        return Ok(None);
+    }
+    let tied = draws
+        .into_iter()
+        .filter(|(_, class)| *class == least)
+        .map(|(schedule, _)| schedule.clone())
+        .chain(
+            row.free
+                .iter()
+                .zip(&classes)
+                .filter(|(_, class)| **class == least)
+                .map(|((schedule, _), _)| schedule.clone()),
+        )
+        .collect::<Vec<_>>();
+    // Every-scheduler ties retain a separate decision state. A single winner
+    // and workload-resolved ties apply their operations on this edge.
+    let pending_tie = post
+        .pending
+        .as_ref()
+        .and_then(|pending| pending.get(0))
+        .and_then(JsonValue::as_str)
+        == Some("tied");
+    Ok(Some(if pending_tie {
+        Operations::None
+    } else {
+        Operations::Tied(tied)
+    }))
 }
 
 fn discrete_of(
@@ -1021,13 +1302,20 @@ fn apply(
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
 fn follow(
     subject: &RunSubject<'_, '_, '_>,
+    before: &Keyed,
     from: &Reached,
     step: &super::super::super::ProbabilityWitnessStep,
     post: &Keyed,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
-    let Some(operations) = operations(subject, step, post) else {
+    let operations = if matches!(&step.choice, crate::ProductAction::FreeDelays(rows) if rows.iter().any(|row| row.free.iter().any(|(_, delay)| matches!(delay, crate::FreeDelay::Class(_)))))
+    {
+        class_operations(subject, before, from, step, post, cancel, meter)?
+    } else {
+        operations(subject, step, post)
+    };
+    let Some(operations) = operations else {
         return Ok(Vec::new());
     };
     let elapsed = from.elapsed.add(&step.elapsed);
@@ -1194,6 +1482,7 @@ pub(super) fn paths_run(
 /// [`paths_run`], also recording into `finals` each live clock valuation the
 /// run's own replay reaches at the last position of each kept path (the
 /// checker's own clocks, never the witness's).
+#[implements("FR-202-AC-8", "FR-204-AC-38")]
 pub(super) fn paths_run_clocks(
     subject: &RunSubject<'_, '_, '_>,
     witness: &super::super::super::ProbabilisticCounterexample,
@@ -1248,6 +1537,7 @@ pub(super) fn paths_run_clocks(
         // More than one state can match a step's key; the path runs when one
         // of them takes every later step.
         let mut frontier = vec![first.clone()];
+        let mut predecessor = key.clone();
         for step in &path.steps {
             poll(cancel)?;
             let Some(post) = Keyed::read(&step.post_key) else {
@@ -1255,7 +1545,7 @@ pub(super) fn paths_run_clocks(
             };
             let mut next: Vec<Reached> = Vec::new();
             for from in &frontier {
-                for reached in follow(subject, from, step, &post, cancel, meter)? {
+                for reached in follow(subject, &predecessor, from, step, &post, cancel, meter)? {
                     let mut known = false;
                     for other in &next {
                         charge_work(meter, cancel, 1)?;
@@ -1273,6 +1563,7 @@ pub(super) fn paths_run_clocks(
                 return Ok(false);
             }
             frontier = next;
+            predecessor = post;
         }
         if let Some(finals) = finals.as_deref_mut() {
             for reached in &frontier {
