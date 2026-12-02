@@ -24,12 +24,14 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
+use crate::probability_certificate::document::reset_long_run;
+#[cfg(test)]
+use crate::probability_certificate::document::timed;
 use crate::probability_certificate::document::timed::region::CheckerRegion;
 use crate::probability_certificate::document::ProbabilityDocumentError;
 use crate::probability_certificate::document::{
     fairness, long_run as numerical, LongRunPolicyChoice, LongRunProbabilityComponent,
 };
-use crate::probability_certificate::document::{reset_long_run, timed};
 use crate::probability_certificate::ProbabilityKeyAdmission;
 use crate::{
     ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalTail, GeneralLongRunControl,

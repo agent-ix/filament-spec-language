@@ -628,58 +628,6 @@ impl LawCell {
             original_tie: self.original_tie.clone(),
         }))
     }
-    // Insert in the existing LawCell impl. Source law/strictness is already checked.
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-    pub(super) fn closed_corners(
-        &self,
-        ages: &[Age],
-        live_slots: &[usize],
-        before: &[u64],
-        after: &[u64],
-        budget: &mut Budget<'_>,
-    ) -> Result<bool, Error> {
-        if before.len() != live_slots.len() || after.len() != live_slots.len().saturating_add(1) {
-            return Err(unavailable());
-        }
-        let Some(mut closed) = self.close_lawful(budget)? else {
-            return Ok(false);
-        };
-        for (slot, coordinate) in live_slots.iter().zip(before) {
-            budget.work(1)?;
-            match ages.get(*slot).ok_or_else(unavailable)? {
-                Age::Origin(origin) => {
-                    let value = Integer::from(self.shift).sub(&Integer::from(*coordinate));
-                    budget.integer(&value)?;
-                    budget.matrix(closed.relation.dim())?;
-                    closed
-                        .relation
-                        .constrain(*origin, 0, &value, false)
-                        .map_err(zone_error)?;
-                    budget.matrix(closed.relation.dim())?;
-                    closed
-                        .relation
-                        .constrain(0, *origin, &value.neg(), false)
-                        .map_err(zone_error)?;
-                }
-                Age::Above(_) => {}
-                Age::Fixed(_) | Age::Inactive => return Err(unavailable()),
-            }
-        }
-        let elapsed = *after.last().ok_or_else(unavailable)?;
-        let value = Integer::from(self.shift).add(&Integer::from(elapsed));
-        budget.integer(&value)?;
-        budget.matrix(closed.relation.dim())?;
-        closed
-            .relation
-            .constrain(self.winner, 0, &value, false)
-            .map_err(zone_error)?;
-        budget.matrix(closed.relation.dim())?;
-        closed
-            .relation
-            .constrain(0, self.winner, &value.neg(), false)
-            .map_err(zone_error)?;
-        Ok(!closed.relation.is_empty())
-    }
 
     // Insert in the existing LawCell impl.
     /// Check whole-source-region feasibility by exact DBM projection, rather

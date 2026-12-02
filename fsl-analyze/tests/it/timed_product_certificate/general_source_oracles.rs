@@ -43,6 +43,10 @@ fn persistent_offset() -> World {
 }
 
 fn given_persistent_offset(lower: &str, upper: &str) -> World {
+    given_offset(lower, upper, true)
+}
+
+fn given_offset(lower: &str, upper: &str, give_cycle: bool) -> World {
     let package = timed_world::document(
         &["x", "y"],
         &[
@@ -53,6 +57,12 @@ fn given_persistent_offset(lower: &str, upper: &str) -> World {
     );
     let claims = every_claim("Lower", "c.phase = 1", "", lower)
         + &every_claim("Upper", "c.phase = 1", "", upper);
+    let cycle_delays = if give_cycle {
+        "delay M::Call::down ~ discrete { 500 us: 1 };\n\
+         delay M::Call::up ~ discrete { 500 us: 1 };\n"
+    } else {
+        ""
+    };
     let body = format!(
         "{}\
          unit us : Time = rational(1, 1000000) * s;\n\
@@ -66,9 +76,7 @@ fn given_persistent_offset(lower: &str, upper: &str) -> World {
          time invariant TrueTime when {{ self.phase = 1 }} {{ self.y <= 1 ms }}\n\
          time invariant FalseTime when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
          delay M::Call::setup ~ discrete {{ 0 ms: 1, 500 us: 1, 1 ms: 1 }};\n\
-         delay M::Call::down ~ discrete {{ 500 us: 1 }};\n\
-         delay M::Call::up ~ discrete {{ 500 us: 1 }};\n\
-         {claims}",
+         {cycle_delays}{claims}",
         timed_world::DENSE,
     );
     timed_world::world(&package, PROFILES, &body)
@@ -80,7 +88,7 @@ fn general_given_persistent_offset_conditions_support_and_certifies_both_bounds(
     let world = given_persistent_offset(">= rational(1, 2)", "<= rational(1, 2)");
     for name in ["Lower", "Upper"] {
         let proof = general_proof(&world, name, &ratio(1, 2));
-        assert_eq!(proof["scale"], json!(2));
+        assert_eq!(proof["objective"]["timed"]["scale"], "2");
         rejects_changed_bound(&world, name, &proof);
     }
 }
@@ -91,6 +99,16 @@ fn general_given_persistent_offset_replays_strict_refutations() {
     let world = given_persistent_offset(">= rational(3, 4)", "<= rational(1, 4)");
     for name in ["Lower", "Upper"] {
         let proof = general_refutation(&world, name);
+        rejects_changed_bound(&world, name, &proof);
+    }
+}
+
+#[trace("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-49", "FR-921-AC-33")]
+#[test]
+fn general_mixed_persistent_offset_preserves_given_setup_then_free_cycle() {
+    let world = given_offset(">= rational(1, 2)", "<= rational(1, 2)", false);
+    for name in ["Lower", "Upper"] {
+        let proof = general_proof(&world, name, &ratio(1, 2));
         rejects_changed_bound(&world, name, &proof);
     }
 }
