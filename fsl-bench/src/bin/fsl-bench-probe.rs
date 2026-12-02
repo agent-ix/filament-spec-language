@@ -12,6 +12,7 @@
 //! fsl-bench-probe check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N>   # one check, one process
 //! fsl-bench-probe eval <N>                  # one f0 call on an N-chain
 //! fsl-bench-probe model <types> <depth> <members> # record counts, outcomes
+//! fsl-bench-probe model-widening <normalize|assemble> <types> # one-shot scaling sample
 //! fsl-bench-probe mc <axis> <sizes...>      # one model-check, reach, key or sample run
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
@@ -45,7 +46,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
     );
     ExitCode::from(2)
 }
@@ -503,6 +504,57 @@ fn probe_model(shape: ModelShape, members: usize) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// One normalization or assembly sample of the widening-redefinition shape.
+/// Fixture construction stays outside the timed region.
+/// `#[string_edge]`: `mode` selects which widening operation to measure.
+#[string_edge]
+#[implements("NFR-141-AC-16")]
+fn probe_model_widening(mode: &str, types: usize) -> ExitCode {
+    if !model::WIDENING_REDEFINITION_TYPES.contains(&types) {
+        eprintln!(
+            "widening-redefinition types must be one of {:?}",
+            model::WIDENING_REDEFINITION_TYPES
+        );
+        return ExitCode::from(2);
+    }
+
+    match mode {
+        "normalize" => {
+            let document = model::widening_redefinitions_document(types);
+            let domain_package = match model::intake(&model::offer(document)) {
+                Ok(package) => std::sync::Arc::new(package),
+                Err(failure) => {
+                    eprintln!("widening package intake refused: {failure:?}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let started = Instant::now();
+            let _view = model::view_for_large_shape(&domain_package);
+            println!(
+                "model.widening.normalize types={types} records={} elapsed_us={}",
+                domain_package.records.len(),
+                started.elapsed().as_micros()
+            );
+        }
+        "assemble" => {
+            let fixture = check::widening_assembly_fixture(types);
+            let started = Instant::now();
+            let package = match check::assemble_widening_model(fixture) {
+                Ok(package) => package,
+                Err(refusal) => {
+                    eprintln!("widening model assembly refused: {refusal:?}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let elapsed = started.elapsed().as_micros();
+            check::assert_widening_assembly_shape(&package, types);
+            println!("model.widening.assemble types={types} elapsed_us={elapsed}");
+        }
+        _ => return usage(),
+    }
+    ExitCode::SUCCESS
+}
+
 /// One parse of `functions` declarations with every S1 limit raised to fit
 /// it: wall time and outcome.
 fn probe_parse_volume(functions: usize, session: &ParseSession) -> ExitCode {
@@ -800,6 +852,10 @@ fn main() -> ExitCode {
             (Some(types), Some(depth), Some(members)) => {
                 probe_model(ModelShape { types, depth }, members)
             }
+            _ => usage(),
+        },
+        Some("model-widening") => match (arguments.get(1), size(arguments.get(2))) {
+            (Some(mode), Some(types)) => probe_model_widening(mode, types),
             _ => usage(),
         },
         Some("mc") => match arguments.get(1) {

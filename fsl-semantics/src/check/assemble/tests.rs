@@ -4423,10 +4423,11 @@ fn a_child_of_a_refused_composite_parent_is_a_consequence() {
     assert_eq!(invalid.declaration, "Parent");
 }
 
-/// Relaxing a widened redefinition leaves unrelated fields alone and batches
-/// identical redefinitions in other types.
+/// Relaxing a widened redefinition batches equivalent descendant fields and
+/// leaves fields on unrelated redefinition chains unchanged.
+#[trace("NFR-141-AC-16")]
 #[test]
-fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
+fn relaxing_a_widening_batches_equivalent_descendants() {
     use filament_semantic_value::declaration::{FieldDeclaration, FieldRef, ObjectTypeDeclaration};
     let id = |byte: u8| {
         EffectiveId::new(
@@ -4463,14 +4464,14 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
         ],
     )
     .with_supertypes(vec![a.clone()]);
-    let sibling = ObjectTypeDeclaration::new(
+    let second_child = ObjectTypeDeclaration::new(
         c,
         "M::C",
         vec![FieldDeclaration::new("x", int(7), Presence::Required)
             .with_redefines(FieldRef::new(a.clone(), "x"))],
     )
     .with_supertypes(vec![a.clone()]);
-    let mut types = vec![parent, child, sibling];
+    let mut types = vec![parent, child, second_child];
     assert!(super::relax_widening(
         &mut types,
         "M::B",
@@ -4490,7 +4491,7 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
     assert_eq!(
         types[2].attributes()[0].value_type(),
         &int(5),
-        "an identical redefinition in another type is batched"
+        "an equivalent widening of the same field is relaxed in the same pass"
     );
 }
 
