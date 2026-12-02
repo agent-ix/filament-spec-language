@@ -139,6 +139,9 @@ pub(super) fn item<'a>(
         crate::zone_check::manifest::BACKEND_ID,
         move |cancel| {
             let simulation = super::request::simulation(&analysis.model, binding, &limits);
+            let Some(replay_subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
+                return EngineReport::Refused(Refusal::Failed(BROKEN));
+            };
             let certificate_simulation = simulation.clone();
             let system = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
                 Ok(system) => system,
@@ -213,7 +216,7 @@ pub(super) fn item<'a>(
             }
             let reproduced = match &outcome {
                 crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) => {
-                    task_counterexample(&product, &refutation.trace, &claim)
+                    task_counterexample(&product, &replay_subject, &refutation.trace, &claim)
                 }
                 crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
             };
@@ -302,6 +305,7 @@ pub(super) fn item<'a>(
 
 fn task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
+    replay_subject: &fsl_replay::CheckedSubject<'_>,
     trace: &fsl_eval::simulation::model::TaskProductTrace,
     claim: &OccurrenceKey,
 ) -> Option<(
@@ -375,9 +379,12 @@ fn task_counterexample(
         fsl_replay::TraceAlphabet::Task,
         &operations,
         |read| match read {
-            fsl_replay::ReadCounterexample::Task(payload) => {
-                readmit_task_counterexample(product, payload)
-            }
+            fsl_replay::ReadCounterexample::Task(payload) => readmit_task_counterexample(
+                replay_subject,
+                claim,
+                product.source().max_clocks(),
+                payload,
+            ),
             fsl_replay::ReadCounterexample::Model(_) => Ok(false),
         },
     )
@@ -386,7 +393,9 @@ fn task_counterexample(
 }
 
 fn readmit_task_counterexample(
-    product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
+    subject: &fsl_replay::CheckedSubject<'_>,
+    claim: &OccurrenceKey,
+    max_clocks: std::num::NonZeroU64,
     counterexample: &fsl_replay::TemporalCounterexample<fsl_replay::TaskProductTransition>,
 ) -> Result<bool, fsl_replay::TemporalCounterexampleReadRefusal> {
     let Some(lasso_entry) = counterexample.lasso.as_ref().map(|lasso| lasso.entry) else {
@@ -408,7 +417,7 @@ fn readmit_task_counterexample(
     if miss_positions.len() != 1 || miss_positions[0] >= lasso_entry {
         return Ok(false);
     }
-    match fsl_replay::replay_task_product_trace(product, counterexample) {
+    match fsl_replay::replay_task_product_trace(subject, claim, max_clocks, counterexample) {
         Ok(()) => Ok(true),
         Err(fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
             pointer,

@@ -140,6 +140,19 @@ pub enum TemporalCounterexampleReadRefusal {
 /// rebuilt product.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TaskProductTraceReplayRefusal {
+    /// The native claim does not select one release-backed task set in the
+    /// checked source package.
+    #[error("task-product replay cannot resolve the checked schedulability claim")]
+    Claim,
+    /// Initial subject admission refused before task execution.
+    #[error("task-product replay subject admission refused: {0}")]
+    Admission(#[from] fsl_semantics::model::observation::AdmissionFailure),
+    /// The selected release model has no admitted timed reading.
+    #[error("task-product replay timed subject refused: {0}")]
+    Timed(#[from] fsl_eval::simulation::model::TimedSubjectRefusal),
+    /// The checked declarations cannot form the selected task product.
+    #[error("task-product replay plan refused: {0}")]
+    Plan(#[from] fsl_eval::simulation::model::TaskProductPlanRefusal),
     /// The supplied typed counterexample uses the model transition alphabet.
     #[error("task-product replay received another trace alphabet at {pointer}")]
     TraceAlphabet {
@@ -187,7 +200,9 @@ pub struct TaskProductCounterexampleDocument {
 /// checked by the product's FR-237 replay path.
 #[allow(private_bounds)] // Only FR-364 subject transitions with canonical spelling are accepted.
 pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
-    product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
+    subject: &crate::certificate::subject::CheckedSubject<'_>,
+    claim: &OccurrenceKey,
+    max_clocks: std::num::NonZeroU64,
     counterexample: &TemporalCounterexample<T>,
 ) -> Result<(), TaskProductTraceReplayRefusal> {
     if TypeId::of::<T>() != TypeId::of::<TaskProductTransition>() {
@@ -203,6 +218,49 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             pointer: format!("{}/transition/type", step.site.pointer()),
         });
     }
+    let crate::certificate::subject::SubjectPackage::Source { package, .. } = subject.package
+    else {
+        return Err(TaskProductTraceReplayRefusal::Claim);
+    };
+    let tasks = package.graph().task_sets();
+    let checked_claim = tasks
+        .claims()
+        .iter()
+        .find(|selected| {
+            selected.occurrence().as_ref() == Some(claim)
+                && matches!(
+                    selected.claim,
+                    fsl_semantics::check::ScheduleClaim::Schedulable(_)
+                )
+        })
+        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
+    let task_set = tasks
+        .task_set_of(checked_claim)
+        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
+    let mut releases = tasks
+        .releases()
+        .iter()
+        .filter(|release| release.task_set() == task_set.name);
+    let first = releases
+        .next()
+        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
+    let model = first.operation().model();
+    let package_identity = &first.operation().key().package;
+    if releases.any(|release| {
+        release.operation().model() != model
+            || &release.operation().key().package != package_identity
+    }) {
+        return Err(TaskProductTraceReplayRefusal::Claim);
+    }
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation())?
+        .with_proof_bounds(&subject.proof_bounds);
+    let timed = fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
+        &system,
+        model,
+        package_identity,
+        max_clocks,
+    )?;
+    let product = fsl_eval::simulation::model::TaskProductSystem::new(timed, &checked_claim.name)?;
     let mut steps = Vec::with_capacity(counterexample.prefix.len());
     for (index, step) in counterexample.prefix.iter().enumerate() {
         let Some(delay) = step.delay.clone() else {

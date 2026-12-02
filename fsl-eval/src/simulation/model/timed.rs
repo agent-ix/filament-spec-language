@@ -811,6 +811,20 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Self::build(system, model, Some(package), DEFAULT_MAX_CLOCKS)
     }
 
+    /// The timed model selected by package and alias, under the caller's
+    /// existing bound on live clocks.
+    ///
+    /// # Errors
+    /// As [`Self::with_max_clocks`].
+    pub fn in_package_with_max_clocks(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: &str,
+        max_clocks: std::num::NonZeroU64,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, Some(package), max_clocks)
+    }
+
     /// [`Self::in_package`] over the model a claim states its subject on.
     ///
     /// # Errors
