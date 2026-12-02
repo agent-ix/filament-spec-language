@@ -168,9 +168,9 @@ For an elapsed-quantile objective:
   class of every free identity in every row, nothing pruned by dominance, no
   row repeated, and a row missing a class refuses;
 - the canonical encoding of a class delta is `{steps, rank}` with `rank`
-  numbered densely from 0 (0 in an integer-point region and for the first
-  of the identities placed in an open region, equal delays sharing one rank)
-  and a saturated region's identities numbered by their weak order; the row
+  numbered densely from 0 among the identities of equal `steps` (equal delays
+  share one rank, so every identity in an integer-point region has rank 0, and
+  a saturated region's identities are numbered by their weak order); the row
   order is by the given vector (numeric, FR-196), and within a row by the
   free deltas in `free` identity order, each read as the pair `(steps, rank)`
   in ascending numeric order, so `{1, 0}` precedes `{1, 1}` precedes `{2, 0}`;
