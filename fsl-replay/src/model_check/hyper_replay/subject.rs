@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checked claim bindings for independent hyper counterexample reading.
+
+use std::borrow::Cow;
+
+use filament_exact::{Cancel, ScalarLimits, ValueType};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::hyper::{CheckedStepMatch, ParameterBinding};
+use fsl_eval::simulation::model::{CheckedHyperLetters, ModelSystem};
+use fsl_semantics::check::CheckedHyperClause;
+
+use crate::certificate::subject::{CheckedSubject, SubjectPackage};
+use crate::execute::ReplayRefusal;
+
+use super::{shape_error, HyperReplay};
+
+/// The checked owner and native per-alias bindings of one hyper claim.
+/// Alias order and semantic readers are reconstructed from `claim`.
+pub struct HyperReplayRequest<'p, 'r> {
+    /// Original checked inputs, one per alias in declaration order.
+    pub subjects: Vec<CheckedSubject<'p>>,
+    /// The authored claim occurrence within the checked owner.
+    pub claim: OccurrenceKey,
+    /// The selected native parameter names and universe keys, in declaration order.
+    pub instance: Vec<(String, String)>,
+    /// Original bound for rebuilding the checked temporal positions.
+    pub position_limit: u64,
+    /// Original per-expression accounting limits.
+    pub meter: ScalarLimits,
+    /// Original witness-set bound.
+    pub max_witness_set: u64,
+    /// Original reachable-state bound for closed execution replay.
+    pub max_states: u64,
+    /// Original invocation cancellation handle.
+    pub cancel: &'r Cancel,
+}
+
+fn same_owner(left: SubjectPackage<'_>, right: SubjectPackage<'_>) -> bool {
+    match (left, right) {
+        (
+            SubjectPackage::Source { package: left, .. },
+            SubjectPackage::Source { package: right, .. },
+        ) => std::ptr::eq(left, right),
+        (SubjectPackage::Package(left), SubjectPackage::Package(right)) => {
+            std::ptr::eq(left, right)
+        }
+        _ => false,
+    }
+}
+
+/// Own all derived readers for the duration of one checker operation.
+pub(super) fn with_replay<T>(
+    request: &HyperReplayRequest<'_, '_>,
+    read: impl FnOnce(&HyperReplay<'_, '_>) -> Result<T, ReplayRefusal>,
+) -> Result<T, ReplayRefusal> {
+    let named = &request.instance;
+    let first = request
+        .subjects
+        .first()
+        .ok_or_else(|| shape_error("no hyper subject"))?;
+    if request
+        .subjects
+        .iter()
+        .any(|subject| !same_owner(first.package, subject.package))
+    {
+        return Err(shape_error(
+            "hyper subject belongs to another checked owner",
+        ));
+    }
+    let clause = match first.package {
+        SubjectPackage::Source { package, .. } => Cow::Borrowed(
+            package
+                .graph()
+                .hyper_clauses()
+                .iter()
+                .find(|clause| clause.assembled_occurrence() == Some(&request.claim))
+                .ok_or_else(|| shape_error("claim does not select a checked hyper clause"))?,
+        ),
+        SubjectPackage::Package(owner) => Cow::Owned(
+            owner
+                .hyper_clause_with_source(&request.claim, request.position_limit)
+                .map_err(|failure| match failure.pending_fact() {
+                    Some((fact, node)) => {
+                        super::refused(super::ModelTraceRefusal::PendingClauseForm {
+                            clause_node: request.claim.node().clone(),
+                            fact,
+                            node: node.clone(),
+                        })
+                    }
+                    None => shape_error("claim does not select an admitted hyper clause"),
+                })?
+                .0,
+        ),
+    };
+    if request.subjects.len() != clause.aliases().len() {
+        return Err(shape_error(
+            "hyper subject count differs from its checked aliases",
+        ));
+    }
+    let evaluator_clause = clause.evaluator_view();
+    let owned = request
+        .subjects
+        .iter()
+        .zip(clause.aliases())
+        .map(|(subject, alias)| {
+            let simulation = subject.simulation();
+            let system = match clause.package_subject_models() {
+                Some(models) => ModelSystem::for_hyper_alias_with_package_models(
+                    simulation,
+                    &evaluator_clause,
+                    alias.as_str(),
+                    models,
+                ),
+                None => ModelSystem::for_hyper_alias(simulation, &evaluator_clause, alias.as_str()),
+            }?;
+            Ok(system.with_proof_bounds(&subject.proof_bounds))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ReplayRefusal::Admission)?;
+    let slot = |alias: &str| {
+        clause
+            .aliases()
+            .iter()
+            .position(|known| known.as_str() == alias)
+            .ok_or_else(|| shape_error("checked hyper alias is absent"))
+    };
+    let systems = clause
+        .quantifiers()
+        .iter()
+        .map(|quantifier| Ok(&owned[slot(quantifier.alias.as_str())?]))
+        .collect::<Result<Vec<_>, ReplayRefusal>>()?;
+    if named.len() != clause.parameters().len() {
+        return Err(shape_error(
+            "instance differs from checked hyper parameters",
+        ));
+    }
+    let parameters = clause
+        .parameters()
+        .iter()
+        .map(|parameter| {
+            Ok((
+                &parameter.name,
+                &parameter.object,
+                &owned[slot(parameter.alias.as_str())?],
+            ))
+        })
+        .collect::<Result<Vec<_>, ReplayRefusal>>()?;
+    // Admission precedence applies across all parameters before any key is selected.
+    for (_, object, system) in &parameters {
+        system.check_parameter_bound(object).map_err(|refusal| {
+            super::refused(super::ModelTraceRefusal::NotSimulated(Box::new(refusal)))
+        })?;
+    }
+    if owned.iter().any(|system| !system.has_initial_state()) {
+        return Err(super::refused(super::ModelTraceRefusal::OverBinding));
+    }
+    for (_, object, system) in &parameters {
+        if let Some(conflict) = system.identity_conflict(object) {
+            return Err(super::refused(super::ModelTraceRefusal::NotSimulated(
+                Box::new(fsl_eval::simulation::NotSimulated::ConflictingIdentity(
+                    Box::new(conflict),
+                )),
+            )));
+        }
+    }
+    let populations = parameters
+        .iter()
+        .map(|(_, object, system)| {
+            system
+                .instances(&ValueType::Reference((*object).clone()))
+                .map_err(|refusal| {
+                    super::refused(super::ModelTraceRefusal::NotSimulated(Box::new(refusal)))
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if populations.iter().any(Vec::is_empty) {
+        return Err(super::refused(super::ModelTraceRefusal::OverBinding));
+    }
+    let instance = parameters
+        .iter()
+        .zip(populations)
+        .zip(named)
+        .map(|(((parameter, _, _), population), (name, key))| {
+            if *parameter != name {
+                return Err(shape_error(
+                    "instance parameter differs from checked declaration order",
+                ));
+            }
+            let instance = population
+                .into_iter()
+                .find(|instance| &instance.key == key)
+                .ok_or_else(|| {
+                    shape_error("instance key is outside its checked parameter population")
+                })?;
+            Ok(ParameterBinding {
+                parameter: name.clone(),
+                instance,
+            })
+        })
+        .collect::<Result<Vec<_>, ReplayRefusal>>()?;
+    let input = first.simulation().input;
+    let letters =
+        CheckedHyperLetters::for_evaluator(input.evaluator, &evaluator_clause, systems.clone())
+            .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;
+    let matcher = CheckedStepMatch::for_evaluator(input.evaluator, &evaluator_clause);
+    read(&HyperReplay {
+        clause: &clause,
+        evaluator_clause: evaluator_clause.clone(),
+        systems,
+        instance: &instance,
+        letters: &letters,
+        matcher: &matcher,
+        meter: request.meter,
+        max_witness_set: request.max_witness_set,
+        max_states: request.max_states,
+        cancel: request.cancel,
+    })
+}
+
+/// Build the execution descriptor and systems from the checked HP-1 occurrence.
+pub(super) fn with_relation<T>(
+    request: &HyperReplayRequest<'_, '_>,
+    read: impl FnOnce(&super::ModelRelationReplayInput<'_, '_>) -> Result<T, ReplayRefusal>,
+) -> Result<T, ReplayRefusal> {
+    use fsl_eval::simulation::model::ModelRelationDescriptor;
+    use fsl_package::AnalysisView;
+
+    if !request.instance.is_empty() {
+        return Err(shape_error(
+            "a checked relation has no hyper parameter instance",
+        ));
+    }
+    let first = request
+        .subjects
+        .first()
+        .ok_or_else(|| shape_error("no relation subject"))?;
+    if request
+        .subjects
+        .iter()
+        .any(|subject| !same_owner(first.package, subject.package))
+    {
+        return Err(shape_error(
+            "relation subject belongs to another checked owner",
+        ));
+    }
+    let relation = match first.package {
+        SubjectPackage::Source { package, .. } => {
+            let selected = package
+                .graph()
+                .step_relations()
+                .iter()
+                .find(|relation| relation.occurrence() == Some(&request.claim))
+                .ok_or_else(|| shape_error("claim does not select a checked relation"))?;
+            ModelRelationDescriptor::of_source(package, selected).map_err(ReplayRefusal::Fault)?
+        }
+        SubjectPackage::Package(owner) => {
+            let package = owner.package();
+            let row = package
+                .claim_names()
+                .iter()
+                .find(|row| {
+                    package.node_key(&row.declaration).as_ref() == Some(request.claim.node())
+                        && row.occurrence.ordinal == request.claim.origin().ordinal()
+                        && row.occurrence.role == fsl_package::CheckedOccurrenceRole::Claim
+                })
+                .ok_or_else(|| shape_error("claim does not select an admitted relation"))?;
+            let selected = fsl_package::ClaimOccurrence {
+                declaration: row.declaration.clone(),
+                occurrence: row.occurrence.clone(),
+            };
+            let form = package
+                .model_relation_form(&selected)
+                .map_err(|_| shape_error("admitted relation form does not read"))?;
+            ModelRelationDescriptor::of_package(package, &form)
+                .map_err(|_| shape_error("admitted relation execution bindings do not read"))?
+        }
+    };
+    if relation.aliases().len() != request.subjects.len() {
+        return Err(shape_error(
+            "relation subject count differs from its checked aliases",
+        ));
+    }
+    let owned = request
+        .subjects
+        .iter()
+        .zip(relation.aliases())
+        .map(|(subject, alias)| {
+            let identity = relation
+                .model_package_identity(alias)
+                .ok_or_else(|| shape_error("checked relation alias has no model identity"))?;
+            ModelSystem::for_model_identity(subject.simulation(), identity)
+                .map(|system| system.with_proof_bounds(&subject.proof_bounds))
+                .map_err(ReplayRefusal::Admission)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let systems = relation
+        .execution_aliases()
+        .iter()
+        .map(|alias| {
+            let index = relation
+                .aliases()
+                .iter()
+                .position(|known| known == alias)
+                .ok_or_else(|| shape_error("checked execution alias has no subject"))?;
+            Ok(&owned[index])
+        })
+        .collect::<Result<Vec<_>, ReplayRefusal>>()?;
+    let input = first.simulation().input;
+    read(&super::ModelRelationReplayInput {
+        relation: &relation,
+        evaluator: input.evaluator,
+        systems,
+        meter: request.meter,
+        cancel: request.cancel,
+    })
+}
