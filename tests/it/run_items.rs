@@ -1514,6 +1514,65 @@ fn items_take_the_most_severe_exit_and_their_own_budgets() {
     }
 }
 
+/// FR-651-AC-4: `accounting` set to exactly the units one `seven` call
+/// consumes completes `seven` in both of two identical items, and one unit
+/// fewer leaves the first item incomplete. The units one call consumes are
+/// found by bisecting `work_units` over a request holding ONE `seven` item, so
+/// a budget shared by the two items (twice the units) would not pass.
+#[test]
+#[trace("TC-1711", "FR-651-AC-4")]
+fn items_complete_with_exactly_the_units_one_call_consumes() {
+    let directory = tempfile::tempdir().unwrap();
+    write_cases(directory.path());
+    extend_unit(
+        directory.path(),
+        "function seven using v(): Int[0, 9] pure { 7 }\n",
+    );
+    let seven = json!({"call": {"function": "seven", "arguments": []}});
+    let kinds = |units: u64, selections: Vec<Value>| {
+        let output = request(
+            directory.path(),
+            "items",
+            json!({"observations": observations(), "accounting": {"work_units": units},
+                "selections": selections}),
+        );
+        let document = items_document(&output);
+        document["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                item["result"]["outcome"]["kind"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let one_completes = |units: u64| kinds(units, vec![seven.clone()]) == ["completed"];
+    let (mut stops, mut completes_at) = (0_u64, 1000_u64);
+    assert!(!one_completes(stops), "zero units stop the call");
+    assert!(one_completes(completes_at), "a thousand units complete it");
+    while completes_at - stops > 1 {
+        let middle = stops + (completes_at - stops) / 2;
+        if one_completes(middle) {
+            completes_at = middle;
+        } else {
+            stops = middle;
+        }
+    }
+    let just_enough = completes_at;
+    assert!(just_enough > 0);
+    let twice = vec![seven.clone(), seven];
+    assert_eq!(
+        kinds(just_enough, twice.clone()),
+        ["completed", "completed"],
+        "each item has its own budget of {just_enough} units"
+    );
+    let short = kinds(just_enough - 1, twice);
+    assert_eq!(short[0], "incomplete", "{short:?}");
+}
+
 /// FR-652-AC-1: a `context` selection is read and reaches FR-106 admission,
 /// which refuses an object invariant selected by `Context` (FR-106-AC-46).
 #[test]

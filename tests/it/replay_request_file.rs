@@ -647,3 +647,51 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
     .expect("the caller's value replaces the request's");
     assert_eq!(replayed.exit_code, 0, "{}", replayed.value);
 }
+
+/// FR-255-AC-52: a native replay opens no refinement system, so a caller
+/// override or a request `stage_limits` entry `analysis.retained_bytes` is
+/// refused naming it, and the request without it replays.
+#[test]
+#[trace("FR-255-AC-52")]
+fn a_replay_run_refuses_analysis_retained_bytes() {
+    use fsl_command::command::{run_with_overrides, RequestOverrides};
+    use fsl_foundation::Setting;
+    let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
+    let path = fixture.request_file(&fixture.package);
+    let control = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
+        .expect("the control replays");
+    assert_eq!(control.exit_code, 0, "{}", control.value);
+
+    let limits = BTreeMap::from([(Setting::AnalysisRetainedBytes, 1)]);
+    let error = run_with_overrides(
+        &path,
+        &RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+        &crate::negotiation::Fr290,
+    )
+    .expect_err("the override cannot be applied");
+    let envelope = error.value().unwrap();
+    assert_eq!(envelope["code"], "invalid-request", "{envelope}");
+    assert!(
+        envelope.to_string().contains("analysis.retained_bytes"),
+        "{envelope}"
+    );
+
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["stage_limits"] = json!({"analysis.retained_bytes": "1"});
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let error = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
+        .expect_err("the request entry cannot be applied");
+    let envelope = error.value().unwrap();
+    assert_eq!(envelope["code"], "invalid-request", "{envelope}");
+    assert!(
+        envelope.to_string().contains("unknown-member"),
+        "{envelope}"
+    );
+    assert!(
+        envelope.to_string().contains("analysis.retained_bytes"),
+        "{envelope}"
+    );
+}

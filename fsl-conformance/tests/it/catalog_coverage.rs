@@ -761,6 +761,12 @@ fn try_compile_plan_root(
 ) -> Result<Value, Refusal> {
     let identity = SourceIdentity::new("catalog-source", name);
     let package_name = LibraryName::new("catalog-source").expect("package name");
+    let mut limits = SpineLimits::default();
+    // This generated plan graph exceeds the default while the strict reader
+    // exhaustively walks each root to prove no use-location application is
+    // uncovered. Give this handoff a bounded allowance; other cases keep the
+    // default.
+    limits.imports.work = 10_000_000;
     let root = emit_plan_root(
         &PlanRootRequest {
             source: &identity,
@@ -768,7 +774,7 @@ fn try_compile_plan_root(
             bytes: source.as_bytes(),
             packages: inputs,
             package_name: &package_name,
-            limits: SpineLimits::default(),
+            limits,
             clause,
             target,
             settings: &TimingObligationSettings::default(),
@@ -805,7 +811,11 @@ fn try_compile_plan_root(
 /// Compiles and reads a case's source over the domain packages it selects,
 /// with what its request supplies.
 fn try_compile_case(case: &Case) -> Result<Value, Refusal> {
-    let inputs = pool_with(case.documents);
+    let inputs = if case.supplies.monitor_plan.is_some() {
+        pool_of(case.documents.iter().copied())
+    } else {
+        pool_with(case.documents)
+    };
     try_compile_supplied(case.name, case.source, &inputs, case.supplies)
 }
 
@@ -909,7 +919,7 @@ fn monitor_plan_source_handoff_has_one_root_and_four_entry_functions() {
         .iter()
         .find(|case| case.name == "monitor-plan")
         .unwrap();
-    let inputs = pool_with(case.documents);
+    let inputs = pool_of(case.documents.iter().copied());
     let package = try_compile_supplied_inspecting(
         case.name,
         case.source,

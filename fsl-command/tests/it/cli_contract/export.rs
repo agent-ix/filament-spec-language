@@ -62,6 +62,47 @@ fn plain(path: &std::path::Path) -> super::Outcome {
     export(path, &RequestOverrides::default())
 }
 
+fn export_with_read_storage_limit(path: &std::path::Path, bound: u64) -> super::Outcome {
+    let limits =
+        std::collections::BTreeMap::from([(fsl_foundation::Setting::I2ReadStorageBytes, bound)]);
+    export(
+        path,
+        &RequestOverrides {
+            limits: Some(&limits),
+            ..RequestOverrides::default()
+        },
+    )
+}
+
+fn has_read_storage_refusal(outcome: &super::Outcome) -> bool {
+    outcome.document["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|diagnostic| diagnostic["details"]["setting"] == "i2.read_storage_bytes")
+}
+
+fn minimum_read_storage_bound(mut is_refused: impl FnMut(u64) -> bool) -> u64 {
+    let mut high = 1_u64;
+    while is_refused(high) {
+        assert!(
+            high < 16_777_216,
+            "fixture exceeds the published byte default"
+        );
+        high *= 2;
+    }
+    let mut low = 0;
+    while low + 1 < high {
+        let middle = low + (high - low) / 2;
+        if is_refused(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    high
+}
+
 /// FR-286-AC-22, FR-027: an assembled export writes one `export` outcome,
 /// success at S4, `result.kind` `exported`, exit 0.
 #[test]
@@ -72,6 +113,42 @@ fn an_assembled_export_exits_0() {
     let document = outcome.expect("export", "success", 0);
     assert_eq!(document["last_stage"], "S4", "{document}");
     assert_eq!(document["result"]["kind"], "exported", "{document}");
+}
+
+/// FR-255-AC-51: source export charges its generated package's measured
+/// strict-read heap bytes to the caller's independent byte setting.
+#[test]
+#[trace("TC-721", "TC-3300", "FR-255-AC-51", "FR-286-AC-42")]
+fn source_export_honors_exact_strict_read_storage_bounds() {
+    let (_case, path) = braking(COUNTER.as_bytes(), member());
+    let minimum = minimum_read_storage_bound(|bound| {
+        has_read_storage_refusal(&export_with_read_storage_limit(&path, bound))
+    });
+    assert!(minimum > 0);
+
+    for bound in [0, minimum - 1] {
+        let outcome = export_with_read_storage_limit(&path, bound);
+        let refusal = outcome.refused("export", 22, "stage_limit_exceeded");
+        assert_eq!(
+            refusal["details"]["setting"], "i2.read_storage_bytes",
+            "{}",
+            outcome.document
+        );
+        assert_eq!(refusal["details"]["bound"], bound.to_string());
+        assert!(refusal["details"]["actual"].as_str().is_some());
+        assert_eq!(refusal["details"]["kind"], "input-bytes-exceeded");
+        if let Some(path) = refusal["details"].get("path") {
+            assert!(
+                path.as_str().is_some_and(|path| path.starts_with('/')),
+                "package pointer must remain an RFC 6901 path: {}",
+                outcome.document
+            );
+        }
+    }
+
+    let exact = export_with_read_storage_limit(&path, minimum);
+    exact.expect("export", "success", 0);
+    assert!(!has_read_storage_refusal(&exact), "{}", exact.document);
 }
 
 /// A genuine assembled package reaches evidence admission, which reports

@@ -2728,21 +2728,7 @@ fn missing_reader_reference(
     let origin = owner.get("origin")?.clone();
     // TC-235 M05/M06: a transition's unresolved `from`, `to`, `trigger`,
     // `guard` or `emits` names the state machine, not the transition node.
-    let node = if operation_clause_reference {
-        let position = pointer
-            .strip_prefix("/types/")?
-            .split('/')
-            .next()?
-            .parse::<usize>()
-            .ok()?;
-        document
-            .tree
-            .get("types")?
-            .as_array()?
-            .get(position)?
-            .get("identity")?
-            .as_str()?
-    } else if transition_reference {
+    let node = if operation_clause_reference || transition_reference {
         let position = pointer
             .strip_prefix("/types/")?
             .split('/')
@@ -7542,45 +7528,19 @@ pub(crate) fn refusal_node(refusal: &ModelRefusal) -> Option<&str> {
     }
 }
 
-/// The source declaration count FR-154 normalization charges, including
-/// nested members that a partial typed read may omit after an earlier refusal.
+/// The declaration records FR-506 normalization charges, including source
+/// records that a partial typed read may omit after an earlier refusal.
+#[implements("FR-506-AC-1")]
 fn source_record_count(document: &Value) -> usize {
     let types = document.get("types").and_then(Value::as_array);
     let populations = document.get("populations").and_then(Value::as_array);
     let mut count = types.map_or(0, Vec::len) + populations.map_or(0, Vec::len);
     for type_value in types.into_iter().flatten() {
-        for member in [
-            "fields",
-            "operations",
-            "relationships",
-            "clauses",
-            "variants",
-        ] {
+        for member in ["fields", "operations", "relationships", "clauses"] {
             count += type_value
                 .get(member)
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-        }
-        // FR-506: an operation's parameters, result and frame entries
-        // (`modifies`, `creates`, `deletes`) are records too.
-        for operation in type_value
-            .get("operations")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            count += operation
-                .get("params")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            count += usize::from(operation.get("returns").is_some());
-            for entry in ["modifies", "creates", "deletes"] {
-                count += operation
-                    .get("frame")
-                    .and_then(|frame| frame.get(entry))
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-            }
         }
     }
     count
@@ -8237,6 +8197,29 @@ fn inherit_process_identity_fields(records: &mut [DomainPackageRecord]) {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-506-AC-1")]
+    #[test]
+    fn source_record_count_excludes_nested_operation_members_and_variant_cases() {
+        let document = serde_json::json!({
+            "types": [{
+                "fields": [{}],
+                "operations": [{
+                    "params": [{}],
+                    "returns": {},
+                    "frame": {
+                        "modifies": [{}],
+                        "creates": [{}],
+                        "deletes": [{}],
+                    },
+                }],
+                "variants": [{}, {}],
+            }],
+            "populations": [{}],
+        });
+
+        assert_eq!(source_record_count(&document), 4);
+    }
 
     fn normalization_diagnostic_document(meaning: &str, target: &str) -> PackageDocument {
         let tree = serde_json::json!({
