@@ -161,10 +161,16 @@ pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) limits: super::CheckingLimits,
 }
 
+/// The checked syntheses and the `s3.nodes` units their claim bodies used,
+/// which the package's running total starts from (NFR-011: the bound is per
+/// checked package).
+pub(crate) type CheckedForms = (Vec<CheckedSynthesis>, u64);
+
+#[implements("FR-255-AC-54")]
 pub(crate) fn check_forms(
     forms: &[fsl_forms::SynthesisForm],
     context: SynthesisCheckContext<'_>,
-) -> Result<Vec<CheckedSynthesis>, Vec<SemanticCheckRefusal>> {
+) -> Result<CheckedForms, Vec<SemanticCheckRefusal>> {
     let SynthesisCheckContext {
         scope,
         signatures,
@@ -177,6 +183,7 @@ pub(crate) fn check_forms(
         limits,
     } = context;
     let mut checked = Vec::with_capacity(forms.len());
+    let mut nodes_used = 0_u64;
     for (index, form) in forms.iter().enumerate() {
         let location = super::lowering::synthesis_location(index, &form.name.name);
         let satisfies_location =
@@ -301,6 +308,7 @@ pub(crate) fn check_forms(
             Some(&ValueType::Boolean),
             &satisfies_location,
             limits,
+            &mut nodes_used,
         )
         .map_err(|refusal| vec![refusal])?;
         let (objective, objective_slot_names) = if let Some(objective) = &form.objective {
@@ -312,6 +320,7 @@ pub(crate) fn check_forms(
                 None,
                 &objective_location,
                 limits,
+                &mut nodes_used,
             )
             .map_err(|refusal| vec![refusal])?;
             if !is_numeric(body.root().value_type()) {
@@ -335,7 +344,7 @@ pub(crate) fn check_forms(
             plan,
         });
     }
-    Ok(checked)
+    Ok((checked, nodes_used))
 }
 
 /// The type `name` names in `unit`, which reads the package its own `model N`
@@ -366,7 +375,7 @@ fn is_numeric(value_type: &ValueType) -> bool {
     )
 }
 
-#[implements("FR-255-AC-41")]
+#[implements("FR-255-AC-41", "FR-255-AC-54")]
 fn check_expression(
     scope: &Scope,
     signatures: &Signatures,
@@ -375,13 +384,13 @@ fn check_expression(
     expected: Option<&ValueType>,
     location: &Location,
     limits: super::CheckingLimits,
+    nodes: &mut u64,
 ) -> Result<(CheckedBody, Vec<String>), SemanticCheckRefusal> {
-    let mut nodes = 0;
     let typer = Typer::new(
         scope,
         signatures,
         limits,
-        &mut nodes,
+        nodes,
         fsl_forms::ClauseKind::Body,
     );
     let mut meter = filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED);

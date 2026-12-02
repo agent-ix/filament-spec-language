@@ -2459,6 +2459,14 @@ fn temporal_declaration_index(origin: &str) -> Option<usize> {
         .ok()
 }
 
+/// The package-wide `s3.nodes` running total the declarations start from: the
+/// units the synthesis claim bodies already used (NFR-011: the bound is per
+/// checked package).
+#[implements("FR-255-AC-54")]
+const fn seed_nodes_used(synthesis_nodes: u64) -> u64 {
+    synthesis_nodes
+}
+
 impl PackageDeclarations {
     #[ix_trace_rs::string_edge]
     fn synthesis_domain_type(&self, name: &str) -> Option<ValueType> {
@@ -3464,7 +3472,7 @@ impl PackageDeclarations {
             .select_declared_ieee_profile(&signatures, has_ieee_literal)
             .map_err(|refusal| vec![refusal])?;
         let signatures = Signatures::new(signatures);
-        let checked_syntheses = synthesis::check_forms(
+        let (checked_syntheses, synthesis_nodes) = synthesis::check_forms(
             &self.synthesis_forms,
             synthesis::SynthesisCheckContext {
                 scope: &scope,
@@ -3907,7 +3915,9 @@ impl PackageDeclarations {
         // restoring `CheckingLimits::new`'s documented, package-wide `nodes`
         // bound (see `check::family::check_declaration_body`'s own doc for
         // why this, not a `Cell` or a second call, is the mechanism).
-        let mut nodes_used = 0_u64;
+        // The synthesis claim bodies are checked first and count against the
+        // same package-wide bound (FR-255-AC-54).
+        let mut nodes_used = seed_nodes_used(synthesis_nodes);
         // FR-218 "Requirements": each function's name and keyword, which a
         // `requires temporal` name that resolves to it names.
         let function_kinds: Vec<_> = self
@@ -10591,6 +10601,8 @@ impl FslCheckedGraph {
         target: ClauseExpressionTarget<'_>,
     ) -> Result<CheckedExpression, SemanticCheckRefusal> {
         let location = root(Origin::Expression);
+        // A single-expression entry: one expression per call, so a fresh
+        // counter is the whole bound, not a package total.
         let mut nodes = 0_u64;
         let typer = Typer::new(
             &self.scope,
