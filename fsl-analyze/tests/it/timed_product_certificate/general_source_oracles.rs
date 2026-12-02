@@ -2184,7 +2184,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
 fn general_undefined_replay_does_not_read_p_at_virtual_wait_positions() {
     let world = forced_loser_source_with_predicate(
         true,
-        "(c.y != rational(1, 2) ms or quotient(0) > 0) and quotient(2 - c.phase) > 0",
+        "c.y >= rational(1, 2) ms and quotient(c.phase * (2 - c.phase)) > 0",
     );
     let record = settle(&world, "Source");
     assert!(is_refuted(&record), "{:?}", record.settlement);
