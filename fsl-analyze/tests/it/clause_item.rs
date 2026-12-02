@@ -1496,3 +1496,37 @@ fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
         carried.get("i2.work_units").copied()
     );
 }
+
+/// FR-255-AC-57 at every site that builds a replay request: the source of
+/// each carries the run's limits through `replay_stage_limits()` and no
+/// site states an empty `stage_limits`. The state-graph and hyper-route
+/// sites need a whole model-check run to reach; this guards them (and the
+/// shape-based clause site) against reverting to an empty map.
+#[trace("FR-255-AC-57")]
+#[test]
+fn every_replay_request_site_carries_the_runs_stage_limits() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analyze");
+    let mut sites = 0;
+    for (file, expected) in [
+        ("clause_item.rs", 2),
+        ("state_graph_item.rs", 1),
+        ("hyper_route.rs", 1),
+    ] {
+        let source = std::fs::read_to_string(root.join(file)).expect("the site source");
+        let carried = source.matches("stage_limits: ").count();
+        let forwarded = source
+            .matches("stage_limits: ")
+            .count()
+            .min(source.matches(".replay_stage_limits()").count());
+        assert_eq!(carried, expected, "{file}: replay request sites");
+        assert_eq!(forwarded, expected, "{file}: every site forwards the helper");
+        assert!(
+            !source.contains("stage_limits: std::collections::BTreeMap::new()")
+                && !source.contains("stage_limits: Default::default()")
+                && !source.contains("stage_limits: BTreeMap::new()"),
+            "{file}: an empty stage_limits"
+        );
+        sites += carried;
+    }
+    assert_eq!(sites, 4);
+}
