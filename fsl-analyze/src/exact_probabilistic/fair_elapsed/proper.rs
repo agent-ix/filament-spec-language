@@ -166,6 +166,7 @@ fn allocation_refusal() -> ProductRefusal {
             "allocation-failed",
         ),
         limit: None,
+        allocation_requested: None,
     })
 }
 
