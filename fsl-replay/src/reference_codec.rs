@@ -976,28 +976,7 @@ impl Scope<'_, '_> {
         Ok(value.is_null())
     }
 
-    fn declaration_json(
-        &mut self,
-        declaration: &ReferenceDeclaration<'_>,
-    ) -> Result<Value, ReferenceCodecError> {
-        let node = declaration.node();
-        // The authenticated catalog has checked the entire flat object-type
-        // declaration shape; constructing this JSON never unfolds another node.
-        let mut path = self.array(node.path.len())?;
-        for segment in &node.path {
-            let filament_contract_model::CheckedNodePathSegment::Name(name) = segment else {
-                return Err(self.fail(ReferenceFailure::UnknownDeclaration));
-            };
-            path.push(Value::String(self.text(name)?));
-        }
-        let mut out = Map::new();
-        let package = Value::String(self.text(&node.package)?);
-        self.put(&mut out, "package", package)?;
-        self.put(&mut out, "path", Value::Array(path))?;
-        self.put(&mut out, "ordinal", Value::from(node.ordinal))?;
-        Ok(Value::Object(out))
-    }
-
+    #[implements("FSpec-FR-181-AC-21")]
     fn effective_json(&mut self, effective: &EffectiveId) -> Result<Value, ReferenceCodecError> {
         if effective.owner_chain().len() > self.max_depth {
             return Err(self.fail(ReferenceFailure::DepthLimit));
@@ -1480,48 +1459,35 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         result
     }
 
+    #[implements("FSpec-FR-181-AC-21", "FR-741-AC-7", "FR-286-AC-41")]
     fn reference_in(
         &self,
         value: &Value,
         purpose: ReferencePurpose,
         scope: &mut Scope<'_, 'm>,
     ) -> Result<Value, ReferenceCodecError> {
-        let (backend_input, native_output, hex_input, membership) = match purpose {
-            ReferencePurpose::Encode => (false, false, false, false),
-            ReferencePurpose::EncodeWire => (false, false, true, false),
-            ReferencePurpose::Restore => (true, true, true, true),
-            ReferencePurpose::InspectBackend => (true, false, true, false),
+        let (native_output, hex_input, membership) = match purpose {
+            ReferencePurpose::Encode => (false, false, false),
+            ReferencePurpose::EncodeWire => (false, true, false),
+            ReferencePurpose::Restore => (true, true, true),
+            ReferencePurpose::InspectBackend => (false, true, false),
         };
         let map = scope.closed(value, &["type", "universe", "object_type", "identity"])?;
         if map["type"].as_str() != Some("reference") {
             return Err(scope.fail(ReferenceFailure::MalformedWire));
         }
         let declaration = scope.member("object_type", |s| {
-            let wire_node = if backend_input {
-                Some(s.node(&map["object_type"], 0)?)
-            } else {
-                if self.catalog.snapshot_models().is_none() {
-                    s.validate_effective(&map["object_type"])?;
-                }
-                None
-            };
+            if self.catalog.snapshot_models().is_none() {
+                s.validate_effective(&map["object_type"])?;
+            }
             for declaration in self.catalog.declarations() {
                 let previous = s.normalization_owner;
-                if !backend_input {
-                    if let Some(owner) = declaration.normalization_owner() {
-                        s.normalization_owner = Some(owner);
-                        s.validate_effective(&map["object_type"])?;
-                    }
+                if let Some(owner) = declaration.normalization_owner() {
+                    s.normalization_owner = Some(owner);
+                    s.validate_effective(&map["object_type"])?;
                 }
                 s.work(1)?;
-                let matches = if let Some(wire) = &wire_node {
-                    let candidate = s.declaration_json(declaration)?;
-                    // Both shapes were traversed/charged before this complete
-                    // comparison; declaration paths are authenticated and flat.
-                    s.same_json(&candidate, wire)?
-                } else {
-                    s.effective_matches(&map["object_type"], declaration.effective())?
-                };
+                let matches = s.effective_matches(&map["object_type"], declaration.effective())?;
                 if matches {
                     if let Some(owner) = declaration.normalization_owner() {
                         s.normalization_owner = Some(owner);
@@ -1556,11 +1522,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 Err(s.fail(ReferenceFailure::IncompatibleUniverse))
             });
         }
-        let object_type = if native_output {
-            scope.effective_json(declaration.effective())?
-        } else {
-            scope.declaration_json(declaration)?
-        };
+        let object_type = scope.effective_json(declaration.effective())?;
         if membership {
             scope.member("identity", |scope| {
                 self.restored_membership(&object, &object_type, &universe, scope)
@@ -2763,6 +2725,7 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-39")]
     #[test]
     #[trace("FR-940-AC-62")]
+    #[trace("FSpec-FR-181-AC-21")]
     fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         use super::{reference_fixture, ReferenceCodec};
         use filament_checked::key::DeclarationKey;
@@ -3049,18 +3012,12 @@ mod tests {
             }) if pointer == "/identity"
         ));
         assert_eq!(wire["identity"], "e99baaf09f99826162");
-        let actual_node = read
-            .admitted()
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| {
-                node.node_tag.as_ref() == "model" && node.semantic_form.as_ref() == "object_type"
-            })
-            .expect("actual admitted declaration");
         assert_eq!(
             wire["object_type"],
-            serde_json::to_value(&actual_node.node_id).unwrap()
+            json!({"owner_effective_type": null, "original": {
+                "package": reference_fixture::PACKAGE_IDENTITY,
+                "node": "ix://example/config-version/ConfigVersion"
+            }})
         );
         assert_eq!(
             codec
@@ -3572,6 +3529,278 @@ mod tests {
         assert_eq!(pointer, "");
     }
 
+    #[trace("FSpec-FR-181-AC-21", "FR-741-AC-7", "FR-286-AC-41")]
+    #[test]
+    fn every_reference_purpose_preserves_the_effective_declaration_and_exact_identity() {
+        use super::ReferencePurpose;
+        use serde_json::json;
+
+        let provider: serde_json::Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/backend-provider-v1/schema.json")
+                .expect("published backend-provider schema"),
+        )
+        .unwrap();
+        let package: serde_json::Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/checked-package-v2/schema.json")
+                .expect("published checked-package schema"),
+        )
+        .unwrap();
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_document("urn:filament:backend-provider:v1".to_owned(), provider)
+            .with_document("urn:filament:checked-package:v2".to_owned(), package)
+            .compile(&json!({"$ref": "urn:filament:backend-provider:v1#/$defs/TypedValue"}))
+            .unwrap();
+        with_carrier_codec(|codec| {
+            let native = json!({"type": "reference", "identity": "carrier",
+                "universe": {"package": super::reference_fixture::PACKAGE_IDENTITY,
+                    "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
+                    "ordinal": 0},
+                "object_type": {"owner_effective_type": null, "original": {
+                    "package": super::reference_fixture::PACKAGE_IDENTITY,
+                    "node": "ix://example/config-version/ConfigVersion"}}});
+            for (name, purpose, hex_input, native_output) in [
+                ("encode", ReferencePurpose::Encode, false, false),
+                (
+                    "encode native wire",
+                    ReferencePurpose::EncodeWire,
+                    true,
+                    false,
+                ),
+                ("restore", ReferencePurpose::Restore, true, true),
+                (
+                    "inspect backend",
+                    ReferencePurpose::InspectBackend,
+                    true,
+                    false,
+                ),
+            ] {
+                for (text, hex) in [
+                    ("carrier", "63617272696572"),
+                    ("雪🙂ab", "e99baaf09f99826162"),
+                    ("6162", "36313632"),
+                ] {
+                    let mut input = native.clone();
+                    input["identity"] = json!(if hex_input { hex } else { text });
+                    let mut expected = native.clone();
+                    expected["identity"] = json!(if native_output { text } else { hex });
+                    let cancel = Cancel::new();
+                    let mut budget = Budget::new(16_000_000, 16_000_000);
+                    let mut scope = codec.scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    );
+                    let actual = codec
+                        .reference_for(&input, purpose, &mut scope.scope)
+                        .unwrap();
+                    assert_eq!(actual, expected, "{name}: {text}");
+                    if !native_output {
+                        assert!(schema.is_valid(&actual), "{name}: {actual}");
+                    }
+                }
+            }
+            let super::ReferenceRuntime::Call(objects) = &codec.runtime else {
+                panic!("genuine checked-call environment");
+            };
+            let mut wire = native;
+            wire["identity"] = json!("63617272696572");
+            let mut budget = Budget::new(16_000_000, 16_000_000);
+            let restored = codec
+                .restore_reference(&wire, &mut budget, &Cancel::new(), 64)
+                .unwrap();
+            assert_eq!(
+                &restored,
+                &objects.references()[0],
+                "native owner identity is preserved"
+            );
+        });
+    }
+
+    #[trace("FSpec-FR-181-AC-21", "FR-741-AC-7", "FR-286-AC-41")]
+    #[test]
+    fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resources() {
+        use super::ReferencePurpose;
+        use filament_exact::CancelCause;
+        use serde_json::json;
+
+        with_carrier_codec(|codec| {
+            let effective = json!({"owner_effective_type": null, "original": {
+                "package": super::reference_fixture::PACKAGE_IDENTITY,
+                "node": "ix://example/config-version/ConfigVersion"}});
+            let universe = json!({"package": super::reference_fixture::PACKAGE_IDENTITY,
+                "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
+                "ordinal": 0});
+            for (name, purpose, identity) in [
+                ("encode", ReferencePurpose::Encode, "carrier"),
+                (
+                    "encode native wire",
+                    ReferencePurpose::EncodeWire,
+                    "63617272696572",
+                ),
+                ("restore", ReferencePurpose::Restore, "63617272696572"),
+                (
+                    "inspect backend",
+                    ReferencePurpose::InspectBackend,
+                    "63617272696572",
+                ),
+            ] {
+                let valid = json!({"type": "reference", "identity": identity,
+                    "universe": universe, "object_type": effective});
+                let mut unknown = effective.clone();
+                unknown["original"]["node"] = json!("ix://example/config-version/Unknown");
+                let mut foreign_package = effective.clone();
+                foreign_package["original"]["package"] = json!("foreign");
+                let mut foreign_owner = effective.clone();
+                foreign_owner["owner_effective_type"] = effective.clone();
+                for (case, replacement, reason) in [
+                    (
+                        "obsolete node",
+                        universe.clone(),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "missing original",
+                        json!({"owner_effective_type": null}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "unknown member",
+                        json!({"original": effective["original"], "owner_effective_type": null, "extra": null}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "unknown original member",
+                        json!({"original": {"package": "example/config-version", "node": "ix://example/config-version/ConfigVersion", "extra": null}, "owner_effective_type": null}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "empty node",
+                        json!({"original": {"package": "example/config-version", "node": ""}, "owner_effective_type": null}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "malformed owner",
+                        json!({"original": effective["original"], "owner_effective_type": 1}),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    (
+                        "unknown declaration",
+                        unknown,
+                        ReferenceFailure::UnknownDeclaration,
+                    ),
+                    (
+                        "foreign package",
+                        foreign_package,
+                        ReferenceFailure::UnknownDeclaration,
+                    ),
+                    (
+                        "foreign effective owner",
+                        foreign_owner,
+                        ReferenceFailure::UnknownDeclaration,
+                    ),
+                ] {
+                    let mut input = valid.clone();
+                    input["object_type"] = replacement;
+                    let cancel = Cancel::new();
+                    let mut budget = Budget::new(16_000_000, 16_000_000);
+                    let mut scope = codec.scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    );
+                    let error = codec
+                        .reference_for(&input, purpose, &mut scope.scope)
+                        .unwrap_err();
+                    assert_eq!(
+                        error,
+                        ReferenceCodecError::Refused {
+                            reason,
+                            pointer: "/object_type".to_owned()
+                        },
+                        "{name}: {case}"
+                    );
+                }
+                for (member, replacement, reason) in [
+                    (
+                        "universe",
+                        json!({"package": "foreign", "path": ["other"], "ordinal": 0}),
+                        ReferenceFailure::IncompatibleUniverse,
+                    ),
+                    (
+                        "universe",
+                        effective.clone(),
+                        ReferenceFailure::MalformedWire,
+                    ),
+                    ("identity", json!(""), ReferenceFailure::InvalidIdentity),
+                    ("identity", json!(1), ReferenceFailure::MalformedWire),
+                ] {
+                    let mut input = valid.clone();
+                    input[member] = replacement;
+                    let cancel = Cancel::new();
+                    let mut budget = Budget::new(16_000_000, 16_000_000);
+                    let mut scope = codec.scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    );
+                    assert_eq!(
+                        codec
+                            .reference_for(&input, purpose, &mut scope.scope)
+                            .unwrap_err(),
+                        ReferenceCodecError::Refused {
+                            reason,
+                            pointer: format!("/{member}")
+                        },
+                        "{name}: {member}"
+                    );
+                }
+                for (storage, work) in [(0, 16_000_000), (16_000_000, 0)] {
+                    let cancel = Cancel::new();
+                    let mut budget = Budget::new(storage, work);
+                    let mut scope = codec.scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    );
+                    assert!(
+                        matches!(
+                            codec.reference_for(&valid, purpose, &mut scope.scope),
+                            Err(ReferenceCodecError::Key {
+                                source: ModelKeyError::Denied,
+                                ..
+                            })
+                        ),
+                        "{name}"
+                    );
+                }
+                let cancel = Cancel::new();
+                cancel.cancel(CancelCause::Deadline);
+                let mut budget = Budget::new(16_000_000, 16_000_000);
+                let mut scope = codec.scope(
+                    &mut budget,
+                    &cancel,
+                    64,
+                    quire_canonical::Limits::new(1_000_000),
+                );
+                assert!(
+                    matches!(
+                        codec.reference_for(&valid, purpose, &mut scope.scope),
+                        Err(ReferenceCodecError::Key {
+                            source: ModelKeyError::Cancelled(CancelCause::Deadline),
+                            ..
+                        })
+                    ),
+                    "{name}"
+                );
+            }
+        });
+    }
+
     /// Every reference form a direct call restores against a complete
     /// population: a held object and a well-formed identity the population
     /// does not hold both restore, so the call's own admission refuses the
@@ -3580,6 +3809,7 @@ mod tests {
     /// input naming the identity member.
     #[trace("FR-100-AC-17")]
     #[trace("FR-940-AC-62")]
+    #[trace("FSpec-FR-181-AC-21")]
     #[test]
     fn call_restoration_leaves_membership_to_call_admission() {
         use fsl_foundation::diagnostic::Code;
@@ -3591,7 +3821,10 @@ mod tests {
             "ordinal": 0,
         });
         let wire = |identity: &str| {
-            json!({"type": "reference", "universe": node, "object_type": node,
+            json!({"type": "reference", "universe": node,
+                "object_type": {"owner_effective_type": null, "original": {
+                    "package": super::reference_fixture::PACKAGE_IDENTITY,
+                    "node": "ix://example/config-version/ConfigVersion"}},
                 "identity": identity})
         };
         with_carrier_codec(|codec| {

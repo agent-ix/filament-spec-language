@@ -734,8 +734,10 @@ fn one_shot_miss_refutes_with_terminal_stutter_replay() {
         ] {
             if source["type"] == "transition" {
                 reference_steps += 1;
-                assert!(
-                    source["receiver"]["object_type"]["path"].is_array(),
+                assert_eq!(
+                    source["receiver"]["object_type"],
+                    json!({"owner_effective_type": null, "original": {
+                        "package": "test/timed", "node": "ix://test/timed/Call"}}),
                     "{source}"
                 );
             }
