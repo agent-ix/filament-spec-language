@@ -725,7 +725,12 @@ pub(super) fn run_in_scope(
             subject,
         )
     };
-    if !matches!(claim.scheduler, ProbScheduler::Every) {
+    if !matches!(claim.scheduler, ProbScheduler::Every)
+        || !matches!(
+            TemporalProfile::from_identity(claim.profile.identity()),
+            Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
+        )
+    {
         return unavailable();
     }
     let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
@@ -765,6 +770,19 @@ pub(super) fn run_in_scope(
         &mut candidate,
     ) {
         Ok(prepared) => prepared,
+        Err(Failure::Document(ProbabilityDocumentError::UndefinedPredicate(_)))
+        | Err(Failure::Source(kernel::SourceError::Document(
+            ProbabilityDocumentError::UndefinedPredicate(_),
+        )))
+        | Err(Failure::Source(kernel::SourceError::Timed(
+            fsl_eval::simulation::model::TimedStop::Undefined(_)
+            | fsl_eval::simulation::model::TimedStop::Undecided(_),
+        )))
+        | Err(Failure::Source(kernel::SourceError::Kernel(
+            crate::exact_probabilistic::reset_long_run::BuildError::UndefinedReplay,
+        ))) => {
+            return super::super::run_in_scope(request, cancel, tamper, tamper_witness, work);
+        }
         Err(Failure::Unavailable) => return unavailable(),
         Err(Failure::Document(error))
         | Err(Failure::Source(kernel::SourceError::Document(error))) => {
