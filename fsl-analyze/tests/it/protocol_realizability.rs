@@ -110,7 +110,7 @@ impl Fixture {
     }
 
     /// Compile an authored protocol against the shared model and snapshots.
-    pub(crate) fn from_source(package_name: &str, text: &str, values: &[i64]) -> Self {
+    fn from_source(package_name: &str, text: &str, values: &[i64]) -> Self {
         let mut documents = Documents::new();
         let initial = values
             .iter()
@@ -125,6 +125,59 @@ impl Fixture {
             documents,
             initial,
         }
+    }
+
+    /// Compile and provision the standard's authored source and model inputs.
+    pub(crate) fn from_published(
+        package_name: &str,
+        source: &str,
+        model: &[u8],
+        snapshot: &[u8],
+    ) -> Self {
+        let checked = crate::fill::package_source_over(
+            model.to_vec(),
+            package_name,
+            source,
+            filament_semantic_value::checking::CheckMode::Linked,
+        );
+        let model_document = fsl_semantics::model::intake::PackageDocument::parse(
+            model,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("the published domain package reads");
+        let domain = model_document.tree()["package"]["identity"]
+            .as_str()
+            .expect("the domain package names itself");
+        let admitted = admitted(&checked, domain, model);
+        let initial = fsl_semantics::model::observation::document_reference(snapshot)
+            .expect("the authored snapshot names itself");
+        let documents = Documents {
+            packages: fsl_semantics::model::intake::package_input([model])
+                .expect("the authored model provisions"),
+            snapshots: [(initial.clone(), snapshot.to_vec())].into_iter().collect(),
+        };
+        Self {
+            checked,
+            admitted,
+            documents,
+            initial: vec![initial],
+        }
+    }
+
+    /// Bind the supplied protocol settings over this fixture's actual inputs.
+    pub(crate) fn subject_with(
+        &self,
+        bindings: protocol_analysis::SubjectBindings,
+    ) -> ProtocolSubject<'_> {
+        protocol_analysis::protocol_subject(
+            protocol_analysis::SubjectPackage {
+                input: fsl_eval::simulation::model::ModelCheckInput::source(&self.checked),
+                packages: &self.documents.packages,
+                snapshots: &self.documents.snapshots,
+            },
+            bindings,
+        )
+        .expect("the published protocol bindings resolve")
     }
 
     fn with_join_predicate(delivery: &str, function: &str, run: &str) -> Self {
@@ -160,7 +213,7 @@ impl Fixture {
         }
     }
 
-    pub(crate) fn request(&self, max_depth: u64) -> RealizabilityRequest<'_> {
+    fn request(&self, max_depth: u64) -> RealizabilityRequest<'_> {
         RealizabilityRequest {
             protocol: clause(&self.admitted),
             subject: self.subject(),

@@ -3,9 +3,14 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{analyze_items, Engines};
-use fsl_analyze::protocol_analysis::{projection_item, realizability_item, ProjectionRequest};
+use fsl_analyze::protocol_analysis::{
+    projection_item, realizability_item, ProjectionRequest, RealizabilityRequest, SubjectBindings,
+};
+use fsl_eval::model_subject::{ModelInstance, RoleBinding};
+use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::RequestIndex;
 use fsl_replay::protocol_analysis::{
     AssessedRootDraft, BoundsDraft, ProjectionBoundsDraft, RunBudget,
@@ -14,7 +19,7 @@ use fsl_replay::spine::{read_native_run_result, NativeRunResult};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::protocol_projection::{clause, named};
+use crate::protocol_projection::named;
 use crate::protocol_realizability::Fixture;
 
 const VECTORS: &str = "proposals/protocol-analysis/vectors.json";
@@ -29,10 +34,8 @@ fn vectors() -> Value {
 
 fn bound(key: &Value, name: &str) -> u64 {
     key["bounds"][name]
-        .as_str()
-        .expect("an authored decimal bound")
-        .parse()
-        .expect("the bound fits u64")
+        .as_u64()
+        .expect("an authored numeric bound")
 }
 
 fn facts(value: &Value) -> Option<BTreeSet<String>> {
@@ -50,9 +53,105 @@ fn facts(value: &Value) -> Option<BTreeSet<String>> {
     }
 }
 
-fn execute(case: &Value) -> Value {
+fn published(context: &Value, member: &str) -> &'static [u8] {
+    filament_specification::published_file(context[member].as_str().expect("published input path"))
+        .expect("the pinned standard publishes the authored input")
+}
+
+fn bindings(context: &Value, model: &[u8], snapshot: &[u8]) -> SubjectBindings {
+    let subject = &context["protocol_subject"];
+    let document = fsl_semantics::model::intake::PackageDocument::parse(
+        model,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the published model reads");
+    let domain = document.tree()["package"]["identity"]
+        .as_str()
+        .expect("the model identity");
+    let population = |value: &Value| {
+        let node = value.as_str().expect("a population identity");
+        assert!(node.starts_with(&format!("ix://{domain}/")));
+        DeclarationKey {
+            package: domain.to_owned(),
+            node: node.to_owned(),
+        }
+    };
+    for member in ["capacity_bindings", "memory_selections", "proof_bounds"] {
+        assert!(
+            subject[member]
+                .as_array()
+                .expect("explicit binding list")
+                .is_empty(),
+            "the shared fixture must explicitly select no {member}"
+        );
+    }
+    SubjectBindings {
+        protocol: subject["protocol"]
+            .as_str()
+            .expect("protocol name")
+            .to_owned(),
+        over: ModelInstance {
+            population: population(&subject["over"]["population"]),
+            key: subject["over"]["key"]
+                .as_str()
+                .expect("selected object key")
+                .to_owned(),
+        },
+        roles: subject["roles"]
+            .as_array()
+            .expect("role bindings")
+            .iter()
+            .map(|role| RoleBinding {
+                role: role["role"].as_str().expect("role name").to_owned(),
+                model: role["model"].as_str().expect("role model").to_owned(),
+            })
+            .collect(),
+        capacities: Vec::new(),
+        memory: Vec::new(),
+        initial: vec![
+            fsl_semantics::model::observation::document_reference(snapshot)
+                .expect("the authored initial snapshot names itself"),
+        ],
+        universes: subject["universes"]
+            .as_array()
+            .expect("explicit universes")
+            .iter()
+            .map(|universe| PopulationUniverse {
+                population: population(&universe["population"]),
+                keys: universe["keys"]
+                    .as_array()
+                    .expect("universe keys")
+                    .iter()
+                    .map(|key| key.as_str().expect("object key").to_owned())
+                    .collect(),
+            })
+            .collect(),
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        observation: fsl_semantics::model::observation::ObservationLimits::default(),
+        expansion: ExpansionLimits {
+            max_candidates: subject["max_candidates"].as_u64().expect("candidate bound"),
+        },
+        meter: crate::counter::UNLIMITED,
+        emit: fsl_package::EmitLimits::fixture(),
+    }
+}
+
+fn execute(context: &Value, case: &Value) -> Value {
     let source = case["protocol_source"].as_str().expect("authored source");
-    let fixture = Fixture::from_source("pkg", source, &[0]);
+    let model = published(context, "model");
+    let snapshot = published(context, "initial_snapshot");
+    let source = format!(
+        "{}{source}",
+        std::str::from_utf8(published(context, "prelude")).expect("native prelude")
+    );
+    let fixture = Fixture::from_published(
+        context["package_namespace"]
+            .as_str()
+            .expect("package namespace"),
+        &source,
+        model,
+        snapshot,
+    );
     let analysis = &case["expected"]["analysis"];
     let key = &analysis["key"];
     let root = AssessedRootDraft::read_wire(&case["assessed_root"])
@@ -69,9 +168,15 @@ fn execute(case: &Value) -> Value {
             index,
             &fixture.admitted,
             ProjectionRequest {
-                protocol: clause(&fixture.admitted),
+                protocol: named(
+                    &fixture.admitted,
+                    context["protocol_subject"]["protocol"]
+                        .as_str()
+                        .expect("selected protocol"),
+                ),
                 definition_key,
-                role: named(&fixture.admitted, key["role"].as_str().expect("role")),
+                role: serde_json::from_str(key["role"].as_str().expect("canonical role identity"))
+                    .expect("the role is a checked node identity"),
                 profile: Some(key["profile"].as_str().expect("profile").to_owned()),
                 bounds: Some(ProjectionBoundsDraft {
                     max_depth: Some(bound(key, "max_depth")),
@@ -81,21 +186,30 @@ fn execute(case: &Value) -> Value {
             },
         ),
         "realizability" => {
-            let mut request = fixture.request(bound(key, "max_depth"));
-            request.definition_key = definition_key;
-            request.strategy_profile = Some(
-                key["strategy_profile"]
-                    .as_str()
-                    .expect("strategy profile")
-                    .to_owned(),
-            );
-            request.role_knowledge = Some(facts(&key["role_knowledge"]));
-            request.environment = Some(facts(&key["environment"]));
-            request.bounds = Some(BoundsDraft {
-                max_depth: Some(bound(key, "max_depth")),
-                max_history: Some(bound(key, "max_history")),
-            });
-            request.assessed_root = Some(root);
+            let request = RealizabilityRequest {
+                protocol: named(
+                    &fixture.admitted,
+                    context["protocol_subject"]["protocol"]
+                        .as_str()
+                        .expect("selected protocol"),
+                ),
+                subject: fixture.subject_with(bindings(context, model, snapshot)),
+                definition_key,
+                strategy_profile: Some(
+                    key["strategy_profile"]
+                        .as_str()
+                        .expect("strategy profile")
+                        .to_owned(),
+                ),
+                role_knowledge: Some(facts(&key["role_knowledge"])),
+                environment: Some(facts(&key["environment"])),
+                bounds: Some(BoundsDraft {
+                    max_depth: Some(bound(key, "max_depth")),
+                    max_history: Some(bound(key, "max_history")),
+                }),
+                assessed_root: Some(root),
+                budget: RunBudget::default(),
+            };
             realizability_item(index, &fixture.admitted, request)
         }
         other => panic!("unserved vector kind {other}"),
@@ -139,7 +253,7 @@ fn run_set(group: &str) {
     let mut executed = 0;
     let mut mismatches = Vec::new();
     for case in cases {
-        let actual = execute(case);
+        let actual = execute(&vectors["context"], case);
         executed += 1;
         if let Err(error) = compare(&actual, &case["expected"]) {
             mismatches.push(format!("{}: {error}", case["id"]));
@@ -176,7 +290,7 @@ fn a_changed_expected_witness_is_reported() {
             .iter()
             .find(|case| case["expected"]["analysis"]["label"] == "refuted")
             .expect("a published refutation");
-        let actual = execute(case);
+        let actual = execute(&vectors["context"], case);
         compare(&actual, &case["expected"]).expect("the unchanged witness matches");
         let mut expected = case["expected"].clone();
         expected["witness"]["trace_position"] = json!("3");
@@ -201,7 +315,7 @@ fn a_former_refusal_cannot_match_a_served_success() {
             .iter()
             .find(|case| case["expected"]["analysis"]["label"] == "unsupported")
             .expect("a published boundary refusal");
-        let actual = execute(success);
+        let actual = execute(&vectors["context"], success);
         compare(&actual, &success["expected"]).expect("the served success matches");
         assert!(
             compare(&actual, &refusal["expected"]).is_err(),
