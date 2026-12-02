@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Formatter metamorphic oracle over admitted complete-V1 units (FR-003).
 
-use fsl_cst::{ParsedSource, TokenClass};
+use fsl_cst::{CstElement, ParsedSource, TokenClass};
 use ix_trace_rs::trace;
 
 use crate::parse::PRELUDE;
@@ -52,11 +52,36 @@ fn check_parsed(parsed: &ParsedSource) {
             .collect::<Vec<_>>()
     };
     let productions = |source: &ParsedSource| {
+        let mut rank = 0;
+        let ranks: Vec<_> = source
+            .cst()
+            .tokens()
+            .iter()
+            .map(|token| {
+                if token.class() == TokenClass::Token {
+                    let current = rank;
+                    rank += 1;
+                    Some(current)
+                } else {
+                    None
+                }
+            })
+            .collect();
         source
             .cst()
             .nodes()
             .iter()
-            .map(|node| node.production())
+            .map(|node| {
+                let children: Vec<_> = node
+                    .children()
+                    .iter()
+                    .filter_map(|child| match *child {
+                        CstElement::Node(index) => Some(CstElement::Node(index)),
+                        CstElement::Token(index) => ranks[index].map(CstElement::Token),
+                    })
+                    .collect();
+                (node.production(), children)
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(tokens(&reparsed), tokens(parsed), "significant tokens");

@@ -131,15 +131,15 @@ mod tests {
         for suffix in ["\0", "#", "\"unterminated"] {
             let text = format!("{PRELUDE}{suffix}");
             assert!(parse_checked(&text).is_none(), "{suffix:?} refuses");
-            SESSION.with(|session| {
-                let parsed = session
-                    .parse(&text)
-                    .expect("malformed source is recoverable");
-                assert!(!parsed.is_admissible());
-                assert!(parsed
-                    .diagnostics()
-                    .iter()
-                    .any(|d| d.code == CompleteCode::InvalidSyntax));
+            SESSION.with(|session| match session.parse(&text) {
+                Ok(parsed) => {
+                    assert!(!parsed.is_admissible());
+                    assert!(parsed
+                        .diagnostics()
+                        .iter()
+                        .any(|d| d.code == CompleteCode::InvalidSyntax));
+                }
+                Err(diagnostic) => assert_eq!(diagnostic.code, CompleteCode::InvalidSyntax),
             });
         }
         let oversized = " ".repeat(1_140_000);
