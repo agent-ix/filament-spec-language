@@ -167,14 +167,14 @@ a hand-written stack in each walk.
     witnessed and unwitnessed attributes and a non-attribute leaf; `located`
     reconstructs the complete option path. `decode` descends 100,000 option
     wrappers to a malformed scalar and returns `None`. Its successful
-    reconstruction test has 400 present layers: every result layer retains
-    its payload type, so cloning those types costs quadratic work. This
-    lower depth has no recorded recursive-overflow evidence and does not
-    discharge the successful-reconstruction depth obligation.
+    reconstruction test also has 100,000 present layers: the decoder checks
+    the first reconstructed option, then builds each enclosing option from
+    the already-established declared type suffix. It does not repeat a
+    structural type comparison over every suffix.
 
     AC-5's prove path proper and the closure, component, zone and hybrid
-    certificate checkers remain subject to their 100,000-level obligation;
-    source-backed fixtures at lower depth do not discharge it.
+    certificate checkers each have a source-backed fixture with 100,000
+    nested negations, on the same small stack.
 11. **Converted walks keep their behaviour.** A walk of `fsl-eval`,
     `fsl-analyze` or `fsl-semantics` over an input-sized structure that runs
     on `fsl_foundation::walk`, an explicit heap stack or a loop in place of
@@ -188,31 +188,31 @@ a hand-written stack in each walk.
     `step_value::decode`) are included. The source-backed post-route tests
     compare complete successor records with the recursive chain bodies;
     in-module tests compare the otherwise unrepresentable option chains.
+    The digital guard's `constraints_of` walk compares nested families with
+    its recursive pre-order and traverses 100,000 nested families on the
+    same small stack.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-356-AC-1 | arch-lint's direction check admits an IR, RT or CG edge to `filament-walk`, sourced from `agent-ix/filament-walk`, and refuses one to any `fsl-*` crate other than CG's normal edges to `fsl-replay` and `fsl-package` (FB-05). The crate's own `no_std` build, features and dependency tree are AC-1 of `agent-ix/filament-walk` FR-356. | Test (`tools/arch-lint`: `tc_arch_lint_metadata_009`, `tc_arch_lint_direction_004`) |
-| FR-356-AC-5 | Each public entry point of the qualified core (the S0 to S4 checker, the prove path and the certificate checkers) has a test that runs a 100,000-deep input through it on a thread with a 512 KiB stack, under limits raised to fit, and returns its result. No crate in the core depends on `stacker` or on `fsl-walk-grow`, either in its own `cargo tree` or in the resolved workspace build, and arch-lint's direction check refuses a core crate's edge to `fsl-walk-grow`. The certificate checker half is tested through `check_refinement_smt_proof` at 100,000 levels (Behavior 10); the prove path proper and the closure, component, zone and hybrid certificate checkers are not yet tested at 100,000 levels and stay a stated gap (QSL-4047). | Test (TC-902) |
+| FR-356-AC-5 | Each public entry point of the qualified core (the S0 to S4 checker, the prove path and the certificate checkers) has a test that runs a 100,000-deep input through it on a thread with a 512 KiB stack, under limits raised to fit, and returns its result. No crate in the core depends on `stacker` or on `fsl-walk-grow`, either in its own `cargo tree` or in the resolved workspace build, and arch-lint's direction check refuses a core crate's edge to `fsl-walk-grow`. The certificate checker half includes `check_refinement_smt_proof`, closure, component, zone and hybrid certificates, and the prove path has a source-backed provider fixture, each at 100,000 levels (Behavior 10). | Test (TC-902) |
 | FR-356-AC-6 | `fsl-walk-grow`'s `maybe_grow` called on a 100,000-deep native recursion completes on a thread with a 512 KiB stack, and is a plain call of its closure under `cfg(kani)`. Each call site of `maybe_grow` outside the core has a test driving a 100,000-deep recursion through it on a thread with a 512 KiB stack (there is none today), and no code outside `maybe_grow` calls `stacker`. | Test (TC-902) |
 | FR-356-AC-7 | The deep-input fuzz target generates sources nested from 1 to 100,000 levels deep and drives each through the S1 parser and the S3 checker. A run of 10,000 inputs ends with every input returning a result or a stated limit outcome, and no panic, abort or stack overflow. | Test (TC-903) |
 | FR-356-AC-8 | `fsl_foundation::walk::drop_children` and `drop_owned` drop a value whose nesting is 1,000,000 deep, on a thread with a 512 KiB stack, and drop every nested value exactly once; `drop_owned` keeps a link another owner still holds. The type form of `fsl-forms` (children in a `Vec`) drops through `drop_children` at that depth on the same stack. The recursive owned types of `fsl-semantics` drop on the same stack at the depth their test states: `ConvexPart`, `QuantifiedFamily`, `PartDraft`, `Written`, `Known`, `HybridTerm` and `HybridFormula` at 100,000 levels; the other types (the cause enums, `StateGraphCause`, `CheckedPredicate`, `Statement`, `MemberTerm`, `ModelIndex` and `PopulationBinding`) at 1,000,000 levels. Each drops through `drop_children` (children by value, in a `Box` or in a `Vec`) or `drop_owned` (children in an `Arc`: `ModelIndex`), or, for the refusal cause enums, carries the `Edge<T>` edge whose `Drop` drains its payload from a heap stack. | Test (TC-902) |
 | FR-356-AC-9 | Each route FR-356 Behavior 10 lists has a test that runs a deep input through its public entry point on a thread with a 512 KiB stack, under limits raised to fit, and returns its result after its walk has descended the whole input, at the depth Behavior 10 states for it: 100,000 for monitor generation, the exact finite-horizon decision, the recording check, the statistical idle-clock route and the SMT certificate checker (AC-5's certificate half); 1,000 links for the analysis request, 200 for the statistical window, 400 for the operation-contract simulation and 200 strong-fairness levels for the zone-check liveness numbering. A route whose cost is super-linear in a dependency of the walk or in the route's own algorithm, and not in the walk this Block converts, may use a lower depth that the test states together with where that cost lies, provided the depth is past what the recursive code survives on the same stack: the test, run on the parent commit of the change that made the walk iterative, overflows that stack at that depth, or, where the test states it, the same test on current code with the recursive bodies swapped back in does (the statistical window and the zone-check liveness numbering). A limit outcome is not a pass. | Test (TC-902) |
 | FR-356-AC-10 | A walk in `fsl-command`, `fsl-string-edge`, `tools/arch-lint` or `xtask` over a JSON value, a checked term, a formula or TL node arena, a refusal chain, a Rust syntax tree built directly, a token stream, a module, alias or re-export graph, or a directory tree runs on `filament-walk` (or, for a linear chain, a loop with no pending list). On a thread with a 512 KiB stack, a 100,000-deep input (2,000 levels for module-file trees) returns the expected value TC-3246 states for it. A directory tree, as deep as its path allows (its level count derived from the host's `PATH_MAX`, 1,024 bytes on macOS, iOS and the BSDs and 4,096 elsewhere, less the temporary directory's measured length and a 64-byte margin; fewer than 300 levels fails the test), returns its expected value on a stack of 42 bytes per level, rounded up to 16 KiB and at most 64 KiB. Out of scope: syn's own recursion (its parser, the `syn::visit` default traversal and its derived `Drop`, `Clone` and `Debug`). The shared walks keep the behaviour of the copies they replace: the directory walk lists files in path order, lists a symbolic link without following it and names a path it cannot read; the meta-list split reads exactly the members syn's `parse_terminated` reads and fails where it fails; and a module walk refuses a `#[path]` cycle at the declaration that closes it, naming that file. | Test (TC-3246, TC-3247) |
-| FR-356-AC-11 | Each walk of FR-356 Behavior 11 has a test that compares it on generated inputs with the recursive body it replaced, kept as a test oracle: the same result, the same refusal and the same order of the side effects the walk makes. Each also has a test that runs it on a thread with a 512 KiB stack over an input 100,000 deep, or at a lower depth that the test states together with the super-linear cost that sets it, and returns its result. Behavior 10 records the remaining successful option-reconstruction depth gap. | Test (TC-902) |
+| FR-356-AC-11 | Each walk of FR-356 Behavior 11 has a test that compares it on generated inputs with the recursive body it replaced, kept as a test oracle: the same result, the same refusal and the same order of the side effects the walk makes. Each also has a test that runs it on a thread with a 512 KiB stack over an input 100,000 deep, or at a lower depth that the test states together with the super-linear cost that sets it, and returns its result. | Test (TC-902) |
 
 Until ADR-030 slice 1 deletes the S2 forms and S3 checker depth caps, a
 fuzz input nested deeper than either cap ends in that cap's limit outcome,
-so it does not yet reach the walks past it. AC-5's prove path and the
-closure, component, zone and hybrid certificate checkers are not tested at
-100,000 levels by QSL-3864: each waits on the walks that later slices move
-onto the toolkit and is tracked by QSL-4047. The call-site half of AC-6 is
+so it does not yet reach the walks past it. The call-site half of AC-6 is
 vacuous, since `maybe_grow` has no call site outside `fsl-walk-grow`.
 
 The five fsl-eval walks previously excluded from AC-11 now have recursive
 oracle comparisons and small-stack tests, with the public-route limitation
-and successful option-reconstruction depth gap recorded in Behavior 10.
+recorded in Behavior 10.
 The collection-write `occurrences` walk
 has an oracle (`stack_safe_collection_write_matches_recursive`) and a deep
 test through the model's step route (1,000 filters, the depth its test

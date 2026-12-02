@@ -56,9 +56,10 @@ Run steps 1, 3, 4, 6 and the deep half of step 7 on a thread spawned with a
    bodies, and require node-visit counters to show that the deep route
    reaches its whole chain. For nested options that model documents cannot
    represent, use the in-module witnessed-read and decode tests on the same
-   small stack. Distinguish decode's 100,000-layer malformed-leaf refusal
-   from its 400-layer successful reconstruction; the latter retains the
-   depth gap FR-356 Behavior 10 states.
+   small stack. Check both decode's 100,000-layer malformed-leaf refusal
+   and its 100,000-layer successful reconstruction. Compare the digital
+   guard constraint walk with its recursive pre-order on branching families,
+   then collect every constraint through 100,000 nested families.
 
 ## Expected Results
 
