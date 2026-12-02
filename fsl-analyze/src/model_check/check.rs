@@ -2275,9 +2275,7 @@ fn check_reduced<'a>(
                 known: SeenSet::new(),
                 uncounted_edges: Vec::new(),
                 enabled: BTreeMap::new(),
-                queue: Frontier::new(
-                    request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024),
-                ),
+                queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
                 edges: 0,
                 stutter_edges: 0,
                 horizon_cut: false,
@@ -2299,8 +2297,8 @@ fn check_reduced<'a>(
             };
             let explored = run.explore();
             total = sum(total, run.stats());
-            fingerprint_key_inputs = fingerprint_key_inputs
-                .saturating_add(run.fingerprint_key_inputs);
+            fingerprint_key_inputs =
+                fingerprint_key_inputs.saturating_add(run.fingerprint_key_inputs);
             match explored {
                 Ok(()) => {
                     boundary = boundary.saturating_add(run.boundary);
