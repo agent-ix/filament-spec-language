@@ -640,6 +640,49 @@ where
             .map_err(|error| Error::Document(self.admission.refusal(error)))
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    fn copied_values(&mut self, values: &[Value]) -> Result<Vec<Value>, Error> {
+        self.work(
+            u64::try_from(values.len()).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
+        )?;
+        let bytes = values
+            .len()
+            .checked_mul(std::mem::size_of::<Value>())
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        self.reserve(bytes)?;
+        let mut copied = Vec::new();
+        copied.try_reserve_exact(values.len()).map_err(|_| {
+            ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+            )
+        })?;
+        for value in values {
+            copied.push(
+                self.system
+                    .clone_value_with_budget(
+                        value,
+                        IdentityLimits::default(),
+                        &mut self.admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Error::Document(self.admission.refusal(error)))?,
+            );
+        }
+        Ok(copied)
+    }
+
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    fn copied_probability(&mut self, value: &Rational) -> Result<Rational, Error> {
+        self.system
+            .clone_rational_with_budget(
+                value,
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.refusal(error)))
+    }
+
     #[implements("FR-196-AC-30", "FR-196-AC-31", "FR-204-AC-10", "FR-204-AC-11")]
     fn expand_ready(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
@@ -800,10 +843,7 @@ where
                         self.cancel,
                     )
                     .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                self.reserve(
-                    law.selected.retained_bytes()
-                        + 2 * draw.random.iter().map(Value::retained_bytes).sum::<usize>(),
-                )?;
+                self.reserve(law.selected.retained_bytes())?;
                 let target = Position {
                     model: Rc::clone(&self.source.positions[at].model),
                     geometry,
@@ -815,7 +855,7 @@ where
                     },
                     tail: DigitalTail::Running,
                     selected: Some(law.selected.clone()),
-                    pending: Some((draw.random.clone(), pending)),
+                    pending: Some((self.copied_values(&draw.random)?, pending)),
                 };
                 let choice = ProductAction::Identity(
                     self.identity(&representative.unwrap_or(law).identity)?,
@@ -826,14 +866,15 @@ where
                         &weights[index],
                     ))?
                 } else {
-                    draw.probability.clone()
+                    self.copied_probability(&draw.probability)?
                 };
+                let random = self.copied_values(&draw.random)?;
                 self.edge(target, false, |to| ProbEdge {
                     from: ProbStateId(at),
                     to,
                     choice,
                     action: None,
-                    draw: Some(draw.random.clone()),
+                    draw: Some(random),
                     probability,
                     elapsed: zero(),
                     rewards: Vec::new(),
@@ -1178,7 +1219,7 @@ where
                                 state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
                                 transition: self.identity(&action.identity)?,
                                 drawn_transition: draw.transition.clone(),
-                                random: draw.random.clone(),
+                                random: self.copied_values(&draw.random)?,
                                 post_states: u64::try_from(physical_classes.len())
                                     .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
                                 post_state_examples: examples,
@@ -1186,14 +1227,11 @@ where
                         ))));
                     }
                     any_post |= !posts.is_empty();
-                    self.reserve(
-                        std::mem::size_of::<Draw>()
-                            + draw.random.iter().map(Value::retained_bytes).sum::<usize>(),
-                    )?;
+                    self.reserve(std::mem::size_of::<Draw>())?;
                     draws.push(Draw {
                         transition: full,
-                        random: draw.random.clone(),
-                        probability: draw.probability.clone(),
+                        random: self.copied_values(&draw.random)?,
+                        probability: self.copied_probability(&draw.probability)?,
                         posts,
                     });
                 }
@@ -1216,7 +1254,7 @@ where
                             state,
                             transition: self.identity(&action.identity)?,
                             drawn_transition: blocked.transition.clone(),
-                            random: blocked.random.clone(),
+                            random: self.copied_values(&blocked.random)?,
                             post_states: 0,
                             post_state_examples: Vec::new(),
                         },
