@@ -215,11 +215,10 @@ impl Walk {
         &self,
         system: &ModelSystem<'_>,
         claim: &CheckedProbabilisticClaim,
-        source: &ModelSimState,
+        run: (&ModelSimState, &Cancel),
         action: &ProductAction,
         post: &fsl_replay::ProbabilityProductKey,
         stated: &Rational,
-        cancel: &Cancel,
     ) -> Option<Rational> {
         match action {
             ProductAction::EnterIdleTail => Some(whole(0)),
@@ -253,7 +252,7 @@ impl Walk {
                 let [row] = rows.as_slice() else {
                     return None;
                 };
-                self.race_elapsed(system, claim, source, row, post, cancel)
+                self.race_elapsed(system, claim, run.0, row, post, run.1)
             }
             _ => Some(stated.clone()),
         }

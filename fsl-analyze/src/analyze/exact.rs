@@ -6204,11 +6204,10 @@ fn replay_timed_paths(
                 match walk.elapsed_of(
                     system,
                     claim,
-                    &state,
+                    (&state, cancel),
                     realised_action,
                     &post_key,
                     &step.elapsed,
-                    cancel,
                 ) {
                     Some(elapsed) => step.elapsed = elapsed,
                     None => return not_yet(),
