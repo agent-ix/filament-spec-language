@@ -28,8 +28,13 @@ impl Builder<'_, '_, '_> {
 
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-22")]
     fn admit_class_bytes(&self, retained: u64) -> Step<()> {
+        if self.caller_admission.is_some() {
+            return self.check_working_bytes(retained);
+        }
         if self
             .working_bytes
+            .as_ref()
+            .ok_or_else(|| fault("legacy-working-storage-exists"))?
             .get()
             .checked_add(retained)
             .is_none_or(|bytes| bytes > self.max_working_bytes)
@@ -157,7 +162,7 @@ impl Builder<'_, '_, '_> {
                     .saturating_add(1)
                     .saturating_mul(region_bytes),
             )?;
-            let reached = self.state_in(&region.without_timer(), state);
+            let reached = self.state_in(&region.without_timer(), state)?;
             let clocks = self.valuation(&reached.clocks)?;
             Ok(local.invariants.iter().all(|bound| bound.holds(&clocks)))
         })?;
@@ -170,7 +175,7 @@ impl Builder<'_, '_, '_> {
             self.poll()?;
             let region = chain.region(step).ok_or_else(|| fault("class-in-chain"))?;
             let projected = region.without_timer();
-            let mut reached = self.state_in(&projected, state);
+            let mut reached = self.state_in(&projected, state)?;
             if let Some(source) = &state.residual {
                 let (places, delayed) = residual::at_region(
                     self.formula()?,
@@ -357,6 +362,22 @@ impl Builder<'_, '_, '_> {
                         .saturating_add(u64::from(class)),
                     ClockPlace::Saturated => cap.saturating_mul(self.subdivisions),
                 };
+                let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
+                    given: drawn.clone(),
+                    free: free
+                        .iter()
+                        .zip(row)
+                        .map(|((_, identity, _), class)| {
+                            (
+                                identity.clone(),
+                                FreeDelay::Class(ClassDelta {
+                                    steps: class.steps,
+                                    rank: class.rank,
+                                }),
+                            )
+                        })
+                        .collect(),
+                }]);
                 let first = planned.len();
                 let censored = matches!(self.form, Form::Elapsed { .. })
                     && state.deadline.is_some()
@@ -368,6 +389,7 @@ impl Builder<'_, '_, '_> {
                     // A winning draw after the objective's horizon is no
                     // completing observation of that elapsed objective.
                     let delayed = TraceStep {
+                        choice: Some(self.copy_source_action(&choice)?),
                         action: None,
                         draw: None,
                         probability: probability.clone(),
@@ -444,6 +466,7 @@ impl Builder<'_, '_, '_> {
                     )?;
                 } else {
                     let delayed = TraceStep {
+                        choice: Some(self.copy_source_action(&choice)?),
                         action: None,
                         draw: None,
                         probability: probability.clone(),
@@ -468,22 +491,6 @@ impl Builder<'_, '_, '_> {
                         zero_delay: ticks == 0,
                     });
                 }
-                let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
-                    given: drawn.clone(),
-                    free: free
-                        .iter()
-                        .zip(row)
-                        .map(|((_, identity, _), class)| {
-                            (
-                                identity.clone(),
-                                FreeDelay::Class(ClassDelta {
-                                    steps: class.steps,
-                                    rank: class.rank,
-                                }),
-                            )
-                        })
-                        .collect(),
-                }]);
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();
                 }

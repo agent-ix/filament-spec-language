@@ -15,9 +15,9 @@ use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use serde_json::{json, Value as JsonValue};
 
 use super::{
-    configured, fault, lattice_undefined, one, zero, Builder, DState, DelayMove, ExactProbLimits,
-    Form, Halt, MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction,
-    ProductRefusal, SourceMap, SourceSet, Tail, TraceStep,
+    configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
+    MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal,
+    SourceMap, SourceSet, TraceStep,
 };
 
 type SourceKey = Vec<u8>;
