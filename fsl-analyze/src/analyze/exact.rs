@@ -1123,9 +1123,7 @@ fn run_timed(
         fsl_semantics::check::ClaimActivation::Each { .. }
     );
     let holds_at = |start: crate::exact_probabilistic::ProbStateId| {
-        let Some(value) = values.get(start.index()) else {
-            return None;
-        };
+        let value = values.get(start.index())?;
         Some(match (&interval, bound) {
             (Some(interval), Bound::AtMost(threshold)) => interval
                 .upper
@@ -1478,8 +1476,10 @@ pub(super) fn on_each_window_document(
         limits,
         cancel,
         Some(false),
-        vec![start],
-        binding,
+        crate::exact_probabilistic::TimedRoots {
+            states: vec![start],
+            binding,
+        },
     )
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let ProbBuild::Built(product) = built else {
@@ -1519,10 +1519,10 @@ pub(super) fn on_each_window_document(
             terminal[state.index()] = Some(value);
         }
         crate::exact_probabilistic::decide_terminal_values(
-            &product, &terminal, &bound, limits, cancel,
+            &product, &terminal, bound, limits, cancel,
         )
     } else {
-        crate::exact_probabilistic::decide_bounded_event(&product, &bound, limits, cancel)
+        crate::exact_probabilistic::decide_bounded_event(&product, bound, limits, cancel)
     }
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let values = match solved {
@@ -2609,7 +2609,7 @@ fn run(
                     proof_bounds: request.subject.proof_bounds.clone(),
                 },
                 claim: request.claim,
-                limits: request.limits.clone(),
+                limits: request.limits,
             };
             let report = run_timed(request, cancel, region, tamper, tamper_witness);
             let unsettled = matches!(

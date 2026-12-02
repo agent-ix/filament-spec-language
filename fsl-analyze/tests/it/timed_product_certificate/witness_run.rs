@@ -892,7 +892,7 @@ fn clocked_random_replay_rejects_a_draw_from_another_transition() {
             {
                 continue;
             }
-            if let Some([Value::Boolean(value)]) = step.draw.as_mut().map(Vec::as_mut_slice) {
+            if let Some([Value::Boolean(value)]) = step.draw.as_deref_mut() {
                 *value = !*value;
             }
         }
