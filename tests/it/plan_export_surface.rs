@@ -880,7 +880,6 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
 #[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
-#[ignore = "QSL-2874: the six reference planning examples are not published yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_six_reference_planning_examples_plan_as_specified() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     let decimal =
@@ -1598,7 +1597,6 @@ fn tank_member(grid: Option<Value>) -> Value {
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-2")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-3")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-4")]
-#[ignore = "QSL-2874: hybrid plan synthesis is not implemented yet"]
 fn a_hybrid_model_plans_through_its_provider() {
     let grid = || Some(rational("1", "1"));
     let (_, value) = run_with_providers(
@@ -1640,7 +1638,6 @@ fn a_hybrid_model_plans_through_its_provider() {
 #[trace("TC-2871", "FR-1021-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-8")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
-#[ignore = "QSL-2874: the hybrid plan request reader is not implemented yet"]
 fn a_hybrid_plan_request_reads_an_exact_grid_and_no_engine_member() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
     for (grid, cause) in [
@@ -1923,7 +1920,6 @@ fn the_canonical_exploration_pins_stopped_counts() {
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-2")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-3")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-5")]
-#[ignore = "QSL-2874: timed plan search is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn timed_plans_carry_exact_delays() {
     let (_, value) = fixture("timed-tick", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1958,7 +1954,6 @@ fn timed_plans_carry_exact_delays() {
 #[trace("TC-2862", "FR-1012-AC-5")]
 #[trace("FSpec-TC-1959", "FSpec-FR-809-AC-1")]
 #[trace("FSpec-TC-1959", "FSpec-FR-809-AC-2")]
-#[ignore = "QSL-2874: probabilistic plan search is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn probabilistic_plans_compute_exact_probabilities() {
     let (_, value) = fixture("probabilistic-try", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -2084,7 +2079,6 @@ fn plan_requests_refuse_at_admission() {
 /// `synthesis` member equals FSpec's published `plan.json`.
 #[test]
 #[trace("TC-2864", "FR-1014-AC-2")]
-#[ignore = "QSL-2874: the planning example envelopes are not published yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn planning_examples_hold_only_their_envelope() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     for case in [
