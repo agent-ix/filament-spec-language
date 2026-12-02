@@ -10045,7 +10045,7 @@ mod stack_safe {
         }
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_next_operand_matches_recursive() {
         let scope = scope_with(TypeEnvironment::default(), Vec::new());
@@ -10077,7 +10077,7 @@ mod stack_safe {
     }
 
     /// `100,000` integer literal operands are lowered inline by one loop.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_next_operand_deep() {
         on_small_stack(|| {
@@ -10133,7 +10133,7 @@ mod stack_safe {
         }
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_walk_member_matches_recursive() {
         let mut compared = 0;
@@ -10154,7 +10154,7 @@ mod stack_safe {
     }
 
     /// A member `100,000` aggregates deep is walked in order by one loop.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_walk_member_deep() {
         const DEPTH: usize = 100_000;
@@ -10177,7 +10177,7 @@ mod stack_safe {
         });
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_timed_aggregate_matches_recursive() {
         let (mut some, mut none) = (0, 0);
@@ -10201,7 +10201,7 @@ mod stack_safe {
     }
 
     /// A closed timed body `100,000` aggregates deep keys in body order.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_timed_aggregate_deep() {
         const DEPTH: usize = 100_000;
@@ -10480,7 +10480,7 @@ mod stack_safe {
         require_admitted(node, location)
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_map_key_node_matches_recursive() {
         let point = node_key("r0", 0);
@@ -10556,7 +10556,7 @@ mod stack_safe {
 
     /// A map whose key is a record holding a map keyed by a record, `100,000`
     /// records deep, builds its type node in one loop.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_map_key_node_deep() {
         const DEPTH: usize = 100_000;

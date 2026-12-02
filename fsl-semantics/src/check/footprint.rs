@@ -2101,7 +2101,7 @@ mod stack_safe {
     /// walk, whose bodies lead with a forbidden node so each level's scan
     /// stops at once (a scan of the whole remaining chain per level would be
     /// quadratic).
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_call_reads_deep() {
         on_small_stack(|| {
@@ -2230,7 +2230,7 @@ mod stack_safe {
         assert_eq!(found, vec![object("Before"), object("A")]);
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_referenced_types_deep() {
         on_small_stack(|| {
@@ -2256,7 +2256,7 @@ mod stack_safe {
         }
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_parameter_target_deep() {
         on_small_stack(|| {

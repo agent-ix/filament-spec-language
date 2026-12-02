@@ -802,7 +802,7 @@ mod stack_safe {
         assert_eq!(graphs, 4096);
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_time_units_visit_deep() {
         const DEPTH: usize = 100_000;
@@ -939,7 +939,7 @@ mod stack_safe {
     /// A 20,000-unit target chain: the per-link `find` keeps the walk
     /// quadratic in the chain, which is why the depth is not 100,000; the
     /// recursion overflows 512 KiB long before 20,000 links.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_time_units_resolve_deep() {
         const DEPTH: usize = 20_000;

@@ -5082,7 +5082,7 @@ mod stack_safe {
         references
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_places_below_matches_recursive() {
         let package = shallow_package();
@@ -5092,7 +5092,7 @@ mod stack_safe {
         assert_eq!(model.clock_places(), &oracle[..]);
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_rendered_matches_recursive() {
         let package = shallow_package();
@@ -5106,7 +5106,7 @@ mod stack_safe {
         assert!(rendered > 10);
     }
 
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_type_bears_clock_matches_recursive() {
         let package = shallow_package();
@@ -5165,7 +5165,7 @@ mod stack_safe {
     /// `members` grow by one step per record), so the walk is cubic-ish in
     /// the depth over all the records; 10,000 is the depth that runs in about
     /// ten seconds. The recursive walk it replaced cloned the same way.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_places_below_deep() {
         const DEPTH: usize = 10_000;
@@ -5183,7 +5183,7 @@ mod stack_safe {
     /// set by cost: each level scans every record and `visiting` (quadratic
     /// in the depth), and building the model walks the same chain for its
     /// places (the clone cost above); the recursive walk had the same cost.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_type_bears_clock_deep() {
         const DEPTH: usize = 10_000;
@@ -5199,7 +5199,7 @@ mod stack_safe {
 
     /// A package map type `100,000` maps deep renders as the nested text,
     /// written once.
-    #[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
+    #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_rendered_deep() {
         const DEPTH: usize = 100_000;
