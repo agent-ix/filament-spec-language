@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::exact_probabilistic::{action_steps, policy_action};
+use filament_exact::Integer;
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -112,7 +113,11 @@ pub(super) fn values(
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
             let ExtRational::Finite(value) = value else {
-                return Err(ProbabilityDocumentError::Unsupported);
+                rows.push(ExactProbabilityValue {
+                    state: budget.key(None, &state.model)?,
+                    value: Rational::from_integer(Integer::from(0_i64)),
+                });
+                continue;
             };
             budget.reserve(rational_bytes(value))?;
             rows.push(ExactProbabilityValue {
@@ -154,7 +159,11 @@ pub(super) fn values(
                     continue;
                 }
                 let ExtRational::Finite(value) = value else {
-                    return Err(ProbabilityDocumentError::Unsupported);
+                    rows.push(ExactProbabilityValue {
+                        state: budget.key(Some(&binding.reference), &state.model)?,
+                        value: Rational::from_integer(Integer::from(0_i64)),
+                    });
+                    continue;
                 };
                 budget.reserve(rational_bytes(value))?;
                 rows.push(ExactProbabilityValue {
@@ -184,6 +193,62 @@ pub(super) fn values(
         unique.push(row);
     }
     Ok(ExactProbabilityCertificate { values: unique })
+}
+
+/// Build the complete keys for all product states whose exact value is
+/// positive infinity, preserving each admitted binding's reachable graph.
+pub(super) fn positive_infinity_values(
+    product: &ProbProduct,
+    bindings: &[fsl_replay::ClaimBinding],
+    values: &[ExtRational],
+    budget: &mut CandidateBudget<'_>,
+) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
+    if product.states.len() != values.len() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let mut keys = Vec::new();
+    if bindings.is_empty() {
+        for (state, value) in product.states.iter().zip(values) {
+            if matches!(value, ExtRational::PlusInfinity) {
+                keys.push(budget.key(None, &state.model)?);
+            }
+        }
+    } else {
+        let mut root_positions = BTreeMap::<u32, usize>::new();
+        let mut roots_by_binding = vec![Vec::new(); bindings.len()];
+        for (ordinal, _, initial) in &product.initial {
+            let position = root_positions.entry(*ordinal).or_default();
+            let binding_index = *position;
+            *position += 1;
+            if binding_index < roots_by_binding.len() {
+                roots_by_binding[binding_index].push(*initial);
+            }
+        }
+        for (binding_index, binding) in bindings.iter().enumerate() {
+            let mut reached = BTreeSet::new();
+            let mut pending = VecDeque::new();
+            for initial in &roots_by_binding[binding_index] {
+                if reached.insert(initial.index()) {
+                    pending.push_back(*initial);
+                }
+            }
+            while let Some(state) = pending.pop_front() {
+                for edge in product.outgoing(state) {
+                    if reached.insert(edge.to.index()) {
+                        pending.push_back(edge.to);
+                    }
+                }
+            }
+            for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
+                if reached.contains(&index) && matches!(value, ExtRational::PlusInfinity) {
+                    keys.push(budget.key(Some(&binding.reference), &state.model)?);
+                }
+            }
+        }
+    }
+    sort(&mut keys, |key| key, &mut budget.meter, budget.cancel)?;
+    keys.dedup();
+    Ok(keys)
 }
 
 pub(super) fn values_for_reference(

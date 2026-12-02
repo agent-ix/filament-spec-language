@@ -436,6 +436,7 @@ fn subject(
         workload.is_none() && !state_profile,
         false,
         &[],
+        &[],
     )?;
     let mut written: Value =
         serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
@@ -482,7 +483,8 @@ pub(in crate::probability_certificate) fn write(
     // The every-scheduler spelling is the one a base with neither the chain
     // flag nor a state event takes.
     let cyclic_mdp = !base.cyclic_dtmc && base.event.is_none() && base.timed.is_none();
-    let written = writer::encode_fair_profile(&members, limits, cancel, cyclic_mdp, false, &[])?;
+    let written =
+        writer::encode_fair_profile(&members, limits, cancel, cyclic_mdp, false, &[], &[])?;
     let mut written: Value =
         serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
     let identity = written

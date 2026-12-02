@@ -1386,6 +1386,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         false,
         None,
         &mut storage,
+        None,
     )?;
     if document.identity != witness.item {
         return Err(Error::Refused);

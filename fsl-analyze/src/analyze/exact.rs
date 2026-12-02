@@ -3167,14 +3167,6 @@ fn run(
         }
         _ => return broken(),
     };
-    if holds
-        && expected_reward
-        && values
-            .iter()
-            .any(|value| matches!(value, ExtRational::PlusInfinity))
-    {
-        return document_failure(ProbabilityDocumentError::MixedInfiniteCoverage, subject);
-    }
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
@@ -3656,6 +3648,17 @@ fn run(
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
     }
+    let positive_infinity_values = if expected_reward {
+        let Some(budget) = candidate_budget.as_mut() else {
+            return broken();
+        };
+        match candidate::positive_infinity_values(&product, &bindings, &values, budget) {
+            Ok(values) => values,
+            Err(error) => return document_failure_at_claim(error, subject, claim),
+        }
+    } else {
+        Vec::new()
+    };
     let checked = (|| {
         let claims = source_probabilistic.claims();
         let document = match qualified.as_ref() {
@@ -3681,6 +3684,7 @@ fn run(
                 Some(&work),
             )?,
         };
+        let document = document.with_positive_infinity_values(positive_infinity_values.clone());
         certificate.values = document.document().values.clone();
         let bytes = write_probability_proof_document_with_work_scope(
             &document,

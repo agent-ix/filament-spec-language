@@ -2237,6 +2237,7 @@ pub(in super::super) fn replay_subsystem(
         false,
         None,
         &mut storage,
+        None,
     )?;
     reserve_storage(&mut storage, subsystem.as_bytes().len(), document_limits)?;
     let exact_kind = {

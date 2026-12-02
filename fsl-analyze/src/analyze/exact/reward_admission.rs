@@ -343,7 +343,6 @@ impl Subject<'_, '_> {
             Profile::CyclicMdp => Ok(RewardSubject {
                 graph,
                 ranks: BTreeMap::new(),
-                costs,
                 objective: None,
             }),
             Profile::CyclicDtmc => {
@@ -351,7 +350,6 @@ impl Subject<'_, '_> {
                 Ok(RewardSubject {
                     graph,
                     ranks,
-                    costs,
                     objective: None,
                 })
             }
@@ -364,13 +362,11 @@ impl Subject<'_, '_> {
     }
 }
 
-/// A reward profile's graph, its witness ranks (none for the cyclic MDP
-/// profile) and each expanded live state's draw costs, per choice and
-/// positive edge, aligned with the graph's edges.
+/// A reward profile's graph and witness ranks (none for the cyclic MDP
+/// profile). The profile builder consumes draw costs while deriving ranks.
 pub(super) struct RewardSubject {
     pub(super) graph: Graph,
     pub(super) ranks: BTreeMap<Vec<u8>, u64>,
-    pub(super) costs: BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
     /// The claim's reward objective, read and charged once with the graph.
     pub(super) objective: Option<fsl_replay::ProbabilityRewardObjective>,
 }
@@ -989,7 +985,6 @@ fn acyclic_ranks(
     Ok(RewardSubject {
         graph,
         ranks,
-        costs,
         objective: None,
     })
 }

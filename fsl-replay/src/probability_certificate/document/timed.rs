@@ -76,6 +76,7 @@ pub(super) fn check(
         false,
         Some(&mut fairness_records),
         &mut storage,
+        None,
     )?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -424,8 +425,16 @@ pub(super) fn check_chain_refutation(
     }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
-    let document =
-        read_document_profile(bytes, limits, cancel, &mut meter, false, None, &mut storage)?;
+    let document = read_document_profile(
+        bytes,
+        limits,
+        cancel,
+        &mut meter,
+        false,
+        None,
+        &mut storage,
+        None,
+    )?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
