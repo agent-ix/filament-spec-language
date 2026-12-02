@@ -5143,12 +5143,11 @@ fn enumerate_region_deadline(
             continue;
         }
         // A race over given draws, when some enabled operation draws one; an
-        // operation with a free delay is read by the region delay below.
-        let given_actions = if matches!(watch, Watch::Residual { .. }) {
-            // A race is conditioned on each identity's complete future
-            // window. A clock-disabled identity can become enabled at its
-            // drawn delay, so enumerate data-enabled identities here and
-            // check their clocks after delaying in region_given_race.
+        // operation with a free delay is read by the region delay below. A
+        // clock-disabled identity can become enabled at its drawn delay, so
+        // data-enabled identities are enumerated here and their clocks checked
+        // after delaying in region_given_race.
+        let given_actions = {
             let actions = system
                 .actions_with_cancel(current.timed.discrete(), cancel)
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?
@@ -5159,8 +5158,6 @@ fn enumerate_region_deadline(
                     .iter()
                     .any(|action| discrete_delay(system, &action.identity.operation).is_some())
             })
-        } else {
-            None
         };
         if let Some(actions) = given_actions {
             let race = region_given_race(
@@ -5926,7 +5923,8 @@ fn region_key(
             .into(),
         ),
         accumulator: None,
-        pending: None,
+        pending: tied_pending_member(system, &state.tied)
+            .map_err(ProbabilityDocumentError::Graph)?,
         corner: None,
     }
     .encode()

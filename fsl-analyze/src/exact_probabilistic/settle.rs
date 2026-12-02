@@ -60,7 +60,6 @@ pub fn settle_product_refusal(
             member,
         }),
         request @ (ProductRefusal::NotStochastic { .. }
-        | ProductRefusal::RegionTie { .. }
         | ProductRefusal::ZeroWeightWindow { .. }) => return Err(request),
         request @ ProductRefusal::WorkloadFreeDelays(_) => return Err(request),
         ProductRefusal::NotSimulated(NotSimulated::Extent(failure)) => {

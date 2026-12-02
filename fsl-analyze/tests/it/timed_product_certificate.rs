@@ -3432,29 +3432,54 @@ fn every_order_of_a_three_way_tie_is_reached() {
 
 /// FR-204 "Ties under every scheduler" on the region route: a strict guard
 /// on `send` (`self.x > 1 ms`) puts fixture T on clock regions (Admission
-/// "Strict constraints"), whose product builds no tie decision state yet, so
-/// the tie settles `unsupported`, `not-yet-implemented`, never a value and
-/// never an internal fault.
+/// "Strict constraints"). `send` lands at 2 ms (probability 1/2) or 7 ms,
+/// past every window; at 2 ms `x = 2 > 1` holds, so the race and the tie are
+/// those of the digital product, and the values are
+/// `a_tie_is_picked_one_identity_at_a_time`'s by hand: `phase = 2` has value
+/// 1/2 on either order; `retried` has minimum 0 and maximum 1/2. The tie's
+/// delay is taken once to a tie decision state naming both identities, then
+/// one naming `reply` alone after `retry`, and the independent checker
+/// accepts each proof's document on the region route.
 #[trace("TC-639", "FR-204-AC-35")]
 #[test]
-fn a_tie_on_the_region_route_is_not_yet_decided() {
+fn a_tie_on_the_region_route_is_picked_one_identity_at_a_time() {
     let world = tie_world_guarded(
         false,
         " and self.x > 1 ms",
-        &tie_claim("Late", ">= 0.4", "c.phase = 2"),
-    );
-    let built =
-        fsl_analyze::exact_probabilistic::build_product(request(&world, "Late"), &Cancel::new());
-    assert!(
-        matches!(
-            built,
-            Err(fsl_analyze::exact_probabilistic::ProductRefusal::RegionTie { .. })
+        &format!(
+            "{}{}{}{}",
+            tie_claim("Late", ">= 0.4", "c.phase = 2"),
+            tie_claim("RetriedMin", ">= 0.4", "c.retried"),
+            tie_claim("RetriedMax", "<= 0.4", "c.retried"),
+            tie_claim("RetriedHigh", "<= 0.6", "c.retried"),
         ),
-        "the region product refuses the tie itself: {built:?}"
     );
-    let record = settle(&world, "Late");
-    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
-    assert!(record.terminal().is_none());
+    built_ok(&world, "Late");
+    let late = settle(&world, "Late");
+    assert_eq!(proved_value(&late), ratio(1, 2));
+    let doc = document(&late);
+    assert_eq!(doc["objective"]["timed"]["route"], "region");
+    assert!(accepted(&world, "Late", &doc));
+    let mut sizes: Vec<usize> = document_keys(&doc)
+        .into_iter()
+        .filter(|key| key[7].is_array())
+        .map(|key| key[7][1].as_array().expect("remaining").len())
+        .collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, vec![1, 2]);
+    let high = settle(&world, "RetriedHigh");
+    assert_eq!(proved_value(&high), ratio(1, 2));
+    assert!(accepted(&world, "RetriedHigh", &document(&high)));
+    for name in ["RetriedMin", "RetriedMax"] {
+        let record = settle(&world, name);
+        assert!(is_refuted(&record), "{name}: {record:#?}");
+    }
+}
+
+fn built_ok(world: &World, claim: &str) {
+    let built =
+        fsl_analyze::exact_probabilistic::build_product(request(world, claim), &Cancel::new());
+    assert!(built.is_ok(), "the region product builds the tie: {built:?}");
 }
 
 /// FR-921-AC-12's forged tie keys over FR-204-AC-35's fixture T, by hand from
