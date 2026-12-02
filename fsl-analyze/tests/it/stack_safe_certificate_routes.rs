@@ -161,19 +161,37 @@ impl Counter {
 #[test]
 fn stack_safe_closure_certificate_deep() {
     on_small_stack(|| {
+        let started = std::time::Instant::now();
+        eprintln!("closure deep: source admission started");
         let world = Counter::new(false);
+        eprintln!(
+            "closure deep: source admitted at {:?}; preparing source letters",
+            started.elapsed()
+        );
         let system = world.system();
         let site = &world.package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(site).expect("source atom letters");
+        eprintln!(
+            "closure deep: proof production started at {:?}",
+            started.elapsed()
+        );
         let ProofCertificate::Closure(certificate) = world.proof(&letters) else {
             panic!("the safety clause produces a closure certificate")
         };
+        eprintln!(
+            "closure deep: proof produced at {:?}; preparing checker letters",
+            started.elapsed()
+        );
         assert!(
             letters.observations() > 0,
             "the producer evaluates the atom"
         );
         let checked_letters = system.clause_letters(site).expect("fresh checker letters");
         assert!(!certificate.states.is_empty());
+        eprintln!(
+            "closure deep: independent check started at {:?}",
+            started.elapsed()
+        );
         assert_eq!(
             check_closure(
                 &world.request(&checked_letters),
@@ -187,6 +205,10 @@ fn stack_safe_closure_certificate_deep() {
         assert!(
             checked_letters.observations() > 0,
             "the public checker evaluates the retained atom expression"
+        );
+        eprintln!(
+            "closure deep: independent check accepted at {:?}",
+            started.elapsed()
         );
     });
 }
