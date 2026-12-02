@@ -38,11 +38,11 @@ mod types;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
+use crate::check::Edge;
 pub use awaits::Selections;
 pub use coverage::{content, profile_uses};
 pub(crate) use graph::{dominates, repeat_body};
 use types::PendingPredicateJoin;
-use crate::check::Edge;
 pub use types::{
     BoundAttempt, CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,

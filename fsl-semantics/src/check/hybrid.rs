@@ -617,9 +617,7 @@ fn describe(node: Shown<'_>) -> DebugNode<'_, Shown<'_>> {
                 DebugNode::tuple("Compare", [Value(op), term(a), term(b)])
             }
             HybridTerm::Not(a) => DebugNode::tuple("Not", [term(a)]),
-            HybridTerm::Logic(op, a, b) => {
-                DebugNode::tuple("Logic", [Value(op), term(a), term(b)])
-            }
+            HybridTerm::Logic(op, a, b) => DebugNode::tuple("Logic", [Value(op), term(a), term(b)]),
             HybridTerm::Conditional(a, b, c) => {
                 DebugNode::tuple("Conditional", [term(a), term(b), term(c)])
             }
@@ -637,9 +635,7 @@ fn describe(node: Shown<'_>) -> DebugNode<'_, Shown<'_>> {
             HybridFormula::Logic(op, a, b) => {
                 DebugNode::tuple("Logic", [Value(op), formula(a), formula(b)])
             }
-            HybridFormula::Always(i, a) => {
-                DebugNode::tuple("Always", [interval(i), formula(a)])
-            }
+            HybridFormula::Always(i, a) => DebugNode::tuple("Always", [interval(i), formula(a)]),
             HybridFormula::Eventually(i, a) => {
                 DebugNode::tuple("Eventually", [interval(i), formula(a)])
             }
@@ -726,9 +722,7 @@ impl<'a> Fold for CopyFormula<'a> {
             HybridFormula::Release(i, ..) => {
                 HybridFormula::Release(i.clone(), operand(), operand())
             }
-            HybridFormula::Historically(i, _) => {
-                HybridFormula::Historically(i.clone(), operand())
-            }
+            HybridFormula::Historically(i, _) => HybridFormula::Historically(i.clone(), operand()),
             HybridFormula::Once(i, _) => HybridFormula::Once(i.clone(), operand()),
             HybridFormula::Since(i, ..) => HybridFormula::Since(i.clone(), operand(), operand()),
             HybridFormula::Triggered(i, ..) => {
@@ -750,7 +744,6 @@ fn formula<'a>(child: &'a HybridFormula) -> DebugField<'a, Shown<'a>> {
 fn interval(interval: &Option<HybridInterval>) -> DebugField<'_, Shown<'_>> {
     DebugField::Value(interval)
 }
-
 
 /// An operator's interval: seconds under `model-time`, positions under
 /// `model-steps`, every bound an exact rational.

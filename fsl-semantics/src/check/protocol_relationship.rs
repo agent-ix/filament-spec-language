@@ -16,8 +16,8 @@
 //! `ambiguous-name` at each declaration; relationships and channels have
 //! separate namespaces.
 
-use std::collections::BTreeMap;
 use crate::check::Edge;
+use std::collections::BTreeMap;
 
 use filament_exact::ValueType;
 use filament_semantic_value::location::{

@@ -12,8 +12,8 @@
 //! typed over the operation's parameters and must be an integer or a
 //! quantity.
 
-use filament_checked::node::{CheckedLiteral, NodeKind};
 use crate::check::Edge;
+use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, Identifier, NodeKey, Rational, Value, ValueType};

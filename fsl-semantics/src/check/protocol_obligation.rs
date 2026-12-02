@@ -18,8 +18,8 @@
 //! captures or the activation from being checked, and the refusals come
 //! back in source order.
 
-use filament_checked::node::NodeKind;
 use crate::check::Edge;
+use filament_checked::node::NodeKind;
 mod cause;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;

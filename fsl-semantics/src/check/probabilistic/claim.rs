@@ -26,8 +26,8 @@
 //! until` claim. Timed elapsed measures are admitted for timed statistical
 //! sampling; unsupported time windows and activation forms remain refused.
 
-use std::collections::BTreeMap;
 use crate::check::Edge;
+use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{

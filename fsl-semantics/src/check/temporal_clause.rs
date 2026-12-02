@@ -48,8 +48,8 @@
 //! package's signatures are known, and the clause is emitted as FR-337's
 //! v2 temporal clause node.
 
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use crate::check::Edge;
+use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{

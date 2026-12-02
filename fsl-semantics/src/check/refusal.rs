@@ -4304,10 +4304,7 @@ impl CheckCause {
                     return Some(CatalogCode::new("invalid_capability", "inapplicable-kind"));
                 }
                 _ => {
-                    return Some(CatalogCode::new(
-                        current.code().as_str(),
-                        current.cause()?,
-                    ));
+                    return Some(CatalogCode::new(current.code().as_str(), current.cause()?));
                 }
             };
         }
@@ -5168,9 +5165,9 @@ mod stack_safe_tests {
 
     fn temporal_tag_recursive(cause: &TemporalCause) -> &'static str {
         match cause {
-            TemporalCause::Multiple { causes } => {
-                causes.first().map_or("invalid-value", temporal_tag_recursive)
-            }
+            TemporalCause::Multiple { causes } => causes
+                .first()
+                .map_or("invalid-value", temporal_tag_recursive),
             TemporalCause::TimedPredicate { cause, .. } => {
                 cause_recursive(cause).unwrap_or("invalid-value")
             }

@@ -26,11 +26,11 @@
 //! state object as `self`, as a `terminal when` predicate does (FR-124): the
 //! one object type the model's populations range over.
 
+use crate::check::Edge;
 use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use crate::check::Edge;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
@@ -4370,7 +4370,11 @@ impl Fold for DraftWalk<'_, '_> {
                     .iter()
                     .map(|(literals, clocks)| (literals.clone(), clocks.clone())),
             );
-            shape.push((family.path.clone(), family.forall == positive, template.len()));
+            shape.push((
+                family.path.clone(),
+                family.forall == positive,
+                template.len(),
+            ));
         }
         Ok(Entered::Open(DraftFrame {
             data,
@@ -4383,11 +4387,7 @@ impl Fold for DraftWalk<'_, '_> {
         }))
     }
 
-    fn exit(
-        &mut self,
-        frame: DraftFrame,
-        kids: &mut [PartDraft],
-    ) -> Result<PartDraft, CheckCause> {
+    fn exit(&mut self, frame: DraftFrame, kids: &mut [PartDraft]) -> Result<PartDraft, CheckCause> {
         let mut parts = kids.iter_mut().map(std::mem::take);
         let families = frame
             .families
@@ -5006,8 +5006,7 @@ impl<'f> Fold for ComponentWalk<'_, '_, 'f, '_> {
                     });
                 };
                 self.cut.literals.insert(literal);
-                let named: BTreeSet<&str> =
-                    fields.iter().map(|(name, _)| name.as_str()).collect();
+                let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
                 let omitted = write.places_below(&path).any(|(_, clock)| {
                     clock.path.get(path.len()).is_some_and(|step| match step {
                         PlaceStep::Field(component) => !named.contains(component.as_str()),
@@ -5019,13 +5018,15 @@ impl<'f> Fold for ComponentWalk<'_, '_, 'f, '_> {
                         span: located.span(literal),
                     });
                 }
-                kids.extend(fields.iter().map(|(name, initializer)| {
-                    ComponentNode::Field {
-                        path: path.clone(),
-                        name: name.as_str(),
-                        initializer,
-                    }
-                }));
+                kids.extend(
+                    fields
+                        .iter()
+                        .map(|(name, initializer)| ComponentNode::Field {
+                            path: path.clone(),
+                            name: name.as_str(),
+                            initializer,
+                        }),
+                );
                 Ok(Entered::Open(()))
             }
             ComponentNode::Field {
@@ -7336,7 +7337,12 @@ mod tests {
 
     type Template = (Vec<(DataLiteral, bool)>, Vec<ClockConstraint>);
 
-    fn family(forall: bool, path: &str, positive: Vec<Template>, negative: Vec<Template>) -> DataLiteral {
+    fn family(
+        forall: bool,
+        path: &str,
+        positive: Vec<Template>,
+        negative: Vec<Template>,
+    ) -> DataLiteral {
         DataLiteral::Family(Rc::new(FamilyDraft {
             forall,
             path: vec![path.to_owned()],
@@ -7350,7 +7356,10 @@ mod tests {
     /// refusal at its own span.
     fn templates(depth: usize) -> Vec<Template> {
         let mut all: Vec<Template> = vec![
-            (vec![(DataLiteral::Presence(ClockId(0)), true)], vec![constraint(0, 11)]),
+            (
+                vec![(DataLiteral::Presence(ClockId(0)), true)],
+                vec![constraint(0, 11)],
+            ),
             (
                 vec![
                     (DataLiteral::Presence(ClockId(1)), false),
@@ -7502,7 +7511,9 @@ mod tests {
                 let view = ClauseView {
                     source_owner: clause.source_owner.as_ref(),
                     kind: StateClauseKind::Precondition,
-                    complete_value: crate::check::state_clause::is_complete_value(&clause.selection),
+                    complete_value: crate::check::state_clause::is_complete_value(
+                        &clause.selection,
+                    ),
                     context: Some(clause.context.clone()),
                     receiver: Some(("self", ValueType::Reference(clause.context.clone()))),
                     operation: Some(operation),
@@ -7592,7 +7603,11 @@ mod tests {
         };
         let mut all = vec![
             leaf(true, Vec::new(), Vec::new()),
-            leaf(false, Vec::new(), vec![element_constraint(0, 1), element_constraint(1, 2)]),
+            leaf(
+                false,
+                Vec::new(),
+                vec![element_constraint(0, 1), element_constraint(1, 2)],
+            ),
             leaf(true, vec![21], Vec::new()),
             leaf(true, vec![22], Vec::new()),
             data_leaf(data_form(Data::Literal)),
@@ -7757,11 +7772,20 @@ mod tests {
                 part = draft(vec![(vec!["g".to_owned()], true, vec![part])]);
             }
             let fixture = Fixture::new();
-            let checked = with_checking(&fixture, |checking, clause, operation, declarations, cx| {
-                let mut used = 0;
-                check_part(part, clause, operation, checking, declarations, cx, &mut used)
+            let checked =
+                with_checking(&fixture, |checking, clause, operation, declarations, cx| {
+                    let mut used = 0;
+                    check_part(
+                        part,
+                        clause,
+                        operation,
+                        checking,
+                        declarations,
+                        cx,
+                        &mut used,
+                    )
                     .expect("a part of presences")
-            });
+                });
             let mut levels = 0;
             let mut at = &checked;
             while let Some(family) = at.families.first() {
@@ -7905,66 +7929,108 @@ mod tests {
                     .map(|(field, value)| {
                         (
                             field.to_owned(),
-                            value.map_or(fsl_forms::FieldInitializer::Null, fsl_forms::FieldInitializer::Value),
+                            value.map_or(
+                                fsl_forms::FieldInitializer::Null,
+                                fsl_forms::FieldInitializer::Value,
+                            ),
                         )
                     })
                     .collect(),
             })
         };
         let cases: Vec<(&str, bool, Build)> = vec![
-            ("empty literal", true, Box::new(move |t| {
-                record(t, vec![]);
-                (vec![], true)
-            })),
-            ("a field left out", true, Box::new(move |t| {
-                let one = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                let inner = record(t, vec![("c", Some(c))]);
-                record(t, vec![("a", Some(inner)), ("z", Some(one))]);
-                (vec![], true)
-            })),
-            ("an inner field left out", true, Box::new(move |t| {
-                let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                let inner = record(t, vec![]);
-                record(t, vec![("a", Some(inner)), ("b", Some(b))]);
-                (vec![], true)
-            })),
-            ("a null clock component", true, Box::new(move |t| {
-                let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                record(t, vec![("a", None), ("b", Some(b))]);
-                (vec![], true)
-            })),
-            ("a clock-bearing component that is no record", true, Box::new(move |t| {
-                let a = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                record(t, vec![("a", Some(a)), ("b", Some(b))]);
-                (vec![], true)
-            })),
-            ("a clock component that reads a clock", true, Box::new(move |t| {
-                let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                let inner = record(t, vec![("c", Some(c))]);
-                let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
-                record(t, vec![("a", Some(inner)), ("b", Some(b))]);
-                (vec![b], true)
-            })),
-            ("a clock component that is no constant, nested", true, Box::new(move |t| {
-                let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                let inner = record(t, vec![("c", Some(c))]);
-                let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
-                record(t, vec![("a", Some(inner)), ("b", Some(b))]);
-                (vec![], true)
-            })),
-            ("no clock component, data only", false, Box::new(move |t| {
-                let x = t.push(ExprNode::Integer(Integer::from(1_u64)));
-                let y = t.push(ExprNode::Integer(Integer::from(2_u64)));
-                let inner = record(t, vec![("y", Some(y))]);
-                record(t, vec![("x", Some(x)), ("inner", Some(inner)), ("nothing", None)]);
-                (vec![], false)
-            })),
-            ("not a record", true, Box::new(move |t| {
-                t.push(ExprNode::Integer(Integer::from(1_u64)));
-                (vec![], true)
-            })),
+            (
+                "empty literal",
+                true,
+                Box::new(move |t| {
+                    record(t, vec![]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a field left out",
+                true,
+                Box::new(move |t| {
+                    let one = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    record(t, vec![("a", Some(inner)), ("z", Some(one))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "an inner field left out",
+                true,
+                Box::new(move |t| {
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![]);
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a null clock component",
+                true,
+                Box::new(move |t| {
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    record(t, vec![("a", None), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a clock-bearing component that is no record",
+                true,
+                Box::new(move |t| {
+                    let a = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    record(t, vec![("a", Some(a)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a clock component that reads a clock",
+                true,
+                Box::new(move |t| {
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![b], true)
+                }),
+            ),
+            (
+                "a clock component that is no constant, nested",
+                true,
+                Box::new(move |t| {
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "no clock component, data only",
+                false,
+                Box::new(move |t| {
+                    let x = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let y = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    let inner = record(t, vec![("y", Some(y))]);
+                    record(
+                        t,
+                        vec![("x", Some(x)), ("inner", Some(inner)), ("nothing", None)],
+                    );
+                    (vec![], false)
+                }),
+            ),
+            (
+                "not a record",
+                true,
+                Box::new(move |t| {
+                    t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    (vec![], true)
+                }),
+            ),
         ];
         let (mut accepted, mut refused) = (0, 0);
         for (label, with_places, build) in &cases {
@@ -7972,7 +8038,11 @@ mod tests {
             let (reads, _) = build(&mut tree);
             let form = tree.form();
             let root = form.expression.root_id();
-            let places = if *with_places { places(&fixture) } else { Vec::new() };
+            let places = if *with_places {
+                places(&fixture)
+            } else {
+                Vec::new()
+            };
             let old = with_write(&fixture, &form, &reads, places.clone(), |write| {
                 let (mut cut, mut out) = (ResetCut::default(), Vec::new());
                 let result = components_recursive(write, Vec::new(), root, &mut cut, &mut out);

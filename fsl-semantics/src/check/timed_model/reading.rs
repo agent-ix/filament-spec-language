@@ -29,9 +29,7 @@ use fsl_forms::{
     NameForm, TypeFormHead,
 };
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::walk::{
-    drop_children, fold as walk_fold, Entered as Opened, Flow, Fold, Kids,
-};
+use fsl_foundation::walk::{drop_children, fold as walk_fold, Entered as Opened, Flow, Fold, Kids};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -855,18 +853,16 @@ impl Fold for KnownWalk<'_> {
         }
     }
 
-    fn after_child(
-        &mut self,
-        frame: &mut KnownFrame,
-        child: &Option<Known>,
-    ) -> Result<Flow, u64> {
+    fn after_child(&mut self, frame: &mut KnownFrame, child: &Option<Known>) -> Result<Flow, u64> {
         // A union value with an operand that is no constant is none, and its
         // later operands are not read.
-        Ok(if matches!(frame, KnownFrame::Union(_)) && child.is_none() {
-            Flow::Skip
-        } else {
-            Flow::Continue
-        })
+        Ok(
+            if matches!(frame, KnownFrame::Union(_)) && child.is_none() {
+                Flow::Skip
+            } else {
+                Flow::Continue
+            },
+        )
     }
 
     fn exit(
@@ -1193,7 +1189,10 @@ enum Pending<'e> {
     /// The result is the argument `next` of a call.
     Argument(Box<Arguments<'e>>),
     /// The result is the `then` branch of a call-site `if`.
-    SiteThen { condition: ExprId, otherwise: ExprId },
+    SiteThen {
+        condition: ExprId,
+        otherwise: ExprId,
+    },
     /// The result is the `otherwise` branch of a call-site `if`.
     SiteBranches {
         condition: ExprId,
@@ -1619,9 +1618,15 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                     pending.push(Pending::Truncate(stack.len()));
                     Next::Task(Task::Places(current, place))
                 }
-                Step::Call(called, arguments) => {
-                    self.call(current, called, arguments, Resume::Boolean, pending, stack, budget)?
-                }
+                Step::Call(called, arguments) => self.call(
+                    current,
+                    called,
+                    arguments,
+                    Resume::Boolean,
+                    pending,
+                    stack,
+                    budget,
+                )?,
             },
             Task::Places(current, id) => match self.places_step(&current.frame(), id, budget)? {
                 PlacesStep::Done(places) => Next::Read(Read::Places(places)),
@@ -1642,9 +1647,15 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                     pending.push(Pending::Truncate(stack.len()));
                     Next::Task(Task::Boolean(current, condition))
                 }
-                PlacesStep::Call(called, arguments) => {
-                    self.call(current, called, arguments, Resume::Places, pending, stack, budget)?
-                }
+                PlacesStep::Call(called, arguments) => self.call(
+                    current,
+                    called,
+                    arguments,
+                    Resume::Places,
+                    pending,
+                    stack,
+                    budget,
+                )?,
             },
             Task::Site(id) => self.site_step(id, pending, stack, budget)?,
             Task::Arguments(call) => self.read_arguments(call, pending, stack, budget)?,
@@ -2721,7 +2732,11 @@ mod tests {
             all.push(Term::Not(Box::new(inner.clone())));
             for leaf in &leaves {
                 all.push(Term::Call(vec![inner.clone(), leaf.clone()]));
-                for operator in [BinaryOperator::Add, BinaryOperator::And, BinaryOperator::Equal] {
+                for operator in [
+                    BinaryOperator::Add,
+                    BinaryOperator::And,
+                    BinaryOperator::Equal,
+                ] {
                     all.push(Term::Binary(
                         operator,
                         Box::new(inner.clone()),
@@ -2753,7 +2768,10 @@ mod tests {
                 }
             }
         }
-        assert!(known > 1000 && unknown > 1000 && wide > 100, "{known} {unknown} {wide}");
+        assert!(
+            known > 1000 && unknown > 1000 && wide > 100,
+            "{known} {unknown} {wide}"
+        );
     }
 
     /// FR-356-AC-11: `fold` of a negation chain, a sum chain and a union
@@ -2784,7 +2802,10 @@ mod tests {
             }
             let expression = tree.expression();
             let sum = fold(&expression, &resolve, expression.root_id(), 64);
-            assert_eq!(sum, Ok(Some(Known::Integer(Integer::from(DEEP as u64 + 1)))));
+            assert_eq!(
+                sum,
+                Ok(Some(Known::Integer(Integer::from(DEEP as u64 + 1))))
+            );
 
             let mut tree = Tree::new();
             let mut at = tree.push(ExprNode::Integer(Integer::from(1_u64)));
@@ -2884,13 +2905,23 @@ mod tests {
         // `pick(c) = c`.
         let mut tree = Tree::new();
         tree.name("c");
-        library.push(declaration("pick", &[("c", clock)], clock, tree.expression()));
+        library.push(declaration(
+            "pick",
+            &[("c", clock)],
+            clock,
+            tree.expression(),
+        ));
         // `twice(c) = pick(pick(c))`.
         let mut tree = Tree::new();
         let c = tree.name("c");
         let inner = tree.call("pick", vec![c]);
         tree.call("pick", vec![inner]);
-        library.push(declaration("twice", &[("c", clock)], clock, tree.expression()));
+        library.push(declaration(
+            "twice",
+            &[("c", clock)],
+            clock,
+            tree.expression(),
+        ));
         // `choose(c, d, k) = if k then c else d`.
         let mut tree = Tree::new();
         let (k, c, d) = (tree.name("k"), tree.name("c"), tree.name("d"));
@@ -2908,7 +2939,12 @@ mod tests {
         // `bad(c) = 5`.
         let mut tree = Tree::new();
         tree.push(ExprNode::Integer(Integer::from(5_u64)));
-        library.push(declaration("bad", &[("c", clock)], clock, tree.expression()));
+        library.push(declaration(
+            "bad",
+            &[("c", clock)],
+            clock,
+            tree.expression(),
+        ));
         // `idle(k) = not k`.
         let mut tree = Tree::new();
         let k = tree.name("k");
@@ -2917,19 +2953,32 @@ mod tests {
         // `gate(c, k) = idle(k) and idle(k)`.
         let mut tree = Tree::new();
         let (first, second) = (tree.name("k"), tree.name("k"));
-        let (left, right) = (tree.call("idle", vec![first]), tree.call("idle", vec![second]));
+        let (left, right) = (
+            tree.call("idle", vec![first]),
+            tree.call("idle", vec![second]),
+        );
         tree.push(ExprNode::Binary {
             operator: BinaryOperator::And,
             left,
             right,
         });
-        library.push(declaration("gate", &[("c", clock), ("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "gate",
+            &[("c", clock), ("k", data)],
+            data,
+            tree.expression(),
+        ));
         // `pass(c, k) = gate(pick(c), k)`.
         let mut tree = Tree::new();
         let (c, k) = (tree.name("c"), tree.name("k"));
         let picked = tree.call("pick", vec![c]);
         tree.call("gate", vec![picked, k]);
-        library.push(declaration("pass", &[("c", clock), ("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "pass",
+            &[("c", clock), ("k", data)],
+            data,
+            tree.expression(),
+        ));
         // `stable(k) = idle(k) and (not idle(k) or idle(true))`.
         let mut tree = Tree::new();
         let k = tree.name("k");
@@ -2949,7 +2998,12 @@ mod tests {
             left: first,
             right: either,
         });
-        library.push(declaration("stable", &[("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "stable",
+            &[("k", data)],
+            data,
+            tree.expression(),
+        ));
         // Clock-bound comparisons: the bound is a data parameter, an integer,
         // a negation, or the comparison has no constraint operator.
         // `below(c, k) = c < k`.
@@ -2960,7 +3014,12 @@ mod tests {
             left: c,
             right: k,
         });
-        library.push(declaration("below", &[("c", clock), ("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "below",
+            &[("c", clock), ("k", data)],
+            data,
+            tree.expression(),
+        ));
         // `within(c) = 5 >= c`: the place on the right, mirrored.
         let mut tree = Tree::new();
         let five = tree.push(ExprNode::Integer(Integer::from(5_u64)));
@@ -2970,7 +3029,12 @@ mod tests {
             left: five,
             right: c,
         });
-        library.push(declaration("within", &[("c", clock)], data, tree.expression()));
+        library.push(declaration(
+            "within",
+            &[("c", clock)],
+            data,
+            tree.expression(),
+        ));
         // `owing(c) = c < -5`.
         let mut tree = Tree::new();
         let c = tree.name("c");
@@ -2981,7 +3045,12 @@ mod tests {
             left: c,
             right: negated,
         });
-        library.push(declaration("owing", &[("c", clock)], data, tree.expression()));
+        library.push(declaration(
+            "owing",
+            &[("c", clock)],
+            data,
+            tree.expression(),
+        ));
         // `odd(c) = c + 5`: no constraint operator.
         let mut tree = Tree::new();
         let c = tree.name("c");
@@ -3005,7 +3074,12 @@ mod tests {
             then,
             otherwise,
         });
-        library.push(declaration("gated", &[("c", clock), ("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "gated",
+            &[("c", clock), ("k", data)],
+            data,
+            tree.expression(),
+        ));
         // `spin(c, k) = if k then c else spin(c, k)`: a recursive place.
         let mut tree = Tree::new();
         let (condition, c) = (tree.name("k"), tree.name("c"));
@@ -3016,13 +3090,23 @@ mod tests {
             then: c,
             otherwise: again,
         });
-        library.push(declaration("spin", &[("c", clock), ("k", data)], clock, tree.expression()));
+        library.push(declaration(
+            "spin",
+            &[("c", clock), ("k", data)],
+            clock,
+            tree.expression(),
+        ));
         // `ping(c, k) = pong(c, k)` and `pong(c, k) = if k then below(c, k)
         // else ping(c, k)`: a recursive predicate through two declarations.
         let mut tree = Tree::new();
         let (c, k) = (tree.name("c"), tree.name("k"));
         tree.call("pong", vec![c, k]);
-        library.push(declaration("ping", &[("c", clock), ("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "ping",
+            &[("c", clock), ("k", data)],
+            data,
+            tree.expression(),
+        ));
         let mut tree = Tree::new();
         let (condition, c, k) = (tree.name("k"), tree.name("c"), tree.name("k"));
         let then = tree.call("below", vec![c, k]);
@@ -3033,7 +3117,12 @@ mod tests {
             then,
             otherwise,
         });
-        library.push(declaration("pong", &[("c", clock), ("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "pong",
+            &[("c", clock), ("k", data)],
+            data,
+            tree.expression(),
+        ));
         // `grow(c, k) = within(c) and grow(c, k)`: a recursive predicate
         // that splits on `and`.
         let mut tree = Tree::new();
@@ -3046,7 +3135,12 @@ mod tests {
             left,
             right,
         });
-        library.push(declaration("grow", &[("c", clock), ("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "grow",
+            &[("c", clock), ("k", data)],
+            data,
+            tree.expression(),
+        ));
         // `bears(r, k) = idle(k)`: a Bearing parameter the body never reads.
         let mut tree = Tree::new();
         let k = tree.name("k");
@@ -3081,7 +3175,12 @@ mod tests {
             }],
             span: at,
         }));
-        library.push(declaration("cased", &[("c", clock), ("k", data)], data, tree.expression()));
+        library.push(declaration(
+            "cased",
+            &[("c", clock), ("k", data)],
+            data,
+            tree.expression(),
+        ));
         library
     }
 
@@ -3164,13 +3263,19 @@ mod tests {
         let mut all: Vec<Branch> = leaves.to_vec();
         for then in &leaves {
             for otherwise in &leaves {
-                all.push(Branch::If(Box::new(then.clone()), Box::new(otherwise.clone())));
+                all.push(Branch::If(
+                    Box::new(then.clone()),
+                    Box::new(otherwise.clone()),
+                ));
             }
         }
         let one = all.clone();
         for then in &one {
             for otherwise in &one {
-                all.push(Branch::If(Box::new(then.clone()), Box::new(otherwise.clone())));
+                all.push(Branch::If(
+                    Box::new(then.clone()),
+                    Box::new(otherwise.clone()),
+                ));
             }
         }
         let (mut places, mut others) = (0, 0);
@@ -3229,7 +3334,10 @@ mod tests {
                 let declarations = Declarations::new(&declared, &[], &spellings, &owners);
                 let host = declared.last().expect("the host");
                 let body = Body::of(host);
-                assert_eq!(body.is_place(body.expression().root_id(), &declarations), expected);
+                assert_eq!(
+                    body.is_place(body.expression().root_id(), &declarations),
+                    expected
+                );
             }
         });
     }
@@ -3242,125 +3350,155 @@ mod tests {
     mod oracle {
         use super::*;
 
+        #[derive(Clone)]
+        enum OldCurrent<'b, 'e> {
+            Outer(Frame<'b, 'e>),
+            Inner(Rc<Entered<'e>>),
+        }
 
-#[derive(Clone)]
-enum OldCurrent<'b, 'e> {
-    Outer(Frame<'b, 'e>),
-    Inner(Rc<Entered<'e>>),
-}
+        impl<'b, 'e> OldCurrent<'b, 'e> {
+            fn frame(&self) -> Frame<'_, 'e> {
+                match self {
+                    Self::Outer(frame) => *frame,
+                    Self::Inner(entered) => Frame {
+                        body: &entered.body,
+                        environment: &entered.environment,
+                        site: entered.site,
+                    },
+                }
+            }
+        }
 
-impl<'b, 'e> OldCurrent<'b, 'e> {
-    fn frame(&self) -> Frame<'_, 'e> {
-        match self {
-            Self::Outer(frame) => *frame,
-            Self::Inner(entered) => Frame {
-                body: &entered.body,
-                environment: &entered.environment,
-                site: entered.site,
+        enum OldStep<'e> {
+            Done((Dnf, Dnf)),
+            Negate(ExprId),
+            Split {
+                operator: BinaryOperator,
+                left: ExprId,
+                right: ExprId,
+            },
+            Read {
+                id: ExprId,
+                into: Option<Entered<'e>>,
             },
         }
-    }
-}
 
-enum OldStep<'e> {
-    Done((Dnf, Dnf)),
-    Negate(ExprId),
-    Split {
-        operator: BinaryOperator,
-        left: ExprId,
-        right: ExprId,
-    },
-    Read {
-        id: ExprId,
-        into: Option<Entered<'e>>,
-    },
-}
-
-enum OldPending<'b, 'e> {
-    Swap,
-    Right {
-        operator: BinaryOperator,
-        right: ExprId,
-        current: OldCurrent<'b, 'e>,
-        depth: usize,
-    },
-    Join {
-        operator: BinaryOperator,
-        left: (Dnf, Dnf),
-    },
-}
-
-enum OldPlacesStep<'e> {
-    Done(Places),
-    Read {
-        id: ExprId,
-        into: Option<Entered<'e>>,
-    },
-}
-
-
-impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
-    pub(super) fn site_places_old(
-        &self,
-        id: ExprId,
-        budget: &mut PartBudget,
-    ) -> Result<Option<Places>, CheckCause> {
-        if let Some(clock) = self.located.clock(id) {
-            return Ok(Some(vec![(
-                Vec::new(),
-                Place {
-                    via: Vec::new(),
-                    clock,
-                    parameter: None,
-                },
-            )]));
+        enum OldPending<'b, 'e> {
+            Swap,
+            Right {
+                operator: BinaryOperator,
+                right: ExprId,
+                current: OldCurrent<'b, 'e>,
+                depth: usize,
+            },
+            Join {
+                operator: BinaryOperator,
+                left: (Dnf, Dnf),
+            },
         }
-        // A `Clock` parameter: one place for each clock field of its range,
-        // the one an instance binds it to.
-        if let Some(parameter) = self.located.parameter(id) {
-            budget.charge(parameter.range.len())?;
-            return Ok(Some(
-                parameter
-                    .range
-                    .iter()
-                    .map(|clock| {
-                        (
-                            Vec::new(),
-                            Place {
-                                via: Vec::new(),
-                                clock: *clock,
-                                parameter: Some(parameter.position),
-                            },
-                        )
-                    })
-                    .collect(),
-            ));
+
+        enum OldPlacesStep<'e> {
+            Done(Places),
+            Read {
+                id: ExprId,
+                into: Option<Entered<'e>>,
+            },
         }
-        match self.located.node(id) {
-            Some(ExprNode::If {
-                condition,
-                then,
-                otherwise,
-            }) => {
-                if self.located.reads_clock(*condition) {
-                    return Err(timed(self.located.outside(*condition)));
+
+        impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
+            pub(super) fn site_places_old(
+                &self,
+                id: ExprId,
+                budget: &mut PartBudget,
+            ) -> Result<Option<Places>, CheckCause> {
+                if let Some(clock) = self.located.clock(id) {
+                    return Ok(Some(vec![(
+                        Vec::new(),
+                        Place {
+                            via: Vec::new(),
+                            clock,
+                            parameter: None,
+                        },
+                    )]));
                 }
-                let (Some(then), Some(otherwise)) = (
-                    self.site_places_old(*then, budget)?,
-                    self.site_places_old(*otherwise, budget)?,
-                ) else {
+                // A `Clock` parameter: one place for each clock field of its range,
+                // the one an instance binds it to.
+                if let Some(parameter) = self.located.parameter(id) {
+                    budget.charge(parameter.range.len())?;
+                    return Ok(Some(
+                        parameter
+                            .range
+                            .iter()
+                            .map(|clock| {
+                                (
+                                    Vec::new(),
+                                    Place {
+                                        via: Vec::new(),
+                                        clock: *clock,
+                                        parameter: Some(parameter.position),
+                                    },
+                                )
+                            })
+                            .collect(),
+                    ));
+                }
+                match self.located.node(id) {
+                    Some(ExprNode::If {
+                        condition,
+                        then,
+                        otherwise,
+                    }) => {
+                        if self.located.reads_clock(*condition) {
+                            return Err(timed(self.located.outside(*condition)));
+                        }
+                        let (Some(then), Some(otherwise)) = (
+                            self.site_places_old(*then, budget)?,
+                            self.site_places_old(*otherwise, budget)?,
+                        ) else {
+                            return Ok(None);
+                        };
+                        let mut places = guarded(then, (DataLiteral::Site(*condition), true));
+                        places.extend(guarded(otherwise, (DataLiteral::Site(*condition), false)));
+                        budget.charge(places.len())?;
+                        Ok(Some(places))
+                    }
+                    Some(ExprNode::Call { name, arguments }) => {
+                        let Some(declaration) = self.declarations.named(name) else {
+                            return Ok(None);
+                        };
+                        if declaration.result != ClockSlot::Clock {
+                            return Ok(None);
+                        }
+                        budget.unfold(self.located.span(id))?;
+                        let environment =
+                            self.site_arguments_old(declaration, arguments, id, budget)?;
+                        let body = Body::of(declaration);
+                        let frame = Frame {
+                            body: &body,
+                            environment: &environment,
+                            site: id,
+                        };
+                        let mut stack = vec![declaration.function.name.clone()];
+                        self.places_old(&frame, body.expression().root_id(), &mut stack, budget)
+                            .map(Some)
+                    }
+                    _ => Ok(None),
+                }
+            }
+
+            pub(super) fn predicate_old(
+                &self,
+                id: ExprId,
+                budget: &mut PartBudget,
+            ) -> Result<Option<(Dnf, Dnf)>, CheckCause> {
+                let Some(ExprNode::Call { name, arguments }) = self.located.node(id) else {
                     return Ok(None);
                 };
-                let mut places = guarded(then, (DataLiteral::Site(*condition), true));
-                places.extend(guarded(otherwise, (DataLiteral::Site(*condition), false)));
-                budget.charge(places.len())?;
-                Ok(Some(places))
-            }
-            Some(ExprNode::Call { name, arguments }) => {
                 let Some(declaration) = self.declarations.named(name) else {
                     return Ok(None);
                 };
-                if declaration.result != ClockSlot::Clock {
+                if declaration.result == ClockSlot::Clock {
+                    // A place expression: the comparison that reads it expands it.
                     return Ok(None);
                 }
                 budget.unfold(self.located.span(id))?;
@@ -3372,614 +3510,601 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                     site: id,
                 };
                 let mut stack = vec![declaration.function.name.clone()];
-                self.places_old(&frame, body.expression().root_id(), &mut stack, budget)
+                self.boolean_old(&frame, body.expression().root_id(), &mut stack, budget)
                     .map(Some)
             }
-            _ => Ok(None),
-        }
-    }
 
-    pub(super) fn predicate_old(
-        &self,
-        id: ExprId,
-        budget: &mut PartBudget,
-    ) -> Result<Option<(Dnf, Dnf)>, CheckCause> {
-        let Some(ExprNode::Call { name, arguments }) = self.located.node(id) else {
-            return Ok(None);
-        };
-        let Some(declaration) = self.declarations.named(name) else {
-            return Ok(None);
-        };
-        if declaration.result == ClockSlot::Clock {
-            // A place expression: the comparison that reads it expands it.
-            return Ok(None);
-        }
-        budget.unfold(self.located.span(id))?;
-        let environment = self.site_arguments_old(declaration, arguments, id, budget)?;
-        let body = Body::of(declaration);
-        let frame = Frame {
-            body: &body,
-            environment: &environment,
-            site: id,
-        };
-        let mut stack = vec![declaration.function.name.clone()];
-        self.boolean_old(&frame, body.expression().root_id(), &mut stack, budget)
-            .map(Some)
-    }
-
-
-    fn site_arguments_old(
-        &self,
-        declaration: &ClockReadingDeclaration,
-        arguments: &[ExprId],
-        call: ExprId,
-        budget: &mut PartBudget,
-    ) -> Result<BTreeMap<String, Argument>, CheckCause> {
-        let mut bound = BTreeMap::new();
-        for ((name, type_form), (slot, argument)) in declaration.function.parameters.iter().zip(
-            declaration
-                .parameters
-                .iter()
-                .copied()
-                .zip(arguments.iter().copied()),
-        ) {
-            let span = self.located.span(argument);
-            let read = match slot {
-                ClockSlot::Clock => match self.site_places_old(argument, budget)? {
-                    Some(places) => Argument::Places(places),
-                    // A clock of another object, read through a binder, is a
-                    // clock read outside a constraint, at the call.
-                    None if self.located.reads_clock(argument) => {
-                        return Err(timed(self.located.outside(call)));
-                    }
-                    None => {
-                        return Err(timed(TemporalCause::NotAPlaceExpression { span }));
-                    }
-                },
-                ClockSlot::Bearing if matches!(type_form.head, TypeFormHead::Collection(_)) => {
-                    Argument::Path(self.site_collection(argument)?)
+            fn site_arguments_old(
+                &self,
+                declaration: &ClockReadingDeclaration,
+                arguments: &[ExprId],
+                call: ExprId,
+                budget: &mut PartBudget,
+            ) -> Result<BTreeMap<String, Argument>, CheckCause> {
+                let mut bound = BTreeMap::new();
+                for ((name, type_form), (slot, argument)) in
+                    declaration.function.parameters.iter().zip(
+                        declaration
+                            .parameters
+                            .iter()
+                            .copied()
+                            .zip(arguments.iter().copied()),
+                    )
+                {
+                    let span = self.located.span(argument);
+                    let read = match slot {
+                        ClockSlot::Clock => match self.site_places_old(argument, budget)? {
+                            Some(places) => Argument::Places(places),
+                            // A clock of another object, read through a binder, is a
+                            // clock read outside a constraint, at the call.
+                            None if self.located.reads_clock(argument) => {
+                                return Err(timed(self.located.outside(call)));
+                            }
+                            None => {
+                                return Err(timed(TemporalCause::NotAPlaceExpression { span }));
+                            }
+                        },
+                        ClockSlot::Bearing
+                            if matches!(type_form.head, TypeFormHead::Collection(_)) =>
+                        {
+                            Argument::Path(self.site_collection(argument)?)
+                        }
+                        ClockSlot::Bearing => {
+                            Argument::Path(self.site_record(declaration, type_form, argument)?)
+                        }
+                        ClockSlot::Data => {
+                            if self.located.reads_clock(argument) {
+                                return Err(timed(self.located.outside(argument)));
+                            }
+                            if let Some(path) = self.site_object(declaration, type_form, argument) {
+                                // `self`, or an object `self` refers to.
+                                Argument::Path(path)
+                            } else {
+                                Argument::Value {
+                                    term: DataLiteral::Site(argument),
+                                    constant: Box::new(
+                                        self.located.constant(argument, self.clocks),
+                                    ),
+                                    known: self.site_known(argument, budget)?,
+                                }
+                            }
+                        }
+                    };
+                    bound.insert(name.clone(), read);
                 }
-                ClockSlot::Bearing => {
-                    Argument::Path(self.site_record(declaration, type_form, argument)?)
+                Ok(bound)
+            }
+
+            fn body_arguments_old(
+                &self,
+                frame: &Frame<'_, 'e>,
+                called: &ClockReadingDeclaration,
+                arguments: &[ExprId],
+                stack: &mut Stack,
+                budget: &mut PartBudget,
+            ) -> Result<BTreeMap<String, Argument>, CheckCause> {
+                let body = frame.body;
+                let mut bound = BTreeMap::new();
+                for ((name, type_form), (slot, argument)) in called.function.parameters.iter().zip(
+                    called
+                        .parameters
+                        .iter()
+                        .copied()
+                        .zip(arguments.iter().copied()),
+                ) {
+                    let read = match slot {
+                        ClockSlot::Clock => {
+                            Argument::Places(self.places_old(frame, argument, stack, budget)?)
+                        }
+                        ClockSlot::Bearing => {
+                            if let Some(passed) = body
+                                .parameter(self.declarations, argument)
+                                .and_then(|parameter| frame.environment.get(parameter.name))
+                            {
+                                passed.clone()
+                            } else {
+                                let (root, steps) = body.path(argument).ok_or_else(|| {
+                                    timed(TemporalCause::NotAPlaceExpression {
+                                        span: body.span(argument),
+                                    })
+                                })?;
+                                let mut path = self.prefix(frame, root)?;
+                                path.extend(steps);
+                                let expected = self.declarations.record_type(called, type_form);
+                                if expected.as_ref().map(|(_, key)| key)
+                                    != self.clocks.model.record_at(self.context.clone(), &path)
+                                {
+                                    return Err(timed(TemporalCause::NotAPlaceExpression {
+                                        span: body.span(argument),
+                                    }));
+                                }
+                                Argument::Path(path)
+                            }
+                        }
+                        ClockSlot::Data => {
+                            if let Some(passed) = body
+                                .parameter(self.declarations, argument)
+                                .and_then(|parameter| frame.environment.get(parameter.name))
+                            {
+                                passed.clone()
+                            } else if matches!(body.node(argument), Some(ExprNode::SelfRef))
+                                && self.declarations.object_type(called, type_form).is_some()
+                            {
+                                Argument::Path(Vec::new())
+                            } else {
+                                let constant = match body.node(argument) {
+                                    Some(ExprNode::Quantity(quantity)) => {
+                                        self.clocks.quantity(quantity)
+                                    }
+                                    Some(ExprNode::Negate(operand))
+                                        if matches!(
+                                            body.node(*operand),
+                                            Some(ExprNode::Quantity(_))
+                                        ) =>
+                                    {
+                                        Err(TemporalCause::NegativeClockConstant {
+                                            span: body.span(argument),
+                                        })
+                                    }
+                                    _ => Err(TemporalCause::ClockBoundNotConstant {
+                                        span: body.span(argument),
+                                    }),
+                                };
+                                let known = self.known(frame, argument, budget)?;
+                                let term = match &known {
+                                    Some(known @ (Known::Integer(_) | Known::Boolean(_))) => {
+                                        self.literal(frame, known)?
+                                    }
+                                    _ => self.formed(frame, argument)?,
+                                };
+                                Argument::Value {
+                                    term,
+                                    constant: Box::new(constant),
+                                    known,
+                                }
+                            }
+                        }
+                    };
+                    bound.insert(name.clone(), read);
                 }
-                ClockSlot::Data => {
-                    if self.located.reads_clock(argument) {
-                        return Err(timed(self.located.outside(argument)));
-                    }
-                    if let Some(path) = self.site_object(declaration, type_form, argument) {
-                        // `self`, or an object `self` refers to.
-                        Argument::Path(path)
-                    } else {
-                        Argument::Value {
-                            term: DataLiteral::Site(argument),
-                            constant: Box::new(self.located.constant(argument, self.clocks)),
-                            known: self.site_known(argument, budget)?,
+                Ok(bound)
+            }
+
+            fn enter_old(
+                &self,
+                frame: &Frame<'_, 'e>,
+                called: &'e ClockReadingDeclaration,
+                arguments: &[ExprId],
+                stack: &mut Stack,
+                budget: &mut PartBudget,
+            ) -> Result<Entered<'e>, CheckCause> {
+                let name = &called.function.name;
+                let recursive = stack.contains(name);
+                budget.unfold(self.located.span(frame.site))?;
+                let environment =
+                    self.body_arguments_old(frame, called, arguments, stack, budget)?;
+                if recursive && !environment.values().all(Argument::is_constant) {
+                    return Err(self.unfolding_refusal(name, frame.site));
+                }
+                if !recursive {
+                    stack.push(name.clone());
+                }
+                Ok(Entered {
+                    body: Body::of(called),
+                    environment,
+                    site: frame.site,
+                })
+            }
+
+            fn places_old(
+                &self,
+                frame: &Frame<'_, 'e>,
+                id: ExprId,
+                stack: &mut Stack,
+                budget: &mut PartBudget,
+            ) -> Result<Places, CheckCause> {
+                let depth = stack.len();
+                let read = self.read_places_old(OldCurrent::Outer(*frame), id, stack, budget);
+                stack.truncate(depth);
+                read
+            }
+
+            fn read_places_old(
+                &self,
+                start: OldCurrent<'_, 'e>,
+                mut id: ExprId,
+                stack: &mut Stack,
+                budget: &mut PartBudget,
+            ) -> Result<Places, CheckCause> {
+                let mut current = start;
+                loop {
+                    match self.places_step_old(&current.frame(), id, stack, budget)? {
+                        OldPlacesStep::Done(places) => return Ok(places),
+                        OldPlacesStep::Read { id: next, into } => {
+                            id = next;
+                            if let Some(into) = into {
+                                current = OldCurrent::Inner(Rc::new(into));
+                            }
                         }
                     }
                 }
-            };
-            bound.insert(name.clone(), read);
-        }
-        Ok(bound)
-    }
+            }
 
-
-    fn body_arguments_old(
-        &self,
-        frame: &Frame<'_, 'e>,
-        called: &ClockReadingDeclaration,
-        arguments: &[ExprId],
-        stack: &mut Stack,
-        budget: &mut PartBudget,
-    ) -> Result<BTreeMap<String, Argument>, CheckCause> {
-        let body = frame.body;
-        let mut bound = BTreeMap::new();
-        for ((name, type_form), (slot, argument)) in called.function.parameters.iter().zip(
-            called
-                .parameters
-                .iter()
-                .copied()
-                .zip(arguments.iter().copied()),
-        ) {
-            let read = match slot {
-                ClockSlot::Clock => Argument::Places(self.places_old(frame, argument, stack, budget)?),
-                ClockSlot::Bearing => {
-                    if let Some(passed) = body
-                        .parameter(self.declarations, argument)
+            fn places_step_old(
+                &self,
+                frame: &Frame<'_, 'e>,
+                id: ExprId,
+                stack: &mut Stack,
+                budget: &mut PartBudget,
+            ) -> Result<OldPlacesStep<'e>, CheckCause> {
+                let body = frame.body;
+                let not_a_place = || {
+                    timed(TemporalCause::NotAPlaceExpression {
+                        span: body.span(id),
+                    })
+                };
+                match body.node(id) {
+                    Some(ExprNode::Name(_)) => match body
+                        .parameter(self.declarations, id)
                         .and_then(|parameter| frame.environment.get(parameter.name))
                     {
-                        passed.clone()
-                    } else {
-                        let (root, steps) = body.path(argument).ok_or_else(|| {
-                            timed(TemporalCause::NotAPlaceExpression {
-                                span: body.span(argument),
-                            })
-                        })?;
+                        Some(Argument::Places(places)) => Ok(OldPlacesStep::Done(places.clone())),
+                        _ => Err(not_a_place()),
+                    },
+                    Some(ExprNode::Field { .. }) => {
+                        let (root, steps) = body.path(id).ok_or_else(not_a_place)?;
                         let mut path = self.prefix(frame, root)?;
                         path.extend(steps);
-                        let expected = self.declarations.record_type(called, type_form);
-                        if expected.as_ref().map(|(_, key)| key)
-                            != self.clocks.model.record_at(self.context.clone(), &path)
+                        // A clock of another object: the leading reference fields
+                        // select the object holding it (FR-230-AC-10's `peer`).
+                        let (walked, holder) = self
+                            .clocks
+                            .model
+                            .through_references(self.context.clone(), &path);
+                        let (via, rest) = path.split_at(walked);
+                        let clock = self
+                            .clocks
+                            .fields
+                            .iter()
+                            .position(|clock| {
+                                clock.path == rest
+                                    && self
+                                        .clocks
+                                        .model
+                                        .conforms(holder.clone(), clock.owner.clone())
+                            })
+                            .map(ClockId)
+                            .ok_or_else(not_a_place)?;
+                        Ok(OldPlacesStep::Done(vec![(
+                            Vec::new(),
+                            Place {
+                                parameter: None,
+                                via: via.to_vec(),
+                                clock,
+                            },
+                        )]))
+                    }
+                    Some(ExprNode::If {
+                        condition,
+                        then,
+                        otherwise,
+                    }) => {
+                        // A condition over constants keeps the branch it selects.
+                        match self.known(frame, *condition, budget)? {
+                            Some(Known::Boolean(true)) => {
+                                return Ok(OldPlacesStep::Read {
+                                    id: *then,
+                                    into: None,
+                                });
+                            }
+                            Some(Known::Boolean(false)) => {
+                                return Ok(OldPlacesStep::Read {
+                                    id: *otherwise,
+                                    into: None,
+                                });
+                            }
+                            _ => {}
+                        }
+                        // A recursive unfolding has no finite set of places for a
+                        // condition that is not a constant.
+                        let name = &body.declaration.function.name;
+                        if self.declarations.cycle(name).is_some() {
+                            return Err(self.unfolding_refusal(name, frame.site));
+                        }
+                        // The condition is data: a clock read there selects no place.
+                        let (selected, rejected) =
+                            self.boolean_old(frame, *condition, stack, budget)?;
+                        if selected
+                            .iter()
+                            .chain(&rejected)
+                            .any(|(_, clocks)| !clocks.is_empty())
                         {
-                            return Err(timed(TemporalCause::NotAPlaceExpression {
-                                span: body.span(argument),
+                            return Err(timed(TemporalCause::ClockReadOutsideConstraint {
+                                span: body.span(*condition),
                             }));
                         }
-                        Argument::Path(path)
+                        let then = self.places_old(frame, *then, stack, budget)?;
+                        let otherwise = self.places_old(frame, *otherwise, stack, budget)?;
+                        let mut places = Vec::new();
+                        for (condition, branch) in [(selected, then), (rejected, otherwise)] {
+                            for (literals, _) in condition {
+                                for (selecting, place) in &branch {
+                                    places.push((
+                                        literals.iter().chain(selecting).cloned().collect(),
+                                        place.clone(),
+                                    ));
+                                }
+                            }
+                        }
+                        budget.charge(places.len())?;
+                        Ok(OldPlacesStep::Done(places))
                     }
+                    Some(ExprNode::Call { name, arguments }) => {
+                        let called = self
+                            .declarations
+                            .named(name)
+                            .filter(|called| called.result == ClockSlot::Clock)
+                            .ok_or_else(not_a_place)?;
+                        let entered = self.enter_old(frame, called, arguments, stack, budget)?;
+                        Ok(OldPlacesStep::Read {
+                            id: entered.body.expression().root_id(),
+                            into: Some(entered),
+                        })
+                    }
+                    _ => Err(not_a_place()),
                 }
-                ClockSlot::Data => {
-                    if let Some(passed) = body
-                        .parameter(self.declarations, argument)
-                        .and_then(|parameter| frame.environment.get(parameter.name))
-                    {
-                        passed.clone()
-                    } else if matches!(body.node(argument), Some(ExprNode::SelfRef))
-                        && self.declarations.object_type(called, type_form).is_some()
-                    {
-                        Argument::Path(Vec::new())
-                    } else {
-                        let constant = match body.node(argument) {
-                            Some(ExprNode::Quantity(quantity)) => self.clocks.quantity(quantity),
-                            Some(ExprNode::Negate(operand))
-                                if matches!(body.node(*operand), Some(ExprNode::Quantity(_))) =>
-                            {
-                                Err(TemporalCause::NegativeClockConstant {
-                                    span: body.span(argument),
-                                })
+            }
+
+            fn boolean_old(
+                &self,
+                frame: &Frame<'_, 'e>,
+                id: ExprId,
+                stack: &mut Stack,
+                budget: &mut PartBudget,
+            ) -> Result<(Dnf, Dnf), CheckCause> {
+                let depth = stack.len();
+                let read = self.read_boolean_old(OldCurrent::Outer(*frame), id, stack, budget);
+                stack.truncate(depth);
+                read
+            }
+
+            fn read_boolean_old(
+                &self,
+                start: OldCurrent<'_, 'e>,
+                mut id: ExprId,
+                stack: &mut Stack,
+                budget: &mut PartBudget,
+            ) -> Result<(Dnf, Dnf), CheckCause> {
+                let mut current = start;
+                let mut pending: Vec<OldPending<'_, 'e>> = Vec::new();
+                loop {
+                    let mut read =
+                        match self.boolean_step_old(&current.frame(), id, stack, budget)? {
+                            OldStep::Done(read) => read,
+                            OldStep::Negate(operand) => {
+                                pending.push(OldPending::Swap);
+                                id = operand;
+                                continue;
                             }
-                            _ => Err(TemporalCause::ClockBoundNotConstant {
-                                span: body.span(argument),
-                            }),
-                        };
-                        let known = self.known(frame, argument, budget)?;
-                        let term = match &known {
-                            Some(known @ (Known::Integer(_) | Known::Boolean(_))) => {
-                                self.literal(frame, known)?
+                            OldStep::Split {
+                                operator,
+                                left,
+                                right,
+                            } => {
+                                // Each operand left unread is held, so the node limit
+                                // bounds how many.
+                                budget.charge(1)?;
+                                pending.push(OldPending::Right {
+                                    operator,
+                                    right,
+                                    current: current.clone(),
+                                    depth: stack.len(),
+                                });
+                                id = left;
+                                continue;
                             }
-                            _ => self.formed(frame, argument)?,
+                            OldStep::Read { id: next, into } => {
+                                id = next;
+                                if let Some(into) = into {
+                                    current = OldCurrent::Inner(Rc::new(into));
+                                }
+                                continue;
+                            }
                         };
-                        Argument::Value {
-                            term,
-                            constant: Box::new(constant),
-                            known,
+                    loop {
+                        match pending.pop() {
+                            None => return Ok(read),
+                            Some(OldPending::Swap) => read = (read.1, read.0),
+                            Some(OldPending::Right {
+                                operator,
+                                right,
+                                current: resumed,
+                                depth,
+                            }) => {
+                                stack.truncate(depth);
+                                pending.push(OldPending::Join {
+                                    operator,
+                                    left: read,
+                                });
+                                current = resumed;
+                                id = right;
+                                break;
+                            }
+                            Some(OldPending::Join {
+                                operator,
+                                left: (lp, ln),
+                            }) => {
+                                let (rp, rn) = read;
+                                read = match operator {
+                                    BinaryOperator::And => {
+                                        (budget.product(&lp, &rp)?, [ln, rn].concat())
+                                    }
+                                    BinaryOperator::Or => {
+                                        ([lp, rp].concat(), budget.product(&ln, &rn)?)
+                                    }
+                                    _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
+                                };
+                            }
                         }
                     }
                 }
-            };
-            bound.insert(name.clone(), read);
-        }
-        Ok(bound)
-    }
-
-
-    fn enter_old(
-        &self,
-        frame: &Frame<'_, 'e>,
-        called: &'e ClockReadingDeclaration,
-        arguments: &[ExprId],
-        stack: &mut Stack,
-        budget: &mut PartBudget,
-    ) -> Result<Entered<'e>, CheckCause> {
-        let name = &called.function.name;
-        let recursive = stack.contains(name);
-        budget.unfold(self.located.span(frame.site))?;
-        let environment = self.body_arguments_old(frame, called, arguments, stack, budget)?;
-        if recursive && !environment.values().all(Argument::is_constant) {
-            return Err(self.unfolding_refusal(name, frame.site));
-        }
-        if !recursive {
-            stack.push(name.clone());
-        }
-        Ok(Entered {
-            body: Body::of(called),
-            environment,
-            site: frame.site,
-        })
-    }
-
-
-    fn places_old(
-        &self,
-        frame: &Frame<'_, 'e>,
-        id: ExprId,
-        stack: &mut Stack,
-        budget: &mut PartBudget,
-    ) -> Result<Places, CheckCause> {
-        let depth = stack.len();
-        let read = self.read_places_old(OldCurrent::Outer(*frame), id, stack, budget);
-        stack.truncate(depth);
-        read
-    }
-
-    fn read_places_old(
-        &self,
-        start: OldCurrent<'_, 'e>,
-        mut id: ExprId,
-        stack: &mut Stack,
-        budget: &mut PartBudget,
-    ) -> Result<Places, CheckCause> {
-        let mut current = start;
-        loop {
-            match self.places_step_old(&current.frame(), id, stack, budget)? {
-                OldPlacesStep::Done(places) => return Ok(places),
-                OldPlacesStep::Read { id: next, into } => {
-                    id = next;
-                    if let Some(into) = into {
-                        current = OldCurrent::Inner(Rc::new(into));
-                    }
-                }
             }
-        }
-    }
 
-    fn places_step_old(
-        &self,
-        frame: &Frame<'_, 'e>,
-        id: ExprId,
-        stack: &mut Stack,
-        budget: &mut PartBudget,
-    ) -> Result<OldPlacesStep<'e>, CheckCause> {
-        let body = frame.body;
-        let not_a_place = || {
-            timed(TemporalCause::NotAPlaceExpression {
-                span: body.span(id),
-            })
-        };
-        match body.node(id) {
-            Some(ExprNode::Name(_)) => match body
-                .parameter(self.declarations, id)
-                .and_then(|parameter| frame.environment.get(parameter.name))
-            {
-                Some(Argument::Places(places)) => Ok(OldPlacesStep::Done(places.clone())),
-                _ => Err(not_a_place()),
-            },
-            Some(ExprNode::Field { .. }) => {
-                let (root, steps) = body.path(id).ok_or_else(not_a_place)?;
-                let mut path = self.prefix(frame, root)?;
-                path.extend(steps);
-                // A clock of another object: the leading reference fields
-                // select the object holding it (FR-230-AC-10's `peer`).
-                let (walked, holder) = self
-                    .clocks
-                    .model
-                    .through_references(self.context.clone(), &path);
-                let (via, rest) = path.split_at(walked);
-                let clock = self
-                    .clocks
-                    .fields
-                    .iter()
-                    .position(|clock| {
-                        clock.path == rest
-                            && self
-                                .clocks
-                                .model
-                                .conforms(holder.clone(), clock.owner.clone())
-                    })
-                    .map(ClockId)
-                    .ok_or_else(not_a_place)?;
-                Ok(OldPlacesStep::Done(vec![(
-                    Vec::new(),
-                    Place {
-                        parameter: None,
-                        via: via.to_vec(),
-                        clock,
-                    },
-                )]))
-            }
-            Some(ExprNode::If {
-                condition,
-                then,
-                otherwise,
-            }) => {
-                // A condition over constants keeps the branch it selects.
-                match self.known(frame, *condition, budget)? {
-                    Some(Known::Boolean(true)) => {
-                        return Ok(OldPlacesStep::Read {
-                            id: *then,
-                            into: None,
-                        });
-                    }
-                    Some(Known::Boolean(false)) => {
-                        return Ok(OldPlacesStep::Read {
-                            id: *otherwise,
-                            into: None,
-                        });
-                    }
-                    _ => {}
-                }
-                // A recursive unfolding has no finite set of places for a
-                // condition that is not a constant.
+            fn boolean_step_old(
+                &self,
+                frame: &Frame<'_, 'e>,
+                id: ExprId,
+                stack: &mut Stack,
+                budget: &mut PartBudget,
+            ) -> Result<OldStep<'e>, CheckCause> {
+                let body = frame.body;
                 let name = &body.declaration.function.name;
-                if self.declarations.cycle(name).is_some() {
-                    return Err(self.unfolding_refusal(name, frame.site));
-                }
-                // The condition is data: a clock read there selects no place.
-                let (selected, rejected) = self.boolean_old(frame, *condition, stack, budget)?;
-                if selected
-                    .iter()
-                    .chain(&rejected)
-                    .any(|(_, clocks)| !clocks.is_empty())
-                {
-                    return Err(timed(TemporalCause::ClockReadOutsideConstraint {
-                        span: body.span(*condition),
-                    }));
-                }
-                let then = self.places_old(frame, *then, stack, budget)?;
-                let otherwise = self.places_old(frame, *otherwise, stack, budget)?;
-                let mut places = Vec::new();
-                for (condition, branch) in [(selected, then), (rejected, otherwise)] {
-                    for (literals, _) in condition {
-                        for (selecting, place) in &branch {
-                            places.push((
-                                literals.iter().chain(selecting).cloned().collect(),
-                                place.clone(),
-                            ));
-                        }
-                    }
-                }
-                budget.charge(places.len())?;
-                Ok(OldPlacesStep::Done(places))
-            }
-            Some(ExprNode::Call { name, arguments }) => {
-                let called = self
-                    .declarations
-                    .named(name)
-                    .filter(|called| called.result == ClockSlot::Clock)
-                    .ok_or_else(not_a_place)?;
-                let entered = self.enter_old(frame, called, arguments, stack, budget)?;
-                Ok(OldPlacesStep::Read {
-                    id: entered.body.expression().root_id(),
-                    into: Some(entered),
-                })
-            }
-            _ => Err(not_a_place()),
-        }
-    }
-
-
-    fn boolean_old(
-        &self,
-        frame: &Frame<'_, 'e>,
-        id: ExprId,
-        stack: &mut Stack,
-        budget: &mut PartBudget,
-    ) -> Result<(Dnf, Dnf), CheckCause> {
-        let depth = stack.len();
-        let read = self.read_boolean_old(OldCurrent::Outer(*frame), id, stack, budget);
-        stack.truncate(depth);
-        read
-    }
-
-    fn read_boolean_old(
-        &self,
-        start: OldCurrent<'_, 'e>,
-        mut id: ExprId,
-        stack: &mut Stack,
-        budget: &mut PartBudget,
-    ) -> Result<(Dnf, Dnf), CheckCause> {
-        let mut current = start;
-        let mut pending: Vec<OldPending<'_, 'e>> = Vec::new();
-        loop {
-            let mut read = match self.boolean_step_old(&current.frame(), id, stack, budget)? {
-                OldStep::Done(read) => read,
-                OldStep::Negate(operand) => {
-                    pending.push(OldPending::Swap);
-                    id = operand;
-                    continue;
-                }
-                OldStep::Split {
-                    operator,
-                    left,
-                    right,
-                } => {
-                    // Each operand left unread is held, so the node limit
-                    // bounds how many.
-                    budget.charge(1)?;
-                    pending.push(OldPending::Right {
-                        operator,
-                        right,
-                        current: current.clone(),
-                        depth: stack.len(),
-                    });
-                    id = left;
-                    continue;
-                }
-                OldStep::Read { id: next, into } => {
-                    id = next;
-                    if let Some(into) = into {
-                        current = OldCurrent::Inner(Rc::new(into));
-                    }
-                    continue;
-                }
-            };
-            loop {
-                match pending.pop() {
-                    None => return Ok(read),
-                    Some(OldPending::Swap) => read = (read.1, read.0),
-                    Some(OldPending::Right {
-                        operator,
-                        right,
-                        current: resumed,
-                        depth,
-                    }) => {
-                        stack.truncate(depth);
-                        pending.push(OldPending::Join {
-                            operator,
-                            left: read,
-                        });
-                        current = resumed;
-                        id = right;
-                        break;
-                    }
-                    Some(OldPending::Join {
-                        operator,
-                        left: (lp, ln),
-                    }) => {
-                        let (rp, rn) = read;
-                        read = match operator {
-                            BinaryOperator::And => (budget.product(&lp, &rp)?, [ln, rn].concat()),
-                            BinaryOperator::Or => ([lp, rp].concat(), budget.product(&ln, &rn)?),
-                            _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
+                let truth = || vec![(Vec::new(), Vec::new())];
+                let done = |read| Ok(OldStep::Done(read));
+                match body.node(id) {
+                    Some(ExprNode::Boolean(true)) => done((truth(), Vec::new())),
+                    Some(ExprNode::Boolean(false)) => done((Vec::new(), truth())),
+                    Some(ExprNode::Not(operand)) => Ok(OldStep::Negate(*operand)),
+                    // An `if` that reads a clock keeps the branch its condition
+                    // selects; a condition that is not a constant has no finite set
+                    // of atomic constraints.
+                    Some(ExprNode::If {
+                        condition,
+                        then,
+                        otherwise,
+                    }) if body.first_clock_read(id, self.declarations).is_some() => {
+                        let selected = match self.known(frame, *condition, budget)? {
+                            Some(Known::Boolean(true)) => *then,
+                            Some(Known::Boolean(false)) => *otherwise,
+                            _ => return Err(self.unfolding_refusal(name, frame.site)),
                         };
+                        Ok(OldStep::Read {
+                            id: selected,
+                            into: None,
+                        })
+                    }
+                    // A `case` that reads a clock keeps the arm its scrutinee
+                    // selects, its binders bound to the payload.
+                    Some(ExprNode::Case(case))
+                        if body.first_clock_read(id, self.declarations).is_some() =>
+                    {
+                        let Some(mut scrutinee) = self.known(frame, case.scrutinee, budget)? else {
+                            return Err(self.unfolding_refusal(name, frame.site));
+                        };
+                        let Known::Union { member, payload } = &mut scrutinee else {
+                            return Err(self.unfolding_refusal(name, frame.site));
+                        };
+                        let (member, payload) = (member.clone(), std::mem::take(payload));
+                        let Some(arm) = case.arms.iter().find(|arm| {
+                            arm.member.segments.last() == Some(&member)
+                                && arm.binders.len() == payload.len()
+                        }) else {
+                            return Err(self.unfolding_refusal(name, frame.site));
+                        };
+                        let mut environment = frame.environment.clone();
+                        for (binder, value) in arm.binders.iter().zip(payload) {
+                            environment.insert(
+                                binder.name.clone(),
+                                Argument::Value {
+                                    term: self.literal(frame, &value)?,
+                                    constant: Box::new(Err(TemporalCause::ClockBoundNotConstant {
+                                        span: body.span(arm.body),
+                                    })),
+                                    known: Some(value),
+                                },
+                            );
+                        }
+                        Ok(OldStep::Read {
+                            id: arm.body,
+                            into: Some(Entered {
+                                body: Body::of(body.declaration),
+                                environment,
+                                site: frame.site,
+                            }),
+                        })
+                    }
+                    Some(ExprNode::Binary {
+                        operator:
+                            operator @ (BinaryOperator::And
+                            | BinaryOperator::Or
+                            | BinaryOperator::Implies),
+                        left,
+                        right,
+                    }) if body.first_clock_read(id, self.declarations).is_some() => {
+                        Ok(OldStep::Split {
+                            operator: *operator,
+                            left: *left,
+                            right: *right,
+                        })
+                    }
+                    Some(ExprNode::Binary {
+                        operator,
+                        left,
+                        right,
+                    }) if body.is_place(*left, self.declarations)
+                        || body.is_place(*right, self.declarations) =>
+                    {
+                        let Some(op) = ClockOp::of(*operator) else {
+                            return Err(timed(TemporalCause::ClockReadOutsideConstraint {
+                                span: body.span(id),
+                            }));
+                        };
+                        let (place, bound, op) = if body.is_place(*left, self.declarations) {
+                            (*left, *right, op)
+                        } else {
+                            (*right, *left, op.mirrored())
+                        };
+                        let places = self.places_old(frame, place, stack, budget)?;
+                        let bound = self.bound(frame, bound)?;
+                        done(constraints(
+                            places,
+                            op,
+                            &bound,
+                            self.located.span(frame.site),
+                        ))
+                    }
+                    Some(ExprNode::Call { name, arguments })
+                        if self
+                            .declarations
+                            .named(name)
+                            .is_some_and(|called| called.result != ClockSlot::Clock) =>
+                    {
+                        let Some(called) = self.declarations.named(name) else {
+                            return Err(timed(self.located.outside(frame.site)));
+                        };
+                        let entered = self.enter_old(frame, called, arguments, stack, budget)?;
+                        Ok(OldStep::Read {
+                            id: entered.body.expression().root_id(),
+                            into: Some(entered),
+                        })
+                    }
+                    // A quantifier over a clock collection (FR-230 "Quantified
+                    // reads"): read at the call site, its source the receiver's
+                    // collection its argument names.
+                    Some(ExprNode::Query {
+                        query: BinderQuery::Forall | BinderQuery::Exists,
+                        ..
+                    }) => match self.quantified(frame, id, budget)? {
+                        Some(read) => done(read),
+                        None => {
+                            let literal = self.formed(frame, id)?;
+                            done((
+                                vec![(vec![(literal.clone(), true)], Vec::new())],
+                                vec![(vec![(literal, false)], Vec::new())],
+                            ))
+                        }
+                    },
+                    // A data predicate: read at the call site.
+                    _ => {
+                        let literal = self.formed(frame, id)?;
+                        done((
+                            vec![(vec![(literal.clone(), true)], Vec::new())],
+                            vec![(vec![(literal, false)], Vec::new())],
+                        ))
                     }
                 }
             }
         }
-    }
-
-    fn boolean_step_old(
-        &self,
-        frame: &Frame<'_, 'e>,
-        id: ExprId,
-        stack: &mut Stack,
-        budget: &mut PartBudget,
-    ) -> Result<OldStep<'e>, CheckCause> {
-        let body = frame.body;
-        let name = &body.declaration.function.name;
-        let truth = || vec![(Vec::new(), Vec::new())];
-        let done = |read| Ok(OldStep::Done(read));
-        match body.node(id) {
-            Some(ExprNode::Boolean(true)) => done((truth(), Vec::new())),
-            Some(ExprNode::Boolean(false)) => done((Vec::new(), truth())),
-            Some(ExprNode::Not(operand)) => Ok(OldStep::Negate(*operand)),
-            // An `if` that reads a clock keeps the branch its condition
-            // selects; a condition that is not a constant has no finite set
-            // of atomic constraints.
-            Some(ExprNode::If {
-                condition,
-                then,
-                otherwise,
-            }) if body.first_clock_read(id, self.declarations).is_some() => {
-                let selected = match self.known(frame, *condition, budget)? {
-                    Some(Known::Boolean(true)) => *then,
-                    Some(Known::Boolean(false)) => *otherwise,
-                    _ => return Err(self.unfolding_refusal(name, frame.site)),
-                };
-                Ok(OldStep::Read {
-                    id: selected,
-                    into: None,
-                })
-            }
-            // A `case` that reads a clock keeps the arm its scrutinee
-            // selects, its binders bound to the payload.
-            Some(ExprNode::Case(case))
-                if body.first_clock_read(id, self.declarations).is_some() =>
-            {
-                let Some(mut scrutinee) = self.known(frame, case.scrutinee, budget)? else {
-                    return Err(self.unfolding_refusal(name, frame.site));
-                };
-                let Known::Union { member, payload } = &mut scrutinee else {
-                    return Err(self.unfolding_refusal(name, frame.site));
-                };
-                let (member, payload) = (member.clone(), std::mem::take(payload));
-                let Some(arm) = case.arms.iter().find(|arm| {
-                    arm.member.segments.last() == Some(&member)
-                        && arm.binders.len() == payload.len()
-                }) else {
-                    return Err(self.unfolding_refusal(name, frame.site));
-                };
-                let mut environment = frame.environment.clone();
-                for (binder, value) in arm.binders.iter().zip(payload) {
-                    environment.insert(
-                        binder.name.clone(),
-                        Argument::Value {
-                            term: self.literal(frame, &value)?,
-                            constant: Box::new(Err(TemporalCause::ClockBoundNotConstant {
-                                span: body.span(arm.body),
-                            })),
-                            known: Some(value),
-                        },
-                    );
-                }
-                Ok(OldStep::Read {
-                    id: arm.body,
-                    into: Some(Entered {
-                        body: Body::of(body.declaration),
-                        environment,
-                        site: frame.site,
-                    }),
-                })
-            }
-            Some(ExprNode::Binary {
-                operator:
-                    operator @ (BinaryOperator::And | BinaryOperator::Or | BinaryOperator::Implies),
-                left,
-                right,
-            }) if body.first_clock_read(id, self.declarations).is_some() => Ok(OldStep::Split {
-                operator: *operator,
-                left: *left,
-                right: *right,
-            }),
-            Some(ExprNode::Binary {
-                operator,
-                left,
-                right,
-            }) if body.is_place(*left, self.declarations)
-                || body.is_place(*right, self.declarations) =>
-            {
-                let Some(op) = ClockOp::of(*operator) else {
-                    return Err(timed(TemporalCause::ClockReadOutsideConstraint {
-                        span: body.span(id),
-                    }));
-                };
-                let (place, bound, op) = if body.is_place(*left, self.declarations) {
-                    (*left, *right, op)
-                } else {
-                    (*right, *left, op.mirrored())
-                };
-                let places = self.places_old(frame, place, stack, budget)?;
-                let bound = self.bound(frame, bound)?;
-                done(constraints(
-                    places,
-                    op,
-                    &bound,
-                    self.located.span(frame.site),
-                ))
-            }
-            Some(ExprNode::Call { name, arguments })
-                if self
-                    .declarations
-                    .named(name)
-                    .is_some_and(|called| called.result != ClockSlot::Clock) =>
-            {
-                let Some(called) = self.declarations.named(name) else {
-                    return Err(timed(self.located.outside(frame.site)));
-                };
-                let entered = self.enter_old(frame, called, arguments, stack, budget)?;
-                Ok(OldStep::Read {
-                    id: entered.body.expression().root_id(),
-                    into: Some(entered),
-                })
-            }
-            // A quantifier over a clock collection (FR-230 "Quantified
-            // reads"): read at the call site, its source the receiver's
-            // collection its argument names.
-            Some(ExprNode::Query {
-                query: BinderQuery::Forall | BinderQuery::Exists,
-                ..
-            }) => match self.quantified(frame, id, budget)? {
-                Some(read) => done(read),
-                None => {
-                    let literal = self.formed(frame, id)?;
-                    done((
-                        vec![(vec![(literal.clone(), true)], Vec::new())],
-                        vec![(vec![(literal, false)], Vec::new())],
-                    ))
-                }
-            },
-            // A data predicate: read at the call site.
-            _ => {
-                let literal = self.formed(frame, id)?;
-                done((
-                    vec![(vec![(literal.clone(), true)], Vec::new())],
-                    vec![(vec![(literal, false)], Vec::new())],
-                ))
-            }
-        }
-    }
-}
-
     }
 
     /// A clock argument of a call at the call site.
@@ -4074,13 +4199,21 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             Site::Gate(clock, data) | Site::Pass(clock, data) => {
                 let clock_node = push_clock(clock, tree, reads);
                 let data_node = push_data(data, tree, reads);
-                let name = if matches!(site, Site::Gate(..)) { "gate" } else { "pass" };
+                let name = if matches!(site, Site::Gate(..)) {
+                    "gate"
+                } else {
+                    "pass"
+                };
                 tree.call(name, vec![clock_node, data_node])
             }
             Site::Predicate(_, clock, data) | Site::Spin(clock, data) => {
                 let clock_node = push_clock(clock, tree, reads);
                 let data_node = push_data(data, tree, reads);
-                let name = if let Site::Predicate(name, ..) = site { *name } else { "spin" };
+                let name = if let Site::Predicate(name, ..) = site {
+                    *name
+                } else {
+                    "spin"
+                };
                 tree.call(name, vec![clock_node, data_node])
             }
             Site::OfClock(name, clock) => {
@@ -4100,7 +4233,11 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             }
             Site::Stable(data) | Site::Idle(data) => {
                 let data_node = push_data(data, tree, reads);
-                let name = if matches!(site, Site::Stable(_)) { "stable" } else { "idle" };
+                let name = if matches!(site, Site::Stable(_)) {
+                    "stable"
+                } else {
+                    "idle"
+                };
                 tree.call(name, vec![data_node])
             }
         }
@@ -4176,7 +4313,11 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             C::Choose(place(), Box::new(C::Pick(place())), DataArgument::True),
             C::Choose(place(), Box::new(C::Pick(place())), DataArgument::False),
             C::Choose(place(), place(), DataArgument::Integer),
-            C::Choose(Box::new(C::Bad(place())), Box::new(C::Unknown), DataArgument::Integer),
+            C::Choose(
+                Box::new(C::Bad(place())),
+                Box::new(C::Unknown),
+                DataArgument::Integer,
+            ),
         ];
         let data = [
             DataArgument::True,
@@ -4238,22 +4379,34 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 &[u64::MAX, 1, 2, 3, 4, 7]
             };
             for work in limits.iter().copied() {
-                let old = over_site(&fixture, &declared, |t, r| push_site(site, t, r), work, |expansion, root, budget| {
-                    let read = if is_predicate(site) {
-                        format!("{:?}", expansion.predicate_old(root, budget))
-                    } else {
-                        format!("{:?}", expansion.site_places_old(root, budget))
-                    };
-                    format!("{read} {}", budget.used)
-                });
-                let new = over_site(&fixture, &declared, |t, r| push_site(site, t, r), work, |expansion, root, budget| {
-                    let read = if is_predicate(site) {
-                        format!("{:?}", expansion.predicate(root, budget))
-                    } else {
-                        format!("{:?}", expansion.site_places(root, budget))
-                    };
-                    format!("{read} {}", budget.used)
-                });
+                let old = over_site(
+                    &fixture,
+                    &declared,
+                    |t, r| push_site(site, t, r),
+                    work,
+                    |expansion, root, budget| {
+                        let read = if is_predicate(site) {
+                            format!("{:?}", expansion.predicate_old(root, budget))
+                        } else {
+                            format!("{:?}", expansion.site_places_old(root, budget))
+                        };
+                        format!("{read} {}", budget.used)
+                    },
+                );
+                let new = over_site(
+                    &fixture,
+                    &declared,
+                    |t, r| push_site(site, t, r),
+                    work,
+                    |expansion, root, budget| {
+                        let read = if is_predicate(site) {
+                            format!("{:?}", expansion.predicate(root, budget))
+                        } else {
+                            format!("{:?}", expansion.site_places(root, budget))
+                        };
+                        format!("{read} {}", budget.used)
+                    },
+                );
                 assert_eq!(old, new);
                 for kind in KINDS {
                     if old.contains(kind) {
@@ -4292,7 +4445,12 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             for _ in 0..DEEP {
                 at = tree.call("pick", vec![at]);
             }
-            declared.push(declaration("nest", &[("c", ClockSlot::Clock)], ClockSlot::Clock, tree.expression()));
+            declared.push(declaration(
+                "nest",
+                &[("c", ClockSlot::Clock)],
+                ClockSlot::Clock,
+                tree.expression(),
+            ));
             // `deepif(c, k) = if k then (if k then ... else c) else c`.
             //
             // The depth is 2,000, not 100,000, for its cost: a condition
@@ -4319,11 +4477,17 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 tree.expression(),
             ));
             let places = |build: &dyn Fn(&mut Tree, &mut Vec<ExprId>) -> ExprId| {
-                over_site(&fixture, &declared, build, u64::MAX, |expansion, root, budget| {
-                    expansion
-                        .site_places(root, budget)
-                        .map(|read| read.map(|places| places.len()))
-                })
+                over_site(
+                    &fixture,
+                    &declared,
+                    build,
+                    u64::MAX,
+                    |expansion, root, budget| {
+                        expansion
+                            .site_places(root, budget)
+                            .map(|read| read.map(|places| places.len()))
+                    },
+                )
             };
 
             // `pick(pick(... self.x ...))` at the site, 100,000 calls deep.
@@ -4365,7 +4529,9 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                     tree.call("gate", vec![at, yes])
                 },
                 u64::MAX,
-                |expansion, root, budget| expansion.predicate(root, budget).map(|read| read.is_some()),
+                |expansion, root, budget| {
+                    expansion.predicate(root, budget).map(|read| read.is_some())
+                },
             );
             assert_eq!(gated, Ok(true));
         });

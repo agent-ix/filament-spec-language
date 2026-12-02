@@ -658,9 +658,9 @@ pub use refusal::{
     AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd, CheckCause,
     CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole, DispatchLinkCause,
     DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal, Hollow, IdentityForm,
-    IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault, MeasureObligation,
-    MemberCandidate, NavigationBound, Obligation, ObservationReason, OperandText,
-    PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
+    IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault,
+    MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
+    OperandText, PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
     ProtocolConstruct, ProtocolReferenceCause, ProvedInterval, QualifiedCandidate,
     RefusedProtocolDependency, RelatedEnd, ReservedSlotName, SemanticCheckRefusal,
     ShadowedDeclaration, SlotKind, SlotTag, StageLimitCause, StateGraphCause, TaskSetDefect,
@@ -3016,13 +3016,14 @@ impl PackageDeclarations {
                         // checked with the clauses they read (`timed_model`).
                         return None;
                     }
-                    let cause = CheckCause::Temporal(Edge::new(TemporalCause::TimedFacetRequired {
-                        construct: form.construct(),
-                        owner: form.owner(timed_model).to_owned(),
-                        selected: selected.clone(),
-                        required,
-                        span: form.span(),
-                    }));
+                    let cause =
+                        CheckCause::Temporal(Edge::new(TemporalCause::TimedFacetRequired {
+                            construct: form.construct(),
+                            owner: form.owner(timed_model).to_owned(),
+                            selected: selected.clone(),
+                            required,
+                            span: form.span(),
+                        }));
                     Some(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(cause),

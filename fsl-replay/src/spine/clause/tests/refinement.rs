@@ -5,7 +5,6 @@
 //! fixture cannot reach are built here. Every expected class is a literal.
 
 use super::frame::{frame_input, object, run};
-use fsl_semantics::check::Edge;
 use super::*;
 use crate::spine::ImportRefusal;
 use crate::spine::{
@@ -20,6 +19,7 @@ use fsl_forms::ClauseTextRefusal;
 use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_foundation::{Code, Setting, SettingLimits};
 use fsl_package::{EmitRefusal, ImportViewRefusal};
+use fsl_semantics::check::Edge;
 use fsl_semantics::check::TypeInvariantRefusal;
 use fsl_semantics::check::{AssemblyCause, AssemblyError, AssemblyRefusal};
 use fsl_semantics::check::{

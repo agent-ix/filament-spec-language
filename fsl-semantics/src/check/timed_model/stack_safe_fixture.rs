@@ -156,7 +156,9 @@ impl Tree {
 
     /// The tree as an expression, for a declaration body.
     pub(super) fn expression(self) -> Expression {
-        self.0.build().expect("every node but the root has a parent")
+        self.0
+            .build()
+            .expect("every node but the root has a parent")
     }
 
     /// `self.field`.
@@ -176,7 +178,10 @@ impl Tree {
 
     /// The tree with its nodes' spans at the point of each node's index.
     pub(super) fn form(self) -> ExpressionForm {
-        let expression: Expression = self.0.build().expect("every node but the root has a parent");
+        let expression: Expression = self
+            .0
+            .build()
+            .expect("every node but the root has a parent");
         let spans = ExpressionSpans::at_point(&expression, 0).expect("spans fit");
         ExpressionForm { expression, spans }
     }

@@ -7,8 +7,8 @@
 //! they no longer derive identities from canonical preimages or digests.
 
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
-use ix_trace_rs::implements;
 use fsl_foundation::walk::{drop_owned, fold, Entered, Fold, Kids};
+use ix_trace_rs::implements;
 use quire_canonical::FixedShape;
 use serde::Serialize;
 

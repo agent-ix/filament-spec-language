@@ -18,8 +18,8 @@
 //! [`StateClauseForm`]: fsl_forms::StateClauseForm
 //! [`PackageDeclarations::check`]: super::PackageDeclarations::check
 
-use filament_checked::node::{AuthoredBound, NodeKind};
 use crate::check::Edge;
+use filament_checked::node::{AuthoredBound, NodeKind};
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 

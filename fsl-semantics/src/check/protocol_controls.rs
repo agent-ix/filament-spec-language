@@ -19,8 +19,8 @@
 //! whose parameters match the distinct branch labels and records its checked
 //! function identity.
 
-use std::collections::{BTreeMap, BTreeSet};
 use crate::check::Edge;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::ValueType;
 use filament_semantic_value::location::{

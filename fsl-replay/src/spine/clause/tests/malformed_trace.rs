@@ -3,10 +3,10 @@
 //! lassos remain admitted.
 
 use super::temporal::{finite, item_json, lasso, report, Unit};
-use fsl_semantics::check::Edge;
 use super::*;
 use crate::proof_result::SettlementBasis;
 use crate::spine::ClauseRunReport;
+use fsl_semantics::check::Edge;
 
 #[trace("FR-286-AC-9")]
 #[test]

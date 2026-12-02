@@ -689,8 +689,8 @@ fn accounting_limit(incomplete: &CallIncomplete) -> ReachedLimit {
 #[cfg(test)]
 mod deep_cause_tests {
     use super::check_limit;
-    use fsl_semantics::check::Edge;
     use fsl_foundation::Setting;
+    use fsl_semantics::check::Edge;
     use fsl_semantics::check::{
         CheckCause, CheckingLimitKind, CheckingStage, StageLimitCause, TerminalRefusal,
     };

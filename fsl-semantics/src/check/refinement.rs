@@ -25,8 +25,8 @@
 //! and [`CheckedRefinement::admit_universes`] checks it against the type of
 //! the row's use once a subject supplies the universes.
 
-use filament_checked::node::{Arithmetic, NodeKind, Visit};
 use crate::check::Edge;
+use filament_checked::node::{Arithmetic, NodeKind, Visit};
 mod catalog;
 mod history;
 mod internal_list;

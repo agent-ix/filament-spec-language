@@ -149,7 +149,11 @@ pub(crate) mod small_stack {
         // frame-per-level recursion that fits 512 KiB at a shallow depth
         // runs on the spawned thread.
         fn depth(levels: usize) -> usize {
-            if levels == 0 { 0 } else { 1 + depth(levels - 1) }
+            if levels == 0 {
+                0
+            } else {
+                1 + depth(levels - 1)
+            }
         }
         assert_eq!(on_small_stack(|| depth(100)), 100);
     }

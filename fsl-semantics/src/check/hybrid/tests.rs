@@ -1207,15 +1207,35 @@ enum MirrorTerm {
 enum MirrorFormula {
     Holds(MirrorTerm),
     Not(Box<MirrorFormula>),
-    Logic(crate::check::LogicOp, Box<MirrorFormula>, Box<MirrorFormula>),
+    Logic(
+        crate::check::LogicOp,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
     Always(Option<HybridInterval>, Box<MirrorFormula>),
     Eventually(Option<HybridInterval>, Box<MirrorFormula>),
-    Until(Option<HybridInterval>, Box<MirrorFormula>, Box<MirrorFormula>),
-    Release(Option<HybridInterval>, Box<MirrorFormula>, Box<MirrorFormula>),
+    Until(
+        Option<HybridInterval>,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
+    Release(
+        Option<HybridInterval>,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
     Historically(Option<HybridInterval>, Box<MirrorFormula>),
     Once(Option<HybridInterval>, Box<MirrorFormula>),
-    Since(Option<HybridInterval>, Box<MirrorFormula>, Box<MirrorFormula>),
-    Triggered(Option<HybridInterval>, Box<MirrorFormula>, Box<MirrorFormula>),
+    Since(
+        Option<HybridInterval>,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
+    Triggered(
+        Option<HybridInterval>,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
 }
 
 fn mirror_term(term: &HybridTerm) -> MirrorTerm {
@@ -1231,9 +1251,7 @@ fn mirror_term(term: &HybridTerm) -> MirrorTerm {
         HybridTerm::Compare(op, a, b) => MirrorTerm::Compare(*op, boxed(a), boxed(b)),
         HybridTerm::Not(a) => MirrorTerm::Not(boxed(a)),
         HybridTerm::Logic(op, a, b) => MirrorTerm::Logic(*op, boxed(a), boxed(b)),
-        HybridTerm::Conditional(a, b, c) => {
-            MirrorTerm::Conditional(boxed(a), boxed(b), boxed(c))
-        }
+        HybridTerm::Conditional(a, b, c) => MirrorTerm::Conditional(boxed(a), boxed(b), boxed(c)),
         HybridTerm::Call(function, arguments) => {
             MirrorTerm::Call(*function, arguments.iter().map(mirror_term).collect())
         }
@@ -1286,7 +1304,10 @@ fn every_term() -> Vec<HybridTerm> {
         HybridTerm::Call(CheckedFunctionRef::new(5), Vec::new()),
     ];
     let mut all = base.clone();
-    all.extend(base.into_iter().map(|inner| HybridTerm::Negate(Box::new(inner))));
+    all.extend(
+        base.into_iter()
+            .map(|inner| HybridTerm::Negate(Box::new(inner))),
+    );
     all
 }
 
@@ -1327,8 +1348,9 @@ fn deep_term(depth: usize) -> HybridTerm {
 }
 
 fn deep_formula(depth: usize) -> HybridFormula {
-    (0..depth).fold(HybridFormula::Holds(deep_term(3)), |formula, level| {
-        match level % 3 {
+    (0..depth).fold(
+        HybridFormula::Holds(deep_term(3)),
+        |formula, level| match level % 3 {
             0 => HybridFormula::Not(Box::new(formula)),
             1 => HybridFormula::Always(None, Box::new(formula)),
             _ => HybridFormula::Until(
@@ -1336,8 +1358,8 @@ fn deep_formula(depth: usize) -> HybridFormula {
                 Box::new(formula),
                 Box::new(HybridFormula::Holds(HybridTerm::Boolean(false))),
             ),
-        }
-    })
+        },
+    )
 }
 
 /// FR-356-AC-11: a hybrid term and formula write the text the derived

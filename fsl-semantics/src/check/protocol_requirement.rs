@@ -19,8 +19,8 @@
 //! clause's form: a `protocol P` names the unit's first protocol written
 //! `P`, as the clause checker resolves it.
 
-use std::collections::{BTreeMap, BTreeSet};
 use crate::check::Edge;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,

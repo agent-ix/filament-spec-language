@@ -47,8 +47,8 @@
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
 )]
 
-use std::collections::{BTreeMap, HashMap};
 use ix_trace_rs::implements;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use crate::model::domain_package::{
@@ -1841,10 +1841,8 @@ mod tests {
         let shapes = [
             declaring(&[]),
             declaring(&["A"]).with_reference_models(vec![leaf(&["B"])]),
-            declaring(&[]).with_reference_models(vec![
-                inner(&["C"], vec![leaf(&["D"])]),
-                leaf(&["B", "D"]),
-            ]),
+            declaring(&[])
+                .with_reference_models(vec![inner(&["C"], vec![leaf(&["D"])]), leaf(&["B", "D"])]),
             declaring(&["D"]).with_reference_models(vec![
                 inner(&[], vec![inner(&[], vec![leaf(&["A"])])]),
                 leaf(&["A"]),
@@ -1867,8 +1865,7 @@ mod tests {
     fn chain(depth: usize, deepest: &[(&str, &[&str])]) -> ModelIndex {
         let mut index = ModelIndex::build(package(deepest));
         for _ in 0..depth {
-            index = ModelIndex::build(package(&[]))
-                .with_reference_models(vec![Arc::new(index)]);
+            index = ModelIndex::build(package(&[])).with_reference_models(vec![Arc::new(index)]);
         }
         index
     }
@@ -1893,11 +1890,11 @@ mod tests {
     fn stack_safe_drop_model_index() {
         crate::small_stack::on_small_stack(|| {
             let shared = Arc::new(chain(1_000, &[("S", &[])]));
-            let mut index = ModelIndex::build(package(&[]))
-                .with_reference_models(vec![shared.clone()]);
+            let mut index =
+                ModelIndex::build(package(&[])).with_reference_models(vec![shared.clone()]);
             for _ in 0..1_000_000 {
-                index = ModelIndex::build(package(&[]))
-                    .with_reference_models(vec![Arc::new(index)]);
+                index =
+                    ModelIndex::build(package(&[])).with_reference_models(vec![Arc::new(index)]);
             }
             drop(index);
             // The still-held link survives the drop of the chain above it.

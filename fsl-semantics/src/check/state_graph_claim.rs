@@ -21,8 +21,8 @@
 //! `claim`/`state_graph` node (`lowering::state_graph`), and its requirement
 //! record is keyed by that node.
 
-use std::collections::BTreeMap;
 use crate::check::Edge;
+use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;

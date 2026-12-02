@@ -10,8 +10,8 @@
 //! identity belong to the model checker, not to S3 (FR-219 "Request
 //! selection", "Identity").
 
-use std::collections::{BTreeMap, BTreeSet};
 use crate::check::Edge;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;

@@ -15,8 +15,8 @@
 //! [`Expression`]: fsl_forms::Expression
 //! [`SelectedModel::type_invariants`]: crate::model::intake::SelectedModel::type_invariants
 
-use filament_exact::{EffectiveId, NodeKey, ValueType};
 use crate::check::Edge;
+use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };

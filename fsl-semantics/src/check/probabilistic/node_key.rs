@@ -540,9 +540,9 @@ impl<'a> Fold for Spell<'_, 'a> {
             Spelled::Statement(Statement::Text(text)) => {
                 path.push(PathSegment::Text(text.clone()));
             }
-            Spelled::Statement(
-                Statement::Ref(key) | Statement::Formula { root: key, .. },
-            ) => path.push(PathSegment::Node(key.clone())),
+            Spelled::Statement(Statement::Ref(key) | Statement::Formula { root: key, .. }) => {
+                path.push(PathSegment::Node(key.clone()))
+            }
             Spelled::Statement(Statement::Exact { kind, ty, text }) => {
                 path.push(PathSegment::Text((*kind).into()));
                 if *kind == "quantity" {

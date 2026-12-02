@@ -15,8 +15,8 @@
 //! exactly when it holds for every object of that population, as an
 //! invariant's does.
 
-use std::collections::{BTreeMap, BTreeSet};
 use crate::check::Edge;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;

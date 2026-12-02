@@ -13,8 +13,8 @@
 //! every step class has exactly one row. A refused clause is reported by the
 //! clause's own checks alone.
 
-use std::collections::{BTreeMap, BTreeSet};
 use crate::check::Edge;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::EffectiveId;
 use filament_semantic_value::memory::MemoryModelName;

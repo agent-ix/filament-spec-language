@@ -9,8 +9,8 @@
 //! declared by a systems interface, and a model read with no encodable
 //! component.
 
-use filament_checked::node::NodeKind;
 use crate::check::Edge;
+use filament_checked::node::NodeKind;
 use std::collections::BTreeMap;
 
 use filament_semantic_value::location::ExpressionLocation as Location;

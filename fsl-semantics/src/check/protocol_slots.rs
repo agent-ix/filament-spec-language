@@ -33,8 +33,8 @@
 //! exhaustive and exclusive over its visible entries, and every other
 //! Boolean subterm of a guard, as independent Booleans.
 
-use filament_checked::node::NodeKind;
 use crate::check::Edge;
+use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_exact::{IllTypedCause, ValueType};

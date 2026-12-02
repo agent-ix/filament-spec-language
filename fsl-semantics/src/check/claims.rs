@@ -46,10 +46,10 @@ use filament_exact::{EffectiveId, IntegerInterval, NodeKey, Origin, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
+use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 
 use super::ir::{coerce_node_builds_narrow, scalar_conversion_target, CheckedNode, Slot};

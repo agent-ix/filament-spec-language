@@ -211,7 +211,10 @@ impl Writing<'_, '_, '_> {
     /// `clock-write` at an occurrence that is neither carried nor a record
     /// literal with constant clock components.
     fn written(&self, id: ExprId, cut: &mut ResetCut) -> Result<Written, TemporalCause> {
-        fold(&mut WrittenWalk { writing: self, cut }, (id, Rc::new(BTreeSet::new())))
+        fold(
+            &mut WrittenWalk { writing: self, cut },
+            (id, Rc::new(BTreeSet::new())),
+        )
     }
 
     /// The receiver's clock collection field node `id` names, `self.g`.
@@ -406,9 +409,7 @@ mod tests {
         match written {
             Written::Field { pre, .. } => *pre,
             Written::Element(_) | Written::Fresh(_) => true,
-            Written::Literal { occurrences, .. } => {
-                occurrences.iter().all(of_pre_state_recursive)
-            }
+            Written::Literal { occurrences, .. } => occurrences.iter().all(of_pre_state_recursive),
             Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
                 of_pre_state_recursive(source)
             }
@@ -590,9 +591,9 @@ mod tests {
                     .map(|element| written_recursive(writing, *element, bound, cut))
                     .collect::<Result<_, _>>()?,
             }),
-            Some(ExprNode::Flatten(operand)) => Ok(Written::Flatten(Box::new(
-                written_recursive(writing, *operand, bound, cut)?,
-            ))),
+            Some(ExprNode::Flatten(operand)) => Ok(Written::Flatten(Box::new(written_recursive(
+                writing, *operand, bound, cut,
+            )?))),
             Some(ExprNode::Convert { operand, .. }) => Ok(Written::Convert(Box::new(
                 written_recursive(writing, *operand, bound, cut)?,
             ))),

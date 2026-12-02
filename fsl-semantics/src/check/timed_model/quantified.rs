@@ -863,7 +863,6 @@ mod tests {
         );
     }
 
-
     // ---- stack-safe `slot` (FR-356-AC-11, TC-902) ----
 
     use super::super::stack_safe_fixture::{located, Fixture, Tree};
@@ -989,7 +988,9 @@ mod tests {
             Shape::Compare(operator, left, right) => {
                 let side = |side: &Side, tree: &mut Tree| match side {
                     Side::Clock => tree.name("e"),
-                    Side::Constant => tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64))),
+                    Side::Constant => {
+                        tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64)))
+                    }
                     Side::Other => tree.push(ExprNode::Boolean(true)),
                 };
                 let left = side(left, tree);
@@ -1022,7 +1023,13 @@ mod tests {
         form: &ExpressionForm,
         reads: &[ExprId],
         limit: u64,
-        body: impl FnOnce(&Located<'_>, &Quantifier<'_>, &ElementBinding, &Clocks<'_>, &mut PartBudget<'_>) -> R,
+        body: impl FnOnce(
+            &Located<'_>,
+            &Quantifier<'_>,
+            &ElementBinding,
+            &Clocks<'_>,
+            &mut PartBudget<'_>,
+        ) -> R,
     ) -> R {
         let fixture = Fixture::new();
         let mut located = located(form);
@@ -1048,7 +1055,8 @@ mod tests {
         };
         let binding = ElementBinding::new("e".to_owned(), vec!["g".to_owned()], SlotRef::Held(0));
         fixture.with_clocks(&[], vec![place], |clocks| {
-            let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+            let mut meter =
+                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
             let locate = |_: Span| None;
             let mut budget = PartBudget {
                 limit,
@@ -1192,7 +1200,11 @@ mod tests {
                     format!("{result:?} {}", budget.used)
                 });
                 assert_eq!(old, new);
-                for kind in ["ClockComparison", "ClockBoundNotConstant", "ClockReadOutsideConstraint"] {
+                for kind in [
+                    "ClockComparison",
+                    "ClockBoundNotConstant",
+                    "ClockReadOutsideConstraint",
+                ] {
                     if matches!(shape, Shape::Compare(..)) && old.contains(kind) {
                         causes.insert(kind);
                     }
