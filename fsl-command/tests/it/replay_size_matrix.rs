@@ -269,6 +269,14 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
     let node_json = |node: &filament_exact::NodeKey| {
         fsl_foundation::node_wire::node_key_to_json(node).expect("node key serializes")
     };
+    let invocation = wire.invocation.as_ref().map(|invocation| {
+        json!({
+            "authority": invocation.authority,
+            "identity": invocation.identity,
+            "revision_namespace": invocation.revision_namespace,
+            "revision": invocation.revision,
+        })
+    });
     let obligation = &wire.obligation_identity;
     let provision = &wire.byte_provision[0];
     json!({
@@ -287,7 +295,7 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
                 },
                 "over": null
             },
-            "invocation": wire.invocation.as_ref(),
+            "invocation": invocation,
             "source": {"kind":"claim_free"},
             "obligation_identity": {
                 "node_id": node_json(obligation.node()),

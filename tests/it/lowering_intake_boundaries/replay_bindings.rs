@@ -56,6 +56,18 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
         source: EnvelopeSource::Input(assignments).into(),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "boundary-producer".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),

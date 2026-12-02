@@ -254,6 +254,13 @@ impl Fixture {
             }],
             replay_target: RequestTargetWire::function(entry(), site.site.declaration.clone()),
             source: ReplaySource::ClaimFree,
+            invocation: Some(fsl_replay::InvocationDocumentRef {
+                authority: "test".to_owned(),
+                identity: "ix://test/invocation".to_owned(),
+                revision_namespace: "test-revisions".to_owned(),
+                revision: "test-revision-1".to_owned(),
+            }),
+            source_invocation: None,
             obligation_identity: site.site.obligation_identity().clone(),
             backend: "fr-862-ac-2".to_owned(),
             state_environment: StateEnvironment::default(),

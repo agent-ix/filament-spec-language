@@ -1766,6 +1766,18 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         dependencies: Vec::new(),
         replay_target: target.clone().into(),
         source: fsl_replay::ReplaySource::Input(Vec::new()),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: obligation.clone(),
         backend: "original:canonical-input".into(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
