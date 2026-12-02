@@ -265,3 +265,50 @@ fn exact_tables_reject_additions_and_missing_dependencies() {
         "upper -> lower: normal dependency outside exact policy",
     );
 }
+
+#[trace("FR-059-AC-12")]
+#[test]
+fn exact_and_no_build_rules_also_constrain_third_party_dependencies() {
+    let dir = fixture();
+    write(
+        dir.path(),
+        "vendor/Cargo.toml",
+        "[workspace]\n[package]\nname = \"third-party\"\nversion = \"0.1.0\"\n",
+    );
+    write(dir.path(), "vendor/src/lib.rs", "");
+    edge(
+        dir.path(),
+        "upper",
+        "dependencies",
+        "third-party",
+        "{ path = \"../vendor\" }",
+    );
+    assert_result(run(dir.path()), 0, "PASS");
+    write(
+        dir.path(),
+        "spec/architecture/layering.toml",
+        &format!("{POLICY}\nexact_normal = []\n"),
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> third-party: normal dependency outside exact policy",
+    );
+    write(
+        dir.path(),
+        "spec/architecture/layering.toml",
+        &format!("{POLICY}\nno_build = true\n"),
+    );
+    edge(
+        dir.path(),
+        "upper",
+        "build-dependencies",
+        "third-party",
+        "{ path = \"../vendor\" }",
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> third-party: forbidden build dependency",
+    );
+}
