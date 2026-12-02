@@ -108,8 +108,15 @@ pub(crate) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
         text = inner;
         value_type = &**payload;
     };
-    while let Some(payload) = payloads.pop() {
+    // Admit the decoded leaf (or the innermost none) once. Each remaining
+    // payload type is the enclosing Option suffix of this same declared
+    // chain, so wrapping it preserves admission without comparing that
+    // entire suffix again at every layer.
+    if let Some(payload) = payloads.pop() {
         innermost = OptionValue::present(payload.clone(), innermost).ok()?;
+    }
+    while let Some(payload) = payloads.pop() {
+        innermost = OptionValue::from_admitted(payload.clone(), Some(innermost));
     }
     Some(innermost)
 }
@@ -175,11 +182,10 @@ fn unquote(literal: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{decodable_argument, decode, decode_scalar, OptionValue, Value, ValueType};
+    use filament_exact::{Integer, IntegerInterval, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
 
-    /// The malformed scalar is reached after peeling every wrapper. This
-    /// exercises the full descent without the quadratic payload-type cloning
-    /// needed to construct 100,000 present Option values.
+    /// A malformed scalar is reached after peeling every wrapper.
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_step_value_decode_deep() {
@@ -203,15 +209,14 @@ mod tests {
             .expect("full descent completes");
     }
 
-    /// Present Option values retain their payload types at every layer, so
-    /// rebuilding the result clones a quadratic total number of type nodes.
+    /// Present values rebuild every wrapper after admitting the decoded leaf.
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn stack_safe_step_value_decode_present_deep() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let depth = 400;
+                let depth = 100_000;
                 let value_type =
                     (0..depth).fold(ValueType::Boolean, |inner, _| ValueType::option(inner));
                 let text = format!(
@@ -259,11 +264,46 @@ mod tests {
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn decoding_matches_the_recursive_body() {
+        let bounded = ValueType::Int(
+            IntegerInterval::new(Integer::from(-2), Integer::from(2)).expect("ordered bounds"),
+        );
+        let reference = ObjectReference::new(
+            crate::test_ids::universe_id([1]),
+            crate::test_ids::effective_id([2]),
+            ObjectId::new("object").expect("object key"),
+        );
+        let reference_text = crate::simulation::model::encode::reference_canonical_text(&reference)
+            .expect("canonical reference");
         let leaves = [
-            (ValueType::Boolean, r#"{"type":"boolean","value":true}"#),
-            (ValueType::Integer, r#"{"type":"integer","value":"-12"}"#),
-            (ValueType::String, r#"{"type":"text","value":"a\"b"}"#),
-            (ValueType::Boolean, r#"{"type":"integer","value":"1"}"#),
+            (
+                ValueType::Boolean,
+                r#"{"type":"boolean","value":true}"#.to_owned(),
+            ),
+            (
+                ValueType::Integer,
+                r#"{"type":"integer","value":"-12"}"#.to_owned(),
+            ),
+            (
+                ValueType::String,
+                r#"{"type":"text","value":"a\"b"}"#.to_owned(),
+            ),
+            (
+                ValueType::Boolean,
+                r#"{"type":"integer","value":"1"}"#.to_owned(),
+            ),
+            (
+                bounded.clone(),
+                r#"{"type":"integer","value":"2"}"#.to_owned(),
+            ),
+            (bounded, r#"{"type":"integer","value":"3"}"#.to_owned()),
+            (
+                ValueType::Reference(reference.object_type().clone()),
+                reference_text.clone(),
+            ),
+            (
+                ValueType::Reference(crate::test_ids::effective_id([3])),
+                reference_text,
+            ),
         ];
         let mut decoded = 0;
         for depth in 0..40 {
