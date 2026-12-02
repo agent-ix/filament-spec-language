@@ -2398,9 +2398,9 @@ impl<'c> Builder<'_, '_, 'c> {
             Err(stop) => return Err(ProductRefusal::Expansion(stop).into()),
         };
         let steps = self.timed.guarded_steps(model).map_err(|stop| match stop {
-            // An undefined step guard leaves the state's successors not
-            // exactly known (ADR-018 UE-6); the exact route's refutation of
-            // it is its own ticket's.
+            // An undefined or refused step guard leaves the state's
+            // successors not exactly known (ADR-018 UE-6 / V-6); the exact
+            // route's refutation of an undefined guard is its own ticket's.
             TimedStop::Undefined(_) => {
                 ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
                     state: StateKey::from_canonical_bytes(key.clone()),
@@ -2409,11 +2409,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 .into()
             }
             TimedStop::Undecided(reading)
-                if reading.cause.is_some()
-                    && matches!(
-                        reading.site,
-                        fsl_eval::simulation::model::TimedSite::Guard { .. }
-                    ) =>
+                if matches!(
+                    reading.site,
+                    fsl_eval::simulation::model::TimedSite::Guard { .. }
+                ) =>
             {
                 ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
                     state: StateKey::from_canonical_bytes(key.clone()),
