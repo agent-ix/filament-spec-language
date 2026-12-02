@@ -1228,7 +1228,10 @@ const LIFECYCLE_UNIT_CLAUSES: &str =
 #[test]
 fn operation_clause_refusals_are_located_by_kind_and_position() {
     let document = lifecycle_with_contract(
-        &[("filament", "not self.placed"), ("filament", "pre(self.placed)")],
+        &[
+            ("filament", "not self.placed"),
+            ("filament", "pre(self.placed)"),
+        ],
         &[("filament", "self.placed")],
     );
     // Three contract clauses are declared here, one more than the two of
@@ -1246,7 +1249,8 @@ fn operation_clause_refusals_are_located_by_kind_and_position() {
         Some(MemberPath::new(MemberRoot::Operation).name("pre").index(1))
     );
 
-    let document = lifecycle_with_contract(&[], &[("filament", "self.placed"), ("filament", "self")]);
+    let document =
+        lifecycle_with_contract(&[], &[("filament", "self.placed"), ("filament", "self")]);
     let refusals = lifecycle_package(&document, LIFECYCLE_UNIT_CLAUSES)
         .map(|_| ())
         .expect_err("the second ensures is not Boolean");

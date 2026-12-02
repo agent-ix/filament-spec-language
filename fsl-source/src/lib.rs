@@ -420,7 +420,7 @@ pub struct NativeFence {
     pub map: SourceMap,
 }
 
-/// One Quire-language fence extracted from an artifact's original bytes.
+/// One Filament-language fence extracted from an artifact's original bytes.
 #[derive(Debug)]
 pub struct QuireFence {
     /// The Quire clause heading that owns this fence.
@@ -436,7 +436,13 @@ pub struct QuireFence {
 /// The original document is passed unchanged to Quire. Each returned map is
 /// verified against that source before a caller can translate diagnostic
 /// offsets. Other clause languages are intentionally omitted.
-#[implements("FR-355-AC-4", "FR-355-AC-5", "FR-355-AC-8", "FR-030-AC-6", "FR-355-AC-10")]
+#[implements(
+    "FR-355-AC-4",
+    "FR-355-AC-5",
+    "FR-355-AC-8",
+    "FR-030-AC-6",
+    "FR-355-AC-10"
+)]
 #[ix_trace_rs::string_edge]
 pub fn extract_quire_fences(
     original: &Source,
@@ -475,7 +481,10 @@ pub fn extract_quire_fences(
     }
     let clauses = extraction.clauses.as_deref().unwrap_or(&[]);
     let mut fences = Vec::new();
-    for clause in clauses.iter().filter(|clause| clause.language == "filament") {
+    for clause in clauses
+        .iter()
+        .filter(|clause| clause.language == "filament")
+    {
         let Some(source_span) = &clause.source_span else {
             return Err(Box::new(Error {
                 original: original.clone(),

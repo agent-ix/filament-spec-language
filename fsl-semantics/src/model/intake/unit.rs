@@ -517,7 +517,10 @@ impl SelectedModel {
                 (OperationClauseKind::Requires, "pre", &operation.requires),
                 (OperationClauseKind::Ensures, "post", &operation.ensures),
             ] {
-                for clause in clauses.iter().filter(|clause| clause.language == "filament") {
+                for clause in clauses
+                    .iter()
+                    .filter(|clause| clause.language == "filament")
+                {
                     let expression =
                         parse(&clause.text).map_err(|cause| OperationClauseFailure {
                             operation: operation.key.clone(),

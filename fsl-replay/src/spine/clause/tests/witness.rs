@@ -1218,14 +1218,18 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
 
     let mut absent = written.clone();
     absent["extraction"]["outcome"]["diagnostics"][0]
-        .as_object_mut().unwrap().remove("targetSpan");
+        .as_object_mut()
+        .unwrap()
+        .remove("targetSpan");
     let crate::spine::NativeRunResult::Clause(read) =
         crate::spine::read_native_run_result(&serde_json::to_vec(&absent).unwrap()).unwrap()
     else {
         panic!("expected the record without optional targetSpan");
     };
     let retained = serde_json::to_value(read.extraction()).unwrap();
-    assert!(retained["outcome"]["diagnostics"][0].get("targetSpan").is_none());
+    assert!(retained["outcome"]["diagnostics"][0]
+        .get("targetSpan")
+        .is_none());
 
     let mut unknown = target_json.clone();
     unknown["unexpected"] = json!(true);

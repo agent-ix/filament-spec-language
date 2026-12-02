@@ -3178,9 +3178,14 @@ fn parsed_declarations(count: usize) -> (ParsedUnitSource, AdmittedModels, Spine
     let parsed = parse(&request(source.as_bytes()), limits.source, &live)
         .expect("the generated unit parses")
         .into_value();
-    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
-        .expect("a unit with no model selects nothing")
-        .into_value();
+    let models = select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &live,
+    )
+    .expect("a unit with no model selects nothing")
+    .into_value();
     (parsed, models, limits)
 }
 
@@ -3270,9 +3275,14 @@ fn a_cancel_inside_one_large_body_stops_within_one_charge() {
     let parsed = parse(&request(source.as_bytes()), limits.source, &live)
         .expect("the sum parses")
         .into_value();
-    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
-        .expect("a unit with no model selects nothing")
-        .into_value();
+    let models = select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &live,
+    )
+    .expect("a unit with no model selects nothing")
+    .into_value();
     let unit = (parsed, models, limits);
     let total = charges_of(|cancel| {
         check(
@@ -3498,7 +3508,13 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
     let front_end = charges_of(|cancel| {
         let limits = SpineLimits::default();
         let parsed = parse(&request(FIXTURE.as_bytes()), limits.source, cancel)?.into_value();
-        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, cancel)?.into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            cancel,
+        )?
+        .into_value();
         let checked = check(
             &parsed,
             "fixture".to_owned(),
@@ -3555,7 +3571,11 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
 fn the_composition_emits_packages_the_i2_reader_reads_back() {
     // The compile fixture.
     let fixture = fixture_chain();
-    read_back(&fixture, &fsl_semantics::model::intake::PackageInput::new(), "fixture");
+    read_back(
+        &fixture,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        "fixture",
+    );
 
     // A domain-package request: the unit's `model` names the document by
     // its `sha256-jcs` digest.
@@ -3593,7 +3613,11 @@ fn the_composition_emits_packages_the_i2_reader_reads_back() {
     )
     .unwrap_or_else(|failure| panic!("the importing unit compiles: {failure:?}"));
     assert_eq!(importing.checked.libraries().len(), 1);
-    read_back(&importing, &fsl_semantics::model::intake::PackageInput::new(), "fixture");
+    read_back(
+        &importing,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        "fixture",
+    );
 }
 
 /// FR-147-AC-10 (TC-552): a supplied library's malformed internal-list
@@ -3614,9 +3638,14 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
     let parsed = parse(&request(FIXTURE.as_bytes()), limits.source, &cancel)
         .expect("the root unit parses")
         .into_value();
-    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
-        .expect("the root unit has no model selections")
-        .into_value();
+    let models = select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .expect("the root unit has no model selections")
+    .into_value();
     let failure = check_with_refinement_internals(
         &parsed,
         "fixture".to_owned(),
@@ -3702,8 +3731,13 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
     .expect("the model fixture parses")
     .into_value();
     let missing = refusal(
-        select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
-            .expect_err("no document is supplied"),
+        select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &live,
+        )
+        .expect_err("no document is supplied"),
     );
     assert_eq!(missing.stage(), SpineStage::Compile);
     let region = missing.region().expect("the refusal is located");
@@ -3722,9 +3756,14 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
     let parsed = parse(&request(ill_typed.as_bytes()), limits.source, &live)
         .expect("the ill-typed unit parses")
         .into_value();
-    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
-        .expect("a unit with no model selects nothing")
-        .into_value();
+    let models = select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &live,
+    )
+    .expect("a unit with no model selects nothing")
+    .into_value();
     let refused = refusal(
         check(
             &parsed,
@@ -3797,8 +3836,13 @@ fn each_operation_reports_the_work_of_its_own_stages() {
     assert_eq!(parse_work.s3, 0);
     let parsed = parsed.into_value();
 
-    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
-        .expect("a unit with no model selects nothing");
+    let models = select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .expect("a unit with no model selects nothing");
     assert_eq!(models.work().s1, 0);
     let models = models.into_value();
 
@@ -4711,8 +4755,11 @@ fn select_parses_type_invariants_and_refuses_text_that_does_not_parse() {
     assert_eq!(parsed.clause.node, "ix://acme/orders/Widget/Stable");
     assert_eq!(parsed.position, 0);
 
-    let failure = select_unit(&[("Stable", "filament", "true"), ("Broken", "filament", "true and")])
-        .expect_err("the second clause does not parse");
+    let failure = select_unit(&[
+        ("Stable", "filament", "true"),
+        ("Broken", "filament", "true and"),
+    ])
+    .expect_err("the second clause does not parse");
     let refusal = refusal(failure);
     let CompileRefusal::TypeInvariant { clause, member, .. } = &*refusal else {
         panic!("expected a type invariant refusal, got {refusal:?}");
@@ -4745,9 +4792,12 @@ fn select_parses_kept_operation_clauses_and_refuses_text_that_does_not_parse() {
             .into_value();
         select(&parsed, &packages, limits.model, &live)
     };
-    let models = select_unit(&[("filament", "true"), ("acme:rules", "not an expression (((")])
-        .expect("a quire clause parses and another language is kept verbatim")
-        .into_value();
+    let models = select_unit(&[
+        ("filament", "true"),
+        ("acme:rules", "not an expression ((("),
+    ])
+    .expect("a quire clause parses and another language is kept verbatim")
+    .into_value();
     let [model] = models.models() else {
         panic!("one model");
     };
