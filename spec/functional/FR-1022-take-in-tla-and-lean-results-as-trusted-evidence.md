@@ -97,15 +97,21 @@ re-derives the export from the request's own program and compares.
   is not the request's top-level `export` member: a request selects one
   operation, so `export_evidence` stays exclusive with `export`. A nested
   `export` whose profile differs from the tool's profile is refused at
-  `/export_evidence/export/profile`. Only a nested `export` of the original
+  `/export_evidence/export/profile`. A defect the export request reader
+  itself finds in the nested object (an unknown profile, a malformed limit)
+  is reported at the nested member's own pointer, `/export_evidence/export/<pointer>`,
+  and never at `/request/export`, a member an evidence request does not carry. Only a nested `export` of the original
   request makes the re-derived text the text the caller proved against; the
   default re-derivation exports one obligation, and its text may differ from a
   multi-obligation text, which can make a proof fail to check and never makes
   one pass that should not.
 - Order of checks. FSL SHALL check in this order and stop at the first
   failure: shape admission; re-derivation; the obligation's record; package
-  equality; the tool probe; reading `artifact` and `trace`; running the tool.
-  The probe precedes any artifact read, so a request naming an absent tool
+  equality; the support check (`apalache` and `tlaps` have no backend); the
+  tool probe; reading `artifact` and `trace`; running the tool. The support
+  check precedes the probe and every read, so `apalache` with a `trace`
+  settles `unsupported-requested-capability`, never `tool-unavailable`; the
+  probe precedes any artifact read, so a request naming an absent tool
   settles `tool-unavailable` whatever its artifact path.
 - The obligation's record. The re-derived export SHALL hold a record for
   `obligation` whose disposition is `preserved` or `conditional`; a missing,
@@ -185,9 +191,10 @@ refinement only refuses more).
   `tool-unavailable` naming `lean4checker` (exit `21`); a failure of the
   checker on FSL's own olean is a toolchain failure (exit `30`). FSL never
   runs `lake`.
-- Release gate. The pinned release provides the olean reading surface the
-  checker uses and a `lean4checker` of exactly that release; the route is
-  not enabled before a run on a host with them has recorded both.
+- Pinned release. Until the pin table names a Lean release that provides
+  the olean reading surface the checker uses and a `lean4checker` of exactly
+  that release, the Lean route settles `unsupported`, `tool-unavailable`
+  (exit `21`) and runs no phase.
 - Trust base. A `proved` Lean result names the mapper and its version, the
   Lean release, the `lean4checker` release, the pin hashes, the olean hash,
   and the olean loader on untrusted input.
@@ -243,8 +250,8 @@ replay is the oracle: its states are read back through the package's name map
 replayed natively. `refuted` is settled only when replay reproduces the
 violation, with basis the native replay. A trace that does not replay, and a
 value the decoder cannot decode, settle nothing (`inconclusive`, exit `22`)
-and are recorded as an observation. The `tool` is still probed; an absent tool
-settles `tool-unavailable`.
+and are recorded as an observation. The `tool` is still probed (after the support check of 'Order of checks');
+an absent tool settles `tool-unavailable`.
 
 ### Limits, pins and operator trust
 
@@ -308,8 +315,8 @@ re-derived under) and `diagnostics`. Exit codes follow FR-301's categories:
 | FR-1022-AC-2 | A TLC trace of a seeded violation reads back through the name map and settles `refuted` after native replay; the same trace edited so it no longer replays settles nothing. | Test (TC-2872) |
 | FR-1022-AC-3 | Until target-result verification is implemented, a well-shaped `export_evidence` input carrying the `package` of its own re-derived export, a nonempty obligation whose record is `preserved` or `conditional`, a declared tool and a nonempty artifact path is admitted, bound and then refused with `unimplemented_capability` / `unimplemented-meaning`, `details.capability` `export_evidence`, category `unsupported`, exit `21`, with null `last_stage` and `result`: binding verified, tool verification pending. No artifact or trace is read or tool probed or run; no proof, counterexample or verdict is accepted. Malformed evidence is refused at its own member, and an unbound package at `/export_evidence/package`, before this capability refusal. | Test |
 | FR-1022-AC-4 | `export_evidence` admits the optional members `trace` (a non-empty string, with the tool `tlc` or `apalache`) and `export` (an object) beside `package`, `obligation`, `tool` and `artifact`, and refuses any other member `invalid_runtime_input`/`unknown-member` at that member; an `export` that is not an object, a `trace` that is not a non-empty string, and a `trace` with another tool refuse at their own member. | Test (TC-2872) |
-| FR-1022-AC-5 | A nested `export` carrying `output`, carrying `observer`, or whose `obligations` omit the evidence `obligation` refuses `invalid-value` at `/export_evidence/export/output`, `/export_evidence/export/observer` and `/export_evidence/export/obligations`; a nested `export` whose profile is not the tool's refuses at `/export_evidence/export/profile`; no tool is probed and no artifact read. | Test (TC-2872) |
-| FR-1022-AC-6 | The checks run in this order and stop at the first failure: shape, re-derivation, the obligation's record, package equality, tool probe, artifact and trace read, run. A request whose obligation record is `unrepresented`, `refused` or missing and whose `package` is also stale refuses at `/export_evidence/obligation`, not at `/export_evidence/package`; a request with a bound package and an absent tool settles `tool-unavailable` before its artifact is read. | Test (TC-2872) |
+| FR-1022-AC-5 | A nested `export` carrying `output`, carrying `observer`, or whose `obligations` omit the evidence `obligation` refuses `invalid-value` at `/export_evidence/export/output`, `/export_evidence/export/observer` and `/export_evidence/export/obligations`; a nested `export` whose profile is not the tool's refuses at `/export_evidence/export/profile`; a defect the export reader finds in the nested object is refused at `/export_evidence/export/<pointer>`; no tool is probed and no artifact read. | Test (TC-2872) |
+| FR-1022-AC-6 | Binding checks run in this order and stop at the first failure: shape, re-derivation, the obligation's record, package equality. A request whose obligation record is `unrepresented`, `refused` or missing and whose `package` is also stale refuses at `/export_evidence/obligation`, not at `/export_evidence/package`. | Test (TC-2872) |
 | FR-1022-AC-7 | The re-derivation of an `export_evidence` request equals the ordinary export of the same request over the same program: the same `package` member, records, `target_text` and `name_map`, with the profile fixed by the tool (`lean`: `filament.output.lean4/v1`; `tlc`, `apalache`, `tlaps`: `filament.output.tla2/v1`), the nested `export` or the default `[obligation]` export, and the floor `any`. | Test (TC-2872) |
 | FR-1022-AC-8 | A `package` that differs from the re-derived member in its source identity, source version, profile, generator identity or version, any one of the three export limits, or by an extra member refuses `invalid-value` at `/export_evidence/package`; a source revision bump refuses there (FSpec FR-815-AC-5 within the deviation stated in "Binding by re-derivation"). A package equal under RFC 8785 canonical JSON, whatever its key order, binds. | Test (TC-2872) |
 | FR-1022-AC-9 | When re-derivation refuses or stops `incomplete`, that outcome is the evidence outcome unchanged: a construct the build does not lower is exit `21` `unimplemented_capability` and an export limit reached is exit `22` `incomplete` naming the `export.*` setting, each with the export's own code and cause, and no obligation, package or tool check runs. | Test (TC-2872) |
@@ -322,10 +329,11 @@ re-derived under) and `diagnostics`. Exit codes follow FR-301's categories:
 | FR-1022-AC-16 | A TLC configuration outside the closed grammar (a comment, `SPECIFICATION`, `INIT`, `NEXT`, `VIEW`, `ALIAS`, `SYMMETRY`, `CHECK_DEADLOCK`, a continuation line, a byte order mark, a non-ASCII byte, a `<-` substitution) refuses `invalid-value` at `/export_evidence/artifact`; an accepted one is regenerated and TLC runs on the regenerated file, never the caller's bytes. | Test (TC-2872) |
 | FR-1022-AC-17 | A TLC configuration whose `INVARIANT` and `PROPERTY` names do not contain the check definition the export wrote for the obligation refuses at `/export_evidence/artifact`; a complete TLC run settles `proved` with extent `unbounded`, or `bounded` naming the `CONSTRAINT` names when one is given; an uncoded or erroring TLC run is `failed`, exit `30`, never `proved`. | Test (TC-2872), real TLC host |
 | FR-1022-AC-18 | A `trace` is read back through the name map and settles `refuted` only when native replay reproduces the violation; a trace that does not replay, or holds a value the decoder cannot decode, settles `inconclusive`, exit `22`, with an observation recorded and no `refuted`. | Test (TC-2872) |
-| FR-1022-AC-19 | The four settings `export_evidence.max_wall_time` (120 seconds), `.max_memory` (2147483648 bytes), `.max_output` (4194304 bytes) and `.max_artifact` (16777216 bytes) are applied on the evidence route and refused `invalid-request` naming the setting on every route that does not read them; a reached limit settles `incomplete`, exit `22`, naming limit, value and setting, never a verdict; the same `export.*` setting in a nested `export.limits` and in `--limit` refuses `invalid-request` naming it. | Test (TC-2872) |
+| FR-1022-AC-19 | The four settings `export_evidence.max_wall_time` (120 seconds), `.max_memory` (2147483648 bytes), `.max_output` (4194304 bytes) and `.max_artifact` (16777216 bytes) bound a tool run; a reached limit settles `incomplete`, exit `22`, naming limit, value and setting, never a verdict; applying the settings and refusing them elsewhere is FR-255-AC-59; the same `export.*` setting in a nested `export.limits` and in `--limit` refuses `invalid-request` naming it. | Test (TC-2872) |
 | FR-1022-AC-20 | A tool whose probed version or SHA-256 differs from its pin settles `unsupported`, `tool-unavailable`, naming the version found and those accepted, exit `21`; a tool that vanishes after a passing probe settles `failed`, exit `30`; `apalache` and `tlaps` settle `unsupported_projection`/`unsupported-requested-capability` naming the tool, exit `21`. | Test (TC-2872) |
 | FR-1022-AC-21 | `artifact` and `trace` resolve against the request file's directory; a `..` component, a symbolic link, a non-regular file or a file over `export_evidence.max_artifact` refuses at the member, the size judged from metadata before the read. | Test (TC-2872) |
 | FR-1022-AC-22 | A settled run returns `export_evidence` with `obligation`, `tool`, `value`, `certification`, `basis`, `extent`, `assumptions`, `trust_base`, `package`, `export` and `diagnostics`, and exits by the table in "Result wire and exit codes". | Test (TC-2872) |
+| FR-1022-AC-23 | After binding, the checks continue in this order and stop at the first failure: the support check, the tool probe, the artifact and trace read, the run. `apalache` and `tlaps`, with or without a `trace`, settle `unsupported_projection`/`unsupported-requested-capability` naming the tool before any probe; a request with a bound package, a supported tool that is absent and an artifact that does not exist settles `tool-unavailable` and reads no artifact. | Test (TC-2872) |
 
 ## Dependencies
 

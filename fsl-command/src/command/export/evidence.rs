@@ -394,7 +394,7 @@ mod tests {
     /// Binding succeeds on a genuine package, and the route is still the
     /// pending capability refusal: no probe, no artifact read, no verdict.
     #[test]
-    #[trace("FR-1022-AC-3", "FR-1022-AC-6", "FR-1022-AC-8")]
+    #[trace("FR-1022-AC-3", "FR-1022-AC-8")]
     fn admitted_evidence_remains_an_unimplemented_capability() {
         let case = Case::new();
         let result = case.evidence(&bound(&case)).unwrap();
@@ -626,5 +626,24 @@ mod tests {
         let input = json!({"package": {}, "obligation": "SlowEnough", "tool": "tlc",
             "artifact": "slow.cfg"});
         refused_at(case.evidence(&input), "/export_evidence/obligation");
+    }
+
+    /// A defect the export reader finds in the nested object is reported at
+    /// the member's own pointer in the evidence request.
+    #[test]
+    #[trace("FR-1022-AC-5")]
+    fn a_nested_reader_defect_names_its_evidence_pointer() {
+        let case = Case::new();
+        let mut input = bound(&case);
+        input["export"]["profile"] = json!("filament.output.nope/v1");
+        refused_at(case.evidence(&input), "/export_evidence/export/profile");
+        let mut input = bound(&case);
+        input["export"]["limits"] = json!({"export.bogus": 1});
+        match case.evidence(&input) {
+            Err(RunCause::ClauseRequest { member, .. }) => {
+                assert_eq!(member, "/export_evidence/export/limits/export.bogus");
+            }
+            other => panic!("expected a limit refusal: {other:?}"),
+        }
     }
 }

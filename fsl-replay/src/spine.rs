@@ -3448,6 +3448,7 @@ impl Default for EvidenceLimits {
 
 /// FR-255: the `export_evidence.*` settings.
 impl fsl_foundation::SettingLimits for EvidenceLimits {
+    #[implements("FR-255-AC-59")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![
             (Setting::ExportEvidenceMaxWallTime, self.max_wall_time),
@@ -3457,6 +3458,7 @@ impl fsl_foundation::SettingLimits for EvidenceLimits {
         ]
     }
 
+    #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let slot = match setting {
             Setting::ExportEvidenceMaxWallTime => &mut self.max_wall_time,

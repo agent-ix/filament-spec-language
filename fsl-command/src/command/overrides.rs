@@ -125,6 +125,7 @@ enum Family {
 
 /// The family that holds `setting`, or `None` for a setting no run route
 /// holds: every route refuses it.
+#[implements("FR-255-AC-59")]
 fn family(setting: Setting) -> Option<Family> {
     match setting {
         Setting::EmitOutputBytes
@@ -198,6 +199,7 @@ macro_rules! compiling {
 }
 
 impl RunRoute {
+    #[implements("FR-255-AC-59")]
     fn reads(self) -> Reads {
         let evaluates = |settings| Reads {
             accounting: true,

@@ -8,7 +8,7 @@
 use super::super::request::{self, Floor};
 use super::super::{assemble_for_evidence, Disposition, Rederived};
 use super::refuse;
-use crate::command::{RequestOverrides, Result, RunLimits, RunResult};
+use crate::command::{RequestOverrides, Result, RunCause, RunLimits, RunResult};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -29,6 +29,37 @@ pub(super) fn profile_of(tool: &str) -> &'static str {
         request::Target::Lean.profile()
     } else {
         request::Target::Tla.profile()
+    }
+}
+
+/// The export reader names the member it read `/request/export`; an evidence
+/// request carries it at `/export_evidence/export`, so say so.
+fn nested_pointer(cause: RunCause) -> RunCause {
+    const READ: &str = "/request/export";
+    const HELD: &str = "/export_evidence/export";
+    let moved = |path: String| match path.strip_prefix(READ) {
+        Some(rest) => format!("{HELD}{rest}"),
+        None => path,
+    };
+    match cause {
+        RunCause::ExportRequest {
+            path,
+            cause,
+            reason,
+        } => RunCause::ExportRequest {
+            path: moved(path),
+            cause,
+            reason,
+        },
+        RunCause::ExportProtocolRequest { path, reason } => RunCause::ExportProtocolRequest {
+            path: moved(path),
+            reason,
+        },
+        RunCause::ClauseRequest { member, reason } => RunCause::ClauseRequest {
+            member: moved(member),
+            reason,
+        },
+        other => other,
     }
 }
 
@@ -67,7 +98,7 @@ pub(super) fn bind(
     let nested = body.get("export").cloned().unwrap_or_else(
         || json!({"profile": profile, "obligations": [obligation], "minimum_fidelity": "any"}),
     );
-    let mut export = request::read(&nested, &given)?;
+    let mut export = request::read(&nested, &given).map_err(nested_pointer)?;
     if export.output.is_some() {
         return Err(refuse(
             "/export/output",

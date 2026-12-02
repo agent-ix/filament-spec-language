@@ -12,8 +12,9 @@ relationships:
 
 Verify proof intake, counterexample replay, binding of evidence to the
 original export, and the refusals of evidence intake. Scope: FR-1022-AC-1 to
-AC-22. Steps 4 to 13 hold offline; steps 1, 2 and the tool-dependent parts of
-steps 14 to 16 need the real tool host named in the pull request.
+AC-23. Steps 4 to 9, 19 and 21 hold offline; steps 1, 2, 10 to 18 and
+20 need the real tool host (Lean with `lean4checker`, TLC) named in the pull
+request.
 
 ## Test Procedure
 
@@ -22,7 +23,7 @@ steps 14 to 16 need the real tool host named in the pull request.
 3. Submit evidence for an `unrepresented` record and for a stale package key.
 4. Submit evidence with `trace` and `export` members, with an unknown member, and with a mistyped `trace` or `export` (AC-4).
 5. Submit a nested `export` with `output`, with `observer`, without the obligation, and with the other tool's profile (AC-5).
-6. Submit a stale package beside an unrepresented record, and a bound package beside an absent tool and a nonexistent artifact (AC-6).
+6. Submit a stale package beside an unrepresented record (AC-6).
 7. Re-derive the export for each tool and compare with the ordinary export of the same request (AC-7).
 8. Alter the `package` member in each of its members, add a member, bump the source revision, and reorder its keys (AC-8).
 9. Submit evidence over a program with an unlowered construct and over one whose export limit is reached (AC-9).
@@ -37,6 +38,7 @@ steps 14 to 16 need the real tool host named in the pull request.
 18. Present a tool with a changed version or hash, a tool that vanishes, `apalache` and `tlaps` (AC-20).
 19. Submit `artifact` and `trace` paths with `..`, a symbolic link, a directory and an oversized file (AC-21).
 20. Read the result wire and exit code of each outcome (AC-22).
+21. Submit `apalache` and `tlaps` with and without a `trace`, and a bound package with an absent tool and a nonexistent artifact (AC-23).
 
 ## Expected Results
 
@@ -45,7 +47,7 @@ steps 14 to 16 need the real tool host named in the pull request.
 - Step 3: `invalid-value` at each member.
 - Step 4: the two members are admitted; the unknown member and each mistyped member refuse at themselves.
 - Step 5: `invalid-value` at `/export_evidence/export/<member>`; nothing is probed or read.
-- Step 6: the obligation refusal comes first; `tool-unavailable` comes before the artifact read.
+- Step 6: the obligation refusal comes first.
 - Step 7: package, records, text and name map equal the ordinary export's.
 - Step 8: each change refuses at `/export_evidence/package`; the reordered package binds.
 - Step 9: the export's own outcome, exit 21 and exit 22, unchanged.
@@ -58,3 +60,4 @@ steps 14 to 16 need the real tool host named in the pull request.
 - Step 18: `tool-unavailable` naming found and accepted versions; `failed` exit 30; `unsupported-requested-capability` exit 21.
 - Step 19: refusal at the member.
 - Step 20: the result members and exit codes of FR-1022's table.
+- Step 21: `unsupported-requested-capability` naming the tool before any probe; `tool-unavailable` with no artifact read.
