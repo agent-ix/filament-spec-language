@@ -89,6 +89,10 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[derive(Debug)]
+    #[expect(
+        dead_code,
+        reason = "prior-derived oracle payloads are observed through Debug"
+    )]
     enum Derived {
         Evaluate(CallOutcome),
         MissingName {

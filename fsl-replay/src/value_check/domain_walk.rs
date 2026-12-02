@@ -158,6 +158,10 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[derive(Clone, Debug)]
+    #[expect(
+        dead_code,
+        reason = "prior-derived oracle payloads are observed through Clone and Debug"
+    )]
     enum Derived {
         Boolean,
         Integers(Option<IntegerInterval>),
