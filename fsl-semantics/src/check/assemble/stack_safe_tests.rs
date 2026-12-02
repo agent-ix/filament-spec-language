@@ -233,20 +233,31 @@ fn model_value_type_recursive(
                 // member typed bare `Text` still has no type. Float keys are
                 // still rejected by `MapType`'s canonical key rules.
                 let mut named = &map.keys;
+                let mut native_key = None;
                 for _ in 0..=records.len() {
                     match named {
+                        ValueTypeRef::Native(native) => {
+                            native_key = Some(*native);
+                            break;
+                        }
                         ValueTypeRef::Package(alias) => match records.get(alias) {
                             Some(DomainPackageRecord::AliasType(alias)) => named = &alias.target,
+                            Some(DomainPackageRecord::ScalarType(scalar)) => {
+                                if let ScalarValueDomain::Native(native) = &scalar.domain {
+                                    native_key = Some(*native);
+                                }
+                                break;
+                            }
                             _ => break,
                         },
                         _ => break,
                     }
                 }
-                let key_type = if matches!(named, ValueTypeRef::Native(NativeValueType::Text)) {
+                let key_type = if matches!(native_key, Some(NativeValueType::Text)) {
                     ValueType::String
                 } else if matches!(
-                    named,
-                    ValueTypeRef::Native(NativeValueType::Float32 | NativeValueType::Float64)
+                    native_key,
+                    Some(NativeValueType::Float32 | NativeValueType::Float64)
                 ) {
                     return Err(Unmapped::Unsupported);
                 } else {

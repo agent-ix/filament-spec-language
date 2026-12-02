@@ -6167,6 +6167,9 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
         })
     };
     let text_alias = DeclarationKey::fixture("model.Name");
+    let text_target = DeclarationKey::fixture("model.BoundText");
+    let float32_target = DeclarationKey::fixture("model.BoundFloat32");
+    let float64_target = DeclarationKey::fixture("model.BoundFloat64");
     let records = [
         map(
             "model.ByText",
@@ -6192,6 +6195,40 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
             ValueTypeRef::Native(NativeValueType::Float32),
             None,
         ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: text_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Text),
+        }),
+        map(
+            "model.ByTargetText",
+            ValueTypeRef::Package(text_target),
+            None,
+        ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: float32_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Float32),
+        }),
+        map(
+            "model.ByTargetFloat32",
+            ValueTypeRef::Package(float32_target.clone()),
+            None,
+        ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: float64_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Float64),
+        }),
+        map(
+            "model.ByTargetFloat64",
+            ValueTypeRef::Package(float64_target),
+            None,
+        ),
+        DomainPackageRecord::MapType(MapTypeRecord {
+            key: DeclarationKey::fixture("model.FloatBeforeBadValue"),
+            keys: ValueTypeRef::Package(float32_target),
+            values: ValueTypeRef::Package(DeclarationKey::fixture("model.Missing")),
+            lower: 0,
+            upper: None,
+        }),
     ];
     let by_key: BTreeMap<_, _> = records
         .iter()
@@ -6234,8 +6271,19 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
         project("model.ByInt").expect("an Integer key assembles"),
         expected(ValueType::Integer, None)
     );
-    assert!(matches!(
-        project("model.ByFloat"),
-        Err(Unmapped::Unsupported)
-    ));
+    assert_eq!(
+        project("model.ByTargetText").expect("a Text-bound value type key assembles"),
+        expected(ValueType::String, None)
+    );
+    for name in [
+        "model.ByFloat",
+        "model.ByTargetFloat32",
+        "model.ByTargetFloat64",
+        "model.FloatBeforeBadValue",
+    ] {
+        assert!(
+            matches!(project(name), Err(Unmapped::Unsupported)),
+            "{name}"
+        );
+    }
 }

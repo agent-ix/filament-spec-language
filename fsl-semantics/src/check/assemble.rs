@@ -2852,18 +2852,29 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                     // member typed bare `Text` still has no type. Float keys are
                     // still rejected by `MapType`'s canonical key rules.
                     let mut named = &map.keys;
+                    let mut native_key = None;
                     for _ in 0..=records.len() {
                         match named {
+                            ValueTypeRef::Native(native) => {
+                                native_key = Some(*native);
+                                break;
+                            }
                             ValueTypeRef::Package(alias) => match records.get(alias) {
                                 Some(DomainPackageRecord::AliasType(alias)) => {
                                     named = &alias.target
+                                }
+                                Some(DomainPackageRecord::ScalarType(scalar)) => {
+                                    if let ScalarValueDomain::Native(native) = &scalar.domain {
+                                        native_key = Some(*native);
+                                    }
+                                    break;
                                 }
                                 _ => break,
                             },
                             _ => break,
                         }
                     }
-                    if matches!(named, ValueTypeRef::Native(NativeValueType::Text)) {
+                    if matches!(native_key, Some(NativeValueType::Text)) {
                         let bound = map_bound(map)?;
                         kids.push((&map.values, single));
                         return Ok(Entered::Open(MappedFrame::Map {
@@ -2874,8 +2885,8 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                             awaiting_key: false,
                         }));
                     } else if matches!(
-                        named,
-                        ValueTypeRef::Native(NativeValueType::Float32 | NativeValueType::Float64)
+                        native_key,
+                        Some(NativeValueType::Float32 | NativeValueType::Float64)
                     ) {
                         return Err(Unmapped::Unsupported);
                     }
