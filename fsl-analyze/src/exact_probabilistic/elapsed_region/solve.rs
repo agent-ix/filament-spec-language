@@ -630,7 +630,8 @@ pub(crate) fn solve(
 ) -> Result<Solution, ProductRefusal> {
     let evaluation =
         rows::Evaluation::of(product).map_err(|_| fault("elapsed-objective-row-kernels"))?;
-    let mixed = evaluation.product.states.len() != product.states.len();
+    let mixed = analysis.is_some_and(|analysis| analysis.mixed)
+        || evaluation.product.states.len() != product.states.len();
     let mut solution = solve_normalized(
         &evaluation.product,
         q,

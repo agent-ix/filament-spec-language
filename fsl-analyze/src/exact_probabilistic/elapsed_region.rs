@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use filament_exact::{Cancel, Rational};
-use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
@@ -46,6 +46,7 @@ pub(super) struct SourceGraph {
 pub(crate) struct Analysis {
     source: Rc<SourceGraph>,
     region: bool,
+    mixed: bool,
 }
 
 /// Build the symbolic elapsed product and its complete source continuation.
@@ -524,7 +525,7 @@ impl SourceGraph {
 }
 
 impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
-    #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10")]
+    #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-20")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
         let source = match SourceGraph::build(&self) {
             Ok(source) => Rc::new(source),
@@ -538,6 +539,10 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(*path), None)),
         };
         let region = self.subdivisions > 1;
+        let mixed = matches!(
+            crate::exact_probabilistic::route::delay_class(self.system, self.claim),
+            Some(DelayClass::Mixed)
+        );
         let mut product = self.finish(initial)?;
         for (index, key) in product.states.iter().enumerate() {
             if is_entry(key)
@@ -552,7 +557,14 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             }
         }
         product.decided.sort_by_key(|(state, _)| state.index());
-        Ok((ProbBuild::Built(product), Some(Analysis { source, region })))
+        Ok((
+            ProbBuild::Built(product),
+            Some(Analysis {
+                source,
+                region,
+                mixed,
+            }),
+        ))
     }
 
     #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-21")]
