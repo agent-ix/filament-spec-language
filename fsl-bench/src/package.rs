@@ -33,7 +33,11 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let unit = source(count);
     let identity = fsl_foundation::SourceIdentity::new("bench", "package");
     let cancel = filament_exact::Cancel::new();
-    let limits = fsl_replay::spine::SpineLimits::default();
+    let mut limits = fsl_replay::spine::SpineLimits::default();
+    limits.source = limits
+        .source
+        .with_tokens(count.saturating_mul(200).max(limits.source.tokens))
+        .with_nodes(count.saturating_mul(100).max(limits.source.nodes));
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &identity,
@@ -75,6 +79,9 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
 
 /// The workload sizes required for package and replay measurements.
 pub const MODEL_COUNTS: [usize; 3] = [1, 10, 100];
+
+/// The emission scaling points used to measure timed-model package emission.
+pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
 
 /// Build the checked-domain inputs for one workload size.
 ///
@@ -609,5 +616,26 @@ mod tests {
             crate::counters::replay_with_parse_calls(request, fsl_replay::ReplayLimits::default());
         assert!(result.is_ok(), "replay request succeeds: {result:?}");
         assert_eq!(calls, 1, "one parser invocation for one source document");
+    }
+
+    #[cfg(feature = "counters")]
+    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
+    #[test]
+    fn replay_package_counter_counts_each_supplied_document_once() {
+        let fixture = super::fixture(10).expect("timed replay fixture compiles");
+        let unit = source(10);
+        let request = super::replay_request(&fixture, &unit).expect("request builds");
+        let expected_documents =
+            u64::try_from(request.documents.len()).expect("fixture count fits");
+        let (result, source_calls, package_calls) = crate::counters::replay_with_all_parse_calls(
+            request,
+            fsl_replay::ReplayLimits::default(),
+        );
+        assert!(result.is_ok(), "replay request succeeds: {result:?}");
+        assert_eq!(source_calls, 1, "the source document is parsed once");
+        assert_eq!(
+            package_calls, expected_documents,
+            "every supplied package is parsed once"
+        );
     }
 }

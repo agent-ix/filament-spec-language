@@ -28,7 +28,7 @@
 //! A predicate is a function of kind `Predicate` and assembles as a function.
 
 use filament_checked::node::AuthoredBound;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use filament_exact::{
     Cancel, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
@@ -4261,16 +4261,28 @@ fn relax_widening(
         chain.push(next);
     }
     let mut changed = false;
-    for object_type in object_types
-        .iter_mut()
+    let same_declaration_types: Vec<_> = object_types
+        .iter()
         .filter(|ty| ty.name() == declaration)
-    {
+        .flat_map(|ty| ty.attributes())
+        .filter(|field| {
+            field.redefines().is_some_and(|link| chain.contains(link))
+                && (field.value_type() != &value_type || field.presence() != presence)
+        })
+        .map(|field| (field.value_type().clone(), field.presence()))
+        .collect();
+    for object_type in object_types.iter_mut() {
+        let same_declaration = object_type.name() == declaration;
         let attributes = object_type
             .attributes()
             .iter()
             .map(|field| {
+                let matches_failed_shape = same_declaration_types.iter().any(|(kind, required)| {
+                    field.value_type() == kind && field.presence() == *required
+                });
                 if let Some(link) = field.redefines().filter(|link| {
-                    chain.contains(link)
+                    (same_declaration && chain.contains(link)
+                        || (!same_declaration && **link == *widened && matches_failed_shape))
                         && (field.value_type() != &value_type || field.presence() != presence)
                 }) {
                     changed = true;
@@ -4315,45 +4327,72 @@ fn differs_only_in_cardinality(child: &ValueType, target: &ValueType) -> bool {
 /// presence or reference widening stays declared and still refuses. The
 /// target is matched by the key of the redefined member.
 fn declare_cardinality_narrowing(object_types: &mut [ObjectTypeDeclaration]) {
-    for _ in 0..=object_types.len() {
-        let mut changed = false;
-        for index in 0..object_types.len() {
-            let mut attributes = Vec::with_capacity(object_types[index].attributes().len());
-            let mut touched = false;
-            for field in object_types[index].attributes() {
-                let target = field.redefines().and_then(|target| {
-                    object_types
-                        .iter()
-                        .find(|ty| ty.key() == target.owner)
-                        .and_then(|ty| ty.attributes().iter().find(|f| f.name() == target.name))
-                });
-                match target {
-                    Some(target)
-                        if differs_only_in_cardinality(field.value_type(), target.value_type()) =>
-                    {
-                        touched = true;
-                        let mut retargeted = FieldDeclaration::new(
-                            field.name(),
-                            target.value_type().clone(),
-                            field.presence(),
-                        );
-                        if let Some(link) = field.redefines() {
-                            retargeted = retargeted.with_redefines(link.clone());
-                        }
-                        attributes.push(retargeted);
-                    }
-                    _ => attributes.push(field.clone()),
-                }
-            }
-            if touched {
-                changed = true;
-                let ty = &object_types[index];
-                object_types[index] = ObjectTypeDeclaration::new(ty.key(), ty.name(), attributes)
-                    .with_supertypes(ty.supertypes().to_vec());
+    let mut fields = object_types
+        .iter()
+        .map(|object_type| object_type.attributes().to_vec())
+        .collect::<Vec<_>>();
+    let mut first_field_by_key = HashMap::new();
+    for (owner, object_type) in object_types.iter().enumerate() {
+        for (field, declaration) in object_type.attributes().iter().enumerate() {
+            first_field_by_key
+                .entry((object_type.key().clone(), declaration.name().to_owned()))
+                .or_insert((owner, field));
+        }
+    }
+
+    let mut children = fields
+        .iter()
+        .map(|owner_fields| vec![Vec::new(); owner_fields.len()])
+        .collect::<Vec<_>>();
+    for (owner, owner_fields) in fields.iter().enumerate() {
+        for (field, declaration) in owner_fields.iter().enumerate() {
+            let Some(target) = declaration.redefines() else {
+                continue;
+            };
+            if let Some(&(target_owner, target_field)) =
+                first_field_by_key.get(&(target.owner.clone(), target.name.clone()))
+            {
+                children[target_owner][target_field].push((owner, field));
             }
         }
-        if !changed {
-            break;
+    }
+
+    let mut pending = fields
+        .iter()
+        .enumerate()
+        .flat_map(|(owner, declarations)| (0..declarations.len()).map(move |field| (owner, field)))
+        .collect::<VecDeque<_>>();
+    let mut changed_owners = vec![false; object_types.len()];
+    while let Some((owner, field)) = pending.pop_front() {
+        let Some(target) = fields[owner][field]
+            .redefines()
+            .and_then(|target| first_field_by_key.get(&(target.owner.clone(), target.name.clone())))
+            .map(|&(target_owner, target_field)| &fields[target_owner][target_field])
+        else {
+            continue;
+        };
+        let declaration = &fields[owner][field];
+        if differs_only_in_cardinality(declaration.value_type(), target.value_type()) {
+            let mut retargeted = FieldDeclaration::new(
+                declaration.name(),
+                target.value_type().clone(),
+                declaration.presence(),
+            );
+            if let Some(link) = declaration.redefines() {
+                retargeted = retargeted.with_redefines(link.clone());
+            }
+            fields[owner][field] = retargeted;
+            changed_owners[owner] = true;
+            pending.extend(children[owner][field].iter().copied());
+        }
+    }
+
+    for (index, (object_type, attributes)) in object_types.iter_mut().zip(fields).enumerate() {
+        if changed_owners[index] {
+            let updated =
+                ObjectTypeDeclaration::new(object_type.key(), object_type.name(), attributes)
+                    .with_supertypes(object_type.supertypes().to_vec());
+            *object_type = updated;
         }
     }
 }

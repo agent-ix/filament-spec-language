@@ -287,8 +287,6 @@ pub use composite::{
 pub use exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
-#[cfg(feature = "bench-counters")]
-pub use execute::replay_with_parse_counter;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
     replay_value_parity, replay_with_cancel, replay_with_cancel_and_temporal_selections,
@@ -298,6 +296,8 @@ pub use execute::{
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
     ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
 };
+#[cfg(feature = "bench-counters")]
+pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
 pub use hybrid::{
     hybrid_locus_site, hybrid_locus_wire, settle_hybrid_candidates, AdmittedHybridProcessItem,
     AdmittedHybridProcessRequest, BoundDimension, BudgetRefusal, CertificateRecord,

@@ -104,7 +104,7 @@ fn add_package_unit_edge(
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -134,7 +134,7 @@ fn add_package_unit_with_offset(
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -155,7 +155,7 @@ fn add_package_root_unit(packages: &mut PackageInput, owner: &str, name: &str, d
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -181,7 +181,7 @@ fn add_derived_dimension(packages: &mut PackageInput, owner: &str, name: &str, b
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -209,7 +209,7 @@ fn add_compound_dimension(
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -229,7 +229,7 @@ fn add_package_base_dimension(packages: &mut PackageInput, owner: &str, name: &s
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -243,7 +243,7 @@ fn duplicate_package_dimension_identity(packages: &mut PackageInput, owner: &str
         .push(first);
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 

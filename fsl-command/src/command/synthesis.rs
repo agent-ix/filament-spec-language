@@ -860,8 +860,12 @@ pub(super) fn run_bytes(
         &model_sources,
     )?;
     let read_limits = spine.imports;
+    let package_documents = model_documents
+        .iter()
+        .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+        .collect::<std::collections::BTreeMap<_, _>>();
     let evidence =
-        fsl_package::checked_package_evidence(&model_documents, &std::collections::BTreeMap::new())
+        fsl_package::checked_package_evidence(&package_documents, &std::collections::BTreeMap::new())
             .map_err(|failure| {
                 refused(
                     "/request/synthesis",

@@ -4097,6 +4097,8 @@ fn malformed_model_unit_format(source: &Source) -> RunCause {
     )
 }
 
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
 fn package_input_from_formal_sources(
     selections: &[(String, PathBuf)],
     sources: &[FormalSource],
@@ -4138,14 +4140,12 @@ fn package_input_from_formal_sources(
                     reason: refusal.detail,
                 })?
         };
-        for (identity, document) in bytes {
-            if packages.insert(identity.clone(), document).is_some() {
-                return Err(RunCause::ClauseRequest {
-                    member: "models".to_owned(),
-                    reason: format!("two supplied model documents select {identity:?}"),
-                });
-            }
-        }
+        packages
+            .append(bytes)
+            .map_err(|identity| RunCause::ClauseRequest {
+                member: "models".to_owned(),
+                reason: format!("two supplied model documents select {identity:?}"),
+            })?;
     }
     Ok(packages)
 }
@@ -6224,6 +6224,32 @@ mod tests {
     use super::*;
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
+
+    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
+    #[test]
+    fn command_package_inputs_parse_each_formal_document_once() {
+        let bytes = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
+        let native = fsl_foundation::SourceIdentity::new("agent-ix", "ix://acme/orders");
+        let source = Source::read(native, "orders.json", bytes, bytes.len())
+            .expect("the package source reads");
+        let document = filament_contract_model::SourceDocumentId::new("orders.json")
+            .expect("the formal document identity is valid");
+        let revision = filament_contract_model::SourceRevision::new(1)
+            .expect("the formal revision is positive");
+        let formal = filament_contract_model::SourceIdentity::new(document, revision);
+        let sources = [FormalSource::new(source, formal)];
+        let selections = [("acme/orders".to_owned(), PathBuf::from("orders.json"))];
+
+        let packages = package_input_from_formal_sources(&selections, &sources)
+            .expect("command package inputs are assembled");
+        let (_, _) = fsl_semantics::model::intake::admit(
+            "acme/orders",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("the request package admits");
+        assert_eq!(packages.parse_count(), 1);
+    }
 
     /// FR-267-AC-17, FSpec FR-352-AC-13: an extraction whose source map has
     /// no segments is refused naming `extraction.map.segments`, an invalid

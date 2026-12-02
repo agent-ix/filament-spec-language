@@ -30,7 +30,6 @@
 //! type is the chain's deepest type, so an `allInstances<C0>` query walks
 //! all `depth` generalization steps per member.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
@@ -43,7 +42,7 @@ use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, OperationEffect};
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
-    admit, meaning, read_domain_package, read_records, PackageDocument,
+    admit, meaning, read_domain_package, read_records, PackageDocument, PackageInput,
 };
 use fsl_semantics::model::normalize::{
     normalize_shared, EffectiveView, ModelRefusal, NormalizeOutcome,
@@ -203,6 +202,89 @@ pub fn document(shape: ModelShape) -> Vec<u8> {
     .expect("a read document has an RFC 8785 encoding")
 }
 
+/// The Semantic IR document used for the widening-redefinition benchmark.
+/// It declares `types` object types, each with one package-typed reference
+/// field. The root field names the deepest type; every other type directly
+/// specializes the root and widens that field back to the root reference.
+///
+/// # Panics
+///
+/// Panics when fewer than two types are requested, since a widening field
+/// requires distinct ancestor and descendant types.
+pub fn widening_redefinitions_document(types: usize) -> Vec<u8> {
+    assert!(types >= 2, "a widening redefinition needs two types");
+
+    let root = node("W0");
+    let root_field = format!("{root}/target");
+    let deepest = node(&format!("W{}", types - 1));
+    let object_types: Vec<Value> = (0..types)
+        .map(|index| {
+            let name = format!("W{index}");
+            let identity = node(&name);
+            let field = format!("{identity}/target");
+            let target = if index == 0 { &deepest } else { &root };
+            let supertypes = if index == 0 {
+                Vec::new()
+            } else {
+                vec![root.clone()]
+            };
+            let mut fields = json!([{
+                "identity": field.clone(),
+                "name": "target",
+                "typeRef": target,
+                "presence": "required",
+                "nullable": false,
+                "defaultKind": "none",
+                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+                "origin": origin(&field),
+            }]);
+            if index > 0 {
+                fields[0]["redefines"] = json!(root_field);
+            }
+            json!({
+                "identity": identity,
+                "displayName": name,
+                "kind": {"module": PACKAGE, "name": "object_type"},
+                "roles": [],
+                "origin": origin(&identity),
+                "constraints": [],
+                "extensions": [],
+                "unknownPolicy": "reject",
+                "supertypes": supertypes,
+                "fields": fields,
+                "operations": [],
+            })
+        })
+        .collect();
+    let document = json!({
+        "contractVersion": "2.0.0",
+        "canonicalization": {"algorithm": "rfc8785-v1"},
+        "source": {
+            "identity": node("spec"),
+            "version": VERSION,
+            "dialect": "spec-bundle",
+        },
+        "package": {
+            "identity": PACKAGE,
+            "version": VERSION,
+            "mappingVersions": [],
+            "profileVersions": [],
+        },
+        "occurrences": [],
+        "extensions": [],
+        "constructs": [construct("object_type", meaning::OBJECT_TYPE)],
+        "types": object_types,
+        "populations": [],
+    });
+    let text = serde_json::to_vec(&document).expect("a json! document serializes");
+    let tree = quire_canonical::read(&text, u64::MAX).expect("a serialized document reads");
+    quire_canonical::to_vec(
+        &tree,
+        filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+    )
+    .expect("a read document has an RFC 8785 encoding")
+}
+
 /// A domain package selection and the byte map FR-154's admission table
 /// reads it from.
 #[derive(Clone, Debug)]
@@ -210,7 +292,7 @@ pub struct Offer {
     /// The offered `{identity}` selection.
     pub selection: DomainPackageRef,
     /// The package bytes, keyed by the identity they declare.
-    pub packages: BTreeMap<String, Vec<u8>>,
+    pub packages: PackageInput,
 }
 
 /// Offer `document` under its own identity.
@@ -219,7 +301,7 @@ pub fn offer(document: Vec<u8>) -> Offer {
         selection: DomainPackageRef {
             identity: PACKAGE.to_owned(),
         },
-        packages: BTreeMap::from([(PACKAGE.to_owned(), document)]),
+        packages: PackageInput::from([(PACKAGE.to_owned(), document)]),
     }
 }
 
@@ -239,7 +321,7 @@ pub enum IntakeFailure {
 /// and the package document it parsed.
 pub fn admit_offer(
     offer: &Offer,
-) -> Result<(DomainPackageRef, PackageDocument), Box<ModelRefusal>> {
+) -> Result<(DomainPackageRef, std::sync::Arc<PackageDocument>), Box<ModelRefusal>> {
     admit(
         offer.selection.identity.as_str(),
         &offer.packages,
@@ -274,10 +356,16 @@ pub fn intake(offer: &Offer) -> Result<DomainPackage, IntakeFailure> {
 /// Panics when normalization does not complete: every generated shape is a
 /// valid, acyclic, single-component package.
 pub fn view(domain_package: &Arc<DomainPackage>) -> EffectiveView {
-    match normalize_shared(
-        Arc::clone(domain_package),
-        ModelNormalizationLimits::default(),
-    ) {
+    view_with_limits(domain_package, ModelNormalizationLimits::default())
+}
+
+/// Normalize `domain_package` with limits selected by the benchmark fixture.
+/// Production callers continue to use [`view`] and its default limits.
+pub fn view_with_limits(
+    domain_package: &Arc<DomainPackage>,
+    limits: ModelNormalizationLimits,
+) -> EffectiveView {
+    match normalize_shared(Arc::clone(domain_package), limits) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("the generated package normalizes: {other:?}"),
     }
