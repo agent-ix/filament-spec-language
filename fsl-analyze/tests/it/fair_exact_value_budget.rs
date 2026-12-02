@@ -181,7 +181,10 @@ fn fair_bounds_containing_the_threshold_settle_the_precision_budget() {
         panic!("rounded bounds contain the threshold: {record:#?}");
     };
     let (lower, upper) = (lower.value(), upper.value());
-    assert!(lower < &ratio(1, 3) && &ratio(1, 3) < upper, "{lower:?} {upper:?}");
+    assert!(
+        lower < &ratio(1, 3) && &ratio(1, 3) < upper,
+        "{lower:?} {upper:?}"
+    );
     let ulp = ratio(1, 1 << 16);
     assert!(
         &upper.sub(lower) <= &ulp,

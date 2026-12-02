@@ -2546,7 +2546,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 )]
 #[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
-#[implements("FR-1041-AC-1", "FR-1041-AC-3")]
+#[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn run(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -3361,6 +3361,28 @@ fn run(
         }
         _ => return broken(),
     };
+    // FR-1041: past the budget the exact fair values decide the verdict and
+    // the rounded bounds only certify it. A failing value takes the fair
+    // witness below; a met value whose bounds at `max_precision_bits` still
+    // contain the threshold has no higher precision to try.
+    if fair_eventual && !holds {
+        if let Some(interval) = interval.as_ref() {
+            let exact_holds = match (values.get(start.index()), bound) {
+                (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => value >= threshold,
+                (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
+                _ => return broken(),
+            };
+            if exact_holds {
+                let (Some(lower), Some(upper)) = (
+                    interval.lower.get(start.index()),
+                    interval.upper.get(start.index()),
+                ) else {
+                    return broken();
+                };
+                return precision_budget(lower.rational(), upper.rational(), subject);
+            }
+        }
+    }
     if holds
         && expected_reward
         && values
@@ -3592,7 +3614,7 @@ fn run(
         return broken();
     }
     if !holds {
-        if interval.is_some() {
+        if interval.is_some() && !fair_eventual {
             return rational_bits_limit(&limits, subject);
         }
         if bounded_fair {
