@@ -1688,7 +1688,7 @@ fn progresses(
 /// Returns the selected action at each existential state, or the first failing rule and
 /// state in key order.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-#[implements("FSpec-FR-412-AC-5", "FR-1042-AC-4", "FR-1042-AC-22")]
+#[implements("FSpec-FR-412-AC-5", "FR-1042-AC-4", "FR-1042-AC-22", "FR-1042-AC-35")]
 fn bound_failure(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,

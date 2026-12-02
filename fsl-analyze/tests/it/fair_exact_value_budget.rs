@@ -9,7 +9,7 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
     ExactProbabilityCertificateCheck, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilityCertificateRule, ProofBasis, TerminalValue,
+    ProbabilityCertificateLocus, ProbabilityCertificateRule, ProofBasis, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -277,13 +277,14 @@ fn a_fair_witness_past_the_rational_budget_stops_at_the_budget() {
     assert!(record.probabilistic_counterexample.is_none());
 }
 
-/// FR-1042-AC-22 on a cyclic fair model: `R` with `go` reaching `f`, `g`
+/// FR-1042-AC-35: on a cyclic fair model, `R` with `go` reaching `f`, `g`
 /// and `t` with 1/3 each, `t` returning to `s` with 1/3, has fair minimum
 /// `x = 1/3 + (1/3)(1/3)x = 3/8` at `s` (two-bit numerator, past a one-bit
 /// budget). On the fully built product both `>= 1/3` and `>= 3/8` settle
 /// `proved`, `ValueBounds` enclosing 3/8 with the lower end meeting the
-/// threshold: the producer's own lower and upper documents are accepted.
-#[trace("TC-3212", "FR-1042-AC-22")]
+/// threshold: the producer's own lower and upper documents are accepted,
+/// and a forged `upper` is rejected `RankBroken` at the forged state.
+#[trace("TC-3212", "FR-1042-AC-35")]
 #[test]
 fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
     let world = World::new(&prob_world::fair_retry_weighted(
@@ -332,54 +333,74 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
             );
             assert!(lower >= &threshold, "{claim}: {lower:?}");
 
-            // The same `upper` with `s` and `t` lowered to value and rank 0 meets
-            // `Q_σ(y) <= y` under `wait` at `s` and `back` at `t`, but `s`
-            // lies outside `U` and below 1, and `wait` loops at `s`, so it
-            // cannot progress: a bound below the fair minimum is rejected.
-            let mut forged: serde_json::Value = serde_json::from_slice(
+            // Forged `upper`s, one state at a time. `s` lowered to value and
+            // rank 0 still meets `Q_wait(y) <= y`, but `s` lies outside `U`
+            // and below 1 and `wait` loops there, so a zero value does not
+            // exempt it from progress. `t` with rank 0 keeps its value 1/8
+            // and has no successor of smaller rank.
+            let emitted: serde_json::Value = serde_json::from_slice(
                 terminal
                     .exact_counterpart_document()
                     .expect("upper value-bound document"),
             )
             .expect("canonical JSON");
-            let one = serde_json::json!({"numerator": "1", "denominator": "1"});
-            let mut lowered = Vec::new();
-            for row in forged["values"].as_array_mut().expect("value rows") {
-                if row["value"] != one {
-                    row["value"] = serde_json::json!({"numerator": "0", "denominator": "1"});
-                    lowered.push(row["state"].clone());
+            let state_of = |value: serde_json::Value| {
+                emitted["values"]
+                    .as_array()
+                    .expect("value rows")
+                    .iter()
+                    .find(|row| row["value"] == value)
+                    .unwrap_or_else(|| panic!("{claim}: a row of value {value}"))["state"]
+                    .clone()
+            };
+            let s = state_of(serde_json::json!({"numerator": "3", "denominator": "8"}));
+            let t = state_of(serde_json::json!({"numerator": "1", "denominator": "8"}));
+            for (state, lower_value) in [(&s, true), (&t, false)] {
+                let mut forged = emitted.clone();
+                if lower_value {
+                    for row in forged["values"].as_array_mut().expect("value rows") {
+                        if &row["state"] == state {
+                            row["value"] =
+                                serde_json::json!({"numerator": "0", "denominator": "1"});
+                        }
+                    }
                 }
-            }
-            for row in forged["ranking"]
-                .as_array_mut()
-                .expect("upper ranking rows")
-            {
-                if lowered.contains(&row["state"]) {
-                    row["rank"] = serde_json::json!(0);
+                for row in forged["ranking"]
+                    .as_array_mut()
+                    .expect("upper ranking rows")
+                {
+                    if &row["state"] == state {
+                        row["rank"] = serde_json::json!(0);
+                    }
                 }
+                let checked = world
+                    .checker()
+                    .check_document_as(
+                        world.package.graph().probabilistic_model().claims(),
+                        &claim_identity(world.claim(claim)).expect("claim identity"),
+                        &serde_json::to_vec(&forged).expect("JSON"),
+                        fsl_replay::CertificateRole::Counterpart,
+                        fsl_replay::ProbabilityDocumentLimits::for_interval(
+                            &request_limits,
+                            prob_world::UNLIMITED,
+                        ),
+                        &Cancel::new(),
+                    )
+                    .expect("the forged upper is checked");
+                let ExactProbabilityCertificateCheck::Rejected(rejection) = &checked else {
+                    panic!("{claim}: the forged upper is rejected: {checked:?}");
+                };
+                assert_eq!(rejection.rule, ProbabilityCertificateRule::RankBroken);
+                let ProbabilityCertificateLocus::ProductState(at) = &rejection.at else {
+                    panic!("{claim}: rejected at a product state: {rejection:?}");
+                };
+                assert_eq!(
+                    &serde_json::from_slice::<serde_json::Value>(at.as_bytes())
+                        .expect("product key JSON"),
+                    state,
+                    "{claim}: rejected at the forged state"
+                );
             }
-            let checked = world
-                .checker()
-                .check_document_as(
-                    world.package.graph().probabilistic_model().claims(),
-                    &claim_identity(world.claim(claim)).expect("claim identity"),
-                    &serde_json::to_vec(&forged).expect("JSON"),
-                    fsl_replay::CertificateRole::Counterpart,
-                    fsl_replay::ProbabilityDocumentLimits::for_interval(
-                        &request_limits,
-                        prob_world::UNLIMITED,
-                    ),
-                    &Cancel::new(),
-                )
-                .expect("the forged upper is checked");
-            assert!(
-                matches!(
-                    &checked,
-                    ExactProbabilityCertificateCheck::Rejected(rejection)
-                        if rejection.rule == ProbabilityCertificateRule::RankBroken
-                ),
-                "{claim}: {checked:?}"
-            );
         }
     }
 }
