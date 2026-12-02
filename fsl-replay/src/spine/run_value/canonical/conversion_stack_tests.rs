@@ -159,7 +159,10 @@ fn canonical_mixed_conversion_matches_prior_output_errors_charges_and_polls() {
                 &Mutex::new(SuppliedRun::new(SuppliedLimits::default(), Cancel::new()).unwrap()),
             )
             .unwrap();
-        assert_eq!(value, forms.read(&native, &ty).unwrap());
+        let prior = forms.read(&native, &ty).unwrap();
+        assert!(matches!(types.admits(&ty, &value), Ok(true)));
+        assert!(matches!(types.admits(&ty, &prior), Ok(true)));
+        assert_eq!(forms.write(&value).unwrap(), forms.write(&prior).unwrap());
         // Every charge boundary is an independent first-refusal oracle.
         for limit in 0..=expected.1 {
             assert_eq!(

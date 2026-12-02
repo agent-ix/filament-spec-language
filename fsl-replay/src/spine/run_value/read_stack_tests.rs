@@ -104,8 +104,9 @@ pub(super) fn fixtures() -> (TypeEnvironment, Vec<(ValueType, Json, Json)>) {
     (types, cases)
 }
 
-pub(super) fn outcome(result: Result<Value, ReadStop>) -> Result<Value, String> {
-    result.map_err(|stop| format!("{stop:?}"))
+fn outcome(forms: &Forms<'_>, result: Result<Value, ReadStop>) -> Result<Json, String> {
+    let value = result.map_err(|stop| format!("{stop:?}"))?;
+    forms.write(&value).map_err(|stop| format!("{stop:?}"))
 }
 
 #[test]
@@ -115,8 +116,8 @@ fn typed_reader_matches_prior_body_for_mixed_shapes_and_first_errors() {
     let forms = Forms::new(&types, &[]);
     for (ty, native, _) in cases {
         assert_eq!(
-            outcome(forms.read(&native, &ty)),
-            outcome(forms.oracle_read_at(&native, &ty, &mut Path::new()))
+            outcome(&forms, forms.read(&native, &ty)),
+            outcome(&forms, forms.oracle_read_at(&native, &ty, &mut Path::new()))
         );
         // Every member position is visited by this bounded malformed-form family.
         let mut pending = vec![Vec::<String>::new()];
@@ -161,8 +162,11 @@ fn typed_reader_matches_prior_body_for_mixed_shapes_and_first_errors() {
             }
             *node = Json::Null;
             assert_eq!(
-                outcome(forms.read(&changed, &ty)),
-                outcome(forms.oracle_read_at(&changed, &ty, &mut Path::new())),
+                outcome(&forms, forms.read(&changed, &ty)),
+                outcome(
+                    &forms,
+                    forms.oracle_read_at(&changed, &ty, &mut Path::new())
+                ),
                 "{path:?}"
             );
         }
