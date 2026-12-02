@@ -122,7 +122,7 @@ fn missing_message(missing: &[Missing], shape: Option<&str>) -> String {
 /// FR-1015: the member `export` carries.
 const ORDINARY_SHAPE: &str = "export reads a native-run/1 request whose request holds an export object with at least profile and obligations";
 /// FR-1022: the member `export_evidence` carries.
-const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact";
+const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export";
 
 /// One missing entry: a required member, or a one-of group none of whose
 /// members is present.

@@ -1108,6 +1108,20 @@ impl ItemCause {
                 item.bound = Some(exceeded.bound.to_string());
                 item.message = Some(exceeded.to_string());
             }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayRefusedAtLimit {
+                code,
+                limit,
+            }) => {
+                item.code = Some(code.as_str().to_owned());
+                item.cause = Some(limit.kind().catalog_cause().to_owned());
+                item.setting = Some(limit.setting().name());
+                item.bound = Some(limit.configured_bound().to_string());
+                item.message = Some(
+                    limit
+                        .render(fsl_foundation::diagnostic::RequestKind::Replay)
+                        .to_string(),
+                );
+            }
             ReportedInconclusiveCause::Cause(InconclusiveCause::StaleDependency {
                 requested,
                 recompiled,

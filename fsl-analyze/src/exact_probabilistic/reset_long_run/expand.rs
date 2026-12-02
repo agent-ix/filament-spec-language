@@ -345,6 +345,7 @@ fn admit(
     product.states.push(ProbKey {
         binding,
         model: key.as_bytes().to_vec(),
+        activation_binding: None,
         monitor: None,
         accumulator: None,
         pending: None,

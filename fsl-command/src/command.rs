@@ -1113,7 +1113,7 @@ pub enum RunCause {
         /// The stage's typed refusal and program it concerns.
         failure: Box<SpineFailure>,
         /// The caller-input location of the malformed extension member.
-        locus: fsl_replay::OutcomeLocus,
+        locus: Box<fsl_replay::OutcomeLocus>,
     },
     /// FR-100: a `1-draft` native-run/1 request carries a member the run
     /// command does not admit for it, or carries no `call`.
@@ -1616,7 +1616,7 @@ impl RunError {
                     .refusal
                     .outcome_diagnostics()
                     .into_iter()
-                    .map(|diagnostic| diagnostic.with_locus(Some(locus.clone())))
+                    .map(|diagnostic| diagnostic.with_locus(Some(locus.as_ref().clone())))
                     .collect(),
             ),
             RunCause::CallSite(refusal) => OutcomeDocument::new(
@@ -2237,6 +2237,32 @@ pub fn run_with_limits_and_overrides(
             providers: Vec::new(),
             options: &ProviderOptions::default(),
             cancel: &filament_exact::Cancel::new(),
+            #[cfg(feature = "test-support")]
+            plan_fault: None,
+        },
+    )
+}
+
+/// Run a `native-run/1` plan search with a test-only fault applied to its
+/// certificate or reported plan. The request and its wire format are
+/// unchanged; production builds do not expose this adapter.
+#[cfg(feature = "test-support")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
+pub fn run_with_plan_fault(
+    path: &Path,
+    negotiate: &dyn Negotiate,
+    fault: &fsl_analyze::plan_search::PlanFault,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    run_configured(
+        path,
+        RunLimits::default(),
+        &RequestOverrides::default(),
+        Settlement {
+            negotiate,
+            providers: Vec::new(),
+            options: &ProviderOptions::default(),
+            cancel: &filament_exact::Cancel::new(),
+            plan_fault: Some(fault),
         },
     )
 }
@@ -2327,6 +2353,8 @@ pub fn run_with_providers_and_limits_and_overrides(
             providers,
             options,
             cancel,
+            #[cfg(feature = "test-support")]
+            plan_fault: None,
         },
     )
 }
@@ -2337,9 +2365,12 @@ struct Settlement<'a> {
     providers: Vec<fsl_analyze::analyze::Engine>,
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,
+    #[cfg(feature = "test-support")]
+    plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
 
 #[implements("FR-961-AC-7")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
 fn run_configured(
     path: &Path,
     limits: RunLimits,
@@ -2351,6 +2382,8 @@ fn run_configured(
         providers,
         options,
         cancel,
+        #[cfg(feature = "test-support")]
+        plan_fault,
     } = settlement;
     // FR-644: a `native-monitor/1` request runs its record file as the batch
     // stream. FR-961 admits the request envelope before building the provider
@@ -2407,9 +2440,14 @@ fn run_configured(
                     Ok((Some(result), engines))
                 } else if let Some(result) = check_argv(directory, bytes, overrides)? {
                     Ok((Some(result), engines))
-                } else if let Some(result) =
-                    synthesis::run_bytes(directory, bytes, limits, overrides)?
-                {
+                } else if let Some(result) = synthesis::run_bytes(
+                    directory,
+                    bytes,
+                    limits,
+                    overrides,
+                    #[cfg(feature = "test-support")]
+                    plan_fault,
+                )? {
                     Ok((Some(result), engines))
                 } else if let Some(result) =
                     items::run_bytes(directory, bytes, limits, overrides, &settle)?
@@ -4541,7 +4579,10 @@ fn check_sources<T>(
         match request_operand
             .and_then(|operand| extension_missing_member_locus(&failure.refusal, request, operand))
         {
-            Some(locus) => RunCause::SpineInputLocus { failure, locus },
+            Some(locus) => RunCause::SpineInputLocus {
+                failure,
+                locus: Box::new(locus),
+            },
             None => RunCause::Spine(failure),
         }
     };

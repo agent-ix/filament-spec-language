@@ -3904,6 +3904,9 @@ impl<O> Checker<'_, '_, O> {
         if expanded.undefined.is_some() && !self.refutes_undefined_guards() {
             return undecided(());
         }
+        if expanded.undefined.is_none() && expanded.refused.is_some() {
+            return undecided(());
+        }
         Ok(expanded.steps)
     }
 
@@ -3924,14 +3927,12 @@ impl<O> Checker<'_, '_, O> {
         }
         // ADR-018 UE-6: a step guard with no value at the node's state is
         // a violation, whatever the claim reads there.
-        if self
-            .timed
-            .guarded_expansion(state)
-            .or_else(undecided)?
-            .undefined
-            .is_some()
-        {
+        let expanded = self.timed.guarded_expansion(state).or_else(undecided)?;
+        if expanded.undefined.is_some() {
             return Ok(true);
+        }
+        if expanded.refused.is_some() {
+            return undecided(());
         }
         let Some(claim) = &self.claim else {
             return self.deadlocked(node);

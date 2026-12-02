@@ -104,11 +104,11 @@ pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
     "fsl_eval::simulation::protocol::ProtocolLoopProofViolation",
 ];
 
-/// R-1 to R-18: the EN-5 profiles and timed routes, through the document,
-/// source and package entries.
+/// R-1 to R-18 and R-63: the EN-5 profiles and timed routes, through the
+/// document, source and package entries.
 pub(super) const EN5: &[&str] = &[
     "R-1", "R-2", "R-3", "R-4", "R-5", "R-6", "R-7", "R-8", "R-9", "R-10", "R-11", "R-12", "R-13",
-    "R-14", "R-15", "R-16", "R-17", "R-18",
+    "R-14", "R-15", "R-16", "R-17", "R-18", "R-63",
 ];
 const ZONE: &[&str] = &[
     "R-22", "R-23", "R-24", "R-25", "R-26", "R-27", "R-28", "R-29", "R-31",
@@ -119,7 +119,7 @@ const ZONE: &[&str] = &[
 /// through the subject's methods.
 pub(super) const SUBJECT_ROUTES: &[&str] = &[
     "R-1", "R-2", "R-3", "R-4", "R-5", "R-6", "R-7", "R-8", "R-9", "R-10", "R-11", "R-12", "R-13",
-    "R-14", "R-15", "R-16", "R-17", "R-18", "R-19", "R-20", "R-21",
+    "R-14", "R-15", "R-16", "R-17", "R-18", "R-19", "R-20", "R-21", "R-63",
 ];
 
 pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
@@ -335,6 +335,8 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::write_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::write_fair_probability_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::instances::write_on_each_window_document", "C-1"),
+    ("fsl_replay::probability_certificate::document::timed::timed_certificate_model_state", "C-1"),
     ("fsl_replay::probability_certificate::document::write_elapsed_quantile_subsystem", "C-1"),
     ("fsl_replay::probability_certificate::document::fairness::Record::from_canonical_bytes", "C-1"),
     ("fsl_replay::probability_certificate::document::fairness::Record::new", "C-2"),

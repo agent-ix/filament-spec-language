@@ -555,6 +555,16 @@ impl ReplayPackageAdmissionRefusal {
         }
     }
 
+    /// The stage limit this refusal reached, naming its setting, bound and
+    /// attempted count, when it is a reader ceiling (FR-255-AC-58).
+    #[must_use]
+    pub fn limit(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
+        match self {
+            Self::Incomplete(incomplete) => Some(fsl_package::incomplete_limit(incomplete)),
+            _ => None,
+        }
+    }
+
     /// The native reader's cause, without rewriting its vocabulary.
     #[must_use]
     pub fn cause(&self) -> Option<&str> {

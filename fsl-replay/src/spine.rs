@@ -777,6 +777,10 @@ impl CompileRefusal {
                 | Setting::ExportOutputBytes
                 | Setting::ExportNodes
                 | Setting::ExportWorkUnits
+                | Setting::ExportEvidenceMaxWallTime
+                | Setting::ExportEvidenceMaxMemory
+                | Setting::ExportEvidenceMaxOutput
+                | Setting::ExportEvidenceMaxArtifact
                 | Setting::RenderOutputBytes
                 | Setting::PrepareCompileWorkUnits
                 | Setting::PrepareCodeBytes => {
@@ -3315,6 +3319,8 @@ pub struct SpineLimits {
     /// The export limits a caller supplied (`export.*`, FR-1015): each is
     /// `None` until given, so a request that also names one is refused.
     pub export: ExportLimits,
+    /// The `export_evidence.*` limits of a target-tool run (FR-1022).
+    pub evidence: EvidenceLimits,
 }
 
 /// `i2.native_join_storage` default, in logical ownership units (FR-255,
@@ -3339,6 +3345,7 @@ impl Default for SpineLimits {
             progress: ProgressLimits::default(),
             package: PackageLimits::default(),
             export: ExportLimits::default(),
+            evidence: EvidenceLimits::default(),
         }
     }
 }
@@ -3355,6 +3362,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
         bounds.extend(self.progress.bounds());
         bounds.extend(self.package.bounds());
         bounds.extend(self.export.bounds());
+        bounds.extend(self.evidence.bounds());
         bounds
     }
 
@@ -3368,6 +3376,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
             || self.progress.set_bound(setting, bound)
             || self.package.set_bound(setting, bound)
             || self.export.set_bound(setting, bound)
+            || self.evidence.set_bound(setting, bound)
     }
 }
 
@@ -3405,6 +3414,60 @@ impl fsl_foundation::SettingLimits for ExportLimits {
             _ => return false,
         };
         *slot = Some(bound);
+        true
+    }
+}
+
+/// The ceilings on one target-tool run over an export (`export_evidence.*`,
+/// FR-1022, FR-255): wall-clock seconds, peak summed resident bytes of the
+/// tool's process group, bytes of its output and bytes of each artifact
+/// read. They are outside the request key and each is used as given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EvidenceLimits {
+    /// `export_evidence.max_wall_time`, whole seconds. Defaults to 120.
+    pub max_wall_time: u64,
+    /// `export_evidence.max_memory`, bytes. Defaults to 2147483648.
+    pub max_memory: u64,
+    /// `export_evidence.max_output`, bytes. Defaults to 4194304.
+    pub max_output: u64,
+    /// `export_evidence.max_artifact`, bytes. Defaults to 16777216.
+    pub max_artifact: u64,
+}
+
+impl Default for EvidenceLimits {
+    fn default() -> Self {
+        let published = |setting: Setting| setting.default_bound().unwrap_or(u64::MAX);
+        Self {
+            max_wall_time: published(Setting::ExportEvidenceMaxWallTime),
+            max_memory: published(Setting::ExportEvidenceMaxMemory),
+            max_output: published(Setting::ExportEvidenceMaxOutput),
+            max_artifact: published(Setting::ExportEvidenceMaxArtifact),
+        }
+    }
+}
+
+/// FR-255: the `export_evidence.*` settings.
+impl fsl_foundation::SettingLimits for EvidenceLimits {
+    #[implements("FR-255-AC-59")]
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (Setting::ExportEvidenceMaxWallTime, self.max_wall_time),
+            (Setting::ExportEvidenceMaxMemory, self.max_memory),
+            (Setting::ExportEvidenceMaxOutput, self.max_output),
+            (Setting::ExportEvidenceMaxArtifact, self.max_artifact),
+        ]
+    }
+
+    #[implements("FR-255-AC-59")]
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let slot = match setting {
+            Setting::ExportEvidenceMaxWallTime => &mut self.max_wall_time,
+            Setting::ExportEvidenceMaxMemory => &mut self.max_memory,
+            Setting::ExportEvidenceMaxOutput => &mut self.max_output,
+            Setting::ExportEvidenceMaxArtifact => &mut self.max_artifact,
+            _ => return false,
+        };
+        *slot = bound;
         true
     }
 }

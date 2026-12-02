@@ -532,7 +532,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
 #[implements("FR-1042-AC-11", "FR-202-AC-3")]
-#[implements("FR-877-AC-14", "FR-877-AC-18")]
+#[implements("FR-877-AC-14", "FR-877-AC-18", "FR-875-AC-11")]
 fn replay_probabilistic_witness_impl(
     probabilistic: &fsl_semantics::check::CheckedProbabilisticModel,
     system: &ModelSystem<'_>,
@@ -551,8 +551,12 @@ fn replay_probabilistic_witness_impl(
         ExactProbabilityGraphError::ClaimNotBound => ProbabilityWitnessError::Refused,
         _ => ProbabilityWitnessError::Graph(error),
     })?;
-    // An `on each` instance has its own replay entry.
-    if witness.instance.is_some() {
+    // An `on each` bounded timed Steps claim is replayed by the window
+    // checker, which independently rebuilds its per-instance product.
+    if witness.instance.is_some()
+        && !(super::document::is_timed_witness_claim(system, claim)
+            && super::document::is_window_claim(claim))
+    {
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {

@@ -161,6 +161,10 @@ settings! {
     ExportOutputBytes => "export.output_bytes", "export", InputBytes, Some(16_777_216);
     ExportNodes => "export.nodes", "export", NodeCount, Some(100_000);
     ExportWorkUnits => "export.work_units", "export", WorkBudget, Some(16_777_216);
+    ExportEvidenceMaxWallTime => "export_evidence.max_wall_time", "export_evidence", WorkBudget, Some(120);
+    ExportEvidenceMaxMemory => "export_evidence.max_memory", "export_evidence", InputBytes, Some(2_147_483_648);
+    ExportEvidenceMaxOutput => "export_evidence.max_output", "export_evidence", InputBytes, Some(4_194_304);
+    ExportEvidenceMaxArtifact => "export_evidence.max_artifact", "export_evidence", InputBytes, Some(16_777_216);
     ExploreStates => "explore.states", "exploration", NodeCount, Some(10_000_000);
     ExploreTransitions => "explore.transitions", "exploration", EdgeCount, Some(100_000_000);
     ModelCheckMaxStates => "model_check.max_states", "EN-1 model checker", NodeCount, Some(10_000_000);
@@ -719,6 +723,10 @@ mod tests {
             ("export.output_bytes", Some(16777216)),
             ("export.nodes", Some(100000)),
             ("export.work_units", Some(16777216)),
+            ("export_evidence.max_wall_time", Some(120)),
+            ("export_evidence.max_memory", Some(2147483648)),
+            ("export_evidence.max_output", Some(4194304)),
+            ("export_evidence.max_artifact", Some(16777216)),
             ("explore.states", Some(10000000)),
             ("explore.transitions", Some(100000000)),
             ("model_check.max_states", Some(10000000)),

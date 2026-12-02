@@ -625,6 +625,15 @@ fn transport_limits() -> ProbabilityDocumentLimits {
     }
 }
 
+/// Family identification does not establish a source or numerical premise.
+pub(in crate::probability_certificate) fn owns(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &crate::Cancel,
+) -> Result<bool, ProbabilityDocumentError> {
+    Ok(super::profile_dispatch(bytes, limits, cancel)? == super::ProfileDispatch::GeneralLongRun)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -677,7 +686,7 @@ mod tests {
             clocks: Vec::new(),
             claim_clocks: Vec::new(),
             tail: DigitalTail::Running,
-            monitor: Some(control.to_json().unwrap()),
+            monitor: Some(control.to_json().unwrap().into()),
             accumulator: None,
             pending: None,
             corner: Some(Corner {
@@ -1357,13 +1366,4 @@ mod tests {
         let mut meter = limits().accounting_meter(&cancel);
         assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
     }
-}
-
-/// Family identification does not establish a source or numerical premise.
-pub(in crate::probability_certificate) fn owns(
-    bytes: &[u8],
-    limits: ProbabilityDocumentLimits,
-    cancel: &crate::Cancel,
-) -> Result<bool, ProbabilityDocumentError> {
-    Ok(super::profile_dispatch(bytes, limits, cancel)? == super::ProfileDispatch::GeneralLongRun)
 }

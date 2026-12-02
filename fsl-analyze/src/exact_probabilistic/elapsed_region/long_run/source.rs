@@ -348,6 +348,7 @@ where
             accumulator: None,
             pending: None,
             certificate_state: Some(key),
+            activation_binding: None,
         });
         self.source.product.labels.push(vec![held]);
         self.source.positions.push(position);
@@ -434,6 +435,7 @@ where
             accumulator: None,
             pending: None,
             certificate_state: Some(key),
+            activation_binding: None,
         }));
         self.edge(target, actual, |to| ProbEdge {
             from: ProbStateId(from),

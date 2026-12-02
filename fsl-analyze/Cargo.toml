@@ -112,6 +112,10 @@ name = "it_probabilistic"
 path = "tests/it/probabilistic.rs"
 
 [[test]]
+name = "qsl_3680_timed_windows"
+path = "tests/it/qsl_3680_timed_windows.rs"
+
+[[test]]
 name = "it_model_check"
 path = "tests/it/model_check_binary.rs"
 

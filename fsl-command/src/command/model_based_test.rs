@@ -335,6 +335,7 @@ fn contract_counterexample_record(
     }))
 }
 
+#[implements("FSpec-FR-190-AC-30", "FSpec-FR-190-AC-42")]
 fn counterexample_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
 ) -> Result<Option<wire::model_based_test_result::Counterexample>> {
