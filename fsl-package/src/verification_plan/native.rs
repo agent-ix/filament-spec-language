@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native plan reading without a recursive Serde owner traversal.
 
-use core::marker::PhantomData;
+use core::{convert::Infallible, marker::PhantomData};
 
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 use quire_canonical::{Items, Members, Node, NodeRef};
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::ser::{CompactFormatter, Formatter};
 
 use super::{
     VerificationPlan, VerificationPlanClaim, VerificationPlanNode, VerificationPlanNodeIdentity,
     VerificationPlanPathSegment, VerificationPlanRefusal,
 };
+
+#[cfg(test)]
+mod structural_tests;
 
 fn invalid(reason: impl Into<String>) -> VerificationPlanRefusal {
     VerificationPlanRefusal::InvalidDocument {
@@ -114,6 +118,143 @@ fn read_claim(value: NodeRef<'_>) -> Result<VerificationPlanClaim, VerificationP
         node: missing(node, "node")?,
         occurrence: missing(occurrence, "occurrence")?,
     })
+}
+
+struct StructuralIdentity<'a>(PhantomData<&'a CheckedNodeId>);
+
+impl<'a> Fold for StructuralIdentity<'a> {
+    type Node = &'a CheckedNodeId;
+    type Frame = &'a CheckedNodeId;
+    type Out = Option<VerificationPlanNodeIdentity>;
+    type Err = Infallible;
+
+    #[implements("FR-753-AC-3", "FR-356-AC-14")]
+    fn enter(
+        &mut self,
+        identity: Self::Node,
+        children: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<Self::Frame, Self::Out>, Infallible> {
+        children.extend(identity.path.iter().filter_map(|segment| match segment {
+            CheckedNodePathSegment::Name(_) => None,
+            CheckedNodePathSegment::Node(node) => Some(node.as_ref()),
+            CheckedNodePathSegment::Index(_)
+            | CheckedNodePathSegment::Operand(_)
+            | CheckedNodePathSegment::Dependency { .. } => {
+                unreachable!("structural_id emits only name and structural-node segments")
+            }
+        }));
+        Ok(Entered::Open(identity))
+    }
+
+    #[implements("FR-753-AC-3", "FR-356-AC-14")]
+    fn exit(
+        &mut self,
+        identity: Self::Frame,
+        children: &mut [Self::Out],
+    ) -> Result<Self::Out, Infallible> {
+        let mut children = children.iter_mut();
+        let path = identity
+            .path
+            .iter()
+            .map(|segment| match segment {
+                CheckedNodePathSegment::Name(name) => {
+                    VerificationPlanPathSegment::Name(name.to_string())
+                }
+                CheckedNodePathSegment::Node(_) => VerificationPlanPathSegment::Node(Box::new(
+                    children
+                        .next()
+                        .and_then(Option::take)
+                        .expect("each structural child has its fold result"),
+                )),
+                CheckedNodePathSegment::Index(_)
+                | CheckedNodePathSegment::Operand(_)
+                | CheckedNodePathSegment::Dependency { .. } => {
+                    unreachable!("structural_id emits only name and structural-node segments")
+                }
+            })
+            .collect();
+        Ok(Some(VerificationPlanNodeIdentity {
+            package: identity.package.to_string(),
+            path,
+            ordinal: identity.ordinal,
+        }))
+    }
+}
+
+/// The input is the native structural_id producer's Name/Node form, never
+/// an unresolved document or node-held identity.
+#[implements("FR-753-AC-3", "FR-356-AC-14")]
+pub(super) fn from_structural(identity: &CheckedNodeId) -> VerificationPlanNodeIdentity {
+    fold(&mut StructuralIdentity(PhantomData), identity)
+        .unwrap_or_else(|never| match never {})
+        .expect("a structural identity has a root result")
+}
+
+#[implements("FR-753-AC-3", "FR-356-AC-14")]
+pub(super) fn write(plan: &VerificationPlan) -> Result<Vec<u8>, serde_json::Error> {
+    let mut text = NodeText {
+        bytes: Vec::new(),
+        document: PhantomData,
+    };
+    let mut formatter = CompactFormatter;
+    formatter
+        .begin_object(&mut text.bytes)
+        .map_err(serde_json::Error::io)?;
+    text.field("format", &plan.format, true)?;
+    text.field("package", &plan.package, false)?;
+    text.field("plan", &plan.plan, false)?;
+    text.field("profile", &plan.profile, false)?;
+    text.key("nodes", false)?;
+    formatter
+        .begin_array(&mut text.bytes)
+        .map_err(serde_json::Error::io)?;
+    for (index, node) in plan.nodes.iter().enumerate() {
+        formatter
+            .begin_array_value(&mut text.bytes, index == 0)
+            .map_err(serde_json::Error::io)?;
+        formatter
+            .begin_object(&mut text.bytes)
+            .map_err(serde_json::Error::io)?;
+        text.field("name", &node.name, true)?;
+        text.key("claim", false)?;
+        formatter
+            .begin_object(&mut text.bytes)
+            .map_err(serde_json::Error::io)?;
+        text.key("node", true)?;
+        fold(&mut text, JsonAction::Identity(&node.claim.node))?;
+        formatter
+            .end_object_value(&mut text.bytes)
+            .map_err(serde_json::Error::io)?;
+        text.field("occurrence", &node.claim.occurrence, false)?;
+        formatter
+            .end_object(&mut text.bytes)
+            .map_err(serde_json::Error::io)?;
+        formatter
+            .end_object_value(&mut text.bytes)
+            .map_err(serde_json::Error::io)?;
+        text.field("method", &node.method, false)?;
+        text.field("domain", &node.domain, false)?;
+        if let Some(bound) = &node.bound {
+            text.field("bound", bound, false)?;
+        }
+        formatter
+            .end_object(&mut text.bytes)
+            .map_err(serde_json::Error::io)?;
+        formatter
+            .end_array_value(&mut text.bytes)
+            .map_err(serde_json::Error::io)?;
+    }
+    formatter
+        .end_array(&mut text.bytes)
+        .map_err(serde_json::Error::io)?;
+    formatter
+        .end_object_value(&mut text.bytes)
+        .map_err(serde_json::Error::io)?;
+    text.field("edges", &plan.edges, false)?;
+    formatter
+        .end_object(&mut text.bytes)
+        .map_err(serde_json::Error::io)?;
+    Ok(text.bytes)
 }
 
 #[derive(Default)]
@@ -282,6 +423,8 @@ enum JsonAction<'d> {
     Value(NodeRef<'d>),
     Member(&'d str, NodeRef<'d>, bool),
     Element(NodeRef<'d>, bool),
+    Identity(&'d VerificationPlanNodeIdentity),
+    IdentitySegment(&'d VerificationPlanPathSegment, bool),
 }
 
 enum JsonFrame {
@@ -290,11 +433,43 @@ enum JsonFrame {
     Member,
     Element,
     Done,
+    Identity(u64),
 }
 
 struct NodeText<'d> {
     bytes: Vec<u8>,
     document: PhantomData<NodeRef<'d>>,
+}
+
+impl NodeText<'_> {
+    #[implements("FR-753-AC-3", "FR-356-AC-14")]
+    fn key(&mut self, name: &str, first: bool) -> Result<(), serde_json::Error> {
+        let mut formatter = CompactFormatter;
+        formatter
+            .begin_object_key(&mut self.bytes, first)
+            .map_err(serde_json::Error::io)?;
+        serde_json::to_writer(&mut self.bytes, name)?;
+        formatter
+            .end_object_key(&mut self.bytes)
+            .map_err(serde_json::Error::io)?;
+        formatter
+            .begin_object_value(&mut self.bytes)
+            .map_err(serde_json::Error::io)
+    }
+
+    #[implements("FR-753-AC-3", "FR-356-AC-14")]
+    fn field<T: Serialize + ?Sized>(
+        &mut self,
+        name: &str,
+        value: &T,
+        first: bool,
+    ) -> Result<(), serde_json::Error> {
+        self.key(name, first)?;
+        serde_json::to_writer(&mut self.bytes, value)?;
+        CompactFormatter
+            .end_object_value(&mut self.bytes)
+            .map_err(serde_json::Error::io)
+    }
 }
 
 impl<'d> Fold for NodeText<'d> {
@@ -303,7 +478,7 @@ impl<'d> Fold for NodeText<'d> {
     type Out = ();
     type Err = serde_json::Error;
 
-    #[implements("FR-753-AC-5")]
+    #[implements("FR-753-AC-5", "FR-753-AC-3", "FR-356-AC-14")]
     fn enter(
         &mut self,
         node: JsonAction<'d>,
@@ -313,6 +488,34 @@ impl<'d> Fold for NodeText<'d> {
         let result =
             (|| -> Result<JsonFrame, serde_json::Error> {
                 match node {
+                    JsonAction::Identity(identity) => {
+                        formatter
+                            .begin_object(&mut self.bytes)
+                            .map_err(serde_json::Error::io)?;
+                        self.field("package", &identity.package, true)?;
+                        self.key("path", false)?;
+                        formatter
+                            .begin_array(&mut self.bytes)
+                            .map_err(serde_json::Error::io)?;
+                        children.extend(identity.path.iter().enumerate().map(
+                            |(index, segment)| JsonAction::IdentitySegment(segment, index == 0),
+                        ));
+                        Ok(JsonFrame::Identity(identity.ordinal))
+                    }
+                    JsonAction::IdentitySegment(segment, first) => {
+                        formatter
+                            .begin_array_value(&mut self.bytes, first)
+                            .map_err(serde_json::Error::io)?;
+                        match segment {
+                            VerificationPlanPathSegment::Name(name) => {
+                                serde_json::to_writer(&mut self.bytes, name)?
+                            }
+                            VerificationPlanPathSegment::Node(node) => {
+                                children.push(JsonAction::Identity(node))
+                            }
+                        }
+                        Ok(JsonFrame::Element)
+                    }
                     JsonAction::Member(name, value, first) => {
                         formatter
                             .begin_object_key(&mut self.bytes, first)
@@ -386,10 +589,20 @@ impl<'d> Fold for NodeText<'d> {
         }
     }
 
-    #[implements("FR-753-AC-5")]
+    #[implements("FR-753-AC-5", "FR-753-AC-3", "FR-356-AC-14")]
     fn exit(&mut self, frame: JsonFrame, _children: &mut [()]) -> Result<(), serde_json::Error> {
         let mut formatter = CompactFormatter;
         let result = match frame {
+            JsonFrame::Identity(ordinal) => {
+                formatter
+                    .end_array(&mut self.bytes)
+                    .map_err(serde_json::Error::io)?;
+                formatter
+                    .end_object_value(&mut self.bytes)
+                    .map_err(serde_json::Error::io)?;
+                self.field("ordinal", &ordinal, false)?;
+                formatter.end_object(&mut self.bytes)
+            }
             JsonFrame::Object => formatter.end_object(&mut self.bytes),
             JsonFrame::Array => formatter.end_array(&mut self.bytes),
             JsonFrame::Member => formatter.end_object_value(&mut self.bytes),

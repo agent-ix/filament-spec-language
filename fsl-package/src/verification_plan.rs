@@ -13,6 +13,17 @@ use ix_trace_rs::implements;
 
 mod native;
 
+/// Write the native plan wire shape without traversing recursive identities
+/// through their generic Serde implementations.
+///
+/// # Errors
+///
+/// Returns the JSON writer's error for a fixed-depth scalar or metadata field.
+#[implements("FR-753-AC-3", "FR-356-AC-14")]
+pub fn write_verification_plan(plan: &VerificationPlan) -> Result<Vec<u8>, serde_json::Error> {
+    native::write(plan)
+}
+
 /// The wire format identifier for an emitted verification plan.
 pub const VERIFICATION_PLAN_FORMAT: &str = "filament.verification-plan/v1";
 
@@ -346,6 +357,7 @@ pub enum VerificationPlanRefusal {
 /// [`clock_claim_unnamed`] when a step names a clock-reading probability
 /// claim: no plan is written.
 #[implements("FR-254-AC-17")]
+#[implements("FR-753-AC-3", "FR-356-AC-14")]
 pub fn emit_verification_plans(
     package: &CheckedPackage,
 ) -> Result<Vec<VerificationPlan>, EmitRefusal> {
@@ -409,13 +421,9 @@ pub fn emit_verification_plans(
                         VerificationPlanNode {
                             name: step.name.name.clone(),
                             claim: VerificationPlanClaim {
-                                node: serde_json::from_value(
-                                    serde_json::to_value(
-                                        fsl_semantics::check::wire_id::structural_id(&node),
-                                    )
-                                    .expect("structural node identity serializes"),
-                                )
-                                .expect("structural node identity has the FR-192 shape"),
+                                node: native::from_structural(
+                                    &fsl_semantics::check::wire_id::structural_id(&node),
+                                ),
                                 occurrence: CheckedOccurrence {
                                     role: serde_json::from_value(serde_json::Value::String(
                                         origin.role().as_str().into(),
