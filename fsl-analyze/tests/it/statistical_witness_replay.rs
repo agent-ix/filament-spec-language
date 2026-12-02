@@ -97,7 +97,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     outside.steps[attempt].random[0] = Value::Integer(Integer::from(2_i64));
     let refusal = replay(&world, "Two", &verdict.provenance, &outside)
         .expect_err("2 ms is outside the support");
-    assert_eq!(refusal.catalog_code(), invalid_value());
+    assert_eq!(refusal.catalog_code(), Some(invalid_value()));
 
     // A seed under which the recomputed attempt step draws `d = 1 ms`, where
     // the record has another `d`.
@@ -354,7 +354,7 @@ fn a_witness_the_subject_does_not_place_is_refused_with_a_catalog_code() {
     };
     let refusal = replay(&world, "Two", &verdict.provenance, &stray).expect_err("no test 9");
     assert_eq!(refusal, SampledWitnessRefusal::UnknownTest { test: 9 });
-    assert_eq!(refusal.catalog_code(), invalid_value());
+    assert_eq!(refusal.catalog_code(), Some(invalid_value()));
 
     let mut provenance = verdict.provenance.clone();
     provenance.tests[0].initial = 5;
@@ -363,7 +363,7 @@ fn a_witness_the_subject_does_not_place_is_refused_with_a_catalog_code() {
         refusal,
         SampledWitnessRefusal::UnknownInitial { initial: 5, .. }
     ));
-    assert_eq!(refusal.catalog_code(), invalid_value());
+    assert_eq!(refusal.catalog_code(), Some(invalid_value()));
 }
 
 /// Checks FR-193-AC-3's first clause: a `Measure` witness of the `2 ms`
@@ -426,7 +426,7 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     .expect_err("a cancelled replay is refused");
     assert_eq!(
         refusal.catalog_code(),
-        CatalogCode::new("cancelled", "caller-cancelled")
+        Some(CatalogCode::new("cancelled", "caller-cancelled"))
     );
 }
 
