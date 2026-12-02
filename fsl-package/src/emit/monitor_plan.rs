@@ -2298,7 +2298,7 @@ mod stack_safety {
 
     /// A member under 100,000 nested arrays and objects is renamed on a
     /// 512 KiB stack. `serde_json::Value` drops recursively, so the test
-    /// leaks the document.
+    /// discards the document from a heap stack.
     #[test]
     fn rename_member_names_walks_a_deep_document_on_a_small_stack() {
         on_small_stack(|| {
@@ -2315,7 +2315,7 @@ mod stack_safety {
                 &[json!("A")],
                 &[("old", "new")]
             ));
-            std::mem::forget(value);
+            fsl_foundation::node_wire::discard_node_json(value);
         });
     }
 }

@@ -1505,8 +1505,8 @@ mod tests {
                         value = Value::Object(wrapper);
                     }
                     assert_eq!(typed_value(&value, "/v").is_ok(), accepted);
-                    // Dropping the nested value is serde_json's own recursion.
-                    std::mem::forget(value);
+                    // serde_json drops recursively; discard it from a heap stack.
+                    fsl_foundation::node_wire::discard_node_json(value);
                 }
             })
             .expect("the thread starts")
