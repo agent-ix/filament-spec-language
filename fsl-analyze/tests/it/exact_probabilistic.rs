@@ -4815,6 +4815,58 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
     ));
 }
 
+/// FR-203-AC-24: a maximum expected reward remains finite when its only
+/// selectable non-target loop earns zero reward.
+#[trace("FR-203-AC-24")]
+#[test]
+fn exact_expected_reward_maximum_zero_reward_loop_is_finite() {
+    let claim = "probabilistic Upper using inf on M over (p: M::Proc) under every scheduler on origin { expected accumulate cost until holds(p.done) <= rational(0, 1) }";
+    let mut model = prob_world::process_coin2(claim);
+    model.body = model.body.replace(
+        "reward cost on Proc::stall = 1;",
+        "reward cost on Proc::stall = 0;",
+    );
+    let world = World::new(&model);
+    let record = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        vec![fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            world.request("Upper", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record.terminal().unwrap_or_else(|| {
+        panic!(
+            "the zero-reward maximum did not settle: {:?}",
+            record.settlement
+        )
+    });
+    assert!(
+        matches!(terminal.value(), fsl_replay::TerminalValue::Proved { .. }),
+        "unexpected result: {:?}; settlement: {:?}",
+        terminal.value(),
+        record.settlement
+    );
+    let bytes = terminal
+        .exact_certificate_document()
+        .expect("the finite proof retains its independently checked document");
+    let document = fsl_replay::read_probability_proof_document(
+        bytes,
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &ExactProbLimits::default(),
+            fsl_replay::AccountingLimits::default().0,
+        ),
+        &Cancel::new(),
+    )
+    .expect("the finite expected-reward document remains independently readable");
+    assert!(
+        document.positive_infinity_values().is_empty(),
+        "zero-reward loops must not be classified as infinite"
+    );
+}
+
 /// FR-203-AC-25: each admitted product root receives its exact long-run value,
 /// and the checker settles lower and upper directions across both roots.
 #[trace("FR-203-AC-25")]

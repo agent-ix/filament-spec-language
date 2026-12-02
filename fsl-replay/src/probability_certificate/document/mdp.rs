@@ -866,39 +866,77 @@ fn expected_reward_infinite_states(
                 .collect())
         }
         ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
-            // A maximum is infinite where a scheduler can choose a closed
-            // non-target region, plus states that can reach it with positive
-            // probability under some action.
-            let mut can_stay = graph
+            // A maximum is infinite only if it can reach a selectable end
+            // component that earns positive reward recurrently. Closed
+            // zero-reward loops alone have finite total reward.
+            let non_targets = graph
                 .states
                 .keys()
                 .filter(|key| !targets.contains(*key))
                 .cloned()
-                .collect::<BTreeSet<_>>();
-            loop {
-                let mut remove = Vec::new();
-                for (key, state) in &graph.states {
+                .collect::<Vec<_>>();
+            let indices = non_targets
+                .iter()
+                .enumerate()
+                .map(|(index, key)| (key.clone(), index))
+                .collect::<BTreeMap<_, _>>();
+            let mut actions = Vec::with_capacity(non_targets.len());
+            for key in &non_targets {
+                let state = &graph.states[key];
+                let mut state_actions = Vec::with_capacity(state.choices.len());
+                for choice in &state.choices {
                     cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-                    if !targets.contains(key)
-                        && !state.choices.iter().any(|choice| {
-                            !choice.is_empty()
-                                && choice.iter().all(|edge| {
-                                    edge.probability == rational(0)
-                                        || can_stay.contains(&edge.target)
-                                })
-                        })
-                    {
-                        remove.push(key.clone());
+                    let successors = choice
+                        .iter()
+                        .filter(|edge| edge.probability > rational(0))
+                        .filter_map(|edge| indices.get(&edge.target).copied())
+                        .collect::<Vec<_>>();
+                    if !successors.is_empty() {
+                        state_actions.push(successors);
                     }
                 }
-                if remove.is_empty() {
-                    break;
-                }
-                for key in remove {
-                    can_stay.remove(&key);
+                actions.push(state_actions);
+            }
+            let components = super::long_run::reconstructed_end_components(&actions, &mut || {
+                cx.tick(CyclicMdpProbabilityPhase::Rows)
+            })?;
+            let mut infinite = BTreeSet::new();
+            for component in components {
+                let members = component
+                    .iter()
+                    .filter_map(|index| non_targets.get(*index))
+                    .cloned()
+                    .collect::<BTreeSet<_>>();
+                let earns_positive_reward = members.iter().any(|key| {
+                    let state = &graph.states[key];
+                    state
+                        .choices
+                        .iter()
+                        .enumerate()
+                        .any(|(choice_index, choice)| {
+                            let Some(costs) = reward
+                                .costs
+                                .get(key)
+                                .and_then(|choices| choices.get(choice_index))
+                            else {
+                                return false;
+                            };
+                            costs.len() == choice.len()
+                                && choice.iter().enumerate().any(|(edge_index, edge)| {
+                                    edge.probability > rational(0)
+                                        && costs[edge_index] > rational(0)
+                                        && members.contains(&edge.target)
+                                })
+                                && choice.iter().all(|edge| {
+                                    edge.probability == rational(0)
+                                        || members.contains(&edge.target)
+                                })
+                        })
+                });
+                if earns_positive_reward {
+                    infinite.extend(members);
                 }
             }
-            let mut infinite = can_stay;
             loop {
                 let mut changed = false;
                 for (key, state) in &graph.states {
