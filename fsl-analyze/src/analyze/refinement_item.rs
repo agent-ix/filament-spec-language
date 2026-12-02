@@ -224,7 +224,7 @@ fn run(
 /// for a `Step`).
 fn counterexample_steps(
     refinement: &dyn fsl_replay::RefinementRead,
-    systems: &fsl_replay::RefinementSystems<'_>,
+    systems: &crate::model_check::refinement_kernel::RefinementSystems<'_>,
     mapped: &[ModelState],
 ) -> Result<Value, fsl_replay::ReplayRefusal> {
     let fault =
@@ -242,10 +242,10 @@ fn counterexample_steps(
             Ok(json!({"position": position, "abstract_state": state}))
         })
         .collect::<Result<Vec<_>, fsl_replay::ReplayRefusal>>()?;
-    let records: Vec<Value> = refinement
-        .step_simulation_occurrences()
-        .map(|(role, ordinal)| json!({"role": role, "ordinal": ordinal}))
-        .collect();
+    let records: Vec<Value> =
+        crate::model_check::refinement_kernel::step_simulation_occurrences(refinement)
+            .map(|(role, ordinal)| json!({"role": role, "ordinal": ordinal}))
+            .collect();
     Ok(json!({"steps": positions, "step_simulations": records}))
 }
 

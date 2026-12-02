@@ -8,7 +8,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, ProtocolTransition, Ra, Sc, SubjectMemory, Tso,
+    ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
 use fsl_eval::simulation::{
     Cut, EncodingRefusal, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,

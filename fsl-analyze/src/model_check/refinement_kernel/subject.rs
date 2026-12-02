@@ -8,7 +8,9 @@
 //! each abstract population's universe is the concrete universe of its
 //! source population (ADR-020 RM-2).
 
-use fsl_eval::model_subject::{CapacityBinding, ModelSubject, ProtocolSubject, RoleBinding};
+use fsl_eval::model_subject::{
+    CapacityBinding, ModelInstance, ModelSubject, ProtocolSubject, RoleBinding,
+};
 use fsl_eval::simulation::model::{
     ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };

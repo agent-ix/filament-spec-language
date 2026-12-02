@@ -32,7 +32,7 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use super::expression::read_expression;
-use super::history::{advance, has_update, history_environment, initial_history, HistoryValues};
+use super::history::{advance, has_update, history_environment, initial_history};
 use super::map::{
     lift_value, map_state, object_of, EvalFailure, Lifting, MappedState, MappingFailure,
     MappingRowRef, MappingUndetermined, StepArgument,
@@ -2574,7 +2574,7 @@ fn evaluate_node_arguments(
             argument: StepArgument::Parameter(index),
         };
         let evaluated =
-            match read_expression(expression, concrete_system, &observed, bindings.clone()) {
+            match read_expression(*expression, concrete_system, &observed, bindings.clone()) {
                 Err(_) => return Err(fault("node-row-argument-evaluates")),
                 Ok(RowReading::Value(value)) => {
                     match lift_value(

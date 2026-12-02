@@ -16,7 +16,6 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
-use filament_contract_model::CheckedNodeId;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKind};

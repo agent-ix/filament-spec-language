@@ -27,7 +27,7 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::CompositeShape;
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, RowReading, StateObservation};
+use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
 use fsl_replay::{FieldMapping, ObjectMapping, PopulationMapping, RefinementRead};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject};
 

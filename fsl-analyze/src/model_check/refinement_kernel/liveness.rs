@@ -21,9 +21,7 @@ use fsl_eval::simulation::protocol::ProtocolTransition;
 
 use fsl_replay::Taken;
 
-pub use fsl_replay::{
-    CandidateFairHop, CandidateFairState, CandidateFairStep, CandidateLivenessError,
-};
+pub use fsl_replay::{CandidateFairState, CandidateFairStep, CandidateLivenessError};
 
 /// Resolve a candidate row's destination ordinal from its occurrence among
 /// ordered relation rows with the same post-state. Duplicate keys retain

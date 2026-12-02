@@ -12,6 +12,25 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::implements;
 
+pub(crate) fn step_simulation_occurrences(
+    refinement: &dyn RefinementRead,
+) -> Box<dyn Iterator<Item = (&str, u64)> + '_> {
+    match refinement.member_view() {
+        RefinementMemberView::Source(owner) => {
+            Box::new(owner.step_simulations().iter().map(|entry| {
+                let origin = entry.occurrence().origin();
+                (origin.role().as_str(), origin.ordinal())
+            }))
+        }
+        RefinementMemberView::Package(owner) => {
+            Box::new(owner.occurrences.iter().filter_map(|row| {
+                (row.role == filament_contract_model::CheckedOccurrenceRole::Generated)
+                    .then_some(("generated", row.ordinal))
+            }))
+        }
+    }
+}
+
 pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[HistoryRow] {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.history(),
