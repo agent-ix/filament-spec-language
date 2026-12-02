@@ -232,8 +232,9 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
     let body = sb_unit(&sb_run("", "release", "acquire"));
     let sc = Case::new(&body);
     let tso = Case::new(&sb_unit(&sb_run("memory tso", "release", "acquire")));
-    let renamed_body = body.replace("attempt Sx by", "attempt StoreX by");
+    let renamed_body = body.replace("attempt Sx by", "attempt Sz by");
     assert_ne!(renamed_body, body);
+    assert_eq!(renamed_body.len(), body.len());
     let renamed = Case::new(&renamed_body);
     let selected_sc = [select("SB::Both", MemoryModelName::Sc)];
     let selected_tso = [select("SB::Both", MemoryModelName::Tso)];
@@ -260,6 +261,15 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
         .expect("the checked SB package emits");
         let value: Json =
             serde_json::from_slice(emitted.package().bytes()).expect("the checked package is JSON");
+        let subject = case.subject(&[]);
+        let read = fsl_package::admit_checked_package(
+            emitted.package().bytes(),
+            subject.model.simulation.packages,
+            fsl_package::V2ReadLimits::fixture(),
+        )
+        .expect("the emitted SB package strictly reads");
+        assert_eq!(read.name(), emitted.package().identity().name.as_ref());
+        assert_eq!(read.lock(), &emitted.package().identity().lock);
         (emitted.package().identity().clone(), value)
     };
     let (identity, sc_value) = checked_value(&sc);
@@ -270,6 +280,33 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
     assert_eq!(identity, renamed_identity);
     assert_ne!(sc_value, tso_value);
     assert_ne!(sc_value, renamed_value);
+    let attempt_names = |value: &Json| -> BTreeSet<String> {
+        value["semantic_graph"]["nodes"]
+            .as_array()
+            .expect("the emitted semantic graph has nodes")
+            .iter()
+            .filter(|node| {
+                node["semantic_form"] == "control"
+                    && node["body"]["operation"]["member"]["operator"] == "attempt"
+            })
+            .map(|node| {
+                node["declaration"]["qualified_name"]
+                    .as_array()
+                    .and_then(|path| path.last())
+                    .and_then(Json::as_str)
+                    .expect("an attempt has its declared name")
+                    .to_owned()
+            })
+            .collect()
+    };
+    assert_eq!(
+        attempt_names(&sc_value),
+        BTreeSet::from(["Sx", "Ly", "Sy", "Lx"].map(str::to_owned))
+    );
+    assert_eq!(
+        attempt_names(&renamed_value),
+        BTreeSet::from(["Sz", "Ly", "Sy", "Lx"].map(str::to_owned))
+    );
 }
 
 /// FR-225-AC-1 (TC-670 step 1): `SB`'s `sc`, `tso` and `ra` requests, with
