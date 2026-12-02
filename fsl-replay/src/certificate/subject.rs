@@ -148,6 +148,7 @@ impl<'a> CheckedSubject<'a> {
 /// [`CheckedSubject`] together with one protocol clause of its package and
 /// the clause's bindings, all plain data.
 #[derive(Clone)]
+#[implements("FR-1051-AC-4")]
 pub struct ProtocolCheckSubject<'a> {
     /// The model subject the protocol's roles act on.
     pub model: CheckedSubject<'a>,

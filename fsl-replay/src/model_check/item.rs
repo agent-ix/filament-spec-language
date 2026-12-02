@@ -28,6 +28,7 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::NotSimulated;
 use fsl_semantics::check::{Activation, CheckedStateClause, CheckedTemporalClause, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use crate::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 
@@ -72,6 +73,7 @@ pub enum ModelCheckItem<'a> {
 /// clause, builds its letters and reads the invariant's name from the
 /// checked package with its own code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[implements("FR-1051-AC-4")]
 pub enum CheckItemData<C, N, O> {
     /// An authored temporal clause, by its `claim` occurrence.
     Clause {
