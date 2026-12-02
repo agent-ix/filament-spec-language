@@ -625,6 +625,53 @@ fn hybrid_reference_descriptor() -> Result<BackendDescriptor, RegistrationRefusa
     })
 }
 
+const COMBINED_VALUE_HYBRID_BACKEND: &str = "fsl-value-hybrid-reference";
+
+fn combined_value_hybrid_descriptor() -> Result<BackendDescriptor, RegistrationRefusal> {
+    use fsl_hybrid_reference::{MAX_SOLVER_STEPS, MAX_SOLVER_TIME, OPTION_DEFAULTS};
+    use fsl_route::{DynamicsKind, DynamicsMember, FairnessKindsMember, SolverBounds};
+
+    fsl_route::descriptor_from_manifest_with_dynamics(
+        Candidate::new(BackendId::new(COMBINED_VALUE_HYBRID_BACKEND)),
+        ProviderOrigin::Linked,
+        [
+            (
+                Some(Capability::ValueValidity.to_wire()),
+                Some(Mode::Bounded.to_wire()),
+            ),
+            (
+                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(Mode::Bounded.to_wire()),
+            ),
+            (
+                Some(Capability::TemporalSatisfaction.to_wire()),
+                Some(Mode::Unbounded.to_wire()),
+            ),
+        ],
+        fsl_route::ManifestMembers {
+            domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
+            fairness_kinds: Some(FairnessKindsMember::List(&[])),
+            evidence_kinds: None,
+            memory_models: None,
+            reductions: None,
+        },
+        Some(DynamicsMember::List(&[DynamicsKind::Hybrid.to_wire()])),
+        Some(SolverBounds {
+            max_solver_steps: Some(MAX_SOLVER_STEPS),
+            max_solver_time: Some(MAX_SOLVER_TIME),
+        }),
+    )
+    .map(|descriptor| {
+        descriptor
+            .with_max_cases(value_check::manifest::DEFAULT_MAX_CASES)
+            .with_options(
+                OPTION_DEFAULTS
+                    .iter()
+                    .map(|(name, default)| ((*name).to_owned(), (*default).to_owned())),
+            )
+    })
+}
+
 /// `Engines::with` was given an engine whose `BackendId` the set holds
 /// (FR-281): `invalid_capability`/`duplicate-backend`.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -2228,6 +2275,30 @@ impl Engines {
     pub fn fsl_with_reference_hybrid() -> Result<Self, RegistrationRefusal> {
         let mut engines = Self::fsl()?;
         engines.engines.push(Engine::hybrid_reference()?);
+        Ok(engines)
+    }
+
+    /// [`Engines::fsl`] with the value checker and reference hybrid solver
+    /// composed as one linked backend. The default engine set and
+    /// [`Self::fsl_with_reference_hybrid`] keep their separate registrations.
+    ///
+    /// # Errors
+    ///
+    /// Only if the registry's admission rules refuse the combined descriptor.
+    #[implements("FR-075-AC-1", "FR-075-AC-19")]
+    pub fn fsl_with_combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
+        let mut engines = Self::fsl()?;
+        engines
+            .engines
+            .retain(|engine| engine.id().as_str() != value_check::manifest::BACKEND_ID);
+        let descriptor = combined_value_hybrid_descriptor()?;
+        engines.engines.push(Engine {
+            descriptor,
+            tool: BackendTool::linked(),
+            provider: None,
+            hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
+            hybrid_exchange: None,
+        });
         Ok(engines)
     }
 

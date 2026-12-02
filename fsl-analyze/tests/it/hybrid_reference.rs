@@ -264,6 +264,73 @@ fn the_reference_provider_publishes_its_descriptor() {
     );
 }
 
+/// QSL-2746: the opt-in combined engine is one candidate for both the value
+/// check and hybrid routes, while the default reference descriptor stays
+/// separate (FR-075-AC-1, FR-075-AC-19).
+#[test]
+#[trace("FR-075-AC-1", "FR-075-AC-19")]
+fn the_combined_reference_engine_routes_both_capabilities_to_one_identity() {
+    use fsl_route::{CandidateOutcome, Registry};
+    use fsl_semantics::check::Capability;
+    use std::collections::BTreeSet;
+
+    const COMBINED: &str = "fsl-value-hybrid-reference";
+    let engines = fsl_analyze::analyze::Engines::fsl_with_combined_value_hybrid_reference()
+        .expect("the combined linked descriptor registers");
+    let descriptor = engines
+        .registrations()
+        .find(|descriptor| descriptor.id().as_str() == COMBINED)
+        .expect("one combined backend is registered");
+    assert!(descriptor
+        .advertises()
+        .any(|(kind, mode)| kind == Capability::ValueValidity && mode == fsl_route::Mode::Bounded));
+    assert!(descriptor
+        .advertises()
+        .any(|(kind, mode)| kind == Capability::TemporalSatisfaction
+            && mode == fsl_route::Mode::Bounded));
+    assert_eq!(
+        descriptor.dynamics().map(|kinds| kinds.len()),
+        Some(1),
+        "the combined backend remains hybrid-only for temporal items"
+    );
+
+    let mut registry = Registry::new();
+    registry
+        .register(descriptor.clone())
+        .expect("the combined descriptor registers once");
+    let candidate_ids = |outcome| match outcome {
+        CandidateOutcome::Candidates(set) => set
+            .candidates()
+            .iter()
+            .map(|candidate| candidate.id().as_str().to_owned())
+            .collect::<Vec<_>>(),
+        CandidateOutcome::UnknownBackend(backend) => {
+            panic!("no backend was named: {backend:?}")
+        }
+    };
+    assert_eq!(
+        candidate_ids(registry.candidates(Capability::ValueValidity, None)),
+        vec![COMBINED.to_owned()]
+    );
+    assert_eq!(
+        candidate_ids(registry.candidates_for_temporal_dynamics(
+            Capability::TemporalSatisfaction,
+            None,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            true,
+        )),
+        vec![COMBINED.to_owned()]
+    );
+    assert!(
+        Engines::fsl_with_reference_hybrid()
+            .expect("the existing reference set remains available")
+            .registrations()
+            .any(|descriptor| descriptor.id().as_str() == REFERENCE),
+        "the existing FR-1019 identity is unchanged"
+    );
+}
+
 /// FR-1019-AC-6: a step budget of 1 stops the solver `limit-reached` naming
 /// `hybrid.max_solver_steps`.
 #[test]
