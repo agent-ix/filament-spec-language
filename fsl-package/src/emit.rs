@@ -13164,27 +13164,31 @@ fn interned_component_operands<'g>(
         .collect()
 }
 
+/// The model roots, selection identities and dimension selections of
+/// `package` and every package it depends on, collected from an explicit heap
+/// stack so a dependency chain of any length uses constant native stack.
 fn collect_dependency_model_selections<'g>(
     package: &'g CheckedPackage,
     selected: &mut BTreeSet<&'g str>,
     dimensions: &mut BTreeSet<&'g str>,
     external: &mut HashSet<NodeKey>,
 ) {
-    let graph = package.graph();
-    external.extend(graph.model_roots().map(|(_, key)| key));
-    selected.extend(
-        graph
-            .model_roots()
-            .map(|(selection, _)| selection.identity.as_str()),
-    );
-    dimensions.extend(
-        graph
-            .model_selections()
-            .iter()
-            .map(|selection| selection.identity.as_str()),
-    );
-    for dependency in package.dependencies().values() {
-        collect_dependency_model_selections(dependency, selected, dimensions, external);
+    let mut pending = vec![package];
+    while let Some(package) = pending.pop() {
+        let graph = package.graph();
+        external.extend(graph.model_roots().map(|(_, key)| key));
+        selected.extend(
+            graph
+                .model_roots()
+                .map(|(selection, _)| selection.identity.as_str()),
+        );
+        dimensions.extend(
+            graph
+                .model_selections()
+                .iter()
+                .map(|selection| selection.identity.as_str()),
+        );
+        pending.extend(package.dependencies().values().map(|dependency| &**dependency));
     }
 }
 
