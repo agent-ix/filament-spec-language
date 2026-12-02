@@ -834,11 +834,7 @@ impl Race<'_, '_> {
                 let action = result?;
                 reserve_storage(
                     storage,
-                    action
-                        .to_bytes()
-                        .map_err(|_| ProbabilityDocumentError::Malformed)?
-                        .len()
-                        .saturating_add(std::mem::size_of::<Vec<ProductAction>>())
+                    std::mem::size_of::<Vec<ProductAction>>()
                         .saturating_add(std::mem::size_of::<Vec<ProbabilityEdge>>())
                         .saturating_add(
                             distribution
