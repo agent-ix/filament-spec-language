@@ -166,7 +166,7 @@ pub fn exact_hybrid_plan_initial_state(
     model: &CheckedHybridModel,
     entry: usize,
 ) -> Option<Vec<Rational>> {
-    use crate::hybrid_replay::{HybridModelReader, HybridReplayMeter};
+    use crate::hybrid_replay::{HybridReplayMeter, ModelReader as HybridModelReader};
 
     let mut meter = HybridReplayMeter::new(100_000);
     let mut reader = HybridModelReader::new(graph, model, &mut meter).ok()?;
@@ -348,7 +348,12 @@ fn mode_at_boundary(
         return false;
     }
     match operator {
-        CompareOp::Ge => rate.numerator().is_positive() && start < constant && end == constant,
+        CompareOp::Ge => {
+            !rate.numerator().is_negative()
+                && !rate.numerator().is_zero()
+                && start < constant
+                && end == constant
+        }
         CompareOp::Le => rate.numerator().is_negative() && start > constant && end == constant,
         CompareOp::Eq => end == constant && start != constant && !rate.numerator().is_zero(),
         CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
@@ -360,7 +365,9 @@ fn check_exact_plan_certificate(
     request: &HybridPlanSolveRequest<'_>,
     certificate: &HybridPlanCertificate,
 ) -> Result<(), CertificateRefusal> {
-    use crate::hybrid_replay::{box_advance, box_tube, HybridModelReader, HybridReplayMeter, Tri};
+    use crate::hybrid_replay::{
+        box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, Tri,
+    };
 
     if request.schedule.dwells.len() != request.schedule.target_modes.len()
         || request.schedule.dwells.len() != certificate.transitions.len()
@@ -406,7 +413,7 @@ fn check_exact_plan_certificate(
             .map(|rate| point(rate).cloned())
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
-        let tube = box_tube(&state, dwell, &rates);
+        let tube = box_tube(&state, &dwell, &rates);
         if !reader
             .flow_defined(mode, &tube)
             .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
@@ -423,7 +430,7 @@ fn check_exact_plan_certificate(
             )));
         }
         let before = state.clone();
-        state = box_advance(&state, dwell, &rates);
+        state = box_advance(&state, &dwell, &rates);
         for other in 0..reader.transitions(mode) {
             if other == transition {
                 continue;
@@ -439,7 +446,7 @@ fn check_exact_plan_certificate(
             }
         }
         let guard = &request.model.modes[mode].transitions[transition].guard;
-        if !mode_at_boundary(guard, &before, &state, &exact_rates, dwell)
+        if !mode_at_boundary(guard, &before, &state, &exact_rates, &dwell)
             || reader
                 .guard_reading(mode, transition, &state)
                 .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?

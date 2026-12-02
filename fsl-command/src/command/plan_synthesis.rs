@@ -707,7 +707,11 @@ fn one_step_schedule(
                 return None;
             }
             let crosses = match operator {
-                CompareOp::Ge => rate.numerator().is_positive() && start < threshold,
+                CompareOp::Ge => {
+                    !rate.numerator().is_negative()
+                        && !rate.numerator().is_zero()
+                        && start < threshold
+                }
                 CompareOp::Le => rate.numerator().is_negative() && start > threshold,
                 CompareOp::Eq => !rate.numerator().is_zero() && start != threshold,
                 CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
