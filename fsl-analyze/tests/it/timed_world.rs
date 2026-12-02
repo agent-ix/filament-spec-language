@@ -427,6 +427,33 @@ pub(crate) fn world_built_with_snapshot(
     world
 }
 
+/// [`world_built_with_snapshot`] with accepted execution points keyed by the
+/// authored state-clause names.
+pub(crate) fn world_built_with_snapshot_and_execution_points(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+    snapshot: &Json,
+    universes: Vec<PopulationUniverse>,
+    execution_points: BTreeMap<String, filament_contract_model::ExecutionPoint>,
+) -> World {
+    let mut world = world_built_with_snapshot(document, profiles, body, snapshot, universes);
+    let unit = unit_text(PACKAGE, profiles, body);
+    let graph = check_unit_with_execution_points(
+        &world.packages,
+        &unit,
+        true,
+        CheckMode::Linked,
+        "fr-239",
+        "package",
+        execution_points,
+    )
+    .unwrap_or_else(|refusals| panic!("the execution-point unit checks: {refusals:?}"));
+    world.package = CheckedPackage::link(graph);
+    world.unit = unit.into_bytes();
+    world
+}
+
 /// The source text of a world's unit: the fixed header, `profiles`, the model
 /// declaration over `package`, then `body`.
 pub(crate) fn unit_text(package: &str, profiles: &str, body: &str) -> String {
@@ -549,6 +576,26 @@ fn check_unit(
     source_identity: &str,
     checked_package: &str,
 ) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    check_unit_with_execution_points(
+        packages,
+        unit,
+        select_protocol_profile,
+        mode,
+        source_identity,
+        checked_package,
+        BTreeMap::new(),
+    )
+}
+
+fn check_unit_with_execution_points(
+    packages: &fsl_semantics::model::intake::PackageInput,
+    unit: &str,
+    select_protocol_profile: bool,
+    mode: CheckMode,
+    source_identity: &str,
+    checked_package: &str,
+    execution_points: BTreeMap<String, filament_contract_model::ExecutionPoint>,
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -570,12 +617,18 @@ fn check_unit(
         fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the kept operation clauses parse");
-    let mut declarations = PackageDeclarations::assemble(
+    let cancel = filament_exact::Cancel::new();
+    let mut declarations = PackageDeclarations::assemble_with_execution_points_and_cancel(
         parsed.source().reference().clone(),
         checked_package.to_owned(),
         built,
         models,
         Vec::new(),
+        fsl_semantics::check::AssemblyLimits::default(),
+        fsl_semantics::check::AssemblyRun {
+            cancel: &cancel,
+            execution_points,
+        },
     )
     .expect("the unit assembles");
     if !select_protocol_profile {

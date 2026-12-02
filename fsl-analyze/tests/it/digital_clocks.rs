@@ -2,6 +2,7 @@
 //! FR-204 (TC-639, TC-642): EN-5's digital-clock product over ADR-028
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
+use filament_contract_model::{ExecutionPoint, ExecutionPointName};
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
@@ -24,6 +25,7 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::trace;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 use crate::timed_world::{self, World};
 
@@ -2421,6 +2423,10 @@ fn pair_claim(name: &str, bound: &str) -> String {
 /// FR-204-AC-19's literal Pair shape: a shared Pair state with one clock and
 /// G flag, and two Node objects whose fire identities share that state.
 fn pair_population(claims: &str) -> World {
+    pair_population_with_node_clock(claims, false)
+}
+
+fn pair_population_with_node_clock(claims: &str, node_clock: bool) -> World {
     let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
         &["x"],
         &[("fire", &["phase", "hit"]), ("G", &["phase", "inflight"])],
@@ -2468,6 +2474,7 @@ fn pair_population(claims: &str) -> World {
         *field = match field.as_str().expect("a modified field") {
             "ix://test/timed/Call/phase" => json!(format!("{pair}/phase")),
             "ix://test/timed/Call/hit" => json!(format!("{node}/hit")),
+            "ix://test/timed/Call/y" if node_clock => json!(format!("{node}/y")),
             other => panic!("unexpected fire frame member {other}"),
         };
     }
@@ -2492,6 +2499,24 @@ fn pair_population(claims: &str) -> World {
         timed_world::wire_field("pair", &pair),
         timed_world::wire_field("hit", "ix://filament/native/Boolean"),
     ];
+    let mut node_operations = vec![fire.clone()];
+    if node_clock {
+        let mut clock = timed_world::wire_field("y", "ix://filament/native/Clock");
+        clock["multiplicity"]["unique"] = json!(false);
+        node_fields.push(clock);
+        let mut beat = fire.clone();
+        beat["identity"] = json!(format!("{node}/beat"));
+        beat["name"] = json!("beat");
+        beat["params"] = json!([]);
+        beat["frame"]["modifies"] = json!([]);
+        beat["frame"]["creates"] = json!([]);
+        beat["frame"]["deletes"] = json!([]);
+        fire["frame"]["modifies"]
+            .as_array_mut()
+            .expect("fire frame")
+            .push(json!(format!("{node}/y")));
+        node_operations = vec![fire.clone(), beat];
+    }
     for field in &mut node_fields {
         field["identity"] = json!(format!("{node}/{}", field["name"].as_str().unwrap()));
     }
@@ -2501,7 +2526,7 @@ fn pair_population(claims: &str) -> World {
         .push(timed_world::wire_type(
             &node,
             "object_type",
-            json!({"supertypes": [], "fields": node_fields, "operations": [fire],
+            json!({"supertypes": [], "fields": node_fields, "operations": node_operations,
                 "relationships": []}),
         ));
     let mut calls_population = document["populations"][0].clone();
@@ -2540,7 +2565,37 @@ fn pair_population(claims: &str) -> World {
             ]},
         ],
     });
-    timed_world::world_built_with_snapshot(
+    let node_clock_clauses = if node_clock {
+        "pre NodeClockGuard using v on M::Node::fire { self.y >= 1 ms }\n\
+         post NodeClockReset using v on M::Node::fire { self.y = 0 ms }\n\
+         urgent NodeUrgent M::Node::beat;\n"
+    } else {
+        ""
+    };
+    let workload = if node_clock {
+        "weight Node::fire = 4; weight Node::beat = 1; weight Pair::G = 1;"
+    } else {
+        "weight Node::fire = 4; weight Pair::G = 1;"
+    };
+    let execution_points = if node_clock {
+        BTreeMap::from([
+            (
+                "NodeClockGuard".to_owned(),
+                ExecutionPoint::Pre {
+                    operation: ExecutionPointName::new("fire").expect("operation name"),
+                },
+            ),
+            (
+                "NodeClockReset".to_owned(),
+                ExecutionPoint::Post {
+                    operation: ExecutionPointName::new("fire").expect("operation name"),
+                },
+            ),
+        ])
+    } else {
+        BTreeMap::new()
+    };
+    timed_world::world_built_with_snapshot_and_execution_points(
         &document_bytes,
         PROFILES,
         &format!(
@@ -2551,9 +2606,10 @@ fn pair_population(claims: &str) -> World {
              pre GG using v on M::Pair::G {{ self.phase = 0 }}\n\
              post PG using v on M::Pair::G {{ self.phase = 1 and self.g = true }}\n\
              time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+             {node_clock_clauses}\
              delay M::Node::fire ~ discrete {{ 2 ms: 1 }};\n\
              delay M::Pair::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
-             workload Share on M {{ weight Node::fire = 4; weight Pair::G = 1; }}\n\
+             workload Share on M {{ {workload} }}\n\
              {claims}",
             timed_world::DENSE.replace("time M dense unit ms;", "time M::Pair dense unit ms;"),
         ),
@@ -2574,7 +2630,81 @@ fn pair_population(claims: &str) -> World {
                 keys: vec!["p".to_owned()],
             },
         ],
+        execution_points,
     )
+}
+
+/// FR-415-AC-32: a Pair timed root retains Node clock places, Node-owned
+/// pre/post anchors, and Node urgency identities from the shared model world.
+#[trace("FR-415-AC-32", "FR-322-AC-131")]
+#[test]
+fn pair_root_keeps_node_clock_places_and_exact_operation_anchors() {
+    let world = pair_population_with_node_clock("", true);
+    let model = world
+        .package
+        .graph()
+        .timed_model("M")
+        .expect("the selected Pair timed root keeps its checked model");
+    let node_clock = model
+        .clocks()
+        .iter()
+        .find(|clock| clock.name() == "y")
+        .expect("Node.y remains a clock place under the Pair root");
+    assert!(node_clock
+        .resolved_path()
+        .iter()
+        .any(|row| row.member_identity.ends_with("/Node/y")));
+
+    let [guard] = model
+        .guards()
+        .iter()
+        .filter(|guard| guard.clause() == "NodeClockGuard")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("Node clock guard is retained: {:?}", model.guards());
+    };
+    assert_eq!(guard.operation().declaring, node_clock.owner());
+    assert_eq!(guard.operation().declaration.name(), "fire");
+    assert!(matches!(
+        guard.point().expect("pre anchor is point-qualified").point(),
+        ExecutionPoint::Pre { operation } if operation.as_str() == "fire"
+    ));
+
+    let [reset] = model
+        .resets()
+        .iter()
+        .filter(|reset| reset.clause() == "NodeClockReset")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("Node clock reset is retained: {:?}", model.resets());
+    };
+    assert_eq!(reset.operation().declaring, node_clock.owner());
+    assert_eq!(reset.operation().declaration.name(), "fire");
+    assert!(matches!(
+        reset.point().expect("post anchor is point-qualified").point(),
+        ExecutionPoint::Post { operation } if operation.as_str() == "fire"
+    ));
+
+    let Some(fsl_semantics::check::Urgency::Operation {
+        operation,
+        operation_name,
+        ..
+    }) = model.urgency().iter().find(|urgency| {
+        matches!(
+            urgency,
+            fsl_semantics::check::Urgency::Operation { operation_name, .. }
+                if operation_name == "beat"
+        )
+    })
+    else {
+        panic!(
+            "Node urgency keeps its base operation identity: {:?}",
+            model.urgency()
+        );
+    };
+    assert_eq!(operation_name, "beat");
+    assert_eq!(operation.package, "test/timed");
+    assert_eq!(operation.node, "ix://test/timed/Node/beat");
 }
 
 /// FR-204-AC-19 reads the named population without binding one of its members.
