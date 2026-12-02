@@ -1528,6 +1528,7 @@ fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
 const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile p = \"filament.temporal.infinite-trace/v1\";\n\
      hybrid Tank using p {\n\
+       initial { mode Fill when { h = 0 }; }\n\
        mode Fill invariant { h <= 10 } flow { h' = 1; }\n\
          transition to Drain when { h >= 8 } reset { h = h };\n\
        mode Drain invariant { h >= 0 } flow { h' = -2; }\n\

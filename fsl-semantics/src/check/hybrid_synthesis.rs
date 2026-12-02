@@ -383,6 +383,7 @@ fn real_term(
     }
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn field_path(expression: &Expression, mut id: ExprId) -> Option<Vec<&str>> {
     let mut fields = Vec::new();
     loop {

@@ -45,9 +45,9 @@ pub(super) fn candidate_source(
         mode = mode_index(model, &transition.target.name)?;
         horizon = horizon.add(&step.dwell);
     }
-    let (clock, stage, goal_flag) = fresh_names(source);
+    let (clock, elapsed, stage, goal_flag, bad, done_mode) = fresh_names(source);
     let target_mode = match goal {
-        HybridPlanGoal::FinalMode { mode, .. } => Some(mode.get()),
+        HybridPlanGoal::FinalMode { mode, equal } => Some((mode.get(), *equal)),
         HybridPlanGoal::Continuous(_) => None,
     };
     let generated = render_model(
@@ -55,17 +55,17 @@ pub(super) fn candidate_source(
         model,
         schedule,
         &clock,
+        &elapsed,
         &stage,
         &goal_flag,
+        &bad,
+        &done_mode,
         target_mode,
     )?;
     let mut output = replace_model(source, model, &generated)?;
     let name = fresh_claim_name(&output, &synthesis.name.name);
     let goal_text = match goal {
-        HybridPlanGoal::FinalMode { mode: _, equal } => {
-            let expected = if *equal { 1 } else { 0 };
-            format!("{goal_flag} = {expected}")
-        }
+        HybridPlanGoal::FinalMode { .. } => format!("{goal_flag} = 1"),
         HybridPlanGoal::Continuous(_) => {
             let expression = source_expression(source, &synthesis.satisfies)?;
             let prefix = format!("{}.final.", synthesis.name.name);
@@ -73,21 +73,43 @@ pub(super) fn candidate_source(
         }
     };
     let time = rational_text(&horizon);
+    let guards = schedule
+        .iter()
+        .enumerate()
+        .map(|(position, step)| {
+            let transition = model
+                .modes
+                .get(step.source_mode)?
+                .transitions
+                .get(step.transition)?;
+            let guard = source_expression(source, &transition.guard)?;
+            Some(format!(
+                "(({stage} = {position} and {clock} = {}) implies ({guard}))",
+                rational_text(&step.dwell)
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?
+        .join(" and ");
+    let completion = format!("{stage} = {}", schedule.len());
     output.push_str(&format!(
-        "\ntemporal {name} using {} over (h: {}) clock \"model-time\" on origin {{ eventually [{time}, {time}] holds({goal_text}) }}\n",
-        model.profile.alias, model.name.name
+        "\ntemporal {name} using {} over (h: {}) clock \"model-time\" on origin {{ always holds(not {bad} and ({guards}) and ({completion} implies ({goal_text}))) and eventually [0, {time}] holds({completion}) }}\n",
+        model.profile.alias, model.name.name,
     ));
     Some(output)
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn render_model(
     source: &str,
     model: &HybridForm,
     schedule: &[ScheduledTransition],
     clock: &str,
+    elapsed: &str,
     stage: &str,
     goal_flag: &str,
-    target_mode: Option<usize>,
+    bad: &str,
+    done_mode: &str,
+    target_mode: Option<(usize, bool)>,
 ) -> Option<String> {
     let mut output = format!(
         "hybrid {} using {} {{\n",
@@ -96,9 +118,9 @@ fn render_model(
     let initials = initial_entries(source, model)?;
     output.push_str("  initial {\n");
     for (mode_index, condition) in initials {
-        let marker = usize::from(target_mode == Some(mode_index));
+        let marker = usize::from(goal_matches(target_mode, mode_index));
         output.push_str(&format!(
-            "    mode {} when {{ ({condition}) and {clock} = 0 and {stage} = 0 and {goal_flag} = {marker} }};\n",
+            "    mode {} when {{ ({condition}) and {clock} = 0 and {elapsed} = 0 and {stage} = 0 and {goal_flag} = {marker} and {bad} = 0 }};\n",
             model.modes[mode_index].name.name
         ));
     }
@@ -117,10 +139,13 @@ fn render_model(
             })
             .collect::<Vec<_>>();
         let stage_bounds = if cases.is_empty() {
-            format!("{stage} <= {} and {clock} >= 0", schedule.len())
+            format!(
+                "{stage} <= {} and {clock} >= 0 and {elapsed} >= 0",
+                schedule.len()
+            )
         } else {
             format!(
-                "{stage} <= {} and {clock} >= 0 and {}",
+                "{stage} <= {} and {clock} >= 0 and {elapsed} >= 0 and {}",
                 schedule.len(),
                 cases.join(" and ")
             )
@@ -133,7 +158,7 @@ fn render_model(
             output.push_str(&format!("    {}\n", source_slice(source, equation.span)?));
         }
         output.push_str(&format!(
-            "    {clock}' = 1; {stage}' = 0; {goal_flag}' = 0;\n  }}\n"
+            "    {clock}' = 1; {elapsed}' = 1; {stage}' = 0; {goal_flag}' = 0; {bad}' = 0;\n  }}\n"
         ));
         for (position, step) in schedule
             .iter()
@@ -143,19 +168,49 @@ fn render_model(
             let transition = mode.transitions.get(step.transition)?;
             let guard = source_expression(source, &transition.guard)?;
             let reset = source_expression(source, &transition.reset)?;
+            let final_step = position + 1 == schedule.len();
+            let original_target = mode_index(model, &transition.target.name)?;
+            let target = if final_step {
+                done_mode.to_owned()
+            } else {
+                transition.target.name.to_string()
+            };
+            let next_goal = usize::from(final_step && goal_matches(target_mode, original_target));
             output.push_str(&format!(
-                "  transition to {} when {{ ({guard}) and {stage} = {position} and {clock} = {} }} reset {{ ({reset}) and {clock} = 0 and {stage} = {} and {goal_flag} = {} }};\n",
-                transition.target.name,
+                "  transition to {target} when {{ ({guard}) and {stage} = {position} and {clock} = {} }} reset {{ ({reset}) and {clock} = 0 and {stage} = {} and {goal_flag} = {next_goal} and {bad} = 0 }};\n",
                 rational_text(&step.dwell),
                 position + 1,
-                usize::from(target_mode == Some(mode_index(model, &transition.target.name)?))
             ));
         }
     }
+    output.push_str(&format!(
+        "  mode {done_mode} invariant {{ true }} flow {{\n"
+    ));
+    for variable in model
+        .modes
+        .iter()
+        .flat_map(|mode| {
+            mode.equations
+                .iter()
+                .map(|equation| equation.variable.name.as_str())
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        output.push_str(&format!("    {variable}' = 0;\n"));
+    }
+    output.push_str(&format!(
+        "    {clock}' = 0; {elapsed}' = 0; {stage}' = 0; {goal_flag}' = 0; {bad}' = 0;\n  }}\n"
+    ));
     output.push_str("}\n");
     Some(output)
 }
 
+#[implements("FSpec-FR-819-AC-1")]
+fn goal_matches(target: Option<(usize, bool)>, mode: usize) -> bool {
+    target.is_some_and(|(target_mode, equal)| (target_mode == mode) == equal)
+}
+
+#[implements("FSpec-FR-819-AC-1")]
 fn initial_modes(model: &HybridForm) -> Option<Vec<usize>> {
     match &model.initial {
         Some(initial) => initial
@@ -168,6 +223,7 @@ fn initial_modes(model: &HybridForm) -> Option<Vec<usize>> {
     }
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn initial_entries<'a>(source: &'a str, model: &'a HybridForm) -> Option<Vec<(usize, &'a str)>> {
     match &model.initial {
         Some(initial) => initial
@@ -185,22 +241,34 @@ fn initial_entries<'a>(source: &'a str, model: &'a HybridForm) -> Option<Vec<(us
     }
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn mode_index(model: &HybridForm, name: &str) -> Option<usize> {
     model.modes.iter().position(|mode| mode.name.name == name)
 }
 
-fn fresh_names(source: &str) -> (String, String, String) {
+#[implements("FSpec-FR-819-AC-1")]
+fn fresh_names(source: &str) -> (String, String, String, String, String, String) {
     for suffix in 0_u64.. {
         let clock = format!("FslPlanClock{suffix}");
+        let elapsed = format!("FslPlanElapsed{suffix}");
         let stage = format!("FslPlanStage{suffix}");
         let goal = format!("FslPlanGoal{suffix}");
-        if !source.contains(&clock) && !source.contains(&stage) && !source.contains(&goal) {
-            return (clock, stage, goal);
+        let bad = format!("FslPlanBad{suffix}");
+        let done = format!("FslPlanDone{suffix}");
+        if !source.contains(&clock)
+            && !source.contains(&elapsed)
+            && !source.contains(&stage)
+            && !source.contains(&goal)
+            && !source.contains(&bad)
+            && !source.contains(&done)
+        {
+            return (clock, elapsed, stage, goal, bad, done);
         }
     }
     unreachable!("a fresh generated identifier exists")
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn fresh_claim_name(source: &str, synthesis_name: &str) -> String {
     for suffix in 0_u64.. {
         let name = format!("FslPlanClaim{suffix}");
@@ -211,6 +279,7 @@ fn fresh_claim_name(source: &str, synthesis_name: &str) -> String {
     unreachable!("a fresh generated declaration name exists")
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn rational_text(value: &Rational) -> String {
     if value.denominator().to_string() == "1" {
         value.numerator().to_string()
@@ -219,15 +288,18 @@ fn rational_text(value: &Rational) -> String {
     }
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn source_expression<'a>(source: &'a str, expression: &ExpressionForm) -> Option<&'a str> {
     let span = expression.spans.span(expression.spans.root())?;
     source.get(span.start..span.end)
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn source_slice(source: &str, span: fsl_foundation::Span) -> Option<&str> {
     source.get(span.start..span.end)
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn replace_model(source: &str, model: &HybridForm, generated: &str) -> Option<String> {
     let span = model.span;
     let mut output = String::with_capacity(source.len().saturating_add(generated.len()));
