@@ -186,7 +186,7 @@ evaluates it; it is not discarded and it is not shape-checked only.
   clause in a language other than `filament` is kept verbatim and is not
   parsed or checked.
 - A kept clause names no `using` profile, so none is selected for it. A
-  domain-package invariant written `language: quire` (TC-235 M13 and M14) has
+  domain-package invariant written `language: filament` (TC-235 M13 and M14) has
   no profile concept either; FR-366 classifies, checks and evaluates it.
   A kept operation clause is therefore checked under the typer's
   profile-independent defaults, with the unit's profile selections playing no

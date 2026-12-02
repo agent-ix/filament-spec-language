@@ -444,7 +444,10 @@ fn operation_pre_is_kept_as_requires_in_order() {
         .collect();
     assert_eq!(
         kept,
-        [(0, "filament", "not self.placed"), (1, "filament", "self.placed")]
+        [
+            (0, "filament", "not self.placed"),
+            (1, "filament", "self.placed")
+        ]
     );
     assert!(place.ensures.is_empty());
 }

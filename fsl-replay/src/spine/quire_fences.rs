@@ -45,7 +45,7 @@ pub struct FenceDiagnostic {
     pub original_regions: Vec<OutcomeLocus>,
 }
 
-/// One checked Quire fence, in inventory and document order.
+/// One checked Filament fence, in inventory and document order.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FenceResult {
     /// Position in the report's ordered fence list.
@@ -65,10 +65,10 @@ pub struct FenceResult {
     pub diagnostics: Vec<FenceDiagnostic>,
 }
 
-/// The ordered results of checking every `quire` fence in an inventory.
+/// The ordered results of checking every `filament` fence in an inventory.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FenceReport {
-    /// One entry per Quire fence.
+    /// One entry per Filament fence.
     pub fences: Vec<FenceResult>,
 }
 
@@ -109,7 +109,7 @@ impl QuireFenceCheckCause {
     }
 }
 
-/// Check every Quire fence as an invariant over the package built from the same
+/// Check every Filament fence as an invariant over the package built from the same
 /// explicit inventory. One refused body does not stop later fences.
 #[implements(
     "FR-355-AC-1",
