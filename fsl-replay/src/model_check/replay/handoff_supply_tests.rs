@@ -73,7 +73,7 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
         fsl_package::emit_checked(&checked, EmitLimits::fixture()).expect("the declarations emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
-        &Default::default(),
+        &std::collections::BTreeMap::<String, Vec<u8>>::new(),
         read_limits(),
     )
     .expect("the emitted declarations admit");
