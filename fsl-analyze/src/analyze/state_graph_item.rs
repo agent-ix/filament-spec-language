@@ -1257,6 +1257,7 @@ fn no_timed_graph_decision(
     "FR-852-AC-34",
     "FR-621-AC-25"
 )]
+#[implements("FR-1051-AC-4")]
 fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Some(model) = read
         .input

@@ -93,6 +93,7 @@ pub fn replay_model_graph_with_cancel(
 /// [`replay_model_graph_with_temporal_selections`] with the caller's
 /// cancellation handle.
 #[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -375,6 +376,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
 ///
 /// [`ReplayRefusal`] as [`replay_model_graph`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_from_package(
     wire: ReplayRequestWire,
     supply: crate::HandoffSupply<'_>,

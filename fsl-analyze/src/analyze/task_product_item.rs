@@ -640,6 +640,7 @@ fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
 /// certificate is then spelled as FR-418 JSON, read back,
 /// and the checker runs on what it read, so `proved` rests on the bytes
 /// emitted and never on the producer's in-memory value.
+#[implements("FR-1051-AC-4")]
 fn prove<'a>(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
