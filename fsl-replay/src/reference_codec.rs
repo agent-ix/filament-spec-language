@@ -3801,7 +3801,7 @@ mod tests {
         });
     }
 
-    #[trace("FR-940-AC-61", "FR-628-AC-4", "FSpec-FR-181-AC-21")]
+    #[trace("FR-940-AC-61", "FR-940-AC-62", "FR-628-AC-4", "FSpec-FR-181-AC-21")]
     #[test]
     fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         use super::ReferenceCodec;
@@ -3881,19 +3881,16 @@ mod tests {
             input: ModelCheckInput<'a>,
             packages: &'a fsl_semantics::model::intake::PackageInput,
             snapshots: &'a DocumentProvision,
-            initial: DocumentRef,
-            population: filament_checked::key::DeclarationKey,
+            initial: Vec<DocumentRef>,
+            universes: Vec<PopulationUniverse>,
         ) -> ModelSimulationRequest<'a> {
             ModelSimulationRequest {
                 input,
                 packages,
                 normalization: ModelNormalizationLimits::default(),
                 snapshots,
-                initial: vec![initial],
-                universes: vec![PopulationUniverse {
-                    population,
-                    keys: vec!["c".into()],
-                }],
+                initial,
+                universes,
                 observation: ObservationLimits::default(),
                 expansion: ExpansionLimits {
                     max_candidates: 10000,
@@ -3906,8 +3903,11 @@ mod tests {
             ModelCheckInput::source(checked),
             &packages,
             &provisions,
-            selected.clone(),
-            population.clone(),
+            vec![selected],
+            vec![PopulationUniverse {
+                population,
+                keys: vec!["c".into()],
+            }],
         ))
         .unwrap();
         let owner = system
@@ -4027,12 +4027,16 @@ mod tests {
             ModelNormalizationLimits::default(),
         )
         .unwrap();
+        // Source identity rows rebuild types, not populations. This genuine
+        // admitted runtime can encode a native declaration reference; it has
+        // no observation granting restoration of an object.
+        let admitted_provisions = DocumentProvision::new();
         let admitted = ModelSystem::new(request(
             input.input(),
             &packages,
-            &provisions,
-            selected,
-            population,
+            &admitted_provisions,
+            Vec::new(),
+            Vec::new(),
         ))
         .unwrap();
         let admitted_catalog =
@@ -4060,25 +4064,21 @@ mod tests {
             .find(|row| row.original_identity.as_ref() == derived.node)
             .unwrap();
         assert!(std::ptr::eq(declaration.node(), &original.structural_node));
-        let observation = admitted
-            .observe(admitted.initial_states()[0].state())
-            .unwrap();
-        let admitted_codec = ReferenceCodec::new(&admitted_catalog, &admitted)
-            .unwrap()
-            .with_observation(&observation)
-            .unwrap();
+        assert_eq!(admitted.object_reference(&derived, "c").unwrap(), native);
+        let admitted_codec = ReferenceCodec::new(&admitted_catalog, &admitted).unwrap();
         assert_eq!(
             admitted_codec
                 .encode_reference(&native, &mut budget, &cancel, 64)
                 .unwrap(),
             wire
         );
-        assert_eq!(
-            admitted_codec
-                .restore_reference(&wire, &mut budget, &cancel, 64)
-                .unwrap(),
-            native
-        );
+        assert!(matches!(
+            admitted_codec.restore_reference(&wire, &mut budget, &cancel, 64),
+            Err(ReferenceCodecError::Refused {
+                reason: ReferenceFailure::MissingObservation,
+                ..
+            })
+        ));
         let mut denied = fsl_package::NativeJoinBudget::new(10_000_000, 0);
         assert!(matches!(
             ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &mut denied),
