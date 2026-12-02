@@ -271,3 +271,60 @@ fn a_fair_witness_past_the_rational_budget_stops_at_the_budget() {
     );
     assert!(record.probabilistic_counterexample.is_none());
 }
+
+/// FR-1042-AC-22 on a cyclic fair model: `R` with `go` reaching `f`, `g`
+/// and `t` with 1/3 each, `t` returning to `s` with 1/3, has fair minimum
+/// `x = 1/3 + (1/3)(1/3)x = 3/8` at `s` (two-bit numerator, past a one-bit
+/// budget). On the fully built product both `>= 1/3` and `>= 3/8` settle
+/// `proved`, `ValueBounds` enclosing 3/8 with the lower end meeting the
+/// threshold: the producer's own lower and upper documents are accepted.
+#[trace("TC-3212", "FR-1042-AC-22")]
+#[test]
+fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
+    let world = World::new(&prob_world::fair_retry_weighted(
+        1,
+        1,
+        1,
+        "probabilistic RetryThird using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability >= rational(1,3) [ eventually holds(w.g) ] }\n\
+         probabilistic RetryExact using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability >= rational(3,8) [ eventually holds(w.g) ] }",
+    ));
+    for (claim, threshold) in [("RetryThird", ratio(1, 3)), ("RetryExact", ratio(3, 8))] {
+        for max_states in [4, 100] {
+            let mut request = world.request(claim, ModelCheckLimits::default());
+            request.limits.max_rational_bits = 1;
+            request.limits.max_precision_bits = 16;
+            request.limits.model.limits.max_states = max_states;
+            let record = analyze_items(
+                &Engines::fsl().expect("the linked engines are admitted"),
+                vec![exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(0),
+                    request,
+                )],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+            )
+            .remove(0);
+            let terminal = record.terminal().expect("the fair claim settles");
+            let TerminalValue::Proved {
+                basis: ProofBasis::ValueBounds { lower, upper, .. },
+                ..
+            } = terminal.value()
+            else {
+                panic!("{claim} at {max_states} states: checked bounds enclose 3/8: {record:#?}");
+            };
+            let fsl_replay::ExactBound::Finite(upper) = upper else {
+                panic!("{claim}: a full product has a finite upper end");
+            };
+            let (lower, upper) = (lower.value(), upper.value());
+            assert!(
+                lower <= &ratio(3, 8) && &ratio(3, 8) <= upper,
+                "{claim}: {lower:?} {upper:?}"
+            );
+            assert!(lower >= &threshold, "{claim}: {lower:?}");
+        }
+    }
+}
