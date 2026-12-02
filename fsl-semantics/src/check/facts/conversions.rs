@@ -11,6 +11,8 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::admits_equality_conversion;
 use filament_semantic_value::quantity::{UnitScope, UnitTable};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+use std::marker::PhantomData;
 
 impl Definedness<'_> {
     pub(super) fn numeric_literal(&self, mut node: CheckedNode<'_>) -> Option<Value> {
@@ -218,70 +220,7 @@ struct DecimalBounds {
 
 impl DecimalBounds {
     fn of(node: CheckedNode<'_>) -> Option<Self> {
-        match node.kind() {
-            NodeKind::Literal(CheckedLiteral(Value::Decimal(value))) => {
-                let point = Scaled {
-                    numerator: value.representation().coefficient().clone(),
-                    scale: value.representation().scale(),
-                };
-                Some(Self {
-                    lower: point.clone(),
-                    upper: point,
-                })
-            }
-            NodeKind::Decimal {
-                operator,
-                left,
-                right,
-                ..
-            } => {
-                let (left, right) = (Self::of(node.at(*left))?, Self::of(node.at(*right))?);
-                let bounds = match operator {
-                    ArithmeticOperator::Add => Some(Self {
-                        lower: left.lower.add(&right.lower),
-                        upper: left.upper.add(&right.upper),
-                    }),
-                    ArithmeticOperator::Subtract => Some(Self {
-                        lower: left.lower.sub(&right.upper),
-                        upper: left.upper.sub(&right.lower),
-                    }),
-                    ArithmeticOperator::Multiply => {
-                        let corners = [
-                            left.lower.mul(&right.lower),
-                            left.lower.mul(&right.upper),
-                            left.upper.mul(&right.lower),
-                            left.upper.mul(&right.upper),
-                        ];
-                        let mut lower = corners[0].clone();
-                        let mut upper = corners[0].clone();
-                        for corner in &corners[1..] {
-                            if lower.at_least(corner) {
-                                lower = corner.clone();
-                            }
-                            if corner.at_least(&upper) {
-                                upper = corner.clone();
-                            }
-                        }
-                        Some(Self { lower, upper })
-                    }
-                    // A quotient has no exact decimal interval.
-                    ArithmeticOperator::Divide => None,
-                }?;
-                // A node whose own type rounds stores a grid value at its maximum
-                // scale, which lies between the exact bounds rounded outward onto
-                // that grid.
-                Some(match node.value_type() {
-                    ValueType::Decimal(own) if own.rounding() != RoundingMode::Exact => {
-                        bounds.rounded_outward(own.max_scale())?
-                    }
-                    _ => bounds,
-                })
-            }
-            _ => match node.value_type() {
-                ValueType::Decimal(declared) => Some(Self::declared(declared)),
-                _ => None,
-            },
-        }
+        fold(&mut BoundsWalk(PhantomData), node).ok()
     }
 
     /// These bounds with the lower rounded down and the upper rounded up onto
@@ -348,5 +287,357 @@ impl DecimalBounds {
                 };
                 self.lower.at_least(&lower) && upper.at_least(&self.upper)
             })
+    }
+}
+
+/// [`DecimalBounds::of`] on the heap stack of [`fold`]: a `+ - *` node's
+/// operands are entered left then right, and the first node with no exact
+/// interval ends the walk (`None`), so the right operand of a failed left
+/// is never read.
+struct BoundsWalk<'n>(PhantomData<&'n ()>);
+
+impl<'n> Fold for BoundsWalk<'n> {
+    type Node = CheckedNode<'n>;
+    /// The decimal operation node, whose operator and type `exit` reads.
+    type Frame = CheckedNode<'n>;
+    type Out = DecimalBounds;
+    type Err = ();
+
+    fn enter(
+        &mut self,
+        node: CheckedNode<'n>,
+        kids: &mut Kids<'_, '_, CheckedNode<'n>>,
+    ) -> Result<Entered<CheckedNode<'n>, DecimalBounds>, ()> {
+        match node.kind() {
+            NodeKind::Literal(CheckedLiteral(Value::Decimal(value))) => {
+                let point = Scaled {
+                    numerator: value.representation().coefficient().clone(),
+                    scale: value.representation().scale(),
+                };
+                Ok(Entered::Done(DecimalBounds {
+                    lower: point.clone(),
+                    upper: point,
+                }))
+            }
+            NodeKind::Decimal { left, right, .. } => {
+                kids.push(node.at(*left));
+                kids.push(node.at(*right));
+                Ok(Entered::Open(node))
+            }
+            _ => match node.value_type() {
+                ValueType::Decimal(declared) => {
+                    Ok(Entered::Done(DecimalBounds::declared(declared)))
+                }
+                _ => Err(()),
+            },
+        }
+    }
+
+    fn exit(
+        &mut self,
+        node: CheckedNode<'n>,
+        kids: &mut [DecimalBounds],
+    ) -> Result<DecimalBounds, ()> {
+        let NodeKind::Decimal { operator, .. } = node.kind() else {
+            return Err(());
+        };
+        let [left, right] = kids else {
+            return Err(());
+        };
+        let bounds = match operator {
+            ArithmeticOperator::Add => DecimalBounds {
+                lower: left.lower.add(&right.lower),
+                upper: left.upper.add(&right.upper),
+            },
+            ArithmeticOperator::Subtract => DecimalBounds {
+                lower: left.lower.sub(&right.upper),
+                upper: left.upper.sub(&right.lower),
+            },
+            ArithmeticOperator::Multiply => {
+                let corners = [
+                    left.lower.mul(&right.lower),
+                    left.lower.mul(&right.upper),
+                    left.upper.mul(&right.lower),
+                    left.upper.mul(&right.upper),
+                ];
+                let mut lower = corners[0].clone();
+                let mut upper = corners[0].clone();
+                for corner in &corners[1..] {
+                    if lower.at_least(corner) {
+                        lower = corner.clone();
+                    }
+                    if corner.at_least(&upper) {
+                        upper = corner.clone();
+                    }
+                }
+                DecimalBounds { lower, upper }
+            }
+            // A quotient has no exact decimal interval.
+            ArithmeticOperator::Divide => return Err(()),
+        };
+        // A node whose own type rounds stores a grid value at its maximum
+        // scale, which lies between the exact bounds rounded outward onto
+        // that grid.
+        match node.value_type() {
+            ValueType::Decimal(own) if own.rounding() != RoundingMode::Exact => {
+                bounds.rounded_outward(own.max_scale()).ok_or(())
+            }
+            _ => Ok(bounds),
+        }
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::*;
+    use crate::check::ir::{BodyBuilder, CheckedBody, Node, NodeId};
+    use crate::small_stack::on_small_stack;
+    use filament_semantic_value::location::{
+        ExpressionLocation as Location, ExpressionOwner as Origin,
+    };
+    use ix_trace_rs::trace;
+
+    fn node(kind: NodeKind<NodeId>, value_type: ValueType) -> Node {
+        Node {
+            kind,
+            value_type,
+            location: Location::root(Origin::Expression),
+            equality_producer: None,
+            field_population: None,
+            equality_range_context: None,
+            type_argument: None,
+            binder_annotation: None,
+        }
+    }
+
+    fn decimal_type(lower: i64, upper: i64, rounding: RoundingMode) -> DecimalType {
+        DecimalType::new(Integer::from(lower), Integer::from(upper), 0, 2, rounding)
+            .expect("a well-formed decimal type")
+    }
+
+    /// A tree of decimal nodes: a literal, a node of a declared `Decimal`
+    /// type, a node of no decimal type, or an operation.
+    #[derive(Clone, Debug)]
+    enum Tree {
+        Literal(i64, u32),
+        Declared,
+        NoInterval,
+        Operation(ArithmeticOperator, RoundingMode, Box<Tree>, Box<Tree>),
+    }
+
+    fn build(tree: &Tree, body: &mut BodyBuilder) -> Node {
+        match tree {
+            Tree::Literal(coefficient, scale) => node(
+                NodeKind::Literal(CheckedLiteral(Value::Decimal(
+                    filament_exact::Decimal::new(Integer::from(*coefficient), *scale),
+                ))),
+                ValueType::Decimal(decimal_type(-9, 9, RoundingMode::Exact)),
+            ),
+            Tree::Declared => node(
+                NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(0_i64)))),
+                ValueType::Decimal(decimal_type(-5, 7, RoundingMode::Exact)),
+            ),
+            Tree::NoInterval => node(
+                NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(0_i64)))),
+                ValueType::Integer,
+            ),
+            Tree::Operation(operator, rounding, left, right) => {
+                let left = build(left, body);
+                let left = body.push(left);
+                let right = build(right, body);
+                let right = body.push(right);
+                let target = decimal_type(-9, 9, *rounding);
+                node(
+                    NodeKind::Decimal {
+                        operator: *operator,
+                        left,
+                        right,
+                        target: target.clone(),
+                    },
+                    ValueType::Decimal(target),
+                )
+            }
+        }
+    }
+
+    fn body_of(tree: &Tree) -> CheckedBody {
+        let mut body = BodyBuilder::default();
+        let root = build(tree, &mut body);
+        body.finish(root)
+    }
+
+    /// The old recursive body of [`DecimalBounds::of`].
+    fn of_recursive(node: CheckedNode<'_>) -> Option<DecimalBounds> {
+        match node.kind() {
+            NodeKind::Literal(CheckedLiteral(Value::Decimal(value))) => {
+                let point = Scaled {
+                    numerator: value.representation().coefficient().clone(),
+                    scale: value.representation().scale(),
+                };
+                Some(DecimalBounds {
+                    lower: point.clone(),
+                    upper: point,
+                })
+            }
+            NodeKind::Decimal {
+                operator,
+                left,
+                right,
+                ..
+            } => {
+                let (left, right) = (
+                    of_recursive(node.at(*left))?,
+                    of_recursive(node.at(*right))?,
+                );
+                let bounds = match operator {
+                    ArithmeticOperator::Add => Some(DecimalBounds {
+                        lower: left.lower.add(&right.lower),
+                        upper: left.upper.add(&right.upper),
+                    }),
+                    ArithmeticOperator::Subtract => Some(DecimalBounds {
+                        lower: left.lower.sub(&right.upper),
+                        upper: left.upper.sub(&right.lower),
+                    }),
+                    ArithmeticOperator::Multiply => {
+                        let corners = [
+                            left.lower.mul(&right.lower),
+                            left.lower.mul(&right.upper),
+                            left.upper.mul(&right.lower),
+                            left.upper.mul(&right.upper),
+                        ];
+                        let mut lower = corners[0].clone();
+                        let mut upper = corners[0].clone();
+                        for corner in &corners[1..] {
+                            if lower.at_least(corner) {
+                                lower = corner.clone();
+                            }
+                            if corner.at_least(&upper) {
+                                upper = corner.clone();
+                            }
+                        }
+                        Some(DecimalBounds { lower, upper })
+                    }
+                    // A quotient has no exact decimal interval.
+                    ArithmeticOperator::Divide => None,
+                }?;
+                // A node whose own type rounds stores a grid value at its maximum
+                // scale, which lies between the exact bounds rounded outward onto
+                // that grid.
+                Some(match node.value_type() {
+                    ValueType::Decimal(own) if own.rounding() != RoundingMode::Exact => {
+                        bounds.rounded_outward(own.max_scale())?
+                    }
+                    _ => bounds,
+                })
+            }
+            _ => match node.value_type() {
+                ValueType::Decimal(declared) => Some(DecimalBounds::declared(declared)),
+                _ => None,
+            },
+        }
+    }
+
+    fn parts(bounds: Option<DecimalBounds>) -> Option<(Integer, u32, Integer, u32)> {
+        bounds.map(|bounds| {
+            (
+                bounds.lower.numerator,
+                bounds.lower.scale,
+                bounds.upper.numerator,
+                bounds.upper.scale,
+            )
+        })
+    }
+
+    fn trees(size: usize) -> Vec<Tree> {
+        let mut found = vec![
+            Tree::Literal(3, 0),
+            Tree::Literal(-4, 1),
+            Tree::Declared,
+            Tree::NoInterval,
+        ];
+        if size == 0 {
+            return found;
+        }
+        let smaller = trees(size - 1);
+        for operator in [
+            ArithmeticOperator::Add,
+            ArithmeticOperator::Subtract,
+            ArithmeticOperator::Multiply,
+            ArithmeticOperator::Divide,
+        ] {
+            for rounding in [RoundingMode::Exact, RoundingMode::NearestEven] {
+                for left in &smaller {
+                    for right in &smaller {
+                        found.push(Tree::Operation(
+                            operator,
+                            rounding,
+                            Box::new(left.clone()),
+                            Box::new(right.clone()),
+                        ));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// FR-356-AC-11: the walk of `DecimalBounds::of` returns what the
+    /// recursive body returned on every tree of up to two nested operations
+    /// over literals, a declared decimal, and a node with no interval, under
+    /// each operator (a quotient and a node with no interval end the walk,
+    /// the left one first) and each rounding.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_decimal_bounds_matches_recursive() {
+        let (mut some, mut none) = (0_usize, 0_usize);
+        for tree in trees(2) {
+            let body = body_of(&tree);
+            let walked = parts(DecimalBounds::of(body.root()));
+            let recursed = parts(of_recursive(body.root()));
+            assert_eq!(walked, recursed, "{tree:?}");
+            if walked.is_some() {
+                some += 1;
+            } else {
+                none += 1;
+            }
+        }
+        assert!(some > 1_000 && none > 1_000, "{some} {none}");
+    }
+
+    /// FR-356-AC-11: a left-nested sum 100,000 operations deep is bounded on
+    /// a 512 KiB stack.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_decimal_bounds_deep() {
+        const DEPTH: i64 = 100_000;
+        on_small_stack(|| {
+            let target = decimal_type(-9, 9, RoundingMode::Exact);
+            let literal = || {
+                node(
+                    NodeKind::Literal(CheckedLiteral(Value::Decimal(
+                        filament_exact::Decimal::new(Integer::from(1_i64), 0),
+                    ))),
+                    ValueType::Decimal(target.clone()),
+                )
+            };
+            let mut body = BodyBuilder::default();
+            let mut sum = body.push(literal());
+            for _ in 0..DEPTH {
+                let one = body.push(literal());
+                sum = body.push(node(
+                    NodeKind::Decimal {
+                        operator: ArithmeticOperator::Add,
+                        left: sum,
+                        right: one,
+                        target: target.clone(),
+                    },
+                    ValueType::Decimal(target.clone()),
+                ));
+            }
+            let body = body.finish_pushed();
+            let bounds = DecimalBounds::of(body.root()).expect("a sum of literals is bounded");
+            assert_eq!(bounds.lower.numerator, Integer::from(DEPTH + 1));
+            assert_eq!(bounds.upper.numerator, Integer::from(DEPTH + 1));
+        });
     }
 }
