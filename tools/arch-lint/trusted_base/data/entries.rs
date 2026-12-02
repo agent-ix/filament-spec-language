@@ -631,21 +631,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         1,
     ),
     call(
-        "P-10",
-        "fsl_replay::certificate::product::PackageHyperClosureRequest::new",
-        1,
-    ),
-    call(
-        "P-10",
-        "fsl_replay::certificate::product::product_certificate",
-        3,
-    ),
-    call(
-        "P-10",
-        "fsl_replay::certificate::product::product_state_key",
-        2,
-    ),
-    call(
         "P-11",
         "fsl_replay::hybrid_replay::certificate::probe_flowpipe_claim",
         2,

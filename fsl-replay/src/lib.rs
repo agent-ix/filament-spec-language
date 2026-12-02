@@ -229,11 +229,10 @@ pub use certificate::closure::{
 };
 pub use certificate::product::{
     check_model_relation_closure, check_package_hyper_closure, check_product_closure,
-    product_certificate, product_state_key, HyperExecutionEdges, HyperProductMember,
-    HyperSubjectClosure, HyperTransitionEdge, HyperTransitionTuple, HyperTupleStop,
-    ModelRelationClosureRequest, PackageHyperClosureRequest, ProductClosure,
-    ProductClosureCertificate, ProductClosureCheck, ProductClosureRefusal, ProductClosureRequest,
-    ProductEvidence, ProductStateKey,
+    product_state_key, HyperExecutionEdges, HyperProductMember, HyperSubjectClosure,
+    HyperTransitionEdge, HyperTransitionTuple, HyperTupleStop, ModelRelationClosureRequest,
+    PackageHyperClosureRequest, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
+    ProductClosureRefusal, ProductClosureRequest, ProductEvidence, ProductStateKey,
 };
 pub use certificate::scc::{Component, ComponentCertificate, ComponentWitness, ProofCertificate};
 pub use certificate::simulation::{

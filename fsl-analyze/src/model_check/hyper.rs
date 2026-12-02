@@ -96,6 +96,7 @@
 //! waits for S4 to emit a hyper clause. The core of that replay is
 //! `fsl_replay::replay_hyper_trace_tuple`.
 
+mod certificate;
 mod closed;
 mod closed_read;
 mod instance_tuples;
@@ -1151,7 +1152,7 @@ impl<'a> Run<'_, 'a> {
                         ))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                fsl_replay::product_certificate(fsl_replay::ProductEvidence {
+                certificate::product_certificate(fsl_replay::ProductEvidence {
                     clause: self.request.clause,
                     systems: &systems,
                     instance: run.instance,

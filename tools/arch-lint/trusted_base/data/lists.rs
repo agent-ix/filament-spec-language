@@ -359,6 +359,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay::certificate::product::product_state_key", "C-1"),
     ("fsl_replay::model_check::item::CheckItemData::into_owned", "C-2"),
     ("fsl_replay::model_check::item::CheckItemData::as_ref", "C-3"),
     ("fsl_replay::model_check::settle::checked_subject", "C-2"),
