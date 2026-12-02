@@ -1455,8 +1455,8 @@ pub fn replay_model_trace_from_package(
             terminals: input.input().terminal_keys(),
         });
     }
-    let clause = input
-        .temporal_clause(
+    let (native_clause, clause) = input
+        .temporal_clause_with_source(
             envelope.occurrence_key(),
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
         )
@@ -1492,7 +1492,7 @@ pub fn replay_model_trace_from_package(
             recompiled: clause.fairness().to_vec(),
         }));
     }
-    let letters = own_clause_letters(&system, &clause, envelope.occurrence_key())?;
+    let letters = own_clause_letters(&system, &native_clause, envelope.occurrence_key())?;
     let original = settle(
         &system,
         payload,
@@ -1558,8 +1558,7 @@ pub fn replay_model_trace_with_temporal_selections(
             }
             .map_err(ReplayRefusal::Admission)?;
             let evaluator_clause = clause.map(|clause| clause.evaluator_view());
-            let letters = evaluator_clause
-                .as_ref()
+            let letters = clause
                 .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
                 .transpose()?;
             let formula =
@@ -1663,7 +1662,7 @@ pub fn replay_checked_source_model_trace(
     let system = ModelSystem::new(subject.simulation())
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&subject.proof_bounds);
-    let letters = own_clause_letters(&system, &evaluator_clause, envelope.occurrence_key())?;
+    let letters = own_clause_letters(&system, clause, envelope.occurrence_key())?;
     let formula = Some(FormulaReplay {
         clause: &evaluator_clause,
         letters: &letters,
@@ -1713,11 +1712,10 @@ pub fn replay_timed_counterexample(
     let system = ModelSystem::new(subject.simulation())
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&subject.proof_bounds);
-    let clause = clause.map(|clause| clause.evaluator_view());
     let letters = clause
-        .as_ref()
         .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
         .transpose()?;
+    let clause = clause.map(|clause| clause.evaluator_view());
     let formula = clause
         .as_ref()
         .zip(letters.as_ref())
@@ -1803,7 +1801,6 @@ pub fn replay_protocol_trace_with_temporal_selections(
                 |_| Ok(()),
             )?;
             let payload = envelope.family_payload();
-            let evaluator_clause = clause.map(|clause| clause.evaluator_view());
             let simulation = simulation(&subject.model);
             let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
             admit_protocol_capacities(&model, &simulation, subject)?;
@@ -1821,7 +1818,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
             let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
             let replayed = ProtocolReplay {
                 payload,
-                clause: evaluator_clause.as_ref(),
+                clause,
                 claim: envelope.occurrence_key(),
                 meter,
             };
@@ -2048,8 +2045,8 @@ pub fn replay_protocol_trace_from_package(
         }
         None
     } else {
-        let clause = input
-            .temporal_clause(
+        let (native_clause, clause) = input
+            .temporal_clause_with_source(
                 envelope.occurrence_key(),
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
             )
@@ -2084,7 +2081,7 @@ pub fn replay_protocol_trace_from_package(
                 )),
             }));
         }
-        Some(clause)
+        Some(native_clause)
     };
     admit_protocol_capacities(&model, &protocol_subject.model.simulation, subject)?;
     let replayed = ProtocolReplay {
@@ -2137,7 +2134,7 @@ pub fn replay_protocol_trace_from_package(
 /// What a protocol replay settles over its rebuilt system.
 struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
-    clause: Option<&'r CheckedTemporalClause>,
+    clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
     claim: &'r OccurrenceKey,
     meter: ScalarLimits,
 }
@@ -2168,16 +2165,18 @@ impl ProtocolReplay<'_> {
         system: &ProtocolSystem<'_, M>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.payload;
+        let evaluator_clause = self.clause.map(|clause| clause.evaluator_view());
+        let clause = evaluator_clause.as_ref();
         let result_of = |settlement| ModelTraceReplayResult {
             settlement,
             hints: Vec::new(),
             terminals: system.model().input().terminal_keys(),
         };
         refuse_closure_alphabet(payload)?;
-        if let Some(clause) = self.clause {
+        if let Some(clause) = clause {
             admitted_over(system.model(), clause, payload.over_binding.as_ref())?;
         }
-        let fairness = match self.clause {
+        let fairness = match clause {
             Some(clause) => system
                 .fairness_set_with_targets(clause.fairness(), clause.protocol_fairness())
                 .map_err(|error| match error {
@@ -2226,8 +2225,7 @@ impl ProtocolReplay<'_> {
             .clause
             .map(|clause| own_clause_letters(system.model(), clause, self.claim))
             .transpose()?;
-        let formula = self
-            .clause
+        let formula = clause
             .zip(letters.as_ref())
             .map(|(clause, letters)| FormulaReplay {
                 clause,
@@ -2828,7 +2826,7 @@ struct FormulaReplay<'a> {
 /// Prepare atom and activation reads from the replay's own admitted package.
 fn own_clause_letters<'s, 'p>(
     system: &'s ModelSystem<'p>,
-    clause: &'s CheckedTemporalClause,
+    clause: &'s fsl_semantics::check::CheckedTemporalClause,
     claim: &'s OccurrenceKey,
 ) -> Result<ClauseLetters<'s, 'p>, ReplayRefusal> {
     let letters = match system.source_package() {
@@ -2844,6 +2842,9 @@ fn own_clause_letters<'s, 'p>(
                     })
                 })?;
             system.clause_letters(node)
+        }
+        None if system.input().reference_budget().is_some() => {
+            system.package_clause_letters_for_use(clause, claim)
         }
         None => system.package_clause_letters(clause, claim.node()),
     };
