@@ -3684,9 +3684,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 {
                     let bits = value
                         .numerator()
-                        .as_big()
-                        .bits()
-                        .checked_add(value.denominator().as_big().bits())
+                        .magnitude_bits()
+                        .checked_add(value.denominator().magnitude_bits())
                         .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
                     let payload = usize::try_from(bits.div_ceil(8))
                         .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?;

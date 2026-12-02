@@ -1779,6 +1779,21 @@ fn general_each_bounded_positive_races_keep_later_activation_and_source_lock_pay
         .as_array()
         .unwrap()
         .is_empty());
+    let mut vacuous = proof.clone();
+    vacuous["conditional"] = json!({"mode": "vacuous"});
+    vacuous["values"] = json!([]);
+    assert!(
+        matches!(
+            general_check(&upper, "Each", &vacuous),
+            Ok(ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::InequalityFails,
+                    ..
+                }
+            ))
+        ),
+        "original positive-probability activation with a zero post payoff is not vacuous"
+    );
     let lower = bounded_positive_races(activation, "Each", ">= rational(1, 10)");
     let record = settle(&lower, "Each");
     assert!(is_refuted(&record), "{record:#?}");
