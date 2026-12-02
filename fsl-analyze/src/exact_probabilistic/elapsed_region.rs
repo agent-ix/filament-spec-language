@@ -402,7 +402,7 @@ impl SourceGraph {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         };
-        let evaluation = super::rows::Evaluation::of(&product)
+        let evaluation = crate::exact_probabilistic::rows::Evaluation::of(&product)
             .map_err(|_| fault("elapsed-source-row-kernels"))?;
         let keys = evaluation
             .extend(&keys)

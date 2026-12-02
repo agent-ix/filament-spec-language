@@ -10,6 +10,8 @@ use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_replay::ModelCheckLimit;
 use ix_trace_rs::implements;
 
+use crate::exact_probabilistic::{action_steps, rows};
+
 use super::super::{
     ExactProbLimits, MeasurePhase, MonitorState, MonitorVerdict, ProbProduct, ProductAction,
     ProductRefusal, ProductStop,
@@ -128,8 +130,7 @@ impl Solution {
                 ))?;
                 budget.step()?;
             }
-            let Some(steps) = super::super::action_steps(product, ProbStateId(*state), action)
-            else {
+            let Some(steps) = action_steps(product, ProbStateId(*state), action) else {
                 return Ok(None);
             };
             adjacency[*state] = steps.iter().map(|step| step.to.index()).collect();
@@ -627,8 +628,8 @@ pub(crate) fn solve(
     cancel: &Cancel,
     work: &WorkScope,
 ) -> Result<Solution, ProductRefusal> {
-    let evaluation = super::super::rows::Evaluation::of(product)
-        .map_err(|_| fault("elapsed-objective-row-kernels"))?;
+    let evaluation =
+        rows::Evaluation::of(product).map_err(|_| fault("elapsed-objective-row-kernels"))?;
     let mixed = evaluation.product.states.len() != product.states.len();
     let mut solution = solve_normalized(
         &evaluation.product,
@@ -684,19 +685,19 @@ pub(crate) fn solve(
         };
         let choice = &graph[state.index()][index].action;
         let action = if matches!(choice, ProductAction::FreeDelays(rows) if rows.is_empty()) {
-            super::super::rows::free_delays_choice(product, state, &solution.selected_actions)
+            rows::free_delays_choice(product, state, &solution.selected_actions)
                 .ok_or_else(|| fault("elapsed-mixed-complete-policy"))?
         } else {
             choice.clone()
         };
-        let steps = super::super::action_steps(product, state, &action)
+        let steps = action_steps(product, state, &action)
             .ok_or_else(|| fault("elapsed-mixed-normalized-policy"))?;
         pending.extend(steps.into_iter().map(|step| step.to));
         recipe.push((state.index(), action));
     }
     recipe.sort_by_key(|(state, _)| *state);
     solution.values = evaluation.restrict(solution.values);
-    solution.selected_actions.clear();
+    solution.selected_actions = Vec::new();
     solution.recipe = recipe;
     solution.witness_states = reached;
     Ok(solution)
