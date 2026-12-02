@@ -131,7 +131,7 @@ fn rewrite(depth: usize, repeated: bool) -> (u64, Vec<u8>) {
         assert_eq!(target, &nodes[at - 1].node_id);
         assert_eq!(node.dependencies, [nodes[at - 1].node_id.clone()]);
     }
-    let bytes = quire_canonical::to_vec(&nodes, ceiling().canonical()).expect("canonical nodes");
+    let bytes = jcs(&serde_json::to_value(&nodes).expect("typed graph JSON"));
     (allocation.bytes_total, bytes)
 }
 
