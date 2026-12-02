@@ -3630,7 +3630,6 @@ fn protocol_failure_from_parsed(parsed: &ParsedUnitSource) -> Option<CompileRefu
 /// The declarations delimited by S1 when one syntax diagnostic belongs to
 /// exactly one protocol. Returns `None` for a unit-level error.
 #[implements("FR-503-AC-2")]
-#[implements("FR-503-AC-4")]
 fn syntax_protocol_results(
     parsed: &fsl_cst::ParsedSource,
     diagnostic: Option<&fsl_cst::CompleteDiagnostic>,
@@ -3646,7 +3645,7 @@ fn syntax_protocol_results(
         .collect();
     let owner = clauses.iter().position(|node| {
         let span = node.span();
-        span.start <= diagnostic_span.start && diagnostic_span.start <= span.end
+        span.start < diagnostic_span.start && diagnostic_span.start <= span.end
     })?;
     let source_text = parsed.source().text();
     let mut results = Vec::with_capacity(clauses.len());
