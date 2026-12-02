@@ -257,6 +257,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-53"],
     ),
     (
+        "fsl_replay::model_check::replay::task_product::replay_task_product_counterexample",
+        &["R-53"],
+    ),
+    (
         "fsl_replay::model_check::graph_replay::replay_model_graph",
         &["R-54"],
     ),

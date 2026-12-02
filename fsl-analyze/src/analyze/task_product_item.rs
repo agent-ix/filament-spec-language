@@ -400,27 +400,10 @@ fn readmit_task_counterexample(
     max_clocks: std::num::NonZeroU64,
     counterexample: &fsl_replay::TemporalCounterexample<fsl_replay::TaskProductTransition>,
 ) -> Result<bool, fsl_replay::TemporalCounterexampleReadRefusal> {
-    let Some(lasso_entry) = counterexample.lasso.as_ref().map(|lasso| lasso.entry) else {
-        return Ok(false);
-    };
-    let miss_positions: Vec<_> = counterexample
-        .prefix
-        .iter()
-        .enumerate()
-        .filter_map(|(index, step)| match &step.transition {
-            fsl_replay::TaskProductTransition::Task(identity)
-                if identity.action == fsl_replay::TaskTransitionAction::DeadlineMiss =>
-            {
-                Some(index)
-            }
-            _ => None,
-        })
-        .collect();
-    if miss_positions.len() != 1 || miss_positions[0] >= lasso_entry {
-        return Ok(false);
-    }
-    match fsl_replay::replay_task_product_trace(subject, claim, max_clocks, counterexample) {
-        Ok(()) => Ok(true),
+    match fsl_replay::replay_task_product_counterexample(subject, claim, max_clocks, counterexample)
+    {
+        Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. }) => Ok(true),
+        Ok(_) => Ok(false),
         Err(fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
             pointer,
             supplied,

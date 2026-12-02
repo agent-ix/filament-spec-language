@@ -77,7 +77,9 @@ use ix_trace_rs::implements;
 
 #[cfg(test)]
 mod handoff_supply_tests;
+mod task_product;
 mod timed;
+pub use task_product::replay_task_product_counterexample;
 
 #[cfg(test)]
 #[path = "../../../fsl-semantics/tests/support/tc1070.rs"]
