@@ -166,32 +166,86 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
 #[trace("TC-3150", "FR-1041-AC-9")]
 #[test]
 fn fair_bounds_containing_the_threshold_settle_the_precision_budget() {
+    // The fair minimum and the maximum (through `go`) are both 1/3, so each
+    // bound holds exactly and its claim-side end misses at 16 bits.
     let world = World::new(&prob_world::fair_weighted_w(
         1,
         2,
         "probabilistic ThirdMin using inf on M over (w: M::W) \
              under every scheduler fair strong W::go on origin \
-             { probability >= rational(1,3) [ eventually holds(w.g) ] }",
+             { probability >= rational(1,3) [ eventually holds(w.g) ] }\n\
+         probabilistic ThirdMax using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability <= rational(1,3) [ eventually holds(w.g) ] }",
     ));
-    let record = settle_with_budget(&world, "ThirdMin", 1);
-    let terminal = record.terminal().expect("the fair claim settles");
-    let TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper }) =
-        terminal.value()
-    else {
-        panic!("rounded bounds contain the threshold: {record:#?}");
-    };
-    let (lower, upper) = (lower.value(), upper.value());
-    assert!(
-        lower < &ratio(1, 3) && &ratio(1, 3) < upper,
-        "{lower:?} {upper:?}"
-    );
-    let ulp = ratio(1, 1 << 16);
-    assert!(
-        &upper.sub(lower) <= &ulp,
-        "the bounds are one 16-bit step apart: {lower:?} {upper:?}"
-    );
-    assert!(terminal.exact_certificate_document().is_none());
-    assert!(terminal.exact_counterpart_document().is_none());
+    for claim in ["ThirdMin", "ThirdMax"] {
+        let record = settle_with_budget(&world, claim, 1);
+        let terminal = record.terminal().expect("the fair claim settles");
+        let TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper }) =
+            terminal.value()
+        else {
+            panic!("{claim}: rounded bounds contain the threshold: {record:#?}");
+        };
+        let (lower, upper) = (lower.value(), upper.value());
+        assert!(
+            lower < &ratio(1, 3) && &ratio(1, 3) < upper,
+            "{claim}: {lower:?} {upper:?}"
+        );
+        let ulp = ratio(1, 1 << 16);
+        assert!(
+            &upper.sub(lower) <= &ulp,
+            "{claim}: the bounds are one 16-bit step apart: {lower:?} {upper:?}"
+        );
+        assert!(terminal.exact_certificate_document().is_none());
+        assert!(terminal.exact_counterpart_document().is_none());
+    }
+}
+
+/// FR-1041-AC-9: on a partial product the solved values are a lower
+/// completion, not the fair value, so they settle no precision budget. `R`
+/// with `go` reaching `f`, `g` and `t` with 1/3 each has fair minimum 3/8;
+/// `max_states` 3 leaves `t`'s successors unexplored, whose lower completion
+/// at `s` is 1/3. Neither `>= 1/3` nor `<= 1/3` is decided by it, and each
+/// stops at `max_states`.
+#[trace("TC-3150", "FR-1041-AC-9")]
+#[test]
+fn a_partial_fair_product_settles_no_precision_budget() {
+    let world = World::new(&prob_world::fair_retry_weighted(
+        1,
+        1,
+        1,
+        "probabilistic PartialMin using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability >= rational(1,3) [ eventually holds(w.g) ] }\n\
+         probabilistic PartialMax using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability <= rational(1,3) [ eventually holds(w.g) ] }",
+    ));
+    for claim in ["PartialMin", "PartialMax"] {
+        let mut request = world.request(claim, ModelCheckLimits::default());
+        request.limits.max_rational_bits = 1;
+        request.limits.max_precision_bits = 16;
+        request.limits.model.limits.max_states = 3;
+        let record = analyze_items(
+            &Engines::fsl().expect("the linked engines are admitted"),
+            vec![exact_probabilistic_item(
+                fsl_foundation::RequestIndex::new(0),
+                request,
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        assert_eq!(
+            record.terminal().expect("the fair claim settles").value(),
+            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxStates,
+                value: 3,
+                required: None,
+            }),
+            "{claim}: {record:#?}"
+        );
+    }
 }
 
 /// FR-1041-AC-9: past a two-bit budget, `R`'s fair witness (path mass 3/4)

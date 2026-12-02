@@ -1572,6 +1572,11 @@ pub(crate) fn fair_weighted_w(hit: u32, miss: u32, extra: &str) -> Model {
 /// retry state `t` with 1/8; `t`'s only action `back` returns to `s` with
 /// 1/3 or ends at `f` with 2/3. The fair minimum at `s` is 3/23.
 pub(crate) fn fair_retry(extra: &str) -> Model {
+    fair_retry_weighted(6, 1, 1, extra)
+}
+
+/// `R` with `go`'s weights to `f` (`miss`), `g` (`hit`) and `t` (`retry`).
+pub(crate) fn fair_retry_weighted(miss: u32, hit: u32, retry: u32, extra: &str) -> Model {
     const PACKAGE: &str = "test/fair-retry";
     Model {
         package: PACKAGE,
@@ -1597,7 +1602,7 @@ pub(crate) fn fair_retry(extra: &str) -> Model {
              post Went using v on M::W::go {{ self.s = false and self.f = (d = 0) and self.g = (d = 1) and self.t = (d = 2) }}\n\
              pre BackAtT using v on M::W::back {{ self.t }}\n\
              post Backed using v on M::W::back {{ self.t = false and self.s = ok and self.f = not ok }}\n\
-             random W::go(d) ~ {{ 0: 6, 1: 1, 2: 1 }};\n\
+             random W::go(d) ~ {{ 0: {miss}, 1: {hit}, 2: {retry} }};\n\
              random W::back(ok) ~ {{ true: 1, false: 2 }};\n\
              terminal Stop using v on M when {{ self.g or self.f }};\n\
              workload Equal on M {{ weight W::wait = 1; weight W::go = 1; weight W::back = 1; }}\n\

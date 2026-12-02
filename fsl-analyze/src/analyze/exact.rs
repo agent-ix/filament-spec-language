@@ -3364,8 +3364,10 @@ fn run(
     // FR-1041: past the budget the exact fair values decide the verdict and
     // the rounded bounds only certify it. A failing value takes the fair
     // witness below; a met value whose bounds at `max_precision_bits` still
-    // contain the threshold has no higher precision to try.
-    if fair_eventual && !holds {
+    // contain the threshold has no higher precision to try. On a partial
+    // product the values are a lower completion, not the fair value, so the
+    // partial route below settles it.
+    if fair_eventual && !holds && lower_product.is_none() {
         if let Some(interval) = interval.as_ref() {
             let exact_holds = match (values.get(start.index()), bound) {
                 (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => value >= threshold,

@@ -115,12 +115,15 @@ checked on the original subject continuation, not an absorbed goal sink.
   `Lower` and an `Upper` certificate (a rejected document and a partial
   product's `lower` proof settle as
   [FR-1042](FR-1042-certify-value-bounds-with-lower-and-upper-certificates.md)
-  states). When they meet the bound but those bounds contain the threshold,
-  it SHALL settle `Incomplete(PrecisionBudget{lower, upper})` with those
-  bounds and no certificate; `max_precision_bits` is already their
-  precision. A bound they fail SHALL settle `refuted` with FR-202's fair
-  witness, which replays under the request's limits; a witness whose
-  rationals exceed those limits SHALL settle `Incomplete(LimitReached{…})`.
+  states). When they meet the bound but those bounds do not lie on the
+  claim's side, it SHALL settle `Incomplete(PrecisionBudget{lower, upper})`
+  with those bounds and no certificate; `max_precision_bits` is already
+  their precision. A bound they fail SHALL settle `refuted` with FR-202's
+  fair witness, which replays under the request's limits; a witness or
+  document whose rationals exceed those limits SHALL settle
+  `Incomplete(LimitReached{…})`. On a partial product the solved values are
+  a lower completion, not the fair value: they settle only FR-1042's partial
+  `lower` proof and otherwise stop at the exploration limit.
 - `holds(A) until holds(B)` SHALL fix 0 at states where neither holds and
   read `B` states as targets; `always holds(P)` SHALL be decided as
   `1 − Pr(eventually holds(not P))` with minimum and maximum exchanged.
