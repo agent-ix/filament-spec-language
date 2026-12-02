@@ -323,41 +323,6 @@ fn a_100000_deep_option_lowers_its_text_leaf_on_a_small_stack() {
     assert!(path.iter().all(|segment| segment == "inner"));
 }
 
-/// FR-356-AC-9 (E18, TC-902): a function whose parameters are typed with
-/// 100,000 nested `Option`s checks on a 512 KiB stack (the walks that
-/// read a parameter's type, `parameter_target`, `referenced_types` and
-/// `object_type`, no longer recurse), and the step-argument guard
-/// `decodable_argument` then reads a type of that depth on the same stack:
-/// an `Option` chain around a scalar decodes, and one around a type with no
-/// decoder does not.
-#[trace("FR-356-AC-9", "FR-356-AC-11", "TC-902")]
-#[test]
-fn stack_safe_e18_guard_deep() {
-    let options = || {
-        (0..LEVELS).fold(TypeForm::builtin(BuiltinType::Integer, SPAN), |inner, _| {
-            TypeForm::builtin(BuiltinType::Option, SPAN).with_arguments(vec![inner])
-        })
-    };
-    check_on_small_stack(Vec::new(), vec![equality_over(options)], raised())
-        .unwrap_or_else(|refusals| panic!("the nested options check: {refusals:?}"));
-    let (decodable, undecodable) = std::thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(|| {
-            let nested = |scalar| {
-                (0..LEVELS).fold(scalar, |inner, _| filament_exact::ValueType::option(inner))
-            };
-            (
-                crate::check::evaluator::decodable_argument(&nested(filament_exact::ValueType::Integer)),
-                crate::check::evaluator::decodable_argument(&nested(filament_exact::ValueType::Uuid)),
-            )
-        })
-        .expect("the guard thread spawns")
-        .join()
-        .expect("the guard does not overflow the native stack");
-    assert!(decodable);
-    assert!(!undecodable);
-}
-
 /// TC-726 (FR-258-AC-2): on a 512 KiB stack, structural equality over a
 /// chain of 100,000 records into a `Text[0, 8; nfc]` field lowers with one
 /// text leaf whose path has a `field:next` and an `inner` segment per

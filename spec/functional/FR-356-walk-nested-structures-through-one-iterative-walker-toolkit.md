@@ -129,17 +129,16 @@ certificate checkers, and the call-site half of AC-6, are not tested at
 100,000 levels by QSL-3864: each waits on the walks that later slices move
 onto the toolkit and is tracked by its own ticket.
 
-Six fsl-eval walks stay out of AC-11 until both its halves land, each
-tracked by its own ticket. The `post_targets` walk and the collection-write
-`occurrences` walk each have a deep test through the model's step route (at
-2,000 conjuncts and 1,000 filters, the depths their tests state with the
-super-linear cost that sets them) but no oracle against the recursive body.
-The reads `located`, `navigated` and `reads_witnessed` have neither: a deep
-input to them needs a value of nested `Option` type or a relationship
-navigation that no admitted model document supplies. The hyper
-`step_value::decode` walk has an oracle, and its guard
-`decodable_argument` has a deep test through the checker, but no deep test
-through the public step read.
+Six fsl-eval walks stay out of AC-11, each tracked by its own ticket. The
+collection-write `occurrences` walk has a deep test through the model's step
+route (1,000 filters, the depth its test states with the super-linear cost
+that sets it) but no oracle against the recursive body. The `post_targets`
+walk, the reads `located`, `navigated` and `reads_witnessed`, and the hyper
+`step_value::decode` walk with its guard `decodable_argument` have no
+public-entry deep test yet: a deep input to the reads needs a value of nested
+`Option` type or a relationship navigation that no admitted model document
+supplies, and the tests tried for `post_targets` and the guard also ran
+without overflow on the parent commit of the change that made them iterative.
 
 ## Dependencies
 
