@@ -6,8 +6,15 @@
 use super::gcd_step_impl;
 #[cfg(not(verus_keep_ghost))]
 use super::exact_division_impl;
+#[cfg(not(verus_keep_ghost))]
+use super::arrangements_impl::arrangements_multiply_step;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+#[path = "arrangements.rs"]
+mod arrangements_shared;
+#[cfg(verus_keep_ghost)]
+use arrangements_shared::arrangements_multiply_step;
 #[cfg(verus_keep_ghost)]
 #[path = "exact_division.rs"]
 mod exact_division_impl;
@@ -50,6 +57,10 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         return 0;
     }
     let count = count.min(pool - count);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(count <= pool - count);
+    }
     if count <= 3 {
         return small_binomial(pool, count);
     }
@@ -76,6 +87,26 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         let initial_denominator = step + 1;
         let (reduced_numerator, residual_denominator, first_common) =
             gcd_step_impl::divide_gcd_factors(numerator, initial_denominator);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(numerator > 0);
+            assert(initial_denominator > 0);
+            gcd_step_impl::gcd_verus::euclidean_gcd_int_positive_if_input_positive(
+                numerator as int,
+                initial_denominator as int,
+            );
+            assert(first_common as int
+                == gcd_step_impl::gcd_verus::euclidean_gcd_int(
+                    numerator as int,
+                    initial_denominator as int,
+                ));
+            assert(first_common > 0);
+            assert(reduced_numerator as int * first_common as int
+                == numerator as int);
+            assert(residual_denominator as int * first_common as int
+                == initial_denominator as int);
+            assert(residual_denominator > 0);
+        }
         if first_common == 0 {
             return u128::MAX;
         }
@@ -95,10 +126,6 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
                     }
                 }
                 assert(total as int == mathematical_total);
-                assert(reduced_numerator as int * first_common as int
-                    == numerator as int);
-                assert(residual_denominator as int * first_common as int
-                    == initial_denominator as int);
                 combinations_verus::residual_binomial_denominator_divides_total(
                     pool,
                     step,
@@ -112,9 +139,23 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
 
         let (reduced_total, final_denominator, second_common) =
             gcd_step_impl::divide_gcd_factors(total, residual_denominator);
+        #[cfg(verus_keep_ghost)]
+        let previous_total = total;
 
         #[cfg(verus_keep_ghost)]
         proof! {
+            gcd_step_impl::gcd_verus::euclidean_gcd_int_positive_if_input_positive(
+                previous_total as int,
+                residual_denominator as int,
+            );
+            assert(second_common as int
+                == gcd_step_impl::gcd_verus::euclidean_gcd_int(
+                    previous_total as int,
+                    residual_denominator as int,
+                ));
+            assert(second_common > 0);
+            assert(reduced_total as int * second_common as int == previous_total as int);
+            assert(final_denominator * second_common == residual_denominator);
             if total < u128::MAX {
                 gcd_step_impl::gcd_verus::euclidean_gcd_int_multiple_equals_divisor(
                     total as int,
@@ -127,7 +168,6 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
                     ));
                 assert(second_common as int == residual_denominator as int);
                 assert(second_common == residual_denominator);
-                assert(final_denominator * second_common == residual_denominator);
                 assert(final_denominator == 1) by (nonlinear_arith)
                     requires
                         second_common == residual_denominator,
@@ -136,17 +176,99 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
                 ;
             }
         }
-        total = reduced_total;
         if second_common == 0 {
             return u128::MAX;
         }
         if final_denominator != 1 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if previous_total == u128::MAX {
+                    combinations_verus::saturated_binomial_prefix_step(
+                        pool,
+                        step,
+                        count,
+                        previous_total,
+                    );
+                } else {
+                    assert(final_denominator == 1);
+                    assert(false);
+                }
+            }
             return u128::MAX;
         }
-        total = match total.checked_mul(reduced_numerator) {
-            Some(product) => product,
-            None => return u128::MAX,
-        };
+        let next_total = arrangements_multiply_step(reduced_total, reduced_numerator);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if previous_total < u128::MAX {
+                combinations_verus::binomial_exact_step_product(
+                    pool as int,
+                    step as int,
+                    previous_total as int,
+                    reduced_numerator as int,
+                    residual_denominator as int,
+                    first_common as int,
+                    reduced_total as int,
+                );
+                arrangements_verus::lemma_saturated_u128_product(
+                    reduced_total,
+                    reduced_numerator,
+                );
+                let next_count = combinations_verus::binomial_count(
+                    pool as int,
+                    step as int + 1,
+                );
+                combinations_verus::saturation_specs_equal(next_count);
+                assert(next_total as int
+                    == combinations_verus::saturate_u128(next_count));
+            } else {
+                combinations_verus::saturated_binomial_prefix_step(
+                    pool,
+                    step,
+                    count,
+                    previous_total,
+                );
+                assert(pool as int - step as int >= step as int + 1)
+                    by (nonlinear_arith)
+                    requires step < count, count <= pool - count;
+                assert(reduced_numerator as int >= residual_denominator as int)
+                    by (nonlinear_arith)
+                    requires
+                        numerator as int >= initial_denominator as int,
+                        reduced_numerator as int * first_common as int
+                            == numerator as int,
+                        residual_denominator as int * first_common as int
+                            == initial_denominator as int,
+                        first_common > 0,
+                ;
+                assert(final_denominator == 1);
+                assert(second_common == residual_denominator);
+                assert(reduced_total as int * residual_denominator as int
+                    == u128::MAX as int);
+                assert(reduced_total as int > 0);
+                assert((reduced_total as int) * (reduced_numerator as int)
+                    >= u128::MAX as int) by (nonlinear_arith)
+                    requires
+                        reduced_total as int * residual_denominator as int
+                            == u128::MAX as int,
+                        reduced_numerator as int >= residual_denominator as int,
+                        residual_denominator > 0,
+                ;
+                arrangements_verus::lemma_saturated_u128_product(
+                    reduced_total,
+                    reduced_numerator,
+                );
+                let next_count = combinations_verus::binomial_count(
+                    pool as int,
+                    step as int + 1,
+                );
+                combinations_verus::saturation_specs_equal(next_count);
+                assert(arrangements_verus::saturate_u128(
+                    reduced_total as int * reduced_numerator as int,
+                ) == u128::MAX as int);
+                assert(next_total as int == u128::MAX as int);
+            }
+        }
+        total = next_total;
         step += 1;
         remaining -= 1;
     }

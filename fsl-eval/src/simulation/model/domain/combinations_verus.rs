@@ -236,10 +236,100 @@ pub proof fn binomial_three_closed_form(n: int)
     }
 }
 
-proof fn saturation_specs_equal(value: int)
+pub proof fn saturation_specs_equal(value: int)
     ensures saturate_u128(value) == arrangements_verus::saturate_u128(value),
 {
     assert(saturate_u128(value) == arrangements_verus::saturate_u128(value));
+}
+
+pub proof fn binomial_count_non_decreasing(n: int, k: int)
+    requires 0 <= k, 2 * (k + 1) <= n,
+    ensures binomial_count(n, k + 1) >= binomial_count(n, k),
+{
+    binomial_nonnegative(n, k);
+    binomial_transition(n, k);
+    assert(n - k >= k + 1) by (nonlinear_arith)
+        requires 2 * (k + 1) <= n;
+    assert(binomial_count(n, k + 1) >= binomial_count(n, k))
+        by (nonlinear_arith)
+        requires
+            binomial_count(n, k) >= 0,
+            n - k >= k + 1,
+            k + 1 > 0,
+            binomial_count(n, k) * (n - k)
+                == binomial_count(n, k + 1) * (k + 1),
+    ;
+}
+
+pub proof fn saturated_binomial_prefix_step(
+    pool: u128,
+    step: u128,
+    count: u128,
+    total: u128,
+)
+    requires
+        step < count,
+        count <= pool - count,
+        total == u128::MAX,
+        total as int == saturate_u128(binomial_count(pool as int, step as int)),
+    ensures
+        saturate_u128(binomial_count(pool as int, step as int + 1))
+            == u128::MAX as int,
+{
+    let current = binomial_count(pool as int, step as int);
+    let next = binomial_count(pool as int, step as int + 1);
+    assert(2 * (step as int + 1) <= pool as int) by (nonlinear_arith)
+        requires step < count, count <= pool - count;
+    binomial_count_non_decreasing(pool as int, step as int);
+    assert(next >= current);
+    assert(current >= u128::MAX as int) by {
+        if current < u128::MAX as int {
+            assert(saturate_u128(current) == current);
+            assert(total as int == current);
+            assert(false);
+        }
+    }
+    assert(next >= u128::MAX as int);
+    assert(saturate_u128(next) == u128::MAX as int);
+}
+
+pub proof fn binomial_exact_step_product(
+    pool: int,
+    step: int,
+    current: int,
+    reduced_numerator: int,
+    residual_denominator: int,
+    first_common: int,
+    reduced_total: int,
+)
+    requires
+        0 <= step < pool,
+        current == binomial_count(pool, step),
+        first_common > 0,
+        residual_denominator > 0,
+        reduced_numerator * first_common == pool - step,
+        residual_denominator * first_common == step + 1,
+        reduced_total * residual_denominator == current,
+    ensures
+        reduced_total * reduced_numerator
+            == binomial_count(pool, step + 1),
+{
+    binomial_transition(pool, step);
+    let next = binomial_count(pool, step + 1);
+    assert(current * reduced_numerator == next * residual_denominator)
+        by (nonlinear_arith)
+        requires
+            current * (pool - step) == next * (step + 1),
+            reduced_numerator * first_common == pool - step,
+            residual_denominator * first_common == step + 1,
+            first_common > 0,
+    ;
+    assert(reduced_total * reduced_numerator == next) by (nonlinear_arith)
+        requires
+            current * reduced_numerator == next * residual_denominator,
+            reduced_total * residual_denominator == current,
+            residual_denominator > 0,
+    ;
 }
 
 pub proof fn small_binomial_two_saturates(
