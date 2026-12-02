@@ -183,9 +183,6 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
     assert!(expansion.undefined.is_some(), "one guard is undefined");
     assert!(expansion.refused.is_some(), "another guard is refused");
     let clause_node = &refused.package.graph().temporal_clauses()[0];
-    let letters = system
-        .clause_letters(clause_node)
-        .expect("the claim has letters");
     let check = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
@@ -1487,9 +1484,7 @@ pub(crate) fn verdict_within(
     max_clocks: std::num::NonZeroU64,
     certificate: &Certificate,
 ) -> ZoneCertificateVerdict {
-    let system = world.system();
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())

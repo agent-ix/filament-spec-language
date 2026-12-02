@@ -20,7 +20,7 @@ use fsl_replay::{
     CertEdge, CertNode, Components, DivergenceWitness, DivergentTarget, LuBounds, NonZeno,
     SilentMove, StateGraphCertificateForm, StateGraphPart, Zone, ZoneCertificate,
 };
-use fsl_route::deadlock::{ItemObligation, ObligationKind};
+use fsl_route::deadlock::ItemObligation;
 use num_bigint::BigInt;
 
 #[cfg(test)]

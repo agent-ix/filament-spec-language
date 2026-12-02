@@ -1010,9 +1010,7 @@ pub(crate) fn check_over(
     certificate: &Certificate,
     limits: CertificateCheckLimits,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
-    let system = world.system();
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     let item = match certificate.obligation.kind {
         ObligationKind::DeadlockFreedom => CertifiedItem::DeadlockFreedom,
         ObligationKind::TimeLockFreedom => CertifiedItem::TimeLockFreedom,

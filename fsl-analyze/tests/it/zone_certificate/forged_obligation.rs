@@ -78,9 +78,7 @@ fn f2_obligation_named_for_another_clause_is_rejected() {
     let forged = proved(run(&world, 1, ObligationKind::Authored(a.clone())));
     assert_eq!(forged.obligation.kind, ObligationKind::Authored(a.clone()));
 
-    let system = world.system();
     let node = &clauses[1];
-    let letters = system.clause_letters(node).expect("letters");
     let check_as_b = |certificate: &Certificate| {
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
