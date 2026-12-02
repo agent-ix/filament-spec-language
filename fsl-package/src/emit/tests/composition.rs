@@ -996,9 +996,18 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
             .structural_key_at(expected_position)
             .expect("the foreign clause exists in its own graph");
         assert!(owner.term(clause_held_id).is_some());
-        let clause_dependency_held_id = admitted
-            .resolve_node_held(position, &guarantee.clause)
-            .expect("resolve the composition's foreign operand slots");
+        let clause_dependency_held_id = filament_contract_model::resolve_held_id(
+            &guarantee.clause,
+            filament_contract_model::HeldIn::NodeKey {
+                row: admitted
+                    .resolved_graph()
+                    .operand_rows
+                    .get(position)
+                    .expect("the composition's actual holder row"),
+                keys: admitted.structural_keys(),
+            },
+        )
+        .expect("resolve the composition's foreign operand slots");
         assert_eq!(clause_dependency_held_id.package.as_ref(), *identity);
         assert_eq!(
             owner.structural_key(&clause_dependency_held_id),
