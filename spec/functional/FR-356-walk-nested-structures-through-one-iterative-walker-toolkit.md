@@ -172,6 +172,26 @@ a hand-written stack in each walk.
     criteria (`located`, `navigated`, `post_targets`, `reads_witnessed` and
     `step_value::decode`) join this item when their tests land.
 
+12. **Recursion inventory.** `arch-lint recursion-scan --fsl <workspace>`
+    SHALL report syntactic production recursion candidates in stable order,
+    including direct function recursion, statically resolved mutual call
+    cycles, and named aggregate ownership cycles through `Box`, `Vec`,
+    `Option` and `Arc`. An explicit `Drop` does not suppress an ownership
+    finding. The scanner SHALL compare candidates to a checked-in allowlist
+    with a concrete, typed reason for each permitted candidate, failing on
+    unknown candidates, stale or duplicate entries, malformed evidence and
+    source parse failures. The inventory is a syntactic guard, not a proof
+    about dynamic dispatch, macros or external crate bodies. Syn's parser,
+    default Visit delegation and generated Drop are outside the scanner's
+    stack-safety scope; its own directory and use-tree walks use
+    `arch_lint::walk`.
+13. **Expression fold.** `fsl-forms::Expression::fold` SHALL visit every
+    arena node once in ascending `ExprId` order and return the root result.
+    Its callback receives the node and its children's cloneable results in
+    `ExprNode::children()` order. The traversal SHALL complete for a
+    100,000-deep expression on a 512 KiB stack. Callback code and dropping
+    callback results remain the caller's stack-safety responsibility.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -184,6 +204,9 @@ a hand-written stack in each walk.
 | FR-356-AC-9 | Each route FR-356 Behavior 10 lists has a test that runs a deep input through its public entry point on a thread with a 512 KiB stack, under limits raised to fit, and returns its result after its walk has descended the whole input, at the depth Behavior 10 states for it: 100,000 for monitor generation, the exact finite-horizon decision, the recording check, the statistical idle-clock route and the SMT certificate checker (AC-5's certificate half); 1,000 links for the analysis request, 200 for the statistical window, 400 for the operation-contract simulation and 200 strong-fairness levels for the zone-check liveness numbering. A route whose cost is super-linear in a dependency of the walk or in the route's own algorithm, and not in the walk this Block converts, may use a lower depth that the test states together with where that cost lies, provided the depth is past what the recursive code survives on the same stack: the test, run on the parent commit of the change that made the walk iterative, overflows that stack at that depth, or, where the test states it, the same test on current code with the recursive bodies swapped back in does (the statistical window and the zone-check liveness numbering). A limit outcome is not a pass. | Test (TC-902) |
 | FR-356-AC-10 | A walk in `fsl-command`, `fsl-string-edge`, `tools/arch-lint` or `xtask` over a JSON value, a checked term, a formula or TL node arena, a refusal chain, a Rust syntax tree built directly, a token stream, a module, alias or re-export graph, or a directory tree runs on `filament-walk` (or, for a linear chain, a loop with no pending list). On a thread with a 512 KiB stack, a 100,000-deep input (2,000 levels for module-file trees) returns the expected value TC-3246 states for it. A directory tree, as deep as its path allows (its level count derived from the host's `PATH_MAX`, 1,024 bytes on macOS, iOS and the BSDs and 4,096 elsewhere, less the temporary directory's measured length and a 64-byte margin; fewer than 300 levels fails the test), returns its expected value on a stack of 42 bytes per level, rounded up to 16 KiB and at most 64 KiB. Out of scope: syn's own recursion (its parser, the `syn::visit` default traversal and its derived `Drop`, `Clone` and `Debug`). The shared walks keep the behaviour of the copies they replace: the directory walk lists files in path order, lists a symbolic link without following it and names a path it cannot read; the meta-list split reads exactly the members syn's `parse_terminated` reads and fails where it fails; and a module walk refuses a `#[path]` cycle at the declaration that closes it, naming that file. | Test (TC-3246, TC-3247) |
 | FR-356-AC-11 | Each walk of FR-356 Behavior 11, except the five fsl-eval walks named after this table, has a test that compares it on generated inputs with the recursive body it replaced, kept as a test oracle: the same result, the same refusal and the same order of the side effects the walk makes. Each also has a test that runs it on a thread with a 512 KiB stack over an input 100,000 deep, or at a lower depth that the test states together with the super-linear cost that sets it, and returns its result. | Test (TC-902) |
+
+| FR-356-AC-12 | The scanner reports direct functions, statically resolved call cycles and recursive owning types, including cycles through non-generic aliases and explicit in-crate use renames. Call resolution covers same-module bare free calls, `self`/`Self` method calls, and explicit `crate`, `self`, `super` and module-relative paths to local functions; lexical value bindings suppress bare calls. Dynamic dispatch, generic alias expansion, glob imports, cfg-dependent resolution and macro bodies are out of scope. Test-only modules and functions, test/fuzz/fixture/generated/vendor paths and the test-only workspace members listed in TC-3301 are excluded. Each finding has a stable kind, item path and workspace-relative source path, plus a one-based line. Unknown candidates, duplicate identities, stale or duplicate allowances, unparseable Rust or JSON, unknown allowance fields, invalid reason codes and mismatched or empty typed evidence fail. The allowed reason codes are `depth_guard`, `structurally_bounded_input`, `tail_or_iterative_equivalent` and `test_only`, with evidence prefixed `guard:`, `bound:`, `iterative:` and `test_only:` respectively and naming the concrete guard, bound, helper or policy. | Test |
+| FR-356-AC-13 | An expression fold visits IDs in exact ascending order, preserves branching and variadic child-result order, and returns the root result. A non-recursive callback folds a 100,000-deep expression on a thread with a 512 KiB stack to its expected node count. The existing expression builder refuses shared child IDs, so every node occurs once in its parent's child positions. | Test |
 
 Until ADR-030 slice 1 deletes the S2 forms and S3 checker depth caps, a
 fuzz input nested deeper than either cap ends in that cap's limit outcome,
