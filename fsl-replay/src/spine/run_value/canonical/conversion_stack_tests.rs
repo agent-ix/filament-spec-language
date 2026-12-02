@@ -279,8 +279,13 @@ fn a_later_map_refusal_releases_actual_completed_deep_conversion_children() {
         assert_eq!(format!("{actual:?}"), format!("{expected_native:?}"));
         let mut canonical_parent = ConvertedJson(canonical_shallow);
         canonical_parent.0["entries"][0]["value"] = canonical.take();
-        let actual = convert(&forms, &canonical_parent.0, &ty, u64::MAX, false, false).0
-            .expect_err("later canonical entry refuses after the completed child");
+        let actual = match convert(&forms, &canonical_parent.0, &ty, u64::MAX, false, false).0 {
+            Err(error) => error,
+            Ok(value) => {
+                fsl_foundation::node_wire::discard_node_json(value);
+                panic!("later canonical entry must refuse after the completed child");
+            }
+        };
         assert_eq!(actual, expected_canonical);
     }).expect("small-stack worker starts").join().expect("pending deep owners release normally on the later refusal");
 }
