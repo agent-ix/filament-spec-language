@@ -1149,27 +1149,33 @@ pub(crate) fn package_composition_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
     admitted: std::sync::Arc<AdmittedPackage>,
-    family: Option<fsl_semantics::check::DeclarationFamily>,
-    packages: &'a PackageInput,
-    routed: Option<RequirementItem>,
-    (emit, read): (EmitLimits, fsl_package::V2ReadLimits),
-    target: CompositionTarget,
+    input: PackageCompositionProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
         index,
-        family,
+        input.family,
         Capability::Composition,
         backend.as_str(),
         ProviderWork {
             package: WorkPackage::Admitted(admitted),
             shared: None,
-            packages,
-            routed,
-            emit,
-            read,
-            selection: ProviderSelection::Composition(target),
+            packages: input.packages,
+            routed: input.routed,
+            emit: input.emit,
+            read: input.read,
+            selection: ProviderSelection::Composition(input.target),
         },
     )
+}
+
+/// What [`package_composition_provider_item`] builds an item from.
+pub(crate) struct PackageCompositionProviderInput<'a> {
+    pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
+    pub(crate) packages: &'a PackageInput,
+    pub(crate) routed: Option<RequirementItem>,
+    pub(crate) emit: EmitLimits,
+    pub(crate) read: fsl_package::V2ReadLimits,
+    pub(crate) target: CompositionTarget,
 }
 
 /// What [`package_provider_item`] builds an item from.

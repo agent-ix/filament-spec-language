@@ -4006,22 +4006,25 @@ impl<'a> WorkInputs<'_, 'a> {
                             item.request_index,
                             backend.id(),
                             std::sync::Arc::clone(admitted),
-                            family,
-                            self.binding.packages,
-                            routed,
-                            (self.limits.emit, self.limits.read),
-                            crate::provider::CompositionTarget::new(
-                                item.claim.clone(),
-                                form.premises.clone(),
-                                form.assumptions.clone(),
-                                form.components.clone(),
-                            )
-                            .with_declared_mismatch(
-                                self.declared_mismatches
-                                    .get(&item.request_index)
-                                    .cloned()
-                                    .flatten(),
-                            ),
+                            crate::provider::PackageCompositionProviderInput {
+                                family,
+                                packages: self.binding.packages,
+                                routed,
+                                emit: self.limits.emit,
+                                read: self.limits.read,
+                                target: crate::provider::CompositionTarget::new(
+                                    item.claim.clone(),
+                                    form.premises.clone(),
+                                    form.assumptions.clone(),
+                                    form.components.clone(),
+                                )
+                                .with_declared_mismatch(
+                                    self.declared_mismatches
+                                        .get(&item.request_index)
+                                        .cloned()
+                                        .flatten(),
+                                ),
+                            },
                         )
                     }
                     _ => AnalyzeItem::unadapted(item.request_index, item.kind, family),
