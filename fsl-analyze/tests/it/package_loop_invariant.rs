@@ -141,23 +141,32 @@ fn a_literal_invariant_does_not_evaluate_its_application_variant() {
     assert_eq!(package.stdout, source.stdout);
 }
 
-/// Application invariants and termination keep their named typed refusal.
-#[trace("TC-2022", "FR-730", "FR-850", "FR-940")]
+/// An application invariant executes; a maximum-bounded repeat has no
+/// termination obligation, so selecting that kind retains its source refusal.
+#[trace("TC-2022", "FR-730-AC-1", "FR-1048-AC-4")]
 #[test]
-fn unsupported_loop_proofs_refuse_by_name_before_model_execution() {
+fn application_invariants_execute_and_bounded_termination_is_inapplicable() {
     for (invariant, kind) in [("1 = 1", "loop-invariant"), ("true", "loop-termination")] {
         let ws = Workspace::new(&format!("package-loop-unsupported-{kind}"));
         let path = request(&ws, invariant, "1", "false", kind);
+        let source = analyze(&path);
         let package = package_after_source_deletion(&ws, &path);
-        assert_eq!(package.exit, 21, "{}", package.document());
-        let document = package.document();
-        assert_eq!(document["items"], json!([]), "{document}");
-        let serialized = document.to_string();
-        assert!(serialized.contains("unsupported_construct"), "{document}");
-        assert!(
-            serialized.contains(&format!("names the {kind} family")),
-            "{document}"
-        );
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], source.document()["items"]);
+        let item = package.item(0);
+        if kind == "loop-invariant" {
+            assert_eq!(label(&item), "proved", "{item}");
+        } else {
+            assert_eq!(item["category"], "refusal", "{item}");
+            assert_eq!(
+                item["record"]["diagnostic"]["code"], "invalid_capability",
+                "{item}"
+            );
+            assert_eq!(
+                item["record"]["diagnostic"]["cause"], "inapplicable-kind",
+                "{item}"
+            );
+        }
     }
 }
 

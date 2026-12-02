@@ -178,7 +178,10 @@ pub use bare::{
     IdentityMember, IdentityWitnessRefusal, ReadIdentityRows, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
-pub use bare_slot::{BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure};
+pub use bare_slot::{
+    BareProtocolProof, BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure,
+    ProtocolProofKind,
+};
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
 pub use bare_state_graph::BareStatePredicate;

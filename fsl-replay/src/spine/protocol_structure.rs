@@ -4,6 +4,7 @@
 //! It sits in `spine`, the checked route, because it takes a
 //! `CheckedPackageV2` (ADR-032 CK-3).
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_contract_model::{
@@ -229,6 +230,7 @@ impl<'p> Reader<'p> {
     /// Record the events of `id` (already pushed onto `within`) and name its
     /// children, in the order they are walked.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-1048-AC-2")]
     fn visit(
         &mut self,
         id: &CheckedNodeId,
@@ -341,6 +343,7 @@ impl<'p> Reader<'p> {
             ControlBody::Attempt { .. }
             | ControlBody::Recommend { .. }
             | ControlBody::Effect { .. }
+            | ControlBody::Event { .. }
             | ControlBody::Check { .. }
             | ControlBody::Fence { .. } => {
                 let operation = control_operation(node)?;
