@@ -52,28 +52,27 @@ fn r58_a_stutter_failure_forged_for_a_true_refinement_is_not_reproduced() {
 }
 
 /// Same-named declarations in another checked owner cannot supply the
-/// mapping: the native subject's owner maps the initial value to zero.
+/// mapping: a commit increments `value`, while `tmpA` stays at zero.
 #[trace("FR-1051-AC-16")]
 #[test]
 fn a_foreign_same_named_mapping_cannot_refute_the_native_refinement() {
     let source = cas_refines_counter();
-    let changed = source.replace("value = self.value;", "value = 1;");
+    let changed = source.replace("value = self.value;", "value = self.tmpA;");
     assert_ne!(source, changed);
     let foreign = World::new(&changed);
     let forged = counterexample(check(&cas(&foreign)));
     assert!(matches!(
         forged.refinement,
-        Some(RefinementFailure::InitialNotAbstract { initial: 0 })
+        Some(RefinementFailure::NoAbstractMatch { position: 2 })
     ));
-    assert!(forged.prefix.is_empty());
+    assert_eq!(forged.prefix.len(), 2);
     assert!(matches!(
-        replay(&cas(&foreign), &forged)
-            .expect("the foreign claim's honest initial failure replays"),
+        replay(&cas(&foreign), &forged).expect("the foreign claim's honest commit failure replays"),
         RefinementTraceSettlement::Reproduced { .. }
     ));
     let native = World::new(&source);
     assert!(matches!(
-        replay(&cas(&native), &forged).expect("the native initial binding admits"),
+        replay(&cas(&native), &forged).expect("the native claim admits the same genuine steps"),
         RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
     ));
 }
