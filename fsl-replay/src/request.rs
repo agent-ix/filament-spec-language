@@ -1591,6 +1591,23 @@ mod tests {
         assert!(
             ReplayRequest::decode(non_function.clone(), crate::ReplayLimits::default()).is_ok()
         );
+
+        let mut non_function_product_invocation = wire(1);
+        non_function_product_invocation.replay_target =
+            RequestTargetWire::frame_operation(frame_target());
+        non_function_product_invocation.source_invocation = None;
+        non_function_product_invocation.invocation = Some(crate::test_invocation_ref());
+        assert!(matches!(
+            ReplayRequest::decode(
+                non_function_product_invocation,
+                crate::ReplayLimits::default()
+            ),
+            Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/invocation",
+                cause: InvocationIdentityCause::Unknown,
+            })
+        ));
+
         non_function.invocation = Some(crate::test_invocation_ref());
         non_function.source_invocation = Some(crate::test_invocation_ref());
         assert!(matches!(
