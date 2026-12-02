@@ -13616,7 +13616,8 @@ fn component_target_packages(
     "FR-869-AC-11",
     "FR-531-AC-65",
     "FR-531-AC-67",
-    "FR-531-AC-68"
+    "FR-531-AC-68",
+    "NFR-141-AC-29"
 )]
 fn write_index_segments(
     input: IndexSegmentInput<'_>,
@@ -13635,6 +13636,7 @@ fn write_index_segments(
         interned_aliases,
         foreign,
     } = input;
+    let has_foreign_positions = !foreign.positions.is_empty();
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_operand = |segment: &Segment| matches!(segment, Segment::Node(_));
     // `write_external_keys` has already converted foreign dependency
@@ -13760,7 +13762,7 @@ fn write_index_segments(
                             &holder,
                             id,
                             target_packages.get(&id_key).map(|package| package.as_ref()),
-                            key != &id_key,
+                            has_foreign_positions && key != &id_key,
                         )?;
                         if seen.insert(keys.key(id).map_err(invariant)?) {
                             changes.push((id.clone(), new.clone()));
@@ -13834,7 +13836,7 @@ fn write_index_segments(
                     &holder,
                     id,
                     target_packages.get(&id_key).map(|package| package.as_ref()),
-                    key != &id_key,
+                    has_foreign_positions && key != &id_key,
                 ) {
                     Ok(replacement) => {
                         #[cfg(feature = "test-support")]
