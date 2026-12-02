@@ -7861,7 +7861,9 @@ fn digital_workload_choices(
                 free: free
                     .iter()
                     .zip(&chosen)
-                    .map(|(window, delay)| (window.identity.clone(), *delay))
+                    .map(|(window, delay)| {
+                        (window.identity.clone(), crate::FreeDelay::Tick(*delay))
+                    })
                     .collect(),
             };
             if let Some(index) = options.iter().position(|seen| same_choice(seen, &option)) {

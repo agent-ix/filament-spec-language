@@ -41,7 +41,26 @@ pub struct FreeDelayRow {
     pub given: Vec<(ScheduledIdentity, u64)>,
     /// Each racing identity whose delay no distribution gives, with the delay
     /// the scheduler chooses for it.
-    pub free: Vec<(ScheduledIdentity, u64)>,
+    pub free: Vec<(ScheduledIdentity, FreeDelay)>,
+}
+
+/// A free delay on the document's route: an integer tick on the digital
+/// route, or a symbolic class of the region race chain.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum FreeDelay {
+    /// Integer digital units.
+    Tick(u64),
+    /// Region time successors and the dense ordering within that class.
+    Class(ClassDelta),
+}
+
+/// A class delta in a region race (FR-204 "Class rows").
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ClassDelta {
+    /// Number of symbolic time successors from the race's starting region.
+    pub steps: u32,
+    /// Dense rank among identities that choose the same open class.
+    pub rank: u32,
 }
 
 /// FR-196's canonical `schedule`, `[operation,receiver,arguments]`, of one
@@ -331,7 +350,7 @@ pub struct FreeDelayActionRow {
     /// The given racing identities with their drawn delays.
     pub given: Vec<(Schedule, u64)>,
     /// The free racing identities with the scheduler's delays.
-    pub free: Vec<(Schedule, u64)>,
+    pub free: Vec<(Schedule, FreeDelay)>,
 }
 
 /// FR-196's closed canonical semantic action body.
@@ -382,20 +401,23 @@ impl ProductAction {
         system: &ModelSystem<'_>,
         rows: &[FreeDelayRow],
     ) -> Result<Self, ProductActionError> {
-        let pairs = |list: &[(ScheduledIdentity, u64)]| {
+        fn pairs<T: Copy>(
+            system: &ModelSystem<'_>,
+            list: &[(ScheduledIdentity, T)],
+        ) -> Result<Vec<(Schedule, T)>, ProductActionError> {
             let mut pairs = list
                 .iter()
                 .map(|(identity, delay)| Ok((Schedule::of(system, identity)?, *delay)))
                 .collect::<Result<Vec<_>, ProductActionError>>()?;
             pairs.sort_by(|left, right| left.0.cmp(&right.0));
             Ok::<_, ProductActionError>(pairs)
-        };
+        }
         let mut body = rows
             .iter()
             .map(|row| {
                 Ok(FreeDelayActionRow {
-                    given: pairs(&row.given)?,
-                    free: pairs(&row.free)?,
+                    given: pairs(system, &row.given)?,
+                    free: pairs(system, &row.free)?,
                 })
             })
             .collect::<Result<Vec<_>, ProductActionError>>()?;
@@ -473,7 +495,7 @@ impl ProductAction {
                     .map(|row| match array(row)?.as_slice() {
                         [given, free] => Ok(FreeDelayActionRow {
                             given: pairs(*given)?,
-                            free: pairs(*free)?,
+                            free: free_pairs(*free)?,
                         }),
                         _ => Err(ProductActionRefusal::Shape),
                     })
@@ -528,6 +550,45 @@ fn pairs(node: NodeRef<'_>) -> Result<Vec<(Schedule, u64)>, ProductActionRefusal
             return Err(ProductActionRefusal::ScheduleOrder);
         }
         pairs.push((schedule, decimal(*delay)?));
+    }
+    Ok(pairs)
+}
+
+#[implements("FR-204-AC-9", "FR-204-AC-11")]
+fn free_pairs(node: NodeRef<'_>) -> Result<Vec<(Schedule, FreeDelay)>, ProductActionRefusal> {
+    let mut pairs: Vec<(Schedule, FreeDelay)> = Vec::new();
+    for pair in array(node)? {
+        let members = array(pair)?;
+        let [schedule, delay] = members.as_slice() else {
+            return Err(ProductActionRefusal::Shape);
+        };
+        let schedule = Schedule::from_node(*schedule)?;
+        if pairs.last().is_some_and(|(last, _)| *last >= schedule) {
+            return Err(ProductActionRefusal::ScheduleOrder);
+        }
+        let delay = match delay.node() {
+            Node::String(_) => FreeDelay::Tick(decimal(*delay)?),
+            Node::Object(fields) => {
+                let mut steps = None;
+                let mut rank = None;
+                for (name, value) in fields {
+                    let slot = match name {
+                        "steps" => &mut steps,
+                        "rank" => &mut rank,
+                        _ => return Err(ProductActionRefusal::Shape),
+                    };
+                    *slot = Some(
+                        u32::try_from(decimal(value)?).map_err(|_| ProductActionRefusal::Delay)?,
+                    );
+                }
+                FreeDelay::Class(ClassDelta {
+                    steps: steps.ok_or(ProductActionRefusal::Shape)?,
+                    rank: rank.ok_or(ProductActionRefusal::Shape)?,
+                })
+            }
+            _ => return Err(ProductActionRefusal::Shape),
+        };
+        pairs.push((schedule, delay));
     }
     Ok(pairs)
 }
@@ -609,7 +670,24 @@ impl Encode for View<'_> {
                 for row in *rows {
                     writer.begin_array()?;
                     write_pairs(writer, &row.given)?;
-                    write_pairs(writer, &row.free)?;
+                    writer.begin_array()?;
+                    for (schedule, delay) in &row.free {
+                        writer.begin_array()?;
+                        schedule.encode_into(writer)?;
+                        match delay {
+                            FreeDelay::Tick(ticks) => writer.string(&ticks.to_string())?,
+                            FreeDelay::Class(class) => {
+                                writer.begin_object()?;
+                                writer.name("rank")?;
+                                writer.string(&class.rank.to_string())?;
+                                writer.name("steps")?;
+                                writer.string(&class.steps.to_string())?;
+                                writer.end_object()?;
+                            }
+                        }
+                        writer.end_array()?;
+                    }
+                    writer.end_array()?;
                     writer.end_array()?;
                 }
                 writer.end_array()?;
@@ -845,8 +923,8 @@ impl FreeDelaysRace {
     fn free_row(
         &self,
         row: usize,
-        pairs: &[(Schedule, u64)],
-    ) -> Result<Vec<(ScheduledIdentity, u64)>, ProductActionRefusal> {
+        pairs: &[(Schedule, FreeDelay)],
+    ) -> Result<Vec<(ScheduledIdentity, FreeDelay)>, ProductActionRefusal> {
         if pairs.len() != self.free.len() {
             return Err(ProductActionRefusal::FreeIdentities { row });
         }
@@ -857,7 +935,10 @@ impl FreeDelaysRace {
                 if racer.schedule != *schedule {
                     return Err(ProductActionRefusal::FreeIdentities { row });
                 }
-                if !racer.window.contains(delay) {
+                let FreeDelay::Tick(ticks) = delay else {
+                    return Err(ProductActionRefusal::FreeOutsideWindow { row });
+                };
+                if !racer.window.contains(ticks) {
                     return Err(ProductActionRefusal::FreeOutsideWindow { row });
                 }
                 Ok((racer.identity.clone(), *delay))
@@ -910,7 +991,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [vec![9], vec![10]]
         );
-        assert_eq!(parsed[1].free[0].1, 2);
+        assert_eq!(parsed[1].free[0].1, FreeDelay::Tick(2));
     }
 
     #[trace("TC-631", "FR-196-AC-14")]

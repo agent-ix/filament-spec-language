@@ -512,7 +512,15 @@ fn operations(
             let [row] = rows.as_slice() else {
                 return None;
             };
-            let delays = || row.given.iter().chain(&row.free);
+            let free = row
+                .free
+                .iter()
+                .map(|(schedule, delay)| match delay {
+                    crate::FreeDelay::Tick(ticks) => Some((schedule.clone(), *ticks)),
+                    crate::FreeDelay::Class(_) => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let delays = || row.given.iter().chain(&free);
             let least = delays().map(|(_, delay)| *delay).min()?;
             let stated = whole(least).div(&whole(subject.grid))?;
             if !(workload && running && silent && step.elapsed == stated) {

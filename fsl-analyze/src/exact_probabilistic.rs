@@ -265,7 +265,7 @@ pub fn decide_reset_process_for_test(
 ) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
     decide_reset_process(product, terminal, objective, limits, cancel)
 }
-pub use fsl_replay::FreeDelayRow;
+pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
 pub(crate) use route::{
     every_delay_free, every_delay_given, region_product, timed_route, TimedRoute,

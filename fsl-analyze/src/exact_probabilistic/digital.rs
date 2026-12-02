@@ -6155,7 +6155,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 )?;
                 let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
                     given: drawn.clone(),
-                    free: chosen,
+                    free: chosen
+                        .into_iter()
+                        .map(|(id, ticks)| (id, fsl_replay::FreeDelay::Tick(ticks)))
+                        .collect(),
                 }]);
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();
