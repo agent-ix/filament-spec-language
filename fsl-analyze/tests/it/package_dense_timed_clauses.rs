@@ -102,7 +102,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
-    use fsl_semantics::check::{FormulaNode, FormulaNodeId};
+    use fsl_semantics::check::FormulaNode;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let world = crate::timed_world::world(
@@ -141,7 +141,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
         .expect("direct dense input");
     let node = &world.package.graph().temporal_clauses()[0];
     let selected = bare.claim_name("Claim").expect("named clause");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("structural clause key"),
         filament_exact::Origin::new(
@@ -149,11 +149,16 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
             selected.occurrence.ordinal,
         ),
     );
-    let clause = input
-        .temporal_run_clause(&occurrence, 1000)
+    let (source_clause, clause) = input
+        .temporal_run_clause_with_source(&occurrence, 1000)
         .expect("package timed clause");
     assert_eq!(
         clause.over(),
+        source_clause.over(),
+        "the evaluator projection retains the source parameter identity"
+    );
+    assert_eq!(
+        source_clause.over(),
         node.clause().over(),
         "the genuine clause parameter identity"
     );
@@ -185,10 +190,16 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
     assert_eq!(package_states.len(), 1);
     assert_eq!(
         package
-            .state_key(&package_states[0])
+            .state_key(
+                &package_states[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("package state key"),
         source
-            .state_key(&source_states[0])
+            .state_key(
+                &source_states[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("source state key"),
         "the actual initial model states"
     );
@@ -197,7 +208,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
         if !matches!(formula, FormulaNode::Holds { .. }) {
             continue;
         }
-        let atom = FormulaNodeId::from_arena_index(index);
+        let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
         let mut source_meter = Meter::new(request.meter);
         let mut package_meter = Meter::new(request.meter);
         let expected = source_letters

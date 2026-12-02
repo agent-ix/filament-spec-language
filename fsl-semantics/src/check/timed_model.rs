@@ -1823,6 +1823,7 @@ impl TimedModel {
     /// clock places outside collection slots. Package readers attach the
     /// verified clock-place nodes in runtime field order after joining their
     /// provenance, then attach the admitted timed clauses.
+    #[implements("FR-940-AC-29")]
     pub(crate) fn direct_dense(
         model: &AdmittedModel,
         identity: String,

@@ -141,11 +141,17 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
         assert_eq!(
             source
                 .system()
-                .state_key(source_initial.discrete())
+                .state_key(
+                    source_initial.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("source state key"),
             package
                 .system()
-                .state_key(package_initial.discrete())
+                .state_key(
+                    package_initial.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("package state key"),
             "the clock remains in timed state, not a Value::Clock payload"
         );
@@ -192,11 +198,17 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             assert_eq!(
                 source
                     .system()
-                    .state_key(source_reset.discrete())
+                    .state_key(
+                        source_reset.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("source reset state key"),
                 package
                     .system()
-                    .state_key(package_reset.discrete())
+                    .state_key(
+                        package_reset.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("package reset state key"),
                 "reset selects the same Armed place at exactly 0 ms"
             );
