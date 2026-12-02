@@ -1682,7 +1682,7 @@ mod tests {
         assert_eq!(
             result.value.as_value()["outcome"],
             serde_json::json!({
-                "kind": "family_incomplete",
+                "kind": "incomplete",
                 "code": "unavailable_observation",
                 "cause": "missing-required-valuation",
                 "fields": {"dynamic-key": "field-value"},
