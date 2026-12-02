@@ -62,6 +62,10 @@ fn round_trip(doc: &Value, subsystem: bool) -> Value {
 }
 
 fn race(claims: &str) -> World {
+    race_from(claims, 1)
+}
+
+fn race_from(claims: &str, b_from: u32) -> World {
     model(
         &timed_world::document(
             &["x"],
@@ -71,7 +75,7 @@ fn race(claims: &str) -> World {
                 ("b", &["phase", "late"]),
             ],
         ),
-        "pre Start using v on M::Call::start { self.phase = 0 }\n\
+        &"pre Start using v on M::Call::start { self.phase = 0 }\n\
          post Started using v on M::Call::start { self.phase = 1 and self.inflight = true and self.x = 0 ms }\n\
          delay M::Call::start ~ discrete { 0 ms: 1 };\n\
          pre A using v on M::Call::a { self.phase = 1 }\n\
@@ -80,7 +84,8 @@ fn race(claims: &str) -> World {
          pre B using v on M::Call::b { self.phase = 1 and self.x >= 1 ms }\n\
          post BFinished using v on M::Call::b { self.phase = 2 and self.late = true }\n\
          time invariant Racing when { self.phase = 1 } { self.x <= 3 ms }\n\
-         workload All on M { weight Call::start = 1; weight Call::a = 1; weight Call::b = 1; }\n",
+         workload All on M { weight Call::start = 1; weight Call::a = 1; weight Call::b = 1; }\n"
+             .replace("self.x >= 1 ms", &format!("self.x >= {b_from} ms")),
         claims,
     )
 }
@@ -107,12 +112,16 @@ fn mixed_elapsed_quantile_uses_the_complete_conditioned_race_kernel() {
     assert!(!witness.scheduler.is_empty());
 }
 
-#[trace("FR-203-AC-27", "FR-877-AC-20", "FR-921-AC-34")]
+#[trace("FR-203-AC-27")]
 #[test]
 fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root() {
-    let world =
-        race(&(quantile("Proved", "0.25", "<= 1 ms") + &quantile("Refuted", "0.75", "<= 1 ms")))
-            .with_initial_states(&[(2, false, false, false), (0, false, false, false)]);
+    let world = race_from(
+        &(quantile("Proved", "0.25", "<= 1 ms")
+            + &quantile("Refuted", "0.75", "<= 1 ms")
+            + &quantile("TightRefuted", "0.5", ">= 2 ms")),
+        2,
+    )
+    .with_initial_states(&[(2, false, false, false), (0, false, false, false)]);
     let system = world.system();
     let initials = system.initial();
     let model_keys = initials
@@ -166,21 +175,29 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
         assert_eq!(rows[0]["value"], expected);
     }
 
-    for compact in [false, true] {
+    // B cannot complete before two ms, so only A's one-ms draw completes
+    // strictly before two: mass1/2 gives signed maximum zero at q=1/2.
+    // That activating equality must not be masked by root zero's inactive zero.
+    for (name, mass, compact) in [
+        ("Refuted", ratio(1, 2), false),
+        ("Refuted", ratio(1, 2), true),
+        ("TightRefuted", ratio(1, 2), false),
+        ("TightRefuted", ratio(1, 2), true),
+    ] {
         let record = if compact {
-            settle_limited(&world, "Refuted", |limits| limits.max_witness_paths = 0)
+            settle_limited(&world, name, |limits| limits.max_witness_paths = 0)
         } else {
-            settle(&world, "Refuted")
+            settle(&world, name)
         };
         assert!(
             is_refuted(&record),
-            "nonzero root, compact={compact}: {record:#?}"
+            "{name} nonzero root, compact={compact}: {record:#?}"
         );
         let reproduced = record
             .probabilistic_counterexample
             .as_ref()
             .expect("independent replay accepts the selected original root");
-        assert_eq!(reproduced.mass().expect("mass"), &ratio(1, 2));
+        assert_eq!(reproduced.mass().expect("mass"), &mass);
         let witness = reproduced.evidence();
         assert_eq!(witness.subsystem.is_some(), compact);
         assert_eq!(witness.paths.is_empty(), compact);
