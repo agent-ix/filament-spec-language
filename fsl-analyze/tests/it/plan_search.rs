@@ -2796,6 +2796,8 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     let first = PlanView {
         states: &plan.states[..2],
         steps: &plan.steps[..1],
+        scenarios: &[],
+        probability: None,
     };
     let cost = rules.step_cost_typed(&first, 0).unwrap().unwrap();
     let total = rules
