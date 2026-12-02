@@ -530,7 +530,7 @@ fn an_exhausted_evaluation_meter_names_its_accounting_setting() {
 /// each completed plan, never refused.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-1")]
-#[ignore = "QSL-2874: positive-length canonical policy monitors remain required after wiring and lambda"]
+#[trace("FSpec-TC-1603", "FSpec-FR-803-AC-2")]
 fn a_non_safety_policy_is_evaluated_on_each_completed_plan() {
     let (exit, value) = plan(
         &plan_unit("Int[0, 3]", "", "Reach.length >= 1"),

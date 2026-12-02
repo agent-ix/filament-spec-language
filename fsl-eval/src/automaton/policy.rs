@@ -4,13 +4,14 @@
 use std::cell::RefCell;
 
 use filament_checked::model::temporal::{
-    Activation, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
+    Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
 use filament_exact::{
     CancelCause, Charge, ChargePoint, Incomplete, Meter, NodeKey, NodePathIter, Origin,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
+use ix_trace_rs::implements;
 use quire_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 
 use crate::policy_budget::{Budget, Output, Provision};
@@ -28,6 +29,7 @@ pub struct StepPolicy {
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Safety,
+    Eventually,
     Bounded { kind: BoundedKind, upper: u64 },
 }
 
@@ -36,6 +38,8 @@ enum Kind {
 pub enum PolicyState {
     /// The shared safety translation state.
     Safety(SafetyState),
+    /// Whether an origin `eventually holds(A)` has seen its witness.
+    Eventually(bool),
     /// The shared bounded translation state.
     Bounded(BoundedState),
 }
@@ -187,6 +191,7 @@ fn empty<S: Sink + ?Sized>(writer: &mut Writer<'_, S>) -> Result<(), Error> {
     writer.begin_array()?;
     writer.end_array()
 }
+#[implements("FR-1012-AC-1")]
 fn state<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
     budget: &Budget<'_>,
@@ -214,6 +219,15 @@ fn state<S: Sink + ?Sized>(
             }
             writer.end_array()?;
         }
+        PolicyState::Eventually(seen) => text(
+            writer,
+            budget,
+            if seen {
+                "eventually-seen"
+            } else {
+                "eventually-pending"
+            },
+        )?,
         PolicyState::Bounded(BoundedState::Accept) => text(writer, budget, "accept")?,
         PolicyState::Bounded(BoundedState::Reject) => text(writer, budget, "reject")?,
         PolicyState::Bounded(BoundedState::Open { remaining }) => {
@@ -232,7 +246,9 @@ fn state<S: Sink + ?Sized>(
             text(writer, budget, "positive")?;
             let window = match kind {
                 Kind::Bounded { kind, .. } => kind.window(),
-                Kind::Safety => return Err(Error::Serialize("bounded policy kind".into())),
+                Kind::Safety | Kind::Eventually => {
+                    return Err(Error::Serialize("bounded policy kind".into()))
+                }
             };
             text(writer, budget, window)?;
             decimal(writer, budget, remaining)?;
@@ -318,6 +334,7 @@ fn key(
 
 impl StepPolicy {
     /// Select only the canonical, capture-free origin step-counting shapes.
+    #[implements("FR-1012-AC-1")]
     pub fn new(clause: &CheckedTemporalClause) -> Option<Self> {
         if clause.profile() != TemporalProfile::InfiniteTrace
             || clause.activation() != Activation::Origin
@@ -332,15 +349,23 @@ impl StepPolicy {
                 kind: Kind::Safety,
             });
         }
+        if let Some(atom) = unbounded_eventually_atom(clause) {
+            return Some(Self {
+                atom,
+                kind: Kind::Eventually,
+            });
+        }
         let (kind, upper, atom) = closure_shape(clause)?;
         Some(Self {
             atom,
             kind: Kind::Bounded { kind, upper },
         })
     }
+    #[implements("FR-1012-AC-1")]
     fn owns(&self, state: PolicyState) -> bool {
         match (self.kind, state) {
             (Kind::Safety, PolicyState::Safety(_)) => true,
+            (Kind::Eventually, PolicyState::Eventually(_)) => true,
             (
                 Kind::Bounded { .. },
                 PolicyState::Bounded(BoundedState::Accept | BoundedState::Reject),
@@ -358,18 +383,21 @@ impl StepPolicy {
         self.atom
     }
     /// Whether the next position still needs the atom's actual value.
+    #[implements("FR-1012-AC-1")]
     pub fn reads(&self, before: Option<PolicyState>) -> bool {
         !matches!(
             before,
-            Some(PolicyState::Bounded(
-                BoundedState::Accept | BoundedState::Reject | BoundedState::Open { remaining: 0 }
-            ))
+            Some(PolicyState::Eventually(true))
+                | Some(PolicyState::Bounded(
+                    BoundedState::Accept | BoundedState::Reject | BoundedState::Open { remaining: 0 }
+                ))
         )
     }
-    /// Advance the shared safety or bounded control state by one real position.
+    /// Advance the shared safety, eventuality or bounded state by one position.
     ///
     /// # Errors
     /// An incompatible state or the original accounting/cancellation stop.
+    #[implements("FR-1012-AC-1")]
     pub fn advance(
         &self,
         before: Option<PolicyState>,
@@ -389,6 +417,10 @@ impl StepPolicy {
             (Kind::Safety, Some(PolicyState::Safety(before))) => {
                 PolicyState::Safety(SafetyState::read(Some(before), holds))
             }
+            (Kind::Eventually, None) => PolicyState::Eventually(holds),
+            (Kind::Eventually, Some(PolicyState::Eventually(seen))) => {
+                PolicyState::Eventually(seen || holds)
+            }
             (Kind::Bounded { kind, upper }, None) => {
                 PolicyState::Bounded(kind.decide(upper, holds))
             }
@@ -399,6 +431,7 @@ impl StepPolicy {
         })
     }
     /// A safety/deadline rejection excludes every continuation of this prefix.
+    #[implements("FR-1012-AC-1")]
     pub fn rejects(&self, value: PolicyState) -> bool {
         matches!(
             value,
@@ -418,6 +451,7 @@ impl StepPolicy {
     ///
     /// # Errors
     /// An incompatible state or the original accounting/cancellation stop.
+    #[implements("FR-1012-AC-1")]
     pub fn terminal(
         &self,
         value: PolicyState,
@@ -434,7 +468,9 @@ impl StepPolicy {
         .pay(Charge::new(ChargePoint::TemporalVisit))?;
         Ok(match value {
             PolicyState::Safety(SafetyState::Carried)
+            | PolicyState::Eventually(true)
             | PolicyState::Bounded(BoundedState::Accept) => true,
+            PolicyState::Eventually(false) => final_holds,
             PolicyState::Safety(SafetyState::Rejected)
             | PolicyState::Bounded(BoundedState::Reject | BoundedState::Idle) => false,
             PolicyState::Bounded(BoundedState::Open { remaining: 0 }) => matches!(
@@ -612,6 +648,7 @@ impl StepPolicy {
         }
         Ok(states)
     }
+    #[implements("FR-1012-AC-1")]
     fn read_state(
         &self,
         body: NodeRef<'_>,
@@ -631,6 +668,12 @@ impl StepPolicy {
                 } else {
                     SafetyState::Carried
                 }))
+            }
+            (Kind::Eventually, Some(Node::String("eventually-seen"))) => {
+                Ok(PolicyState::Eventually(true))
+            }
+            (Kind::Eventually, Some(Node::String("eventually-pending"))) => {
+                Ok(PolicyState::Eventually(false))
             }
             (Kind::Bounded { .. }, Some(Node::String("accept"))) => {
                 Ok(PolicyState::Bounded(BoundedState::Accept))
@@ -657,6 +700,23 @@ impl StepPolicy {
             _ => Err(PolicyStateError::Invalid),
         }
     }
+}
+
+#[implements("FR-1012-AC-1")]
+fn unbounded_eventually_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
+    let FormulaNode::Unary {
+        operator: UnaryTemporal::Eventually,
+        interval: None,
+        operand,
+    } = clause.formula().nodes().get(clause.formula().root().index())?
+    else {
+        return None;
+    };
+    matches!(
+        clause.formula().nodes().get(operand.index()),
+        Some(FormulaNode::Holds { .. })
+    )
+    .then_some(*operand)
 }
 fn take_count(input: &mut &[u8], budget: &Budget<'_>) -> Result<usize, PolicyStateError> {
     budget.work(input.len().min(8))?;
