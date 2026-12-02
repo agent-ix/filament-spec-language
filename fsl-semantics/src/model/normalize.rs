@@ -1897,18 +1897,6 @@ fn owned_member(owner: &DeclarationKey, member: MemberPath) -> OwnedMemberPath {
     }
 }
 
-/// Whether some record of `package` declares `key`, whatever its meaning.
-fn declares(package: &DomainPackage, key: &DeclarationKey) -> bool {
-    package.records.iter().any(|record| record.key() == key)
-}
-
-fn is_ordinary_object_type(package: &DomainPackage, key: &DeclarationKey) -> bool {
-    package.records.iter().any(|record| {
-        matches!(record, DomainPackageRecord::ObjectType(object)
-            if &object.key == key && object.interface_features.is_none())
-    })
-}
-
 /// A `malformed-declaration` cause at `key`'s node and `member`, retaining the
 /// node's FCD origin when the package kept one (FR-154: every declaration
 /// refusal keeps the node identity and its origin). A package built without
@@ -1941,30 +1929,26 @@ fn origin_of(
 /// Whether `value_type` names a declaration whose model meaning is no value
 /// type: an event type, state machine, process, persistence interface,
 /// namespace or systems interface (FR-208-AC-9).
-fn names_forbidden_value_meaning(package: &DomainPackage, value_type: &ValueTypeRef) -> bool {
+#[implements("FR-056-AC-22")]
+fn names_forbidden_value_meaning(index: &RecordIndex, value_type: &ValueTypeRef) -> bool {
     value_type.as_package().is_some_and(|key| {
-        package.records.iter().any(|record| {
-            record.key() == key
-                && match record {
-                    DomainPackageRecord::EventType(_)
-                    | DomainPackageRecord::StateMachine(_)
-                    | DomainPackageRecord::Process(_)
-                    | DomainPackageRecord::PersistenceInterface(_)
-                    | DomainPackageRecord::Namespace(_) => true,
-                    DomainPackageRecord::ObjectType(object) => object.interface_features.is_some(),
-                    _ => false,
-                }
-        })
+        index.is_event_type(key)
+            || index.is_state_machine(key)
+            || index.is_process(key)
+            || index.is_persistence_interface(key)
+            || index.is_namespace(key)
+            || index.is_interface_object_type(key)
     })
 }
 
 fn signature_type_refusal(
+    index: &RecordIndex,
     package: &DomainPackage,
     operation: &DeclarationKey,
     parameter: Option<(usize, &DeclarationKey)>,
     value_type: &ValueTypeRef,
 ) -> ModelRefusal {
-    let forbidden_meaning = names_forbidden_value_meaning(package, value_type);
+    let forbidden_meaning = names_forbidden_value_meaning(index, value_type);
     let position = parameter.map_or_else(
         || "result".to_owned(),
         |(_, key)| format!("parameter {}", key.node),
@@ -2030,6 +2014,7 @@ fn signature_type_refusal(
 /// already failed -- a node's own dangling references do not exempt it from
 /// also being reported as a duplicate key.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-1")]
 fn check_node<'a>(
     record: &'a DomainPackageRecord,
     index: &RecordIndex,
@@ -2130,7 +2115,7 @@ fn check_node<'a>(
                     ),
                 });
             }
-            if names_forbidden_value_meaning(domain_package, &member.value_type) {
+            if names_forbidden_value_meaning(index, &member.value_type) {
                 refusals.push(ModelRefusal {
                     code: Code::InvalidModelBinding,
                     cause: malformed_at(
@@ -2228,17 +2213,10 @@ fn check_node<'a>(
         }
         DomainPackageRecord::Process(_) => {}
         DomainPackageRecord::Clause(clause) => {
-            let operation_owner = domain_package
-                .records
-                .iter()
-                .find_map(|record| match record {
-                    DomainPackageRecord::OperationMember(operation)
-                        if operation.key == clause.owner =>
-                    {
-                        Some(&operation.owner)
-                    }
-                    _ => None,
-                });
+            let operation_owner = index
+                .is_operation_member(&clause.owner)
+                .then(|| index.member_owner(&clause.owner))
+                .flatten();
             let contract_owner = operation_owner.unwrap_or(&clause.owner);
             let container_meaning = if index.is_namespace(contract_owner) {
                 Some(crate::model::intake::meaning::NAMESPACE)
@@ -2285,20 +2263,12 @@ fn check_node<'a>(
                 && !index.is_state_machine(&clause.owner)
                 && container_meaning.is_none()
                 && !operation_owner.is_some_and(|owner| {
-                    is_ordinary_object_type(domain_package, owner)
+                    index.is_ordinary_object_type(owner)
                         || index.is_state_machine(owner)
-                        || domain_package.records.iter().any(|record| {
-                            matches!(record,
-                            DomainPackageRecord::Process(process) if &process.key == owner)
-                        })
+                        || index.is_process(owner)
                 })
-                && !domain_package.records.iter().any(|record| match record {
-                    DomainPackageRecord::ObjectType(object) => {
-                        object.key == clause.owner && object.interface_features.is_none()
-                    }
-                    DomainPackageRecord::Process(process) => process.key == clause.owner,
-                    _ => false,
-                })
+                && !index.is_ordinary_object_type(&clause.owner)
+                && !index.is_process(&clause.owner)
             {
                 refusals.push(ModelRefusal {
                     code: Code::DanglingReference,
@@ -2330,11 +2300,7 @@ fn check_node<'a>(
                             namespace.key.node, member.node
                         ),
                     });
-                } else if !domain_package
-                    .records
-                    .iter()
-                    .any(|record| record.key() == member)
-                {
+                } else if !index.declares(member) {
                     refusals.push(ModelRefusal {
                         code: Code::DanglingReference,
                         cause: ModelRefusalCause::UnknownMember {
@@ -2380,7 +2346,7 @@ fn check_node<'a>(
             // here; only a package value type is checked.
             for (position, parameter) in op.parameters.iter().enumerate() {
                 if let Some(value_type) = parameter.value_type.as_package() {
-                    if !is_ordinary_object_type(domain_package, value_type)
+                    if !index.is_ordinary_object_type(value_type)
                         && !domain_package.foreign.contains(value_type)
                         && !index.is_scalar_type(value_type)
                         && !index.is_variant_type(value_type)
@@ -2389,6 +2355,7 @@ fn check_node<'a>(
                         && !index.is_alias_or_sequence_type(value_type)
                     {
                         refusals.push(signature_type_refusal(
+                            index,
                             domain_package,
                             &op.key,
                             Some((position, &parameter.key)),
@@ -2399,7 +2366,7 @@ fn check_node<'a>(
             }
             if let Some(result) = &op.result {
                 if let Some(value_type) = result.value_type.as_package() {
-                    if !is_ordinary_object_type(domain_package, value_type)
+                    if !index.is_ordinary_object_type(value_type)
                         && !domain_package.foreign.contains(value_type)
                         && !index.is_scalar_type(value_type)
                         && !index.is_variant_type(value_type)
@@ -2408,6 +2375,7 @@ fn check_node<'a>(
                         && !index.is_alias_or_sequence_type(value_type)
                     {
                         refusals.push(signature_type_refusal(
+                            index,
                             domain_package,
                             &op.key,
                             None,
@@ -2516,7 +2484,7 @@ fn check_node<'a>(
                     if index.is_object_type(&end.type_identity) {
                         continue;
                     }
-                    if !declares(domain_package, &end.type_identity) {
+                    if !index.declares(&end.type_identity) {
                         let member = MemberPath::new(MemberRoot::Relationship).name(label);
                         refusals.push(ModelRefusal {
                             code: Code::MissingDeclaration,
@@ -2575,7 +2543,7 @@ fn check_node<'a>(
         // and one naming nothing refuses `missing_declaration`/`missing-name`.
         DomainPackageRecord::Population(population) => {
             for (position, type_name) in population.member_types.iter().enumerate() {
-                if !index.is_object_type(type_name) && declares(domain_package, type_name) {
+                if !index.is_object_type(type_name) && index.declares(type_name) {
                     refusals.push(ModelRefusal {
                         code: Code::InvalidModelBinding,
                         cause: malformed_at(
@@ -4841,7 +4809,7 @@ mod tests {
     }
 
     /// Record values are operation signature types; declaration members are not.
-    #[trace("FR-103-AC-6", "FSpec-TC-235")]
+    #[trace("FR-056-AC-22", "FR-103-AC-6", "FSpec-TC-235")]
     #[test]
     fn operation_signature_admits_records_and_refuses_non_type_names() {
         use crate::model::domain_package::{
@@ -4862,6 +4830,7 @@ mod tests {
             "model.Absent",
             "model.Order/id",
             "model.Related",
+            "model.Interface",
         ] {
             let value_type = ValueTypeRef::Package(DeclarationKey::fixture(type_name));
             let end = RelationshipEnd {
@@ -4871,6 +4840,12 @@ mod tests {
             };
             let package = package(vec![
                 object_type("model.Order", &[]),
+                DomainPackageRecord::ObjectType(crate::model::domain_package::ObjectTypeRecord {
+                    key: DeclarationKey::fixture("model.Interface"),
+                    interface_features: Some(Vec::new()),
+                    abstract_type: false,
+                    supertypes: Vec::new(),
+                }),
                 field("model.Order/id", "model.Order"),
                 DomainPackageRecord::RecordValueType(RecordValueTypeRecord {
                     key: DeclarationKey::fixture("model.Amount"),
@@ -4924,6 +4899,22 @@ mod tests {
                 let NormalizeOutcome::Refused(refusals) = outcome else {
                     panic!("signature type {type_name} must refuse");
                 };
+                if type_name == "model.Interface" {
+                    assert!(
+                        refusals
+                            .iter()
+                            .filter(|refusal| {
+                                matches!(&refusal.cause, ModelRefusalCause::UnknownValueType { .. })
+                            })
+                            .count()
+                            == 0
+                    );
+                    assert_eq!(refusals.len(), 2);
+                    assert!(refusals
+                        .iter()
+                        .all(|refusal| { refusal.code == Code::InvalidModelBinding }));
+                    continue;
+                }
                 for parameter in [Some(parameter_key.clone()), None] {
                     assert!(refusals.iter().any(|refusal| {
                         refusal.code == Code::DanglingReference && matches!(&refusal.cause,

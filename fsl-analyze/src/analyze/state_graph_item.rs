@@ -54,8 +54,8 @@ use crate::model_check::{
     check_and_settle_state_graph, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest,
 };
 use crate::zone_check::{
-    certificate_item, explore_timed_state_graph, undecided_cause, TimedStateGraphDecision,
-    ZoneCheckLimit, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
+    explore_timed_state_graph, undecided_cause, TimedStateGraphDecision, ZoneCheckLimit,
+    ZoneCheckRefusal, ZoneStop, ZoneUndecided,
 };
 
 /// The property form of a checked claim.
@@ -210,6 +210,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         .engines
         .item_budget(read.limits.accounting, cancel);
     let request = StateGraphRequest {
+        fingerprint: read.limits.model_check_search.fingerprint,
+        spill_memory_ceiling_bytes: read.limits.model_check_search.spill_memory_ceiling_bytes,
         subject: ModelSubject {
             simulation: read.simulation(),
             proof_bounds: form.proof_bounds.clone(),
@@ -1257,6 +1259,7 @@ fn no_timed_graph_decision(
     "FR-852-AC-34",
     "FR-621-AC-25"
 )]
+#[implements("FR-1051-AC-4")]
 fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Some(model) = read
         .input
@@ -1348,9 +1351,12 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             Ok(certificate) => certificate,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
+        let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
+            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        };
         let check = fsl_replay::check_state_graph_certificate(
             ZoneCertificateRequest {
-                simulation: simulation.clone(),
+                subject,
                 model: &model,
                 max_clocks,
                 item: CertifiedItem::StateGraph {
@@ -1359,7 +1365,6 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                 },
             },
             &obligation,
-            certificate_item,
             &certificate,
             super::timed_item::certificate_limits(&bounds),
             cancel,
@@ -1870,6 +1875,8 @@ fn replay_instance(
         dependencies,
         replay_target: RequestTargetWire::default(),
         source: ReplaySource::ModelGraph(Box::new(envelope)),
+        invocation: None,
+        source_invocation: None,
         obligation_identity: obligation,
         backend: en1::BACKEND_ID.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),

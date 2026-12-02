@@ -384,6 +384,8 @@ fn package_state_graph_value(
     );
     let package_run = check_state_graph(
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: ModelSubject {
                 simulation: world.simulation(input.input()),
                 proof_bounds: Vec::new(),
@@ -470,6 +472,8 @@ fn source_state_graph_run(
         .find(|claim| claim.name() == claim_name)
         .expect("source claim is checked");
     let request = StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: ModelSubject {
             simulation: world.simulation(ModelCheckInput::source(&world.package)),
             proof_bounds: Vec::new(),
@@ -511,7 +515,11 @@ fn assert_terminal_node_is_the_only_open_successor(
     assert_eq!(*cause, fsl_replay::OpenCause::UndecidedSuccessor);
     assert_eq!(run.graph.nodes[open_node.index()].depth, 1);
     assert_eq!(
-        run.graph.nodes[open_node.index()].key.as_bytes(),
+        run.graph.nodes[open_node.index()]
+            .key
+            .as_ref()
+            .expect("exact mode retains full state keys")
+            .as_bytes(),
         unknown_terminal[0].0.as_slice(),
         "the open node is the terminal state whose predicate refuses"
     );
@@ -1609,6 +1617,8 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
         .expect("the invariant is checked");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: ModelSubject {
@@ -1671,6 +1681,7 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
+            invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &Cancel::new(),

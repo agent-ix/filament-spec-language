@@ -1,0 +1,9 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile m = "filament.model.complete/v1";
+model Queue = "test/counter";
+pre SpaceAvailable using v on Queue::Counter::inc { self.value < 2 }
+post AppendOne using v on Queue::Counter::inc {
+  pre(self.value) < 2 and self.value = pre(self.value) + 1
+}
+invariant Bounded using m on Queue::Counter at current { self.value <= 2 }

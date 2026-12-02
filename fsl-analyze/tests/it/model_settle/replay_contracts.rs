@@ -48,8 +48,7 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
             let witness = counterexample(&case);
             assert_eq!(witness.kind, CounterexampleKind::Deadlock);
             assert_eq!(witness.prefix.len(), 1);
-            let system =
-                ModelSystem::new(case.request().subject.simulation).expect("the model admits");
+            let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
             let expansion = system
                 .successors(&system.initial()[0])
                 .expect("the enabled state expands");
@@ -108,7 +107,7 @@ fn a_returned_counterexample_rejects_an_out_of_range_initial_state() {
 fn a_returned_counterexample_rejects_a_different_real_post_state_as_content_mismatch() {
     let case = case(CONTRACT, &[2]);
     let returned = counterexample(&case);
-    let system = ModelSystem::new(case.request().subject.simulation).expect("the model admits");
+    let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
     let initial = system.initial();
     let mut wrong_target = returned;
     wrong_target.prefix[0].post_state = StateKey::from_canonical_bytes(
@@ -192,7 +191,7 @@ const CHOOSING_INC: &str = "pre CanInc using v on M::Counter::inc { self.value <
 fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity() {
     let case = case(CHOOSING_INC, &[1]);
     let returned = counterexample(&case);
-    let system = ModelSystem::new(case.request().subject.simulation).expect("the model admits");
+    let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
     let expansion = system
         .successors(&system.initial()[0])
         .expect("the enabled state expands");

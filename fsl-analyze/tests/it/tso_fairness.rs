@@ -159,6 +159,8 @@ impl Unit {
     ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
         check_protocol_constrained(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(selection),
@@ -183,6 +185,8 @@ impl Unit {
     ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(selection),
@@ -203,14 +207,16 @@ impl Unit {
         selection: &[MemorySelection],
         item: ModelCheckItem<'u>,
     ) -> ProtocolCertificateRequest<'u> {
-        ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: self.subject(selection),
+        fsl_analyze::model_check::protocol_certificate_request(
+            self.subject(selection),
+            &[],
             item,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        }
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package")
     }
 
     /// The component certificate of the unit's liveness proof under `tso`.
@@ -1472,6 +1478,8 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
     let tso = unit.tso();
     let mut item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: unit.subject(&tso),

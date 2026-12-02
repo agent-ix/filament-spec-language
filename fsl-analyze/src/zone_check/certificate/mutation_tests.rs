@@ -249,7 +249,8 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
     let verdict_of = |certificate: &ZoneCertificate<ItemObligation<()>>| {
         check_zone_certificate(
             ZoneCertificateRequest {
-                simulation: world.request(),
+                subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                    .expect("the zone subject names its package"),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: CertifiedItem::StateGraph {
@@ -258,7 +259,6 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
                 },
             },
             &obligation,
-            crate::zone_check::certificate_item,
             certificate,
             CertificateCheckLimits::default(),
             &Cancel::new(),

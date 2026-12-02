@@ -44,8 +44,9 @@ pub use process_request::{
     HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage,
 };
 pub use provider::{
-    HybridAnswer, HybridEntryRefusal, HybridProvider, HybridSolveRequest, HybridVerdict,
-    OptionRefusal, UnsupportedConstruct,
+    exact_hybrid_plan_initial_state, HybridAnswer, HybridEntryRefusal, HybridPlanAnswer,
+    HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest, HybridPlanVerdict,
+    HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal, UnsupportedConstruct,
 };
 
 /// The kind of method a provider ran. FSL decides soundness from the kind

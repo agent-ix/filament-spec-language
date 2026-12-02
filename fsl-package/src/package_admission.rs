@@ -85,7 +85,7 @@ pub(crate) fn admit_checked_package_with_dependencies(
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    let evidence = checked_package_evidence(documents, dependencies)?;
+    let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
     match read_checked_package(bytes, limits.for_ir(), &evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
             if let Some(refusal) = crate::bare_synthesis::plan_candidate_refusal(&package) {
@@ -173,7 +173,7 @@ pub(crate) fn admit_checked_package_with_budget(
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    let evidence = checked_package_evidence(documents, dependencies)?;
+    let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
     admit_checked_package_with_evidence(bytes, &evidence, limits, budget)
 }
 
@@ -421,27 +421,67 @@ fn budget_exhausted_refusal(
 /// # Errors
 /// Refuses conflicting documents or library identities through IR's insertion API.
 pub fn checked_package_evidence(
+    documents: &fsl_semantics::model::intake::PackageInput,
+    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+) -> Result<CheckedPackageEvidence, PackageAdmissionRefusal> {
+    checked_package_evidence_with_documents(
+        |visit| {
+            for (identity, document) in documents {
+                if !visit(identity, document.as_slice()) {
+                    break;
+                }
+            }
+        },
+        dependencies,
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn checked_package_evidence_for_tests(
     documents: &BTreeMap<String, Vec<u8>>,
+    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+) -> Result<CheckedPackageEvidence, PackageAdmissionRefusal> {
+    checked_package_evidence_with_documents(
+        |visit| {
+            for (identity, document) in documents {
+                if !visit(identity, document) {
+                    break;
+                }
+            }
+        },
+        dependencies,
+    )
+}
+
+fn checked_package_evidence_with_documents(
+    visit_documents: impl FnOnce(&mut dyn FnMut(&str, &[u8]) -> bool),
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
 ) -> Result<CheckedPackageEvidence, PackageAdmissionRefusal> {
     let mut evidence = CheckedPackageEvidence::new();
     // The one feature FSL emits and so the one it reads: a package that
     // requires another is refused by the reader.
     evidence.support_feature(DefinitionRole::Root.identity());
-    for (identity, document) in documents {
+    let mut conflicting_identity = None;
+    visit_documents(&mut |identity, document| {
         if evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity, document)
             .is_err()
         {
-            return Err(PackageAdmissionRefusal {
-                limit: None,
-                code: Code::InvalidPackage,
-                cause: Some(CheckedPackageRefusalCause::ConflictingDefinition),
-                pointer: None,
-                identity: Some(identity.clone()),
-                reader_failure: None,
-            });
+            conflicting_identity = Some(identity.to_owned());
+            false
+        } else {
+            true
         }
+    });
+    if let Some(identity) = conflicting_identity {
+        return Err(PackageAdmissionRefusal {
+            limit: None,
+            code: Code::InvalidPackage,
+            cause: Some(CheckedPackageRefusalCause::ConflictingDefinition),
+            pointer: None,
+            identity: Some(identity),
+            reader_failure: None,
+        });
     }
     for (identity, dependency) in dependencies {
         evidence

@@ -25,6 +25,9 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-replay = { path = "../fsl-replay" }
 # The model-check, state-graph, statistical and protocol axes (`src/mc.rs`).
 fsl-analyze = { path = "../fsl-analyze" }
+# Request-file fuzzing uses the same non-core command entries as the CLI.
+fsl-command = { path = "../fsl-command" }
+tempfile = "3.27.0"
 # The symmetry declaration a state-graph request carries.
 fsl-route = { path = "../fsl-route" }
 filament-exact = { workspace = true }

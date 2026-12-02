@@ -392,6 +392,18 @@ fn replay_fixture_source(source: &str) -> Fixture {
             parameter: selected.site.parameters[0].1.clone(),
             value: fsl_replay::WitnessValue::Integer(1),
         }]),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        }),
         obligation_identity: selected.site.obligation_identity().clone(),
         backend: "fixture".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
@@ -431,7 +443,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     .into_value();
     let models = spine::select(
         &parsed,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::default(),
         limits.spine.model,
         &cancel,
     )
@@ -467,17 +479,34 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         function.identity,
         fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
     );
-    let native_request = fsl_replay::PluginReplayContext::new(&checked, &emitted, &models, limits)
-        .request(
-            &declaration,
-            &[],
-            &fsl_foundation::BackendId::new("fixture"),
-            vec![fsl_replay::CanonicalAssignment {
-                parameter,
-                value: fsl_replay::WitnessValue::Integer(1),
-            }],
-        )
-        .expect("the actual function declaration issues its replay request");
+    let native_request = fsl_replay::PluginReplayContext::new(
+        &checked,
+        &emitted,
+        &models,
+        limits,
+        fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        },
+        fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        },
+    )
+    .request(
+        &declaration,
+        &[],
+        &fsl_foundation::BackendId::new("fixture"),
+        vec![fsl_replay::CanonicalAssignment {
+            parameter,
+            value: fsl_replay::WitnessValue::Integer(1),
+        }],
+    )
+    .expect("the actual function declaration issues its replay request");
     replay_fixture_request(source, native_request)
 }
 
@@ -518,10 +547,19 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         .map(|(setting, bound)| (setting.clone(), json!(bound.to_string())))
         .collect::<serde_json::Map<_, _>>();
     let obligation = &native_request.obligation_identity;
+    let invocation = native_request
+        .invocation
+        .as_ref()
+        .expect("the function request selects an invocation");
+    let source_invocation = native_request
+        .source_invocation
+        .as_ref()
+        .expect("the input source independently selects the same invocation");
     let request = json!({
         "package":serde_json::from_slice::<Value>(native_request.package.bytes()).unwrap(),"profile_selections":[],"dependencies":[],
         "replay_target":{"members":{"function":"negative"},"arguments":false,"occurrence_key":{"node_id":node(declaration.node()),"role":declaration.origin().role().as_str(),"ordinal":declaration.origin().ordinal().to_string()},"over":null},
-        "source":{"kind":"input","assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"}]
+        "invocation":{"authority":invocation.authority,"identity":invocation.identity,"revision_namespace":invocation.revision_namespace,"revision":invocation.revision},
+        "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"}]
     });
     let native = fsl_replay::replay(native_request.clone(), fsl_replay::ReplayLimits::default())
         .expect("the actual public function replay completes");

@@ -614,6 +614,8 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
     let evaluator_clause = world.clause.evaluator_view();
     let result = fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause: &world.clause,
             evaluator_clause: &evaluator_clause,
             subjects: vec![world.subject()],
@@ -659,6 +661,8 @@ fn finite_with_limits(
     let evaluator_clause = world.clause.evaluator_view();
     fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause: &world.clause,
             evaluator_clause: &evaluator_clause,
             subjects: (0..world.clause.aliases().len())
@@ -1126,6 +1130,8 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
     let evaluator_clause = world.clause.evaluator_view();
     let result = fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause: &world.clause,
             evaluator_clause: &evaluator_clause,
             subjects: vec![world.subject()],

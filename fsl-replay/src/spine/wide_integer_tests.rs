@@ -30,7 +30,7 @@ fn compile(source: &str) -> Result<ComposedUnit, Box<CompileRefusal>> {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )

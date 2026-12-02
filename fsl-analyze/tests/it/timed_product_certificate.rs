@@ -1027,6 +1027,70 @@ fn every_scheduler_infinite_mean_time_is_certified() {
     assert_eq!(rejected_item_rule(&tampered), CertificateRule::Malformed);
 }
 
+/// FR-204-AC-22 / FR-201-AC-81: a finite maximum-side Lower policy is
+/// replayed as the counterexample to the cap-2 no-operation oracle.
+#[trace("TC-639", "FR-201-AC-81", "FR-204-AC-22")]
+#[test]
+fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin \
+             {{ expected elapsed until holds(c.x >= 1 ms) <= 3 ms }}\n",
+            timed_world::DENSE
+        ),
+    );
+    let mut request = request(&world, "MeanTime");
+    request.limits.max_clock_cap = 2;
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+
+    assert!(is_refuted(&record), "{record:#?}");
+    assert!(matches!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Refuted)
+    ));
+    let counterexample = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the finite Lower document replays as witness evidence");
+    assert!(counterexample.evidence().paths.is_empty());
+    let lower = counterexample
+        .evidence()
+        .subsystem
+        .as_ref()
+        .expect("the witness carries its finite Lower subsystem")
+        .as_bytes();
+    let decoded =
+        fsl_replay::read_value_bounds_probability_proof_document(lower, limits(), &Cancel::new())
+            .expect("the witness retains its admitted Lower document");
+    assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
+    assert_eq!(
+        decoded.document.document().optimization,
+        fsl_replay::ProbabilityObjective::Maximum
+    );
+    let values: Vec<Rational> = decoded
+        .document
+        .document()
+        .values
+        .iter()
+        .map(|row| row.value.clone())
+        .collect();
+    assert_eq!(values, [ratio(5, 1), ratio(4, 1), ratio(3, 1)]);
+    assert!(record
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .is_none());
+}
+
 /// FR-921-AC-6: a row in an infinite document is rejected, and a document with
 /// no row does not make a finite expected time infinite.
 #[trace("TC-2490", "FR-921-AC-6")]

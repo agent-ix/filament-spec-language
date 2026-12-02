@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-Verify that a `native-analyze/1` document is read under FR-026's envelope, that its items resolve by declared name, and that an admitted item round-trips through its echoed FR-331 request item. Scope: FR-620-AC-1 to FR-620-AC-9, FR-281-AC-23.
+Verify that a `native-analyze/1` document is read under FR-026's envelope, that its items resolve by declared name, and that an admitted item round-trips through its echoed FR-331 request item. Scope: FR-620-AC-1 to FR-620-AC-9, FR-620-AC-17, FR-281-AC-23.
 
 ## Test Procedure
 
@@ -23,6 +23,7 @@ Verify that a `native-analyze/1` document is read under FR-026's envelope, that 
 7. Analyze two `Bounded` items, the second with `temporal.limits.max_states` 1.
 8. List `Engines::fsl()` registrations.
 9. Hand the analyze document to the run reader and a `native-run/1` document to the analyze reader.
+10. Analyze a Counter request whose selected/default items can emit a derived function-target replay, supplying a nonempty four-label `invocation`; repeat with the member omitted, `null`, a non-object, one required label omitted, an unknown label and an empty label. Also analyze only the non-function `Bounded` item without `invocation`.
 
 ## Expected Results
 
@@ -35,4 +36,5 @@ Verify that a `native-analyze/1` document is read under FR-026's envelope, that 
 - Step 7 settles `proved` then `incomplete` `LimitReached{max_states}`.
 - Step 8 includes `en-7` advertising `schedulability`.
 - Step 9 refuses both with `invalid-request`, exit 20.
+- Step 10 preserves the selected invocation unchanged as both the product and `Witness`/`Input` source invocation for function replay. Each malformed or missing member or label refuses the request at `/invocation` before any item runs. The `Bounded` request without the member is admitted, and its non-function replay carries neither invocation member.
 - Assertions compare the outcome document's typed members and the exit code, never message text.

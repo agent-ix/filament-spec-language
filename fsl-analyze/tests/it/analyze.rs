@@ -28,9 +28,9 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     settle_model_check, CertificateRule, Certification, CounterexampleKind, IncompleteCause,
-    InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceSettlement, ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample,
-    TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
+    ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample, TerminalValue,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_route::{request::ExtentClassification, routing::Disposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
@@ -268,6 +268,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
         ),
         items,
         certification: Default::default(),
+        invocation: None,
     };
 
     let result = analyze_request(
@@ -322,7 +323,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
         panic!("a proved item replays nothing")
     });
     foreign.certificate =
-        invariant.request_with(&world, ModelCheckItem::DeadlockFreedom, UNLIMITED);
+        invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom, UNLIMITED);
     let rejected = run(foreign);
     assert!(
         matches!(
@@ -491,9 +492,8 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         site: UndefinedSite {
             position: last,
             state_key: {
-                let request = case.request();
                 let system =
-                    fsl_eval::simulation::model::ModelSystem::new(request.subject.simulation)
+                    fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
                         .expect("the model admits");
                 let (bytes, _) = system
                     .state_key(
@@ -842,6 +842,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
             provision: world.provision.clone(),
             items: vec![routed_service_item(&world)],
             certification: Default::default(),
+            invocation: None,
         },
         &engines,
         &limits,
@@ -1268,6 +1269,7 @@ fn analyze_joins_required_items_to_the_aggregate() {
                 provision: world.provision.clone(),
                 items,
                 certification: Default::default(),
+                invocation: None,
             },
             engines,
             &limits,

@@ -34,7 +34,7 @@ pub(crate) fn compile(model: &str) -> Vec<u8> {
         &source,
     )])
     .expect("the small planning model compiles to package input");
-    packages["example/config-version"].clone()
+    packages["example/config-version"].as_ref().clone()
 }
 
 /// Write the named finite planning model beside the genuine spine corpus.

@@ -124,6 +124,18 @@ pub enum HyperOutcome {
         /// The run's counts.
         stats: RunStats,
     },
+    /// An inexact fingerprint search completed without decisive evidence.
+    /// It carries no proof basis, certificate, refutation, or trap.
+    FingerprintComplete {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact 32-byte HMAC seed.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+        /// The completed search's counts.
+        stats: RunStats,
+    },
     /// The request's reductions settled the item (V-6, V-8).
     Reduction {
         /// Why.
@@ -178,6 +190,7 @@ impl HyperOutcome {
             Self::Holds { stats, .. }
             | Self::HoldsClosed { stats, .. }
             | Self::HoldsUnchecked { stats, .. }
+            | Self::FingerprintComplete { stats, .. }
             | Self::HoldsReduced { stats, .. }
             | Self::Reduction { stats, .. }
             | Self::Violated { stats, .. }

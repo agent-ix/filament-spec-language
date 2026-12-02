@@ -57,6 +57,18 @@ current code; it does not reconstruct a historical implementation.
 The evaluator-kernel target also runs its Rust report tool before and after
 Criterion so it can identify and summarize only estimates from that invocation.
 
+### Widening redefinitions in model assembly
+
+`make bench-model BENCH_ARGS='model/widening_redefinitions'` runs two rows at
+1,000, 4,000 and 16,000 object types. Each generated package has one field per
+type; the root field refers to the deepest package type and every direct
+specialization widens that field to a reference to the root. `normalize/N`
+times FR-150 normalization of that package. `assemble/N` times
+`PackageDeclarations::assemble_units` with the parsed unit and selected model
+prepared outside the timed region. The smallest-shape test and each benchmark
+setup assert that every package type and field assembles and that widening
+fields settle to the root field's package type.
+
 ### Evaluator kernels
 
 `make bench-evaluator_kernel` runs the `evaluator/kernel` group. It measures
@@ -80,7 +92,10 @@ benchmark time.
 ### Package emit and read (NFR-141)
 
 `make bench-package` runs the separately selectable `package/emit`,
-`package/read` and `replay/request` groups at 1, 10 and 100 timed models. Each model has one object
+`package/read` and `replay/request` groups at 1, 10 and 100 timed models.
+`package/emit` also runs at 250, 500 and 1,000 timed models for the QSL-1929
+scaling measurement. The fixture's source-token and source-node ceilings scale
+with M so the 1,000-model input remains a checked workload. Each model has one object
 type with one clock and one integer value, one operation, one pre/post timed
 transition and one temporal claim. `src/package.rs` prepares the models and
 checked package before timing; the emit row calls the package emitter and the
@@ -93,6 +108,17 @@ request for replay; emit/read also print the 1→10→100 scaling exponent.
 axis. Parse-call counts are collected separately with the `counters` feature
 at the replay spine's parser boundary using a caller-owned counter, so timed
 Criterion replay does not include counter overhead.
+
+For a capped, one-input time and peak-RSS measurement, run the probe separately
+for each emission scale. Fixture setup is excluded from `wall_ms`; `peak_rss_kib`
+is the emitter worker process's lifetime peak and therefore includes fixture
+preparation. The package emit probe accepts any positive model count, and each
+process measures one scale so the process-wide RSS values do not accumulate across rows.
+Use `timeout 15m` around each invocation and retain its output, including a
+timeout as an incomplete scale rather than rerunning it under a different name.
+For the four QSL-1929 points, use counts 100, 250, 500 and 1,000. The Criterion
+axis provides the sampled emission time; use the probe for one-shot elapsed time
+and peak RSS. Compute and report the log-log exponent from the same four points.
 
 The isolated replay RSS probe starts a fixture-preparation child and then a
 fresh replay child. Preparation compiles the checked fixture and writes a
@@ -333,3 +359,62 @@ expansions and their emitted successor counts include revisits before
 explorer deduplication. The returned `Work` reports the engine's stored graph
 or product states and edges separately. Existing generator fingerprints are
 not engine encode counts.
+
+### QSL-1838/1839 fingerprint and spill evidence
+
+These one-shot measurements use the same `ring_safety` model, 4 objects × 8
+values (4,096 product states and 16,384 edges), in four separate fresh
+processes per probe family. Fingerprint mode uses the fixed `0x11` × 32-byte
+seed from `run_engine_probe`; spill mode uses a 1,024-byte resident
+frontier/seen-set ceiling. Each command was admitted with
+`ix-build run --class block --ticket QSL-1839`.
+
+The engine probe reports bytes charged by EN-1, not process RSS. The identity
+column counts retained canonical keys in exact mode and fixed-width identity
+buffers in fingerprint mode, including the SeenSet identity (which spill may
+write to disk). The other 320 bytes per state are the fixed state and monitor
+charge; fingerprinting does not reduce that amount.
+
+| Mode | Product states | Total charged | Identity charged | Other charged | States/s | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exact, memory | 4,096 | 18,833,408 B (4,598 B/state) | 17,522,688 B (4,278 B/state) | 1,310,720 B (320 B/state) | 896.3 | 195,168 KiB |
+| Fingerprint64, memory | 4,096 | 1,712,128 B (418 B/state) | 401,408 B (98 B/state) | 1,310,720 B (320 B/state) | 876.8 | 53,664 KiB |
+| Exact, spill | 4,096 | 18,833,408 B (4,598 B/state) | 17,522,688 B (4,278 B/state) | 1,310,720 B (320 B/state) | 730.7 | 183,856 KiB |
+| Fingerprint64, spill | 4,096 | 1,712,128 B (418 B/state) | 401,408 B (98 B/state) | 1,310,720 B (320 B/state) | 720.2 | 52,720 KiB |
+
+The fingerprint memory run used 16,385 key inputs. Compared with exact memory,
+fingerprint memory charged about 90.9% fewer bytes and used about 72.5% less
+peak RSS; this single run was about 2.2% slower. With spill enabled, the
+single-run throughput was about 22.7% slower in exact mode and 21.7% slower in
+fingerprint mode than the corresponding memory run. Peak RSS was 5.8% lower
+for exact spill and 1.8% lower for fingerprint spill. These are individual
+samples, not multi-round estimates.
+
+Exact command axes were `mc-engine-probe safety 4 8` and `mc safety 4 8`;
+fingerprint axes were `safety_fingerprint64`; the spill axes append `_spill`.
+The exact/fingerprint timing commands were respectively:
+
+```sh
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_fingerprint64 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_fingerprint64_spill 4 8
+```
+
+The matching storage commands were:
+
+```sh
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64_spill 4 8
+```
+
+The final timing and storage requests were r2300, r2304–r2310.
+
+For a larger bounded comparison, the same 8-object × 4-value model has 65,536
+states and 524,288 edges. Under the same explicit 256 MiB ix-build lease, exact
+mode stopped at 270,368,768 bytes with `IB_RSS_CAP` against the 268,435,456-byte
+cap (r2311). Fingerprint64 completed in 167.191575 s at 392.0 states/s and
+242,432 KiB peak RSS (r2312). The lease cap is the process bound for this
+experiment; it is separate from the 1,024-byte spill threshold above.

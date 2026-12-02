@@ -18,6 +18,7 @@
 
 use filament_exact::{Cancel, CancelCause, ObjectReference, ScalarLimits};
 use filament_semantic_value::checking::CheckMode;
+use fsl_analyze::analyze::checked_model_subject;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::automaton::{
     translate, Letter, Monitor, SafetyState, SafetyStates, SafetyTranslation, StateContext,
@@ -30,11 +31,11 @@ use fsl_package::CheckedPackage;
 use fsl_package::EmitLimits;
 use fsl_replay::{
     check_closure, settle_model_check, CertificateLocus, CertificateRejection, CertificateRequest,
-    CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, ClosureCertificate,
-    ClosureRefusal, Execution, IncompleteCause, InconclusiveCause, ItemRefusal, ModelCheckItem,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProductStateRef, ProofBasis,
-    ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis, TemporalCertificateCheck,
-    TerminalValue, Translation, UndecidedCause,
+    CertificateRule, Certification, CheckItem, ClauseIdentity, ClauseRootRefusal,
+    ClosureCertificate, ClosureRefusal, Execution, IncompleteCause, InconclusiveCause, ItemRefusal,
+    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProductStateRef,
+    ProofBasis, ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis,
+    TemporalCertificateCheck, TerminalValue, Translation, UndecidedCause,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::observation::DocumentRef;
@@ -152,25 +153,41 @@ impl World {
         item: ModelCheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
-        self.request_in(&self.package, item, meter)
+        self.request_in(&self.package, item, None, meter)
     }
 
-    /// [`World::request`] over `package`, the world's with a clause declared.
+    /// [`World::request`] over `package`, the world's with a clause declared:
+    /// a derived or invariant `item`, or a clause item named by `claim`, its
+    /// clause's claim occurrence (FR-1051 "No producer objects").
     fn request_in<'w>(
         &'w self,
         package: &'w CheckedPackage,
         item: ModelCheckItem<'w>,
+        claim: Option<&'w filament_semantic_value::provenance::OccurrenceKey>,
+        meter: ScalarLimits,
+    ) -> CertificateRequest<'w> {
+        let item =
+            ModelCheckRequest::check_item(&item, claim).expect("a clause item names its claim");
+        self.request_for(package, item, meter)
+    }
+
+    /// [`World::request_in`] for the checker's `item`.
+    fn request_for<'w>(
+        &'w self,
+        package: &'w CheckedPackage,
+        item: CheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: subject(
+            subject: checked_model_subject(&subject(
                 package,
                 &self.documents,
                 self.initial.clone(),
                 &self.keys,
                 meter,
-            ),
+            ))
+            .expect("the subject names its package"),
             item,
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
@@ -178,9 +195,14 @@ impl World {
 
     fn system(&self) -> ModelSystem<'_> {
         ModelSystem::new(
-            self.request(ModelCheckItem::DeadlockFreedom, UNLIMITED)
-                .subject
-                .simulation,
+            subject(
+                &self.package,
+                &self.documents,
+                self.initial.clone(),
+                &self.keys,
+                UNLIMITED,
+            )
+            .simulation,
         )
         .expect("the subject admits")
     }
@@ -225,6 +247,8 @@ impl World {
     fn run_in(&self, package: &CheckedPackage, item: ModelCheckItem<'_>) -> ModelCheckOutcome {
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: subject(
@@ -263,6 +287,8 @@ impl Invariant {
     ) -> fsl_analyze::analyze::ModelItem<'w> {
         fsl_analyze::analyze::ModelItem {
             request: ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: subject(
@@ -294,17 +320,23 @@ impl Invariant {
     }
 
     fn request<'w>(&'w self, world: &'w World, meter: ScalarLimits) -> CertificateRequest<'w> {
-        self.request_with(world, self.item(), meter)
+        world.request_for(
+            &self.package,
+            CheckItem::Clause {
+                claim: self.identity.occurrence(),
+            },
+            meter,
+        )
     }
 
-    /// A request for `item` over this clause's package.
+    /// A request for the checker's `item` over this clause's package.
     pub(crate) fn request_with<'w>(
         &'w self,
         world: &'w World,
-        item: ModelCheckItem<'w>,
+        item: CheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
-        world.request_in(&self.package, item, meter)
+        world.request_for(&self.package, item, meter)
     }
 
     fn run(&self, world: &World) -> ModelCheckOutcome {
@@ -724,17 +756,24 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     );
 
     // A clause the request's package does not declare.
-    let (_, mut others) = package_with_clauses(
+    // The checker names the clause by its claim occurrence (FR-1051 "No
+    // producer objects"), and the request's package lists none there.
+    let (other_package, mut others) = package_with_clauses(
         &world.documents.document,
         &world.body,
-        &[("Other", "", "always holds(c.value <= 3)")],
+        &[("Other", "", "always holds(c.value <= 2)")],
     );
     let other = others.remove(0);
     let foreign = ModelCheckItem::Clause {
         clause: &other,
         letters: &*invariant.letters,
     };
-    let request = invariant.request_with(&world, foreign, UNLIMITED);
+    let foreign_occurrence =
+        fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
+    let foreign_claim = CheckItem::Clause {
+        claim: &foreign_occurrence,
+    };
+    let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let unresolved = ClauseRootRefusal::Undeclared {
         name: "Other".to_owned(),
     };
@@ -744,16 +783,24 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         &ModelCheckLimits::default(),
         &Cancel::new(),
     ) {
-        Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(refusal))) => {
-            assert_eq!(refusal, unresolved);
-        }
+        Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
+            ..
+        }))) => {}
         other => panic!("expected the clause-root-unresolved refusal, got {other:?}"),
     }
     let refused = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: request.subject,
+            subject: subject(
+                &invariant.package,
+                &world.documents,
+                world.initial.clone(),
+                &world.keys,
+                UNLIMITED,
+            ),
             item: foreign,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -768,7 +815,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         "{refused:?}"
     );
 
-    let request = invariant.request_with(&world, foreign, UNLIMITED);
+    let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
@@ -950,10 +997,9 @@ fn an_interval_clause_proof_carries_monitor_keys_the_core_accepts() {
 ///   at values 0 to 3, and is violated at value 3, where the previous
 ///   position's `p` was false too: the candidate holding the monitor's keys for
 ///   values 0 to 2 is rejected `BadState` at value 3, not `SuccessorMissing`;
-/// - an atom undefined at the origin is an undefined letter, which rejects
-///   the empty certificate `BadState` at value 0 under the rejecting key, and
-///   one undefined at value 2 rejects the prefix of values 0 and 1
-///   `BadState` at value 2 under the rejecting key.
+/// - the package's partial function is undefined at value 2, rejecting the
+///   prefix of values 0 and 1 `BadState` there under the rejecting key;
+///   starting at value 2 rejects the empty certificate at the origin.
 #[trace("TC-525", "FR-338-AC-29")]
 #[trace("TC-525")]
 #[test]
@@ -995,31 +1041,37 @@ fn a_certificate_for_a_violated_tp3_clause_is_rejected_bad_state() {
         )
     );
 
-    // An atom undefined at a later model state is read from the reached
-    // prefix and rejects at that successor under the rejecting key, as it
-    // does for TP-1 and TP-2.
-    let later_undefined = world.invariant(
-        "always (holds(c.value <= 1) or once[1,1] holds(c.value <= 1))",
-        |v| (v != 2).then_some(v <= 1),
+    // The package's partial function, rather than a producer's letter,
+    // is undefined at value 2.
+    let body = format!(
+        "function odd_value using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n{CONTRACT}"
     );
-    let prefix = later_undefined.candidate(&world, &object, &[true, true]);
+    let partial = world_with_mode(&body, &[("c", 0)], CheckMode::Kernel);
+    let object = partial.objects().remove(0);
+    let later_undefined = partial.invariant(
+        "always (holds(odd_value(c.value)) or once[1,1] holds(odd_value(c.value)))",
+        |v| (v != 2).then_some(true),
+    );
+    let prefix = later_undefined.candidate(&partial, &object, &[true, true]);
     assert_eq!(
-        check(&later_undefined.request(&world, UNLIMITED), &prefix),
+        check(&later_undefined.request(&partial, UNLIMITED), &prefix),
         rejected(
             CertificateRule::BadState,
-            later_undefined.rejecting(&world, &object, 2)
+            later_undefined.rejecting(&partial, &object, 2)
         )
     );
 
-    let undefined = world.invariant(
-        "always (holds(c.value <= 1) or once[1,1] holds(c.value <= 1))",
-        |v| (v != 0).then_some(true),
+    let at_origin = world_with_mode(&body, &[("c", 2)], CheckMode::Kernel);
+    let object = at_origin.objects().remove(0);
+    let undefined = at_origin.invariant(
+        "always (holds(odd_value(c.value)) or once[1,1] holds(odd_value(c.value)))",
+        |v| (v != 2).then_some(true),
     );
     assert_eq!(
-        check(&undefined.request(&world, UNLIMITED), &empty),
+        check(&undefined.request(&at_origin, UNLIMITED), &empty),
         rejected(
             CertificateRule::BadState,
-            undefined.rejecting(&world, &object, 0)
+            undefined.rejecting(&at_origin, &object, 2)
         )
     );
 }
@@ -1038,20 +1090,26 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
         "always (holds(c.value <= 1) or once[1,1] holds(c.value <= 1))",
         |v| Some(v <= 1),
     );
-    let request = claim.request(&world, UNLIMITED);
+    let model_subject = subject(
+        &claim.package,
+        &world.documents,
+        world.initial.clone(),
+        &world.keys,
+        UNLIMITED,
+    );
     let system = world.system();
     let item = claim.item();
     let cancel = Cancel::new();
     for kind in [SubjectKind::Ordinary, SubjectKind::Protocol] {
         let instances = item
-            .instances_for(&request.subject, &system, &[], &cancel, kind, 64)
+            .instances_for(&model_subject, &system, &[], &cancel, kind, 64)
             .expect("a stated subject kind translates");
         assert!(
             matches!(instances[0].translation, Translation::Monitored(_)),
             "{kind:?}"
         );
     }
-    let refused = item.instances(&request.subject, &system, &[], &cancel);
+    let refused = item.instances(&model_subject, &system, &[], &cancel);
     assert!(
         matches!(
             refused,
@@ -1080,6 +1138,8 @@ fn a_loop_proof_item_is_refused_over_a_model_subject() {
     ] {
         let refused = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: subject(
@@ -1338,13 +1398,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     let request = invariant.request(&world, UNLIMITED);
-    let clock_selections = tcb_01_event_position_selection(
-        request
-            .subject
-            .simulation
-            .source_package()
-            .expect("a source-route subject"),
-    );
+    let clock_selections = tcb_01_event_position_selection(&invariant.package);
     let settle = |cancel: &Cancel| {
         settle_model_check(
             &outcome,
@@ -1364,11 +1418,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
     };
     let emission = counted(&|cancel| {
         fsl_package::emit_checked_with_temporal_selections_and_cancel(
-            request
-                .subject
-                .simulation
-                .source_package()
-                .expect("a source-route subject"),
+            &invariant.package,
             &clock_selections,
             cancel,
             EmitLimits::fixture(),
@@ -1533,7 +1583,7 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
             stats,
         } if stats.product_states == 0
     ));
-    let request = world.request(invariant.item(), UNLIMITED);
+    let request = invariant.request(&world, UNLIMITED);
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
@@ -2338,7 +2388,13 @@ fn hyper_product_zero_universal_keys_preserve_their_witness_sets() {
             })
             .expect("the product reaches the expected witness set");
         assert!(explored.states[index].components.is_empty());
-        let key = ProductStateKey(StateKey::from_canonical_bytes(member.key.clone()));
+        let key = ProductStateKey(StateKey::from_canonical_bytes(
+            member
+                .key
+                .as_ref()
+                .expect("exact graph retains keys")
+                .clone(),
+        ));
         let bytes = serde_json::to_vec(&key).expect("serialize actual product key");
         let read: serde_json::Value = serde_json::from_slice(&bytes).expect("read key document");
         assert_eq!(read["states"], serde_json::json!([]));
@@ -2381,7 +2437,15 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
         .graph
         .states()
         .iter()
-        .map(|member| ProductStateKey(StateKey::from_canonical_bytes(member.key.clone())))
+        .map(|member| {
+            ProductStateKey(StateKey::from_canonical_bytes(
+                member
+                    .key
+                    .as_ref()
+                    .expect("exact graph retains keys")
+                    .clone(),
+            ))
+        })
         .collect();
     product_members_mut(&mut proof).sort();
     assert!(product_members(&proof).len() > secure.explore().graph.states().len());

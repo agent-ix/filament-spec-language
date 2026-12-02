@@ -571,6 +571,8 @@ impl World {
             dependencies: Vec::new(),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
+            invocation: None,
+            source_invocation: None,
             obligation_identity: obligation,
             backend: "fsl-en-1".to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
@@ -644,6 +646,8 @@ impl World {
         limits: ModelCheckLimits,
     ) -> StateGraphRequest<'w> {
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: self.subject(keys, UNLIMITED),
             temporal_clock_selections: crate::fill::tcb_01_event_position_selection(&self.package),
             items,

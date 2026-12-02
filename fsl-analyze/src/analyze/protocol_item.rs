@@ -9,6 +9,8 @@
 //! subject are built inside its work, where they live as long as the run, its
 //! settlement and its replay.
 
+use ix_trace_rs::implements;
+
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
@@ -20,9 +22,8 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, DeclineCode, ModelCheckItem,
-    ModelTraceReplayResult, ModelTraceSubject, ProofRefusalCause, ProtocolCertificateRequest,
-    ProtocolTraceSubject, ReplayRefusal, ReplayTargetMembers, RequestTargetWire,
-    TemporalCounterexample,
+    ModelTraceReplayResult, ModelTraceSubject, ProofRefusalCause, ProtocolTraceSubject,
+    ReplayRefusal, ReplayTargetMembers, RequestTargetWire, TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
@@ -161,6 +162,8 @@ pub(super) fn has_non_atomic_access(
 /// derived item `form.item_kind` names anchored there. `None` when the
 /// package holds neither.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1051-AC-4")]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -211,12 +214,13 @@ pub(super) fn protocol_clause_item<'a>(
     }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
-    let (binding, form, protocol, claim, input) = (
+    let (binding, form, protocol, claim, input, invocation) = (
         binding.clone(),
         form.clone(),
         protocol.clone(),
         claim.clone(),
         input.clone(),
+        analysis.invocation.clone(),
     );
     Some(
         AnalyzeItem::new(
@@ -236,16 +240,6 @@ pub(super) fn protocol_clause_item<'a>(
                         detail,
                     ));
                 };
-                if !form.reductions.symmetry.is_empty() || form.reductions.partial_order {
-                    let mut detail = serde_json::Map::new();
-                    detail.insert("member".to_owned(), serde_json::json!("reductions"));
-                    return EngineReport::Refused(Refusal::declined_with_detail(
-                        ProofRefusalCause::InvalidInput,
-                        DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                        CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                        detail,
-                    ));
-                }
                 let over = over_instance(&binding, &(population, key));
                 let subject = |max_candidates| {
                     subject_of(&input, &binding, &limits, max_candidates, &protocol, &over)
@@ -340,13 +334,29 @@ pub(super) fn protocol_clause_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: None,
                     stutter_closure: false,
+                    invocation: invocation.as_ref(),
                 };
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
                     replay_protocol(&inputs, &trace, node, &claim, payload, letters)
                 };
+                let Some(certificate) = crate::model_check::protocol_certificate_request(
+                    certificate_subject,
+                    &[],
+                    item(),
+                    form.max_store_buffer,
+                    form.max_messages,
+                    form.max_live_instances,
+                    Some(&claim),
+                ) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
                 settle_protocol_item(
                     ProtocolItem {
                         request: ProtocolCheckRequest {
+                            fingerprint: limits.model_check_search.fingerprint,
+                            spill_memory_ceiling_bytes: limits
+                                .model_check_search
+                                .spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: run_subject,
@@ -358,18 +368,12 @@ pub(super) fn protocol_clause_item<'a>(
                             max_live_instances: form.max_live_instances,
                             limits: form.limits,
                         },
-                        certificate: ProtocolCertificateRequest {
-                            temporal_clock_selections: &[],
-                            subject: certificate_subject,
-                            item: item(),
-                            max_store_buffer: form.max_store_buffer,
-                            max_messages: form.max_messages,
-                            max_live_instances: form.max_live_instances,
-                        },
+                        certificate,
                         engines: limits.engines,
                         replay: Box::new(replay),
                     },
                     form.reductions.constraint.as_deref(),
+                    &form.reductions,
                     cancel,
                 )
             },

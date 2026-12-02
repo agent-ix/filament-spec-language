@@ -10,7 +10,6 @@
 //! `PluginReplayContext::request` builds a request for and `replay` decides
 //! as the application claim at the member's occurrence (FR-098-AC-22).
 
-use std::collections::BTreeMap;
 
 fn fixture_node(fill: u8) -> NodeKey {
     NodeKey::new(
@@ -28,9 +27,10 @@ use fsl_replay::{
     call_site, compile_package, replay, run_with_replay_context, run_with_requirements, BackendId,
     Call, CallArgument, CallOutcome, CallSiteUnit, CallerLimits, CanonicalAssignment,
     DependencyInput, DomainKey, DomainKind, FiniteBound, Identifier, InconclusiveCause, Integer,
-    NodeKey, ObjectEnvironment, PluginReplayContext, PluginReplayRefusal, ProofBound,
-    QualifiedName, ReplayLimits, ReplayRequestWire, RequestIndex, RunRefusal, RunWithReplayContext,
-    SourceIdentity, SpineLimits, TerminalRecord, TerminalValue, Value, WitnessValue,
+    InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayContext, PluginReplayRefusal,
+    ProofBound, QualifiedName, ReplayLimits, ReplayRequestWire, RequestIndex, RunRefusal,
+    RunWithReplayContext, SourceIdentity, SpineLimits, TerminalRecord, TerminalValue, Value,
+    WitnessValue,
 };
 use ix_trace_rs::trace;
 
@@ -85,13 +85,24 @@ fn run(
         "fixture".to_owned(),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
+        invocation_ref("source"),
+        invocation_ref("product"),
         call,
         &ObjectEnvironment::default(),
         cancel,
     )
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }
 
 fn run_q(source: &str) -> RunWithReplayContext {
@@ -119,9 +130,14 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.spine.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.spine.model,
+        &cancel,
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         "fixture".to_owned(),
@@ -135,7 +151,14 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
         .expect("packages")
         .into_value();
-    PluginReplayContext::new(&checked, &emitted, &models, limits)
+    PluginReplayContext::new(
+        &checked,
+        &emitted,
+        &models,
+        limits,
+        invocation_ref("source"),
+        invocation_ref("product"),
+    )
 }
 
 fn bound() -> ProofBound {
@@ -168,7 +191,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &BTreeMap::new(),
+        packages: &fsl_semantics::model::intake::PackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: limits.spine,
         call: &call,
@@ -230,9 +253,14 @@ fn parameter(source: &str, function: &str) -> NodeKey {
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         "fixture".to_owned(),
@@ -715,7 +743,7 @@ fn only_the_spine_limits_bound_the_run() {
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &BTreeMap::new(),
+        packages: &fsl_semantics::model::intake::PackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: SpineLimits::default(),
         call: &call,
@@ -828,7 +856,7 @@ fn refusals_are_run_with_requirements_refusals() {
             package_name: "fixture".to_owned(),
             path: "unit.native",
             bytes: source.as_bytes(),
-            packages: &BTreeMap::new(),
+            packages: &fsl_semantics::model::intake::PackageInput::new(),
             dependencies: &DependencyInput::default(),
             limits: limits.spine,
             call,

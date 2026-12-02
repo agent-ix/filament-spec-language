@@ -880,7 +880,7 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
 #[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
-#[ignore = "QSL-2874: the six reference planning examples are not published yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
+#[ignore = "QSL-2794 pending #4630: O1's IR-main diagnostic overlay does not compile at PendingTypeEnvironment and ClockPlaceReference compatibility sites; rerun after #4630"]
 fn the_six_reference_planning_examples_plan_as_specified() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     let decimal =
@@ -901,12 +901,7 @@ fn the_six_reference_planning_examples_plan_as_specified() {
     ] {
         // FR-1014: the example holds only its envelope; the unit, model,
         // snapshot and plan are FSpec's published fixture files.
-        let directory = tempfile::tempdir().unwrap();
-        let prefix = format!("proposals/planning-v1/fixtures/{case}/");
-        for (path, bytes) in filament_specification::published_files(&prefix) {
-            let name = path.strip_prefix(&prefix).expect("a fixture file");
-            std::fs::write(directory.path().join(name), bytes).unwrap();
-        }
+        let (directory, _) = fixture_request(case, &|unit| unit, json!({}));
         let envelope = root.join(case).join("request.json");
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
@@ -2098,7 +2093,6 @@ fn plan_requests_refuse_at_admission() {
 /// `synthesis` member equals FSpec's published `plan.json`.
 #[test]
 #[trace("TC-2864", "FR-1014-AC-2")]
-#[ignore = "QSL-2874: the planning example envelopes are not published yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn planning_examples_hold_only_their_envelope() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     for case in [
@@ -2118,6 +2112,30 @@ fn planning_examples_hold_only_their_envelope() {
         let request: Value =
             serde_json::from_slice(&std::fs::read(directory.join("request.json")).unwrap())
                 .unwrap();
+        for (file, reference) in [
+            (
+                "model.semantic-ir.json",
+                request["request"]["models"][0]["source"]["file"]
+                    .as_str()
+                    .expect("the model source names its published file"),
+            ),
+            (
+                "unit.native",
+                request["request"]["program"]["source"]["file"]
+                    .as_str()
+                    .expect("the program source names its published file"),
+            ),
+            (
+                "snapshot.json",
+                request["request"]["synthesis"]["initial"]
+                    .as_str()
+                    .expect("the initial state names its published file"),
+            ),
+        ] {
+            assert_eq!(reference, file, "{case}: request references {file}");
+            filament_specification::published_file(&format!("{PLANNING_FIXTURES}{case}/{file}"))
+                .unwrap_or_else(|| panic!("FSpec publishes {case}/{file}"));
+        }
         let published =
             filament_specification::published_file(&format!("{PLANNING_FIXTURES}{case}/plan.json"))
                 .unwrap_or_else(|| panic!("FSpec publishes {case}/plan.json"));

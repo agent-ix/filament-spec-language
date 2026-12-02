@@ -404,9 +404,25 @@ ci-docs:
 # FSL's crates forbid `unsafe`, so the run checks panics, aborts
 # and stack overflows. Needs `cargo install cargo-fuzz`. Not part of `ci:`.
 FUZZ_RUNS ?= 10000
+FUZZ_SECONDS ?= 60
+.PHONY: fuzz-parse_bytes fuzz-format_idempotent
+
+fuzz-parse_bytes:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" parse_bytes -- -max_total_time=$(FUZZ_SECONDS) -max_len=65536
+
+fuzz-format_idempotent:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" format_idempotent -- -max_total_time=$(FUZZ_SECONDS) -max_len=65536
+
 fuzz-deep-input:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -s none deep_input -- -runs=$(FUZZ_RUNS) -max_len=64
+
+.PHONY: fuzz-request_intake
+fuzz-request_intake:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" request_intake -- -max_total_time=$(FUZZ_SECONDS)
 
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
@@ -561,6 +577,11 @@ arch-lint-qualified-core:
 arch-lint-trusted-base:
 	cargo run --locked -p arch-lint -- trusted-base --fsl .
 
+# Inventory unclassified recursion and stale exceptions against FR-356.
+.PHONY: recursion-scan
+recursion-scan:
+	cargo run --jobs 4 --locked -p arch-lint -- recursion-scan --fsl .
+
 # Runs the three checks that need only this repository.
 # `arch-lint-direction` needs IR_CLONE/RT_CLONE/CG_CLONE, and
 # `arch-lint-api-surface` needs CG_CLONE (see above); each runs separately.
@@ -654,3 +675,8 @@ figures:
 .PHONY: figures-check
 figures-check:
 	$(IXD) build docs/images/figures.json --out docs/images --check
+
+.PHONY: fuzz-temporal_trace
+fuzz-temporal_trace:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" temporal_trace -- -max_total_time=60 -max_len=34

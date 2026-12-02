@@ -49,6 +49,8 @@ mod catalogue_verdicts {
                 subject: world.subject(&["x"], UNLIMITED),
                 workers: 1,
                 temporal_clock_selections: &[],
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 item,
                 max_depth: None,
                 limits: ModelCheckLimits::default(),
@@ -178,6 +180,8 @@ mod catalogue_verdicts {
                     subject: world.subject(&["x"], UNLIMITED),
                     workers: 1,
                     temporal_clock_selections: &[],
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                     item: ModelCheckItem::Invariant {
                         clause: InvariantClause::of(invariant),
                     },
@@ -285,6 +289,8 @@ mod catalogue_verdicts {
                 subject: world.subject(&["x"], UNLIMITED),
                 workers: 1,
                 temporal_clock_selections: &[],
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 item: ModelCheckItem::Invariant {
                     clause: InvariantClause::of(clause),
                 },
@@ -399,6 +405,8 @@ mod catalogue_verdicts {
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
                 ),
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 item: ModelCheckItem::Clause {
                     clause: clause.clause(),
                     letters: &letters,
@@ -708,6 +716,8 @@ mod catalogue_verdicts {
                     temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                         &world.package,
                     ),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                     item: ModelCheckItem::Clause {
                         clause: clause.clause(),
                         letters: &letters,

@@ -1018,6 +1018,14 @@ pub enum RunCause {
     /// A package-input refusal while parsing selected Semantic IR documents.
     #[error("model package input refusal: {0:?}")]
     ModelPackageInput(Box<fsl_semantics::model::normalize::ModelRefusal>),
+    /// I1 refused one of the checked package's declared model selections.
+    #[error(
+        "model selection {alias:?} ({identity:?}) refused: {cause:?}",
+        alias = .0.alias,
+        identity = .0.identity,
+        cause = .0.cause
+    )]
+    UnitIntake(Box<fsl_semantics::model::intake::UnitIntakeRefusal>),
     /// A `1-draft` program's request selects what spine compile does not
     /// take.
     #[error("a complete-V1 program compiles alone; the request selects {0}")]
@@ -1436,6 +1444,7 @@ impl RunCause {
                 Code::from_code(error.diagnostic.code.as_str()).unwrap_or(Code::InvalidModelBinding)
             }
             Self::ModelPackageInput(refusal) => refusal.code,
+            Self::UnitIntake(refusal) => refusal.cause.code(),
             Self::CompleteSelection(_)
             | Self::Libraries(_)
             | Self::CompleteRunSelection(_)
@@ -1655,6 +1664,27 @@ impl RunError {
             .with_selection(
                 fsl_replay::outcome::hint::MissingSelection::of_model_refusal(refusal),
             )]),
+            RunCause::UnitIntake(refusal) => OutcomeDocument::new(
+                operation,
+                Some(fsl_replay::OutcomeStage::I1),
+                self.category(),
+            )
+            .with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::new(
+                refusal.cause.cause(),
+                refusal.cause.code().as_str(),
+                None,
+                self.to_string(),
+            )
+            .with_details(Some(serde_json::Map::from_iter([
+                (
+                    "alias".to_owned(),
+                    serde_json::Value::String(refusal.alias.clone()),
+                ),
+                (
+                    "identity".to_owned(),
+                    serde_json::Value::String(refusal.identity.clone()),
+                ),
+            ])))]),
             RunCause::PackageReadLimit { limit, pointer, .. } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
@@ -2446,6 +2476,8 @@ fn run_configured(
                     bytes,
                     limits,
                     overrides,
+                    settle.engines,
+                    settle.cancel,
                     &settle,
                     #[cfg(feature = "test-support")]
                     plan_fault,
@@ -4099,6 +4131,8 @@ fn malformed_model_unit_format(source: &Source) -> RunCause {
     )
 }
 
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
 fn package_input_from_formal_sources(
     selections: &[(String, PathBuf)],
     sources: &[FormalSource],
@@ -4140,14 +4174,12 @@ fn package_input_from_formal_sources(
                     reason: refusal.detail,
                 })?
         };
-        for (identity, document) in bytes {
-            if packages.insert(identity.clone(), document).is_some() {
-                return Err(RunCause::ClauseRequest {
-                    member: "models".to_owned(),
-                    reason: format!("two supplied model documents select {identity:?}"),
-                });
-            }
-        }
+        packages
+            .append(bytes)
+            .map_err(|identity| RunCause::ClauseRequest {
+                member: "models".to_owned(),
+                reason: format!("two supplied model documents select {identity:?}"),
+            })?;
     }
     Ok(packages)
 }
@@ -6226,6 +6258,32 @@ mod tests {
     use super::*;
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
+
+    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
+    #[test]
+    fn command_package_inputs_parse_each_formal_document_once() {
+        let bytes = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
+        let native = fsl_foundation::SourceIdentity::new("agent-ix", "ix://acme/orders");
+        let source = Source::read(native, "orders.json", bytes, bytes.len())
+            .expect("the package source reads");
+        let document = filament_contract_model::SourceDocumentId::new("orders.json")
+            .expect("the formal document identity is valid");
+        let revision = filament_contract_model::SourceRevision::new(1)
+            .expect("the formal revision is positive");
+        let formal = filament_contract_model::SourceIdentity::new(document, revision);
+        let sources = [FormalSource::new(source, formal)];
+        let selections = [("acme/orders".to_owned(), PathBuf::from("orders.json"))];
+
+        let packages = package_input_from_formal_sources(&selections, &sources)
+            .expect("command package inputs are assembled");
+        let (_, _) = fsl_semantics::model::intake::admit(
+            "acme/orders",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("the request package admits");
+        assert_eq!(packages.parse_count(), 1);
+    }
 
     /// FR-267-AC-17, FSpec FR-352-AC-13: an extraction whose source map has
     /// no segments is refused naming `extraction.map.segments`, an invalid

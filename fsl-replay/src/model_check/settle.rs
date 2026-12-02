@@ -525,7 +525,7 @@ pub fn settle_protocol_check(
         SubjectMemory::Sc => certificate
             .subject
             .model
-            .simulation
+            .simulation()
             .input
             .protocol_definition(&certificate.subject.protocol)
             .is_some_and(|definition| match definition {
@@ -547,7 +547,9 @@ pub fn settle_protocol_check(
             value: ra.max_messages(),
         }),
     };
-    match load_buffering_warnings(&certificate.subject) {
+    match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
+        &certificate.subject,
+    )) {
         Ok(warnings) => record.warnings = warnings,
         // FR-220, FR-126: the pre-check stopped on the budget the run's own
         // construction stopped on, before any state was explored. It decided
@@ -585,7 +587,7 @@ pub fn settle_protocol_check(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let input = &certificate.subject.model.simulation.input;
+    let input = &certificate.subject.model.simulation().input;
     let on_each = input
         .protocol_definition(&certificate.subject.protocol)
         .is_some_and(|definition| input.protocol_activates_on_each(&definition));
@@ -685,6 +687,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
     Some(UnavailabilityCause::WeakAccessShape { failures })
 }
 
+#[implements("FR-159-AC-3", "FR-159-AC-4")]
 fn settle<T: SubjectTransition>(
     outcome: &ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -709,6 +712,16 @@ fn settle<T: SubjectTransition>(
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
         ),
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         ModelCheckOutcome::Reduction { cause, .. } => match cause {
             ReductionCause::Unsupported { reduction } => {
                 Row::unsupported(UnavailabilityCause::UnsupportedReduction {
@@ -807,7 +820,10 @@ fn settle<T: SubjectTransition>(
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::FamilyIncomplete(cause),
                 ..
-            }) => Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None),
+            }) => Row::stopped_run(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
@@ -854,7 +870,13 @@ fn settle<T: SubjectTransition>(
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
-        exploration: Some(outcome.stats()),
+        exploration: match outcome {
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+                ..
+            } => None,
+            _ => Some(outcome.stats()),
+        },
         checker,
     }
 }
@@ -1021,9 +1043,10 @@ impl Row {
                 };
                 Self::incomplete(cause, limit_reached)
             }
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
-                Self::incomplete(IncompleteCause::FamilySemanticIncomplete(cause), None)
-            }
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => Self::incomplete(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
                 Self::inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
             }
@@ -1073,6 +1096,7 @@ impl Row {
 /// The binding a run's `simulation` request carries: its provisions,
 /// initial states and universes, as plain data (FR-1051 "No producer
 /// objects").
+#[implements("FR-1051-AC-4")]
 pub fn subject_binding<'a>(
     simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
 ) -> crate::certificate::subject::SubjectBinding<'a> {
@@ -1085,6 +1109,7 @@ pub fn subject_binding<'a>(
 }
 
 /// The limits a run's `simulation` request runs under, as plain data.
+#[implements("FR-1051-AC-4")]
 pub fn subject_run_limits(
     simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
 ) -> crate::certificate::subject::SubjectRunLimits {
@@ -1103,6 +1128,7 @@ pub fn subject_run_limits(
 /// limits and `proof_bounds`. The input itself, with its evaluator and
 /// tables, is not kept: the checker reads its own from the package. `None`
 /// when the input names no package.
+#[implements("FR-1051-AC-4")]
 pub fn checked_subject<'a>(
     simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
     proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
@@ -1152,7 +1178,7 @@ mod family_incomplete_settlement_tests {
         assert!(matches!(
             row.value,
             TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
-                if actual == cause
+                if actual.as_ref() == &cause
         ));
     }
 }

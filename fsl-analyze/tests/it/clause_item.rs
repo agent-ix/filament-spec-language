@@ -456,6 +456,8 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         .expect("the multi-unit clause letters");
     let raw = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             subject: raw_subject,
             temporal_clock_selections: &[],
@@ -950,6 +952,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                 engines: &engines,
                 limits,
                 certification: Default::default(),
+                invocation: None,
             },
             &crate::analyze_cli_support::Fr290,
             &Cancel::new(),

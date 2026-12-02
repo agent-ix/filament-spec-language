@@ -92,7 +92,16 @@ pub(super) fn construct(
         None
     };
     let ranks = if mode.reward {
-        BTreeMap::new()
+        reward_ranks(
+            &found.graph,
+            &values,
+            found
+                .costs
+                .as_ref()
+                .ok_or(ProbabilityDocumentError::Malformed)?,
+            found.optimization,
+            cx,
+        )?
     } else {
         let sums = sums(&found.graph, &values, None, cx)?;
         if !equations_hold(&found.graph, &values, &sums, found.optimization, mode, cx)? {
@@ -245,6 +254,7 @@ struct Found {
     graph: Graph,
     optimization: ProbabilityObjective,
     reward: Option<fsl_replay::ProbabilityRewardObjective>,
+    costs: Option<BTreeMap<Vec<u8>, Vec<Vec<Rational>>>>,
     event: bool,
     models: BTreeMap<Vec<u8>, ModelSimState>,
 }
@@ -284,6 +294,7 @@ fn subject(
             graph: found.graph,
             optimization: claim_optimization(&claim.scheduler, bound),
             reward: Some(objective),
+            costs: found.costs,
             event: false,
             models: BTreeMap::new(),
         });
@@ -297,6 +308,7 @@ fn subject(
             graph: found.graph,
             optimization: found.optimization,
             reward: None,
+            costs: None,
             event: true,
             models: BTreeMap::new(),
         });
@@ -377,6 +389,7 @@ fn subject(
         graph,
         optimization: claim_optimization(&claim.scheduler, bound),
         reward: None,
+        costs: None,
         event: false,
         models,
     })
@@ -616,6 +629,114 @@ fn ranks(
                     .filter(|rank| *rank <= MAX_RANK)
                     .ok_or_else(|| rank_limit(MAX_RANK + 1))?;
                 cx.charge(std::mem::size_of::<(Vec<u8>, u64)>() + label.len())?;
+                ranks.insert(label.clone(), rank);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+    }
+    Ok(ranks)
+}
+
+/// Derive expected-reward progress ranks from finite exact values. Minimum
+/// proofs need one tight progressing action; maximum proofs need progress
+/// under every action.
+#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+fn reward_ranks(
+    graph: &Graph,
+    values: &Values,
+    costs: &BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
+    optimization: ProbabilityObjective,
+    cx: &mut Cx<'_>,
+) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
+    if !matches!(
+        optimization,
+        ProbabilityObjective::Minimum | ProbabilityObjective::Maximum
+    ) {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let mut ranks = BTreeMap::new();
+    for (label, node) in &graph.states {
+        cx.tick()?;
+        if node.terminal == Some(true) {
+            cx.charge(std::mem::size_of::<(Vec<u8>, u64)>().saturating_add(label.len()))?;
+            ranks.insert(label.clone(), 0);
+        }
+    }
+
+    let universal = optimization == ProbabilityObjective::Maximum;
+    while ranks.len() < graph.states.len() {
+        let mut changed = false;
+        for (label, node) in &graph.states {
+            cx.tick()?;
+            if ranks.contains_key(label) {
+                continue;
+            }
+            let value = values
+                .get(label)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let mut candidate: Option<u64> = None;
+            let mut selected: Option<Rational> = None;
+            let mut all = !node.choices.is_empty();
+            for (choice_index, choice) in node.choices.iter().enumerate() {
+                let mut sum = rational(0);
+                let mut lower: Option<u64> = None;
+                for (edge_index, edge) in choice.iter().enumerate() {
+                    cx.tick()?;
+                    if edge.probability <= rational(0) {
+                        continue;
+                    }
+                    let continuation = values
+                        .get(&edge.target)
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
+                    let cost = costs
+                        .get(label)
+                        .and_then(|choices| choices.get(choice_index))
+                        .and_then(|draws| draws.get(edge_index))
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
+                    sum = arithmetic(
+                        filament_exact::RationalArithmetic::Add(
+                            &sum,
+                            &edge.probability.mul(&cost.add(continuation)),
+                        ),
+                        cx,
+                    )?;
+                    if let Some(rank) = ranks.get(&edge.target) {
+                        lower = Some(lower.map_or(*rank, |previous| previous.min(*rank)));
+                    }
+                }
+                selected = Some(match selected {
+                    None => sum.clone(),
+                    Some(previous) => match optimization {
+                        ProbabilityObjective::Minimum => previous.min(sum.clone()),
+                        ProbabilityObjective::Maximum => previous.max(sum.clone()),
+                        _ => return Err(ProbabilityDocumentError::Unsupported),
+                    },
+                });
+                if universal {
+                    match lower {
+                        Some(rank) => {
+                            candidate = Some(candidate.map_or(rank, |previous| previous.max(rank)))
+                        }
+                        None => all = false,
+                    }
+                } else if &sum == value {
+                    if let Some(rank) = lower {
+                        candidate = Some(candidate.map_or(rank, |previous| previous.min(rank)));
+                    }
+                }
+            }
+            if selected.as_ref() != Some(value) {
+                return Err(ProbabilityDocumentError::MalformedMember("values"));
+            }
+            if let Some(previous_rank) = candidate.filter(|_| !universal || all) {
+                let rank = previous_rank
+                    .checked_add(1)
+                    .filter(|rank| *rank <= MAX_RANK)
+                    .ok_or_else(|| rank_limit(MAX_RANK + 1))?;
+                cx.charge(std::mem::size_of::<(Vec<u8>, u64)>().saturating_add(label.len()))?;
                 ranks.insert(label.clone(), rank);
                 changed = true;
             }

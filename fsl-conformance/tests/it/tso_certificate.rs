@@ -417,14 +417,16 @@ fn certificate_request<'a>(
     package: &'a CheckedPackage,
     selection: &'a [MemorySelection],
 ) -> ProtocolCertificateRequest<'a> {
-    ProtocolCertificateRequest {
-        temporal_clock_selections: &[],
-        subject: documents.subject(package, selection),
-        item: item(package),
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    }
+    fsl_analyze::model_check::protocol_certificate_request(
+        documents.subject(package, selection),
+        &[],
+        item(package),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package")
 }
 
 fn flush(branch: &str) -> ProtocolFairness {

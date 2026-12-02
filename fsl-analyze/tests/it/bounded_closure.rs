@@ -142,14 +142,19 @@ impl Bounded {
         let fixture = &self.fixture;
         CertificateRequest {
             temporal_clock_selections: &fixture.temporal_clock_selections,
-            subject: subject(
+            subject: fsl_analyze::analyze::checked_model_subject(&subject(
                 &fixture.package,
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
                 UNLIMITED,
-            ),
-            item: self.item(),
+            ))
+            .expect("the subject names its package"),
+            item: fsl_analyze::model_check::ModelCheckRequest::check_item(
+                &self.item(),
+                Some(&fixture.claims[0]),
+            )
+            .expect("the package lists the clause"),
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
     }
@@ -162,6 +167,8 @@ impl Bounded {
         let fixture = &self.fixture;
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &fixture.temporal_clock_selections,
                 subject: subject(

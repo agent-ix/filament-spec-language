@@ -484,9 +484,10 @@ mod tests {
     #[test]
     #[trace("FR-1022-AC-8")]
     fn a_tampered_package_refuses_at_the_package() {
+        type Tamper = Box<dyn Fn(&mut Value)>;
         let case = Case::new();
         let original = bound(&case);
-        let mut changes: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+        let mut changes: Vec<(&str, Tamper)> = vec![
             (
                 "identity",
                 Box::new(|p| p["source_package"]["identity"] = json!("other")),

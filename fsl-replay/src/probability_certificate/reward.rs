@@ -394,7 +394,11 @@ pub(super) fn enumerate(
         charge(&mut storage.borrow_mut(), limits.storage_bytes, bytes)?;
     }
     let mut pending = VecDeque::from(graph.initial_states.clone());
-    let mut queued = graph.initial_states.iter().cloned().collect::<BTreeSet<_>>();
+    let mut queued = graph
+        .initial_states
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
         poll_cancel(cancel)?;

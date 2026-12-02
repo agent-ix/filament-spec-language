@@ -273,9 +273,10 @@ fn settle_existential_from(
                     })
                 }
                 ProductClosureCheck::Stopped { cause, .. } => Row::stopped_run(cause, None),
-                ProductClosureCheck::FamilyIncomplete(cause) => {
-                    Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None)
-                }
+                ProductClosureCheck::FamilyIncomplete(cause) => Row::stopped_run(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    None,
+                ),
             }
         }
         ExistentialOutcome::WitnessedUnchecked {
@@ -306,6 +307,15 @@ fn settle_existential_from(
                 None,
             )
         }
+        ExistentialOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         ExistentialOutcome::ClosedWitnessed { .. } => {
             return Err(ProductClosureRefusal::Input("HP-5-closed-witness"));
         }

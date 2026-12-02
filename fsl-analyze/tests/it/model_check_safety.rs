@@ -24,7 +24,10 @@
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Charge, ChargePoint, Incomplete, LimitKind, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_analyze::model_check::{check_model, Atoms, ModelCheckRefusal, ModelCheckRequest, Por};
+use fsl_analyze::model_check::{
+    check_model, Atoms, FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal,
+    ModelCheckRequest, Por,
+};
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSystem};
@@ -32,10 +35,10 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_eval::temporal::{AtomReading, LetterStop, TemporalPosition};
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, CertificateRequest,
-    CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceSettlement, ModelTraceSubject,
-    ModelTraceValue, ReachedLimit, ReplayLimits, SmtEncodingLimits, TemporalCounterexample,
+    replay_model_trace_with_temporal_selections, settle_model_check, CounterexampleKind,
+    DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
+    ModelCheckOutcome, ModelStep, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
+    ProofCertificate, ReachedLimit, ReplayLimits, SmtEncodingLimits, TemporalCounterexample,
     TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use ix_trace_rs::trace;
@@ -84,6 +87,8 @@ fn run_letters(
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
             subject: world.subject(keys, UNLIMITED),
@@ -114,6 +119,115 @@ fn holds(outcome: &ModelCheckOutcome) -> u64 {
         ModelCheckOutcome::Holds { stats, .. } => stats.product_states,
         other => panic!("expected Holds, got {other:?}"),
     }
+}
+
+/// FR-126-AC-33/34 (TC-3244/3245): clean fingerprint searches settle
+/// inconclusively, and exact spill preserves the full closure certificate.
+#[trace("TC-3244", "TC-3245", "FR-126-AC-33", "FR-126-AC-34")]
+#[test]
+fn clean_fingerprint_search_settles_with_seed_and_key_count() {
+    let world = model_world::World::new(
+        model_world::counter(),
+        "",
+        INFINITE,
+        &[model_world::Clause {
+            activation: ORIGIN,
+            formula: "always holds(c.value = 0)",
+        }],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+    let letters = Letters::new(&world.clauses[0], vec![Box::new(|_, _| Some(true))]);
+    let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
+    let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
+    let run = |fingerprint, spill_memory_ceiling_bytes| {
+        check_model(
+            ModelCheckRequest {
+                subject: world.subject(&["c"], UNLIMITED),
+                workers: 1,
+                temporal_clock_selections: &temporal_clock_selections,
+                item: ModelCheckItem::Clause {
+                    clause: &world.clauses[0],
+                    letters: &letters,
+                },
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                reductions: Default::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect("model check run")
+    };
+    let fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed,
+    });
+    let outcome = run(fingerprint, None);
+    assert_eq!(outcome, run(fingerprint, None));
+    let spilled = run(fingerprint, Some(1024));
+    assert_eq!(
+        spilled, outcome,
+        "frontier and seen-set reads preserve settlement"
+    );
+
+    assert!(
+        matches!(
+            outcome,
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: 64,
+                fingerprint_seed,
+                fingerprint_key_inputs: 17,
+                ..
+            } if fingerprint_seed == [0x11; 32]
+        ),
+        "fingerprint settlement differs: {outcome:?}"
+    );
+    let exact = run(None, None);
+    let exact_spilled = run(None, Some(1024));
+    let (
+        ModelCheckOutcome::Holds {
+            certificate: left,
+            stats: left_stats,
+        },
+        ModelCheckOutcome::Holds {
+            certificate: right,
+            stats: right_stats,
+        },
+    ) = (&exact_spilled, &exact)
+    else {
+        panic!("exact and spilled searches both settle Holds");
+    };
+    assert_eq!(
+        left_stats, right_stats,
+        "exact spill preserves search stats"
+    );
+    let (ProofCertificate::Closure(left), ProofCertificate::Closure(right)) = (left, right) else {
+        panic!("exact and spilled searches both return closure certificates");
+    };
+    let mismatch = left
+        .states
+        .iter()
+        .zip(&right.states)
+        .position(|(left, right)| left != right);
+    assert!(
+        mismatch.is_none() && left.states.len() == right.states.len(),
+        "exact spill preserves certificate: lengths {} vs {}; first mismatch {:?}",
+        left.states.len(),
+        right.states.len(),
+        mismatch.map(|index| {
+            let left = &left.states[index];
+            let right = &right.states[index];
+            (
+                index,
+                left.model_state.as_bytes().len(),
+                right.model_state.as_bytes().len(),
+                left.automaton_state == right.automaton_state,
+            )
+        })
+    );
 }
 
 struct CountingLetters {
@@ -206,6 +320,8 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
             crate::fill::tcb_01_event_position_selection(&world.package);
         let outcome = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(&["a", "b"], UNLIMITED),
@@ -273,9 +389,16 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         ],
     );
     let letters = CountingLetters::new(&world.clauses[0]);
+    let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+        &world.subject(&["a", "b"], UNLIMITED),
+        &world.clauses[0],
+    )
+    .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let item = ModelItem {
         request: ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
             subject: world.subject(&["a", "b"], UNLIMITED),
@@ -290,15 +413,17 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             reductions: Default::default(),
         },
         stutter_closure: false,
-        certificate: CertificateRequest {
-            temporal_clock_selections: &temporal_clock_selections,
-            subject: world.subject(&["a", "b"], UNLIMITED),
-            item: ModelCheckItem::Clause {
+        certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &world.subject(&["a", "b"], UNLIMITED),
+            &temporal_clock_selections,
+            &ModelCheckItem::Clause {
                 clause: &world.clauses[0],
                 letters: &letters,
             },
-            smt_encoding: Default::default(),
-        },
+            Some(&claim),
+            Default::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
         replay: Box::new(|_| panic!("a budget-stopped run has no counterexample")),
     };
@@ -570,6 +695,8 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
         .expect("the production temporal letters admit");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(&keys, UNLIMITED),
@@ -1050,6 +1177,8 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
             .expect("the guard has a footprint");
         let outcome = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
@@ -1115,6 +1244,8 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
             .expect("the production letters build");
         let outcome = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
@@ -1451,6 +1582,8 @@ fn a_denied_letter_or_guard_charge_stops_with_the_accounting_setting() {
         }
         let outcome = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
@@ -1564,16 +1697,23 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         panic!("a safety clause holds with a closure: {certificate:?}");
     };
     assert!(!certificate.states.is_empty(), "{certificate:?}");
+    let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+        &world.subject(&["c"], UNLIMITED),
+        &world.clauses[0],
+    )
+    .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
-    let request = CertificateRequest {
-        temporal_clock_selections: &temporal_clock_selections,
-        subject: world.subject(&["c"], UNLIMITED),
-        item: ModelCheckItem::Clause {
+    let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        &world.subject(&["c"], UNLIMITED),
+        &temporal_clock_selections,
+        &ModelCheckItem::Clause {
             clause: &world.clauses[0],
             letters: &letters,
         },
-        smt_encoding: SmtEncodingLimits::default(),
-    };
+        Some(&claim),
+        SmtEncodingLimits::default(),
+    )
+    .expect("the certificate request names the subject's package and clause");
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
@@ -1700,6 +1840,8 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     let selections = crate::fill::tcb_01_event_position_selection(&built.package);
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &selections,
             subject: built.subject(&keys, UNLIMITED),
@@ -1854,6 +1996,8 @@ fn a_partial_order_run_reads_the_guards_footprint() {
             .guarded(value(|v| Some(v >= 1)), reads);
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: world.subject(&["c"], UNLIMITED),

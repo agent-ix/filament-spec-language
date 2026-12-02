@@ -23,7 +23,7 @@ struct GeneratedClaimContext<'a, 'i> {
     directory: &'a Path,
     original: &'a crate::formal_source::FormalSource,
     package_name: &'a str,
-    model_documents: &'a std::collections::BTreeMap<String, Vec<u8>>,
+    model_documents: &'a fsl_semantics::model::intake::PackageInput,
     compiled_original: &'a crate::emit_checked_v2::Compiled,
     libraries: &'a [crate::formal_source::FormalSource],
     spine: fsl_replay::spine::SpineLimits,
@@ -39,7 +39,7 @@ pub(super) struct HybridPlanRun<'a, 'i> {
     pub synthesis: &'a CheckedHybridSynthesis,
     pub package: &'a str,
     pub member: &'a Value,
-    pub models: &'a std::collections::BTreeMap<String, Vec<u8>>,
+    pub models: &'a fsl_semantics::model::intake::PackageInput,
     pub compiled: &'a crate::emit_checked_v2::Compiled,
     pub libraries: &'a [crate::formal_source::FormalSource],
     pub spine: fsl_replay::spine::SpineLimits,
@@ -143,6 +143,7 @@ fn settle_generated_claim(
         limits: super::analyze::analyze_limits(&super::wire::AnalyzeLimits::default(), deadline_ms),
         deadline_ms,
         certification: None,
+        invocation: None,
     };
     // The ordinary analyze settlement API consumes the checked package
     // emitted by the same compile. The V2 read above independently admits
