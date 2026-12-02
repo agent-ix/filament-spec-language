@@ -1733,3 +1733,68 @@ fn general_probability_zero_divergent_retry_is_not_itself_a_source_lock() {
     let (_, initial) = general_refutation_with_initial_key(&world, "Lower");
     assert!(proof["policy"].as_array().unwrap().iter().any(|row| row["state"] == json!(URL_SAFE_NO_PAD.encode(initial.as_bytes()))), "the initial positive-support divergent retry needs proper routing to the finite lock; it is not a physical lock");
 }
+fn bounded_positive_races(activation: &str, name: &str, comparison: &str) -> World {
+    let package = timed_world::document(&["x"], &[("pulse", &["phase"])]);
+    let body = format!(
+        "{}\
+        pre Pulse using v on M::Call::pulse {{ self.x > 0 ms }}\n\
+        post Pulsed using v on M::Call::pulse {{ self.phase = 1 }}\n\
+        time invariant Bounded when {{ true }} {{ self.x < 1 ms }}\n\
+        probabilistic {name} using inf on M over (c: M::Call) under every scheduler \
+        {activation} {{ long_run_fraction holds(c.x <= rational(1, 2) ms) weighted by delay {comparison} }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+#[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+#[test]
+fn general_bounded_positive_races_are_original_global_locks_in_both_directions() {
+    let upper = bounded_positive_races("on origin", "Q", "<= rational(1, 10)");
+    let proof = general_proof(&upper, "Q", &ratio(0, 1));
+    assert_eq!(proof["components"], json!([]));
+    rejects_changed_bound(&upper, "Q", &proof);
+    let lower = bounded_positive_races("on origin", "Q", ">= rational(1, 10)");
+    general_refutation(&lower, "Q");
+}
+
+#[trace(
+    "FR-196-AC-15",
+    "FR-196-AC-16",
+    "FR-204-AC-44",
+    "FR-204-AC-46",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15"
+)]
+#[test]
+fn general_each_bounded_positive_races_keep_later_activation_and_source_lock_payoff() {
+    let activation = "on each (q: M::Call) when (q.phase = 1)";
+    let upper = bounded_positive_races(activation, "Each", "<= rational(1, 10)");
+    let proof = each_proof(&upper, &ratio(0, 1));
+    assert!(proof["conditional"]["post"]["components"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(!proof["conditional"]["reset"]["policy"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let lower = bounded_positive_races(activation, "Each", ">= rational(1, 10)");
+    let record = settle(&lower, "Each");
+    assert!(is_refuted(&record), "{record:#?}");
+    let evidence = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap()
+        .found
+        .evidence();
+    assert!(matches!(
+        lower.checker().replay_witness(
+            &evidence.item,
+            evidence,
+            &ExactProbLimits::default(),
+            &Cancel::new()
+        ),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+}

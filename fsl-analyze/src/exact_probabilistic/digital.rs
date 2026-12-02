@@ -2228,6 +2228,10 @@ fn source_admission_refusal(error: ProbabilityDocumentError) -> ProductRefusal {
                 value: bound,
             })
         }
+        ProbabilityDocumentError::Build(error) => match *error {
+            fsl_replay::ExactProbBuildIssue::Expansion(stop) => ProductRefusal::Expansion(stop),
+            _ => fault("admitted-source-expansion-has-an-original-stop"),
+        },
         _ => fault("admitted-source-identity-encodes"),
     }
 }
@@ -2363,6 +2367,372 @@ impl<'c> Builder<'_, '_, 'c> {
                 .map(|(bytes, _)| bytes)
                 .map_err(|_| fault("state-key-encodes").into()),
         }
+    }
+
+    /// The source walk's existing data-action path and the authenticated timed
+    /// path must have the same complete kernel at every cached source state.
+    /// An omitted clock-selector or post-presence alternative is a failed
+    /// source premise, never evidence of the absence of a continuation.
+    #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-12", "FR-877-AC-17")]
+    fn qualify_source_action_context(&self, model: &ModelSimState, bare: &[Action]) -> Step<()> {
+        let Some(admission) = &self.caller_admission else {
+            return Ok(());
+        };
+        let mut admission = admission.borrow_mut();
+        let (timed, findings) = self
+            .timed
+            .actions_with_budget_and_findings(
+                model,
+                IdentityLimits::default(),
+                &mut *admission,
+                self.cancel,
+            )
+            .map_err(|error| Self::admission_error(admission.expansion_refusal(error)))?;
+        self.source_findings(&findings)?;
+        let timed = timed.ok_or_else(|| self.source_premise_refusal())?;
+        let mut equal = bare.len() == timed.len();
+        for (left, right) in bare.iter().zip(&timed) {
+            admission
+                .work(1)
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            let left_id = self
+                .system
+                .pending_key_bytes_with_budget(
+                    &left.identity,
+                    &[],
+                    IdentityLimits::default(),
+                    &mut *admission,
+                    self.cancel,
+                )
+                .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+            let right_id = self
+                .system
+                .pending_key_bytes_with_budget(
+                    &right.identity,
+                    &[],
+                    IdentityLimits::default(),
+                    &mut *admission,
+                    self.cancel,
+                )
+                .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+            equal &= Self::same_source_bytes(&left_id, &right_id, &mut admission)?;
+            equal &= left.draws.len() == right.draws.len();
+            for (left_draw, right_draw) in left.draws.iter().zip(&right.draws) {
+                let bits = left_draw
+                    .probability
+                    .max_part_bits()
+                    .saturating_add(right_draw.probability.max_part_bits());
+                let reward_bytes = left_draw.rewards.iter().chain(&right_draw.rewards).fold(
+                    0_u64,
+                    |bytes, (name, value)| {
+                        bytes
+                            .saturating_add(u64::try_from(name.as_str().len()).unwrap_or(u64::MAX))
+                            .saturating_add(
+                                u64::try_from(value.retained_bytes()).unwrap_or(u64::MAX),
+                            )
+                    },
+                );
+                admission
+                    .work(bits.saturating_add(reward_bytes).saturating_add(1))
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                equal &= left_draw.probability == right_draw.probability
+                    && Self::same_source_rewards(&left_draw.rewards, &right_draw.rewards)
+                    && left_draw.successors.len() == right_draw.successors.len();
+                let left_pending = self
+                    .system
+                    .pending_key_bytes_with_budget(
+                        &left.identity,
+                        &left_draw.random,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                let right_pending = self
+                    .system
+                    .pending_key_bytes_with_budget(
+                        &right.identity,
+                        &right_draw.random,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                equal &= Self::same_source_bytes(&left_pending, &right_pending, &mut admission)?;
+                let left_transition = admission
+                    .encode_identity(&left_draw.transition, IdentityLimits::default())
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                let right_transition = admission
+                    .encode_identity(&right_draw.transition, IdentityLimits::default())
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                equal &=
+                    Self::same_source_bytes(&left_transition, &right_transition, &mut admission)?;
+                for ((left_transition, left_post), (right_transition, right_post)) in
+                    left_draw.successors.iter().zip(&right_draw.successors)
+                {
+                    let left_transition = admission
+                        .encode_identity(left_transition, IdentityLimits::default())
+                        .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    let right_transition = admission
+                        .encode_identity(right_transition, IdentityLimits::default())
+                        .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    equal &= Self::same_source_bytes(
+                        &left_transition,
+                        &right_transition,
+                        &mut admission,
+                    )?;
+                    let left_key = self
+                        .system
+                        .state_key_bytes_with_budget(
+                            left_post,
+                            IdentityLimits::default(),
+                            &mut *admission,
+                            self.cancel,
+                        )
+                        .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    let right_key = self
+                        .system
+                        .state_key_bytes_with_budget(
+                            right_post,
+                            IdentityLimits::default(),
+                            &mut *admission,
+                            self.cancel,
+                        )
+                        .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                    equal &= Self::same_source_bytes(&left_key, &right_key, &mut admission)?;
+                }
+            }
+        }
+        if !equal {
+            return Err(ProductRefusal::TimedFormShape {
+                span: self.claim.span,
+                claim: self.claim.occurrence().cloned(),
+                member: self.claim.timed_form_member_path(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    fn same_source_bytes(
+        left: &[u8],
+        right: &[u8],
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Step<bool> {
+        admission
+            .work(
+                u64::try_from(left.len().min(right.len()))
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1),
+            )
+            .map_err(|_| Self::admission_denied(admission))?;
+        Ok(left == right)
+    }
+
+    /// Model reward admission permits integers and quantities only. Compare
+    /// those borrowed exact scalars directly after the caller's copy work was
+    /// charged, without the general value equality walk's allocation stack.
+    fn same_source_rewards(left: &[(Identifier, Value)], right: &[(Identifier, Value)]) -> bool {
+        left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|((left_name, left), (right_name, right))| {
+                    left_name == right_name
+                        && match (left, right) {
+                            (Value::Integer(left), Value::Integer(right)) => left == right,
+                            (Value::Quantity(left), Value::Quantity(right)) => {
+                                left.unit() == right.unit() && left.magnitude() == right.magnitude()
+                            }
+                            _ => false,
+                        }
+                })
+    }
+
+    fn source_premise_refusal(&self) -> Halt {
+        ProductRefusal::TimedFormShape {
+            span: self.claim.span,
+            claim: self.claim.occurrence().cloned(),
+            member: self.claim.timed_form_member_path(),
+        }
+        .into()
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn source_findings(&self, findings: &[fsl_eval::simulation::model::ModelFinding]) -> Step<()> {
+        if let Some(cause) = self.cancel.tripped() {
+            return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
+        }
+        for finding in findings {
+            if let Some(fsl_eval::simulation::model::ClauseOutcome::Incomplete(error)) =
+                finding.refused_evaluation()
+            {
+                return Err(ProductRefusal::PredicateRefused(
+                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error.clone()),
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn source_timed_refusal(&self, stop: TimedStop) -> Halt {
+        if let Some(cause) = self.cancel.tripped() {
+            return ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into();
+        }
+        match stop {
+            TimedStop::Expansion(stop) => ProductRefusal::Expansion(stop).into(),
+            TimedStop::MaxClocks { max_clocks } => ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::MaxClocks,
+                value: max_clocks,
+            })
+            .into(),
+            TimedStop::Undefined(_)
+            | TimedStop::Undecided(_)
+            | TimedStop::UnplacedElement { .. } => self.source_premise_refusal(),
+        }
+    }
+
+    /// A refused shadow expansion supplies no missing action. Retain actual
+    /// accounting/cancellation causes, and leave semantic source premises
+    /// unestablished rather than treating the partial step set as complete.
+    #[implements("FR-204-AC-44", "FR-204-AC-45")]
+    fn admitted_source_steps(&self, model: &ModelSimState) -> Step<Vec<GuardedStep>> {
+        let admission = self
+            .caller_admission
+            .as_ref()
+            .ok_or_else(|| fault("source-caller-admission-exists"))?;
+        let mut admission = admission.borrow_mut();
+        let expansion = self
+            .timed
+            .guarded_expansion_with_budget(
+                model,
+                IdentityLimits::default(),
+                &mut *admission,
+                self.cancel,
+            )
+            .map_err(|error| Self::admission_error(admission.refusal(error)))?
+            .map_err(|stop| self.source_timed_refusal(stop))?;
+        if let Some(cause) = self.cancel.tripped() {
+            return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
+        }
+        if let Some(finding) = &expansion.refused {
+            self.source_findings(std::slice::from_ref(finding))?;
+            return Err(self.source_premise_refusal());
+        }
+        if expansion.undefined.is_some() {
+            return Err(self.source_premise_refusal());
+        }
+        Ok(expansion.steps)
+    }
+
+    /// The legacy source chooses the first guarded step for a complete
+    /// transition. Qualify that selection against every physical alternative:
+    /// no native step may be missing, and equal transitions must have equal
+    /// guard/reset/carry effects. Otherwise this source owner is unavailable.
+    #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-17")]
+    fn qualify_source_step_support(&self, steps: &[GuardedStep], actions: &[Action]) -> Step<()> {
+        let Some(admission) = &self.caller_admission else {
+            return Ok(());
+        };
+        let mut admission = admission.borrow_mut();
+        for (at, step) in steps.iter().enumerate() {
+            let scalar_work = step
+                .parts()
+                .iter()
+                .flatten()
+                .fold(0_u64, |work, bound| {
+                    work.saturating_add(bound.bound().max_part_bits())
+                        .saturating_add(1)
+                })
+                .saturating_add(step.resets().iter().fold(0_u64, |work, (_, value)| {
+                    work.saturating_add(value.max_part_bits()).saturating_add(1)
+                }))
+                .saturating_add(u64::try_from(step.carries().len()).unwrap_or(u64::MAX));
+            admission
+                .work(scalar_work.saturating_add(1))
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            if !step.task_releases().is_empty() {
+                return Err(self.source_premise_refusal());
+            }
+            for old in &steps[..at] {
+                admission
+                    .work(
+                        scalar_work
+                            .saturating_add(
+                                u64::try_from(
+                                    step.transition()
+                                        .retained_bytes()
+                                        .saturating_add(old.transition().retained_bytes()),
+                                )
+                                .unwrap_or(u64::MAX),
+                            )
+                            .saturating_add(1),
+                    )
+                    .map_err(|_| Self::admission_denied(&mut admission))?;
+                if step.transition() == old.transition()
+                    && (step.parts() != old.parts()
+                        || step.resets() != old.resets()
+                        || step.carries() != old.carries())
+                {
+                    return Err(self.source_premise_refusal());
+                }
+            }
+            if step.parts().is_empty() {
+                continue;
+            }
+            let expected = self
+                .system
+                .state_key_bytes_with_budget(
+                    step.post(),
+                    IdentityLimits::default(),
+                    &mut *admission,
+                    self.cancel,
+                )
+                .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+            let mut present = false;
+            for action in actions {
+                for draw in &action.draws {
+                    admission
+                        .work(1)
+                        .map_err(|_| Self::admission_denied(&mut admission))?;
+                    if draw.probability.is_zero() {
+                        continue;
+                    }
+                    for (transition, post) in &draw.successors {
+                        admission
+                            .work(
+                                u64::try_from(
+                                    transition
+                                        .retained_bytes()
+                                        .saturating_add(step.transition().retained_bytes()),
+                                )
+                                .unwrap_or(u64::MAX)
+                                .saturating_add(1),
+                            )
+                            .map_err(|_| Self::admission_denied(&mut admission))?;
+                        if transition != step.transition() {
+                            continue;
+                        }
+                        let actual = self
+                            .system
+                            .state_key_bytes_with_budget(
+                                post,
+                                IdentityLimits::default(),
+                                &mut *admission,
+                                self.cancel,
+                            )
+                            .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                        present |= Self::same_source_bytes(&expected, &actual, &mut admission)?;
+                    }
+                }
+            }
+            if !present {
+                return Err(self.source_premise_refusal());
+            }
+        }
+        Ok(())
     }
 
     #[implements("FR-877-AC-10")]
@@ -2571,73 +2941,77 @@ impl<'c> Builder<'_, '_, 'c> {
         let actions = match &self.caller_admission {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
-                self.system
-                    .actions_with_budget(
+                let (actions, findings) = self
+                    .system
+                    .actions_with_budget_and_findings(
                         model,
                         IdentityLimits::default(),
                         &mut *admission,
                         self.cancel,
                     )
-                    .map_err(|error| Self::admission_error(admission.expansion_refusal(error)))?
+                    .map_err(|error| Self::admission_error(admission.expansion_refusal(error)))?;
+                self.source_findings(&findings)?;
+                actions.ok_or_else(|| self.source_premise_refusal())?
             }
             None => self
                 .system
                 .actions(model)
-                .map_err(ProductRefusal::Expansion)?,
+                .map_err(ProductRefusal::Expansion)?
+                .map_err(|undecided| {
+                    Halt::from(ProductRefusal::UndecidedSuccessor(Box::new(undecided)))
+                })?,
         };
-        let actions = match actions {
-            Ok(actions) => actions,
-            Err(undecided) => {
-                return Err(ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into());
-            }
+        self.qualify_source_action_context(model, &actions)?;
+        let steps = if self.caller_admission.is_some() {
+            self.admitted_source_steps(model)?
+        } else {
+            self.timed.guarded_steps(model).map_err(|stop| match stop {
+                // An undefined step guard leaves the state's successors not
+                // exactly known (ADR-018 UE-6); the exact route's refutation of
+                // it is its own ticket's.
+                TimedStop::Undefined(_) => {
+                    ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
+                        state: StateKey::from_canonical_bytes(key.clone()),
+                        undefined: None,
+                    }))
+                    .into()
+                }
+                TimedStop::Undecided(reading)
+                    if reading.cause.is_some()
+                        && matches!(
+                            reading.site,
+                            fsl_eval::simulation::model::TimedSite::Guard { .. }
+                        ) =>
+                {
+                    ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
+                        state: StateKey::from_canonical_bytes(key.clone()),
+                        undefined: None,
+                    }))
+                    .into()
+                }
+                stop => timed_refusal(stop),
+            })?
         };
-        let steps = match &self.caller_admission {
-            Some(admission) => {
-                let mut admission = admission.borrow_mut();
-                self.timed
-                    .guarded_steps_with_budget(
-                        model,
-                        IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?
+        self.qualify_source_step_support(&steps, &actions)?;
+        let invariants = self.timed.invariants(model).map_err(|stop| {
+            if self.caller_admission.is_some() {
+                self.source_timed_refusal(stop)
+            } else {
+                timed_refusal(stop)
             }
-            None => self.timed.guarded_steps(model),
-        }
-        .map_err(|stop| match stop {
-            // An undefined step guard leaves the state's successors not
-            // exactly known (ADR-018 UE-6); the exact route's refutation of
-            // it is its own ticket's.
-            TimedStop::Undefined(_) => {
-                ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
-                    state: StateKey::from_canonical_bytes(key.clone()),
-                    undefined: None,
-                }))
-                .into()
-            }
-            TimedStop::Undecided(reading)
-                if reading.cause.is_some()
-                    && matches!(
-                        reading.site,
-                        fsl_eval::simulation::model::TimedSite::Guard { .. }
-                    ) =>
-            {
-                ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
-                    state: StateKey::from_canonical_bytes(key.clone()),
-                    undefined: None,
-                }))
-                .into()
-            }
-            stop => timed_refusal(stop),
         })?;
-        let invariants = self.timed.invariants(model).map_err(timed_refusal)?;
         let urgent = if self.caller_admission.is_some() {
             self.timed.is_urgent_with_steps(model, &steps)
         } else {
             self.timed.is_urgent(model)
         }
-        .map_err(timed_refusal)?;
+        .map_err(|stop| {
+            if self.caller_admission.is_some() {
+                self.source_timed_refusal(stop)
+            } else {
+                timed_refusal(stop)
+            }
+        })?;
         if self.caller_admission.is_some() {
             self.reserve_working_bytes(
                 u64::try_from(std::mem::size_of::<Local>())

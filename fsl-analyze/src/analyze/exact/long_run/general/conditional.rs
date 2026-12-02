@@ -388,7 +388,7 @@ fn prepare(
     for (instance, reference) in bindings {
         for activation in &activations {
             tick(candidate)?;
-            let source = kernel::every_free_native(
+            let mut source = kernel::every_free_native(
                 kernel::SourceSubject {
                     timed,
                     claim,
@@ -401,8 +401,29 @@ fn prepare(
                 cancel,
                 candidate.admission(),
             )?;
-            if source.product.initial.is_empty() || !source.dead.is_empty() {
+            if source.product.initial.is_empty() {
                 return Err(Failure::Unavailable);
+            }
+            if !source.dead.is_empty() {
+                candidate.reserve(source.product.states.len())?;
+                let mut needed = vec![false; source.product.states.len()];
+                for state in &source.dead {
+                    needed[state.index()] = true;
+                }
+                super::refine_source_locks(
+                    &mut source,
+                    timed,
+                    claim,
+                    grid,
+                    &needed,
+                    limits,
+                    document_limits.storage_bytes,
+                    candidate,
+                    cancel,
+                )?;
+                if !source.dead.is_empty() {
+                    return Err(Failure::Unavailable);
+                }
             }
             let components = source
                 .accepting_components(&mut candidate.meter, cancel)
@@ -442,38 +463,78 @@ fn prepare(
                     targets[state.index()] = true;
                 }
             }
-            let can_activate = predecessors(&source.product, targets, candidate)?;
             let mask = source
                 .product
                 .ids()
                 .map(|state| source.active(state))
                 .collect::<Vec<_>>();
-            let (post, original, mapped) = project(&source.product, &mask, candidate)?;
-            let solution = if source
-                .product
-                .initial
+            let (mut post, original, mapped) = project(&source.product, &mask, candidate)?;
+            let accepting = components
                 .iter()
-                .any(|(_, _, root)| can_activate[root.index()])
-            {
-                let accepting = components
-                    .iter()
-                    .filter(|component| component.iter().all(|state| mask[*state]))
-                    .map(|component| {
-                        component
-                            .iter()
-                            .map(|state| mapped[*state].ok_or(ProbabilityDocumentError::Malformed))
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let mut target = vec![false; post.states.len()];
-                for component in &accepting {
-                    for state in component {
-                        target[*state] = true;
+                .filter(|component| component.iter().all(|state| mask[*state]))
+                .map(|component| {
+                    component
+                        .iter()
+                        .map(|state| mapped[*state].ok_or(ProbabilityDocumentError::Malformed))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut target = vec![false; post.states.len()];
+            for component in &accepting {
+                for state in component {
+                    target[*state] = true;
+                }
+            }
+            for (state, _) in &post.decided {
+                target[state.index()] = true;
+            }
+            // Establish the active continuation domain before using its
+            // targets to decide whether any original root can activate.
+            // Missing lock facts must not make an actual activation vacuous.
+            let covered = {
+                let graph = Graph::new(&post)?;
+                graph.almost_sure_reach_with_work(&target, &mut || {
+                    crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
+                })?
+            };
+            if covered.iter().any(|covered| !*covered) {
+                candidate.reserve(source.product.states.len())?;
+                let mut needed = vec![false; source.product.states.len()];
+                for (index, covered) in covered.iter().enumerate() {
+                    if !covered {
+                        needed[original[index]] = true;
                     }
                 }
-                for (state, _) in &post.decided {
-                    target[state.index()] = true;
+                if !super::refine_source_locks(
+                    &mut source,
+                    timed,
+                    claim,
+                    grid,
+                    &needed,
+                    limits,
+                    document_limits.storage_bytes,
+                    candidate,
+                    cancel,
+                )? {
+                    return Err(Failure::Unavailable);
                 }
+                for (state, value) in &source.product.decided {
+                    tick(candidate)?;
+                    if let Some(index) = mapped[state.index()] {
+                        targets[state.index()] = true;
+                        target[index] = true;
+                        let projected = self::state(&post, index)?;
+                        if !post.decided.iter().any(|(old, _)| *old == projected) {
+                            candidate.reserve(std::mem::size_of::<(
+                                ProbStateId,
+                                fsl_eval::probabilistic::MonitorVerdict,
+                            )>())?;
+                            post.decided.push((projected, *value));
+                        }
+                    }
+                }
+                // New facts came from the complete original source; this
+                // active view copies their indices and never reauthors origin.
                 let graph = Graph::new(&post)?;
                 if graph
                     .almost_sure_reach_with_work(&target, &mut || {
@@ -487,6 +548,14 @@ fn prepare(
                 {
                     return Err(Failure::Unavailable);
                 }
+            }
+            let can_activate = predecessors(&source.product, targets, candidate)?;
+            let solution = if source
+                .product
+                .initial
+                .iter()
+                .any(|(_, _, root)| can_activate[root.index()])
+            {
                 let predicate = post
                     .labels
                     .iter()
@@ -782,10 +851,6 @@ pub(super) fn run_in_scope(
         cancel,
         &mut candidate,
     );
-    #[cfg(feature = "test-support")]
-    if let Err(error) = &prepared {
-        eprintln!("General Each prepare: {error:?}");
-    }
     let (parts, mut document) = match prepared {
         Ok(prepared) => prepared,
         Err(Failure::Document(ProbabilityDocumentError::UndefinedPredicate(_)))
@@ -909,9 +974,5 @@ pub(super) fn run_in_scope(
         cancel,
         &work,
     );
-    #[cfg(feature = "test-support")]
-    if let Err(error) = &checked {
-        eprintln!("General Each independent check: {error:?}");
-    }
     checked_report(checked, certificate, None, None, subject)
 }

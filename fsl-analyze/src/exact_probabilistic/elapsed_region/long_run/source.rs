@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Producer expansion of original Every/free region-corner positions.
+//! Producer expansion of original Every region-corner positions.
 //!
 //! The graph keeps actual source regions, observations and current draws.
 //! Its construction grants neither a numerical envelope nor a source lock.
@@ -53,6 +53,9 @@ pub(crate) use free::support_predecessors;
 #[path = "source/locks.rs"]
 mod locks;
 
+#[path = "source/continuation.rs"]
+mod continuation;
+
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
@@ -84,6 +87,8 @@ pub(crate) struct Source {
     pub(super) observations: BTreeSet<usize>,
     /// Source dead ends, awaiting original physical continuation classification.
     pub(crate) dead: Vec<ProbStateId>,
+    /// The separately reconstructed model-only continuation, built on demand.
+    continuation: Option<super::super::SourceGraph>,
 }
 
 impl Source {
@@ -1292,8 +1297,9 @@ where
     }
 }
 
-/// Build the original Every/free stage relation. Other scheduler/delay classes
-/// have different planners and are not admitted through this constructor.
+/// Build the original Every stage relation, drawing any complete Given vector
+/// before free proposals and retaining each original activation history.
+/// Other scheduler classes are not admitted through this constructor.
 /// `key` is the shared native wire owner's caller-funded projection only.
 #[implements("FR-196-AC-30", "FR-204-AC-45")]
 pub(super) fn every_free<'b, 's, 'm, 'a, K>(
@@ -1380,6 +1386,7 @@ where
         enabled: Vec::new(),
         observations: BTreeSet::new(),
         dead: Vec::new(),
+        continuation: None,
     };
     let mut builder = Builder {
         system,

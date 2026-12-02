@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Original Every/free delay-ratio production, independently checked on the public path.
+//! Original Every delay-ratio production, independently checked on the public path.
 
 use crate::analyze::exact::candidate::CandidateBudget;
 use crate::analyze::exact::*;
@@ -24,10 +24,43 @@ struct Part {
     reference: Option<ObjectReference>,
 }
 
-/// Preserve the existing scope on the staged reset-route fallback. Only a
-/// completely reconstructed Every/free/origin source reaches candidate
-/// solving; other premises retain the native explicit region-unavailable cause.
-#[implements("FR-204-AC-45", "FR-920-AC-11", "FR-921-AC-33")]
+/// Bridge the existing candidate owners after its temporary admission borrow
+/// has ended. The WorkScope clone is the same paid prefix, and retained storage
+/// remains the candidate's original counter.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass existing source and caller owners without a second budget context."
+)]
+#[implements("FR-204-AC-44", "FR-204-AC-45")]
+fn refine_source_locks(
+    source: &mut kernel::Source,
+    timed: &TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    grid: &kernel::Grid,
+    needed: &[bool],
+    limits: &ExactProbLimits,
+    storage_bound: u64,
+    candidate: &mut CandidateBudget<'_>,
+    cancel: &Cancel,
+) -> Result<bool, kernel::SourceError> {
+    let work = candidate.work_scope().clone();
+    source.mark_ready_source_locks(
+        timed,
+        claim,
+        grid,
+        needed,
+        limits,
+        &work,
+        &mut candidate.retained,
+        storage_bound,
+        cancel,
+    )
+}
+
+/// Reconstruct the original Every source before candidate solving. Each uses
+/// its original conditional history; an unestablished source premise retains
+/// the native explicit region-unavailable cause.
+#[implements("FR-204-AC-45", "FR-204-AC-46", "FR-920-AC-11", "FR-921-AC-33")]
 pub(in crate::analyze::exact) fn run_in_scope(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -106,7 +139,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     };
     let mut parts = Vec::new();
     for (instance, reference) in bindings {
-        let source = match kernel::every_free_native(
+        let mut source = match kernel::every_free_native(
             kernel::SourceSubject {
                 timed: &timed,
                 claim,
@@ -145,10 +178,42 @@ pub(in crate::analyze::exact) fn run_in_scope(
         if source.product.initial.is_empty() {
             return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
         }
-        // Absence of a finite accounting continuation is not a source-lock
-        // proof. This public subset does not assign an invented terminal value.
         if !source.dead.is_empty() {
-            return unavailable();
+            if let Err(error) = candidate.reserve(source.product.states.len()) {
+                return document_failure(error, subject);
+            }
+            let mut needed = vec![false; source.product.states.len()];
+            for state in &source.dead {
+                needed[state.index()] = true;
+            }
+            if let Err(error) = refine_source_locks(
+                &mut source,
+                &timed,
+                claim,
+                &grid,
+                &needed,
+                &limits,
+                document_limits.storage_bytes,
+                &mut candidate,
+                cancel,
+            ) {
+                return match error {
+                    kernel::SourceError::Document(error) => document_failure(error, subject),
+                    kernel::SourceError::Product(error) => build_refusal(error, subject),
+                    kernel::SourceError::Kernel(error) => {
+                        reset_long_run::build_error(error, subject)
+                    }
+                    kernel::SourceError::Timed(error) => reset_long_run::build_error(
+                        crate::exact_probabilistic::reset_long_run::timed_error(error),
+                        subject,
+                    ),
+                };
+            }
+            // Only an actual Ready position can gain a separately proved
+            // source-lock payoff; unknown accounting dead ends remain unknown.
+            if !source.dead.is_empty() {
+                return unavailable();
+            }
         }
         let accepting = match source.accepting_components(&mut candidate.meter, cancel) {
             Ok(accepting) => accepting,
@@ -173,17 +238,65 @@ pub(in crate::analyze::exact) fn run_in_scope(
         for (state, _) in &source.product.decided {
             target[state.index()] = true;
         }
-        let graph = match Graph::new(&source.product) {
-            Ok(graph) => graph,
-            Err(error) => return unbounded_failure(error, &limits, subject),
+        let mut domain = {
+            let graph = match Graph::new(&source.product) {
+                Ok(graph) => graph,
+                Err(error) => return unbounded_failure(error, &limits, subject),
+            };
+            match graph.almost_sure_reach_with_work(&target, &mut || {
+                crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
+            }) {
+                Ok(domain) => domain,
+                Err(error) => return unbounded_failure(error, &limits, subject),
+            }
         };
-        let domain = graph.almost_sure_reach_with_work(&target, &mut || {
-            crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
-        });
-        match domain {
-            Ok(domain) if domain.iter().all(|covered| *covered) => {}
-            Ok(_) => return unavailable(),
-            Err(error) => return unbounded_failure(error, &limits, subject),
+        if domain.iter().any(|covered| !*covered) {
+            for covered in &mut domain {
+                *covered = !*covered;
+            }
+            match refine_source_locks(
+                &mut source,
+                &timed,
+                claim,
+                &grid,
+                &domain,
+                &limits,
+                document_limits.storage_bytes,
+                &mut candidate,
+                cancel,
+            ) {
+                Ok(true) => {}
+                Ok(false) => return unavailable(),
+                Err(error) => {
+                    return match error {
+                        kernel::SourceError::Document(error) => document_failure(error, subject),
+                        kernel::SourceError::Product(error) => build_refusal(error, subject),
+                        kernel::SourceError::Kernel(error) => {
+                            reset_long_run::build_error(error, subject)
+                        }
+                        kernel::SourceError::Timed(error) => reset_long_run::build_error(
+                            crate::exact_probabilistic::reset_long_run::timed_error(error),
+                            subject,
+                        ),
+                    }
+                }
+            }
+            // Every supplied accepting component was already a target, so
+            // the uncovered mask cannot add a lock inside one of those cores.
+            for (state, _) in &source.product.decided {
+                target[state.index()] = true;
+            }
+            let graph = match Graph::new(&source.product) {
+                Ok(graph) => graph,
+                Err(error) => return unbounded_failure(error, &limits, subject),
+            };
+            match graph.almost_sure_reach_with_work(&target, &mut || {
+                crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
+            }) {
+                Ok(domain) if domain.iter().all(|covered| *covered) => {}
+                Ok(_) => return unavailable(),
+                Err(error) => return unbounded_failure(error, &limits, subject),
+            }
         }
         let predicate = source
             .product

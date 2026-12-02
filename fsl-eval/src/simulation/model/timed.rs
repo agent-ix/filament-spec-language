@@ -2090,6 +2090,24 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<GuardedStep>, TimedStop>, super::ModelKeyError> {
+        Ok(self
+            .guarded_expansion_with_budget(state, identity, budget, cancel)?
+            .and_then(|steps| self.decided_guarded_steps(steps)))
+    }
+
+    /// Complete guarded expansion with original caller admission, retaining
+    /// both undefined and refused findings for source-completeness checks.
+    ///
+    /// # Errors
+    /// Identity admission, cancellation and the original timed expansion stop.
+    #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+    pub fn guarded_expansion_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<GuardedSteps, TimedStop>, super::ModelKeyError> {
         let scope = super::key_budget::KeyScope {
             identity,
             budget: std::cell::RefCell::new(budget),
@@ -2106,7 +2124,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if let Some(cause) = cancel.tripped() {
             return Err(super::ModelKeyError::Cancelled(cause));
         }
-        Ok(expansion.and_then(|steps| self.decided_guarded_steps(steps)))
+        Ok(expansion)
     }
 
     /// The stop an undefined finding of an expansion is. A contract
@@ -2179,6 +2197,42 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         };
         let post_presence = |candidate: &ModelState| self.place_presences(candidate);
         scope.finish(self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            Some(&scope),
+        ))
+    }
+
+    /// Actions with their original expansion findings under the same caller
+    /// admission. Source-inclusion checks retain incomplete evaluations even
+    /// when ordinary action conversion cannot decide a successor.
+    ///
+    /// # Errors
+    /// Original raw identity/admission/cancellation and expansion refusals.
+    #[implements("FR-187-AC-8", "FR-204-AC-45")]
+    pub fn actions_with_budget_and_findings(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            Option<Vec<super::probabilistic::Action>>,
+            Vec<super::ModelFinding>,
+        ),
+        super::ModelKeyExpansionError,
+    > {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        scope.finish(self.system.actions_with_timed_context_and_findings(
             state,
             &post_presence,
             &self.clock_selectors,
@@ -3503,7 +3557,58 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// As [`Self::guarded_steps`] and [`Self::invariants`].
     pub fn steps(&self, state: &TimedState) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
         let guarded = self.guarded_steps(&state.discrete)?;
-        self.steps_over(guarded, state)
+        self.steps_over(guarded, state, None)
+    }
+
+    /// Concrete moves with original caller admission and the expansion's
+    /// original refused finding. Source consumers inspect that finding before
+    /// accepting the moves as complete, preserving actual incomplete work.
+    ///
+    /// # Errors
+    /// Raw identity/storage/cancellation refusal remains separate from the
+    /// existing timed expansion or invariant stop.
+    #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+    pub fn steps_with_budget_and_findings(
+        &self,
+        state: &TimedState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            Result<Option<Vec<(GuardedStep, TimedState)>>, TimedStop>,
+            Option<super::ModelFinding>,
+        ),
+        super::ModelKeyError,
+    > {
+        let mut expansion =
+            match self.guarded_expansion_with_budget(&state.discrete, identity, budget, cancel)? {
+                Ok(expansion) => expansion,
+                Err(stop) => return Ok((Err(stop), None)),
+            };
+        let refused = expansion.refused.take();
+        if refused.is_some() {
+            return Ok((Ok(None), refused));
+        }
+        let guarded = match self.decided_guarded_steps(expansion) {
+            Ok(steps) => steps,
+            Err(stop) => return Ok((Err(stop), refused)),
+        };
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = self.steps_over(guarded, state, Some(&scope));
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok((result.map(Some), refused))
     }
 
     /// [`Self::steps`] reading an undefined guard as a disabled step: for a
@@ -3518,22 +3623,62 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &TimedState,
     ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
         let guarded = self.guarded_expansion(&state.discrete)?.steps;
-        self.steps_over(guarded, state)
+        self.steps_over(guarded, state, None)
     }
 
     fn steps_over(
         &self,
         guarded: Vec<GuardedStep>,
         state: &TimedState,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
         let mut found = Vec::new();
         for step in guarded {
+            if let Some(policy) = policy {
+                policy.work(1)?;
+            }
             if !step
                 .parts
                 .iter()
                 .any(|part| part.iter().all(|c| c.holds(&state.clocks)))
             {
                 continue;
+            }
+            if let Some(policy) = policy {
+                // reset clones the complete valuation, then applies carries
+                // and authored resets. Admit every borrowed numeric payload
+                // before that existing operation allocates it.
+                let mut bytes = state
+                    .clocks
+                    .values()
+                    .len()
+                    .checked_mul(std::mem::size_of::<Rational>())
+                    .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
+                for value in state
+                    .clocks
+                    .values()
+                    .iter()
+                    .chain(
+                        step.carries()
+                            .iter()
+                            .filter_map(|(_, from)| state.clocks.values().get(*from)),
+                    )
+                    .chain(step.resets().iter().map(|(_, value)| value))
+                {
+                    let bits = value
+                        .numerator()
+                        .as_big()
+                        .bits()
+                        .checked_add(value.denominator().as_big().bits())
+                        .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
+                    let payload = usize::try_from(bits.div_ceil(8))
+                        .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?;
+                    bytes = bytes
+                        .checked_add(payload)
+                        .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
+                    policy.work(1)?;
+                }
+                policy.admit(bytes)?;
             }
             let clocks = step.reset(&state.clocks);
             if !self
@@ -3547,6 +3692,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 discrete: step.post.clone(),
                 clocks,
             };
+            super::key_budget::reserve(policy, &mut found, 1)?;
             found.push((step, reached));
         }
         Ok(found)

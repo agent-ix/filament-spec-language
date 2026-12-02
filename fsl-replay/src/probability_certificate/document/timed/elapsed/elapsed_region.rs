@@ -9,6 +9,8 @@ use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
 use ix_trace_rs::{implements, string_edge};
 
 pub(in crate::probability_certificate::document) mod long_run;
+#[path = "elapsed_region/source_locks.rs"]
+mod source_lock;
 
 type Error = ProbabilityDocumentError;
 type Distribution = Vec<(usize, Rational)>;
@@ -74,7 +76,7 @@ struct Network {
 struct Context<'a, 'm, 's> {
     system: &'a ModelSystem<'m>,
     timed: &'a TimedSystem<'s, 'm>,
-    query: Query<'a>,
+    query: Option<Query<'a>>,
     claim: &'a CheckedProbabilisticClaim,
     binding: Option<filament_exact::ObjectReference>,
     scale: u64,
@@ -115,6 +117,10 @@ pub(in super::super) fn eligible(
 }
 
 impl Context<'_, '_, '_> {
+    fn query(&self) -> Result<&Query<'_>, Error> {
+        self.query.as_ref().ok_or(Error::Unsupported)
+    }
+
     fn work(&mut self, count: usize) -> Result<(), Error> {
         charge_work(
             self.meter,
@@ -204,14 +210,14 @@ impl Context<'_, '_, '_> {
     #[implements("FR-877-AC-10")]
     fn observe(&self, state: &ModelSimState, phase: Measure) -> Result<Measure, Error> {
         match phase {
-            Measure::Inactive if self.truth(state, self.query.from)? => {
-                Ok(if self.truth(state, self.query.until)? {
+            Measure::Inactive if self.truth(state, self.query()?.from)? => {
+                Ok(if self.truth(state, self.query()?.until)? {
                     Measure::Complete
                 } else {
                     Measure::Active
                 })
             }
-            Measure::Active if self.truth(state, self.query.until)? => Ok(Measure::Complete),
+            Measure::Active if self.truth(state, self.query()?.until)? => Ok(Measure::Complete),
             other => Ok(other),
         }
     }
@@ -303,8 +309,8 @@ impl Context<'_, '_, '_> {
         .into_bytes())
     }
 
-    #[implements("FR-920-AC-2", "FR-877-AC-10")]
-    fn key(&self, position: &Position, source: bool) -> Result<ProbabilityProductKey, Error> {
+    #[implements("FR-920-AC-2", "FR-877-AC-10", "FR-921-AC-33", "FR-204-AC-45")]
+    fn key(&mut self, position: &Position, source: bool) -> Result<ProbabilityProductKey, Error> {
         let places = position.region.places();
         let mut clocks = Vec::new();
         for (index, place) in self.timed.places().iter().enumerate() {
@@ -352,7 +358,12 @@ impl Context<'_, '_, '_> {
         };
         let key = RegionKey {
             binding,
-            discrete: self.discrete(&position.state)?,
+            discrete: if self.query.is_none() {
+                serde_json::from_slice(&self.state_bytes(&position.state)?)
+                    .map_err(|_| Error::Malformed)?
+            } else {
+                self.discrete(&position.state)?
+            },
             unit: json!([
                 "declared",
                 fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node)
@@ -433,6 +444,21 @@ impl Context<'_, '_, '_> {
             })
             .map_err(Error::Graph);
         }
+        if self.query.is_none() {
+            let mut admission = crate::ProbabilityKeyAdmission::new(
+                self.meter,
+                self.storage,
+                self.limits.storage_bytes,
+                self.cancel,
+            );
+            return key
+                .encode_with_budget(
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    self.cancel,
+                )
+                .map_err(|error| admission.refusal(error));
+        }
         key.encode().map_err(Error::Graph)
     }
 
@@ -443,7 +469,7 @@ impl Context<'_, '_, '_> {
                 if position.phase == Measure::Inactive {
                     zero()
                 } else {
-                    zero().sub(&self.query.q)
+                    zero().sub(&self.query()?.q)
                 },
                 false,
             )));
@@ -453,7 +479,7 @@ impl Context<'_, '_, '_> {
             Measure::Complete if self.threshold_negative => false,
             Measure::Complete => match position.region.places().last() {
                 Some(ClockPlace::Integer(n)) => {
-                    if matches!(self.query.bound, Bound::AtLeast(_)) {
+                    if matches!(self.query()?.bound, Bound::AtLeast(_)) {
                         *n < self.threshold
                     } else {
                         *n <= self.threshold
@@ -466,7 +492,7 @@ impl Context<'_, '_, '_> {
             Measure::Inactive | Measure::Active => return Ok(None),
         };
         Ok(Some((
-            (if within { one() } else { zero() }).sub(&self.query.q),
+            (if within { one() } else { zero() }).sub(&self.query()?.q),
             within,
         )))
     }
@@ -634,7 +660,13 @@ impl Context<'_, '_, '_> {
                     if self
                         .timed
                         .delay(&concrete, &delay)
-                        .map_err(|_| Error::Unsupported)?
+                        .map_err(|error| {
+                            if self.query.is_none() {
+                                self.source_timed_failure(error)
+                            } else {
+                                Error::Unsupported
+                            }
+                        })?
                         .is_some()
                     {
                         let region = if !source && self.route == TimedProbabilityRoute::Digital {
@@ -680,15 +712,47 @@ impl Context<'_, '_, '_> {
                     }
                 }
             }
-            let steps = self
-                .timed
-                .steps(&concrete)
-                .map_err(|_| Error::Unsupported)?;
-            let actions = self
-                .system
-                .actions_with_cancel(&current.state, self.cancel)
-                .map_err(|_| Error::Unsupported)?
-                .map_err(|_| Error::Unsupported)?;
+            let steps = if self.query.is_none() {
+                let mut admission = crate::ProbabilityKeyAdmission::new(
+                    self.meter,
+                    self.storage,
+                    self.limits.storage_bytes,
+                    self.cancel,
+                );
+                let (steps, refused) = self
+                    .timed
+                    .steps_with_budget_and_findings(
+                        &concrete,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &mut admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| admission.refusal(error))?;
+                if let Some(finding) = refused {
+                    if matches!(
+                        finding.refused_evaluation(),
+                        Some(fsl_eval::simulation::model::ClauseOutcome::Incomplete(_))
+                    ) {
+                        return Err(crate::probability_certificate::document::reset_long_run::refused_finding(&finding, self.cancel));
+                    }
+                    return Err(Error::Unsupported);
+                }
+                steps
+                    .map_err(|error| self.source_timed_failure(error))?
+                    .ok_or(Error::Unsupported)?
+            } else {
+                self.timed
+                    .steps(&concrete)
+                    .map_err(|_| Error::Unsupported)?
+            };
+            let actions = if self.query.is_none() {
+                self.source_actions(&current.state, false)?
+            } else {
+                self.system
+                    .actions_with_cancel(&current.state, self.cancel)
+                    .map_err(|_| Error::Unsupported)?
+                    .map_err(|_| Error::Unsupported)?
+            };
             let workload = matches!(
                 self.claim.scheduler,
                 fsl_semantics::check::ProbScheduler::Workload(_)
@@ -713,12 +777,39 @@ impl Context<'_, '_, '_> {
                         return Err(Error::Unsupported);
                     };
                     let wanted = self.discrete(post)?;
-                    let Some((step, timed_post)) = steps.iter().find(|(step, timed_post)| {
-                        step.transition() == transition
-                            && self
-                                .discrete(timed_post.discrete())
-                                .is_ok_and(|state| state == wanted)
-                    }) else {
+                    let selected = if self.query.is_none() {
+                        let mut selected: Option<&(
+                            fsl_eval::simulation::model::GuardedStep,
+                            TimedState,
+                        )> = None;
+                        for candidate in &steps {
+                            self.work(1)?;
+                            if candidate.0.transition() != transition
+                                || self.state_bytes(candidate.1.discrete())?
+                                    != self.state_bytes(post)?
+                            {
+                                continue;
+                            }
+                            if selected.is_some_and(|(held, _)| {
+                                held.resets() != candidate.0.resets()
+                                    || held.carries() != candidate.0.carries()
+                            }) {
+                                // The legacy source chooses one physical effect;
+                                // multiple effects would omit original support.
+                                return Err(Error::Unsupported);
+                            }
+                            selected = Some(candidate);
+                        }
+                        selected
+                    } else {
+                        steps.iter().find(|(step, timed_post)| {
+                            step.transition() == transition
+                                && self
+                                    .discrete(timed_post.discrete())
+                                    .is_ok_and(|state| state == wanted)
+                        })
+                    };
+                    let Some((step, timed_post)) = selected else {
                         enabled = false;
                         break;
                     };
@@ -888,7 +979,7 @@ impl Context<'_, '_, '_> {
             let values =
                 self.representative(&current.region, &self.caps_for(current.phase, false))?;
             let elapsed = values.last().ok_or(Error::Malformed)?;
-            let remaining = self.query.within.sub(elapsed);
+            let remaining = self.query()?.within.sub(elapsed);
             let crossing = Rational::new(
                 Integer::from(1_u64),
                 Integer::from_big(
@@ -1041,11 +1132,11 @@ impl Context<'_, '_, '_> {
                 Watch::Source
             } else {
                 Watch::Elapsed(ElapsedWatch {
-                    from: self.query.from,
-                    until: self.query.until,
-                    q: self.query.q.clone(),
+                    from: self.query()?.from,
+                    until: self.query()?.until,
+                    q: self.query()?.q.clone(),
                     threshold: self.threshold,
-                    strict: matches!(self.query.bound, Bound::AtLeast(_)),
+                    strict: matches!(self.query()?.bound, Bound::AtLeast(_)),
                     event_at_least: None,
                 })
             };
@@ -1935,7 +2026,7 @@ fn build<'a, 'm, 's>(
     let mut ctx = Context {
         system,
         timed,
-        query,
+        query: Some(query),
         claim,
         binding,
         scale,
@@ -1991,7 +2082,7 @@ pub(super) fn check(
     let (mut ctx, graph, q) = build(
         system, timed, claim, scale, route, limits, cancel, meter, storage,
     )?;
-    let maximum = matches!(ctx.query.bound, Bound::AtLeast(_));
+    let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
     if document.optimization != objective(claim, maximum, &graph) {
         return Err(Error::OptimizationMismatch);
     }
@@ -2011,7 +2102,7 @@ pub(super) fn check(
             return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                 ProbabilityValueFreeAcceptance {
                     document: bytes.into(),
-                    side: if matches!(ctx.query.bound, Bound::AtLeast(_)) {
+                    side: if matches!(ctx.query()?.bound, Bound::AtLeast(_)) {
                         ProbabilityBoundSide::AtLeast
                     } else {
                         ProbabilityBoundSide::AtMost
@@ -2590,7 +2681,7 @@ pub(super) fn replay_paths(
             .collect::<Vec<_>>(),
         one(),
     )];
-    let maximum = matches!(ctx.query.bound, Bound::AtLeast(_));
+    let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
     let mut value = zero();
     let mut activation = zero();
     let mut violating = zero();
@@ -2671,9 +2762,10 @@ pub(super) fn replay_paths(
                     return Ok(Replay::Parity);
                 };
                 let elapsed = current.elapsed.as_ref().map(|e| e.add(&step.elapsed));
+                let within = &ctx.query()?.within;
                 let phase = if !tail
                     && current.phase == Measure::Active
-                    && elapsed.as_ref().is_some_and(|e| *e > ctx.query.within)
+                    && elapsed.as_ref().is_some_and(|e| e > within)
                 {
                     Measure::Censored
                 } else {
@@ -2938,7 +3030,7 @@ mod tests {
         })
         .expect("real checker activation-mass solve");
         assert_eq!(activation[quotient.initial], one());
-        signed[quotient.initial].add(&ctx.query.q)
+        signed[quotient.initial].add(&ctx.query().expect("elapsed query").q)
     }
 
     #[trace("FR-877-AC-7")]
@@ -3001,7 +3093,7 @@ mod tests {
                 &mut storage,
             )
             .expect("real independent source/objective graphs and quotient");
-            assert_eq!(ctx.query.q, ratio(1, 2));
+            assert_eq!(ctx.query().unwrap().q, ratio(1, 2));
             // All-choice absorption is checked by build. Every reachable
             // boundary is activated, so adding q recovers a raw CDF here.
             let mut reached = BTreeSet::from([quotient.initial]);

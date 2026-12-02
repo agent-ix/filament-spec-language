@@ -11,6 +11,7 @@ mod grid;
 mod law_cell;
 mod plans;
 mod realization;
+mod source_locks;
 mod zero_source;
 pub(in crate::probability_certificate) use check::{check, replay};
 
@@ -624,6 +625,8 @@ pub(super) struct SourceGraph {
     /// Proven exact-zero suffixes of the complete ORIGINAL causal source.
     /// Phase views may carry these facts but never recompute them.
     zero_time_locks: BTreeSet<ProbabilityProductKey>,
+    /// Authenticated original Ready memberships in the model-only source.
+    source_locks: BTreeSet<ProbabilityProductKey>,
     #[cfg(test)]
     key_attempts: usize,
     #[cfg(test)]
@@ -659,14 +662,14 @@ impl SourceGraph {
         budget: &mut Budget<'_>,
     ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
         let mut locks = BTreeSet::new();
-        for key in &self.zero_time_locks {
+        for key in self.zero_time_locks.iter().chain(&self.source_locks) {
             budget.work(1)?;
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             locks.insert(key.clone());
         }
         for (key, node) in &self.nodes {
             budget.work(1)?;
-            if !node.actions.is_empty() {
+            if !node.actions.is_empty() || locks.contains(key) {
                 continue;
             }
             if !self.proven_physical_lock(node, timed, scale, budget)? {
@@ -1440,6 +1443,7 @@ fn enumerate_every(
     let mut graph = enumerate_stages(timed_system, claim, scale, caps, budget)?;
     free::qualify(&mut graph, timed_system, scale, budget)?;
     graph.zero_time_locks = zero_source::derive(&graph, timed_system, scale, budget)?;
+    graph.source_locks = source_locks::derive(&graph, timed_system, claim, scale, caps, budget)?;
     Ok(graph)
 }
 
@@ -1521,6 +1525,7 @@ fn enumerate_stages(
         law_cells: BTreeMap::new(),
         ready_plans: BTreeMap::new(),
         zero_time_locks: BTreeSet::new(),
+        source_locks: BTreeSet::new(),
         #[cfg(test)]
         key_attempts: 0,
         #[cfg(test)]

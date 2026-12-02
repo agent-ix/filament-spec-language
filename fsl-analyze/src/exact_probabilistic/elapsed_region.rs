@@ -43,7 +43,12 @@ pub(crate) struct SourceGraph {
     choices: Vec<Vec<Choice>>,
     ticks: BTreeSet<(usize, usize)>,
     divergent: BTreeSet<SourceKey>,
+    source_grid: Option<long_run::Grid>,
+    clock_identities: Vec<Vec<u8>>,
 }
+
+#[path = "elapsed_region/source_region.rs"]
+mod source_region;
 
 /// Producer-private continuation metadata for an elapsed product.
 pub(crate) struct Analysis {
@@ -599,6 +604,29 @@ impl SourceGraph {
                 member: claim.timed_form_member_path(),
             });
         }
+        // The existing source cap owner converts every model bound to an
+        // unsigned tick count. General's grid can discard negative bounds,
+        // but that distinct source-cap premise has not been implemented here.
+        let constraints = timed
+            .compared_constraints_with_budget(&mut admission, cancel)
+            .map_err(|error| super::source_admission_refusal(admission.refusal(error)))?;
+        admission
+            .work(u64::try_from(constraints.len()).unwrap_or(u64::MAX))
+            .map_err(|_| {
+                super::source_admission_refusal(
+                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                )
+            })?;
+        if constraints
+            .iter()
+            .any(|constraint| constraint.bound().numerator().is_negative())
+        {
+            return Err(ProductRefusal::TimedFormShape {
+                span: claim.span,
+                claim: claim.occurrence().cloned(),
+                member: claim.timed_form_member_path(),
+            });
+        }
         let form = Form::Labels(Vec::new());
         let (base_scale, model_subdivisions) =
             super::scale_of_in(&scoped, &timed, &form, true, Some(&mut admission))?;
@@ -957,6 +985,18 @@ impl SourceGraph {
             .into_iter()
             .map(|state| keys[state].clone())
             .collect();
+        let source_grid = if source.caller_admission.is_some() {
+            for cap in &mut source.caps {
+                *cap = cap.div_ceil(source.subdivisions);
+            }
+            Some(long_run::Grid {
+                scale: source.base_scale,
+                caps: std::mem::take(&mut source.caps),
+            })
+        } else {
+            None
+        };
+        let clock_identities = std::mem::take(&mut source.source_clock_identities);
         Ok(Self {
             lattice: lattice_elapsed,
             keys,
@@ -964,6 +1004,8 @@ impl SourceGraph {
             choices,
             ticks,
             divergent,
+            source_grid,
+            clock_identities,
         })
     }
 
@@ -1244,6 +1286,41 @@ mod source_admission_tests {
         assert_eq!(
             product_construction_counts(),
             ProductConstructionCounts::default()
+        );
+    }
+
+    #[trace("FR-204-AC-45", "FR-877-AC-10")]
+    #[test]
+    fn source_constructor_retains_the_original_scalar_refusal_before_undecided_conversion() {
+        let world =
+            world_with_given("pre ScalarBudget using v on M::Call::pulse { self.phase + 8 > 0 }");
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let mut accounting = system.meter_limits();
+        accounting.integer_bits = 3;
+        let work = WorkScope::new(accounting);
+        let cancel = Cancel::new();
+        let limits = limits();
+        let mut storage = 0;
+        let result = SourceGraph::build_admitted(
+            &system,
+            claim,
+            &limits,
+            &work,
+            &mut storage,
+            limits.document.storage_bytes,
+            &cancel,
+        );
+        assert!(
+            matches!(result, Err(ProductRefusal::PredicateRefused(
+            fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
+        )) if error.limit_kind == LimitKind::IntegerBits),
+            "a real scalar refusal must survive source inclusion instead of becoming a shape miss"
         );
     }
 

@@ -145,10 +145,29 @@ fn check_graph(
     minimum: bool,
     budget: &mut Budget<'_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
+    continuation_domain(graph, timed, offered.scale, budget)?;
+    check_graph_rows(graph, timed, original, offered, minimum, budget)
+}
+
+/// Prove original positive-support continuation existence before any vacuity
+/// decision. Neither the offered value nor a selected fair policy supplies it.
+#[implements(
+    "FR-196-AC-16",
+    "FR-921-AC-33",
+    "FR-924-AC-10",
+    "FSpec-FR-725-AC-15",
+    "FSpec-FR-725-AC-16"
+)]
+fn continuation_domain(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
     // An unknown continuation is not a physical lock or a payoff. Whole
     // support existence is independent of fairness and selected routing.
     let continuation = continuation::classify(graph, budget)?;
-    let locks = graph.physical_lock_keys(timed, offered.scale, budget)?;
+    let locks = graph.physical_lock_keys(timed, scale, budget)?;
     // A finite original continuation may end in an independently proven lock.
     // Its ancestors are not locks and still need the numerical proper policy.
     let can_reach_lock = conditional::predecessors(graph, locks, budget)?;
@@ -158,6 +177,20 @@ fn check_graph(
     }) {
         return Err(unavailable());
     }
+    Ok(())
+}
+
+/// Numerical roles on an immutable graph whose original continuation domain
+/// was independently established in this same checker call.
+#[implements("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn check_graph_rows(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    original: &CheckedProbabilisticClaim,
+    offered: &crate::GeneralLongRunDocument,
+    minimum: bool,
+    budget: &mut Budget<'_>,
+) -> Result<Option<ProbabilityCertificateRejection>, Error> {
     if let Some(rejection) = graph.check_routing(timed, original, offered, budget)? {
         return Ok(Some(rejection));
     }

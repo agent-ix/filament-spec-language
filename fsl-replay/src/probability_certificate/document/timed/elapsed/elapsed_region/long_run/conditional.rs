@@ -127,6 +127,14 @@ fn phase_graph(
             zero_time_locks.insert(key.clone());
         }
     }
+    let mut source_locks = BTreeSet::new();
+    for key in &graph.source_locks {
+        budget.work(1)?;
+        if nodes.contains_key(key) {
+            budget.retain(key.as_bytes().len().saturating_add(128))?;
+            source_locks.insert(key.clone());
+        }
+    }
     Ok(SourceGraph {
         nodes,
         roots: Vec::new(),
@@ -135,6 +143,7 @@ fn phase_graph(
         law_cells,
         ready_plans,
         zero_time_locks,
+        source_locks,
         #[cfg(test)]
         key_attempts: 0,
         #[cfg(test)]
@@ -570,6 +579,7 @@ pub(super) fn check(
         return Err(Error::MalformedMember("predicate_states"));
     }
     let active_graph = phase_graph(graph, true, budget)?;
+    super::continuation_domain(&active_graph, timed, offered.scale, budget)?;
     let components = active_graph.accepting_components(timed, original, offered.scale, budget)?;
     let mut fair_targets = active_graph.physical_lock_keys(timed, offered.scale, budget)?;
     for component in components {
@@ -619,7 +629,7 @@ pub(super) fn check(
     )?;
     same_objective(offered, &post, budget)?;
     if let Some(rejection) =
-        super::check_graph(&active_graph, timed, original, &post, minimum, budget)?
+        super::check_graph_rows(&active_graph, timed, original, &post, minimum, budget)?
     {
         return Ok(Some(part(rejection, ProbabilityCertificatePart::Post)));
     }
@@ -1028,6 +1038,83 @@ mod tests {
         assert_eq!(
             proof.action(&rows[&shared1], None, &mut budget).unwrap().0,
             upper
+        );
+    }
+    #[trace(
+        "FR-196-AC-16",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-15",
+        "FSpec-FR-725-AC-16"
+    )]
+    #[test]
+    fn unknown_active_continuation_cannot_certify_conditional_vacuity() {
+        let world = fixture_world();
+        let system = world.system();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Each")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let limits = crate::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let mut graph = fixture(&world, &mut budget);
+        assert!(
+            graph.nodes.values().any(active),
+            "the original source really activates"
+        );
+        graph.zero_time_locks.clear();
+        graph.source_locks.clear();
+        for (key, node) in &mut graph.nodes {
+            if active(node) {
+                node.actions = vec![SourceAction::deterministic(
+                    ProductAction::TerminalStutter,
+                    key.clone(),
+                    zero(),
+                    None,
+                    false,
+                )];
+            }
+        }
+        let offered = crate::GeneralLongRunDocument {
+            certificate: crate::LongRunProbabilityDocument {
+                identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
+                optimization: crate::LongRunOptimization::Minimum,
+                fairness: Vec::new(),
+                predicate_states: graph
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| node.control.held())
+                    .map(|(key, _)| key.clone())
+                    .collect(),
+                values: Vec::new(),
+                components: Vec::new(),
+            },
+            unit: timed.source().unit_node.clone(),
+            scale: 1,
+            reading: crate::ProbabilityLimitReading::Liminf,
+            ranking: Vec::new(),
+            policy: Vec::new(),
+            conditional: Some(crate::ProbabilityConditional::Vacuous),
+        };
+        assert!(
+            matches!(check(&graph, &timed, original, &offered, &mut budget),
+            Err(Error::Build(issue)) if matches!(*issue, crate::ExactProbBuildIssue::RegionNotBuilt(_))),
+            "missing active continuation proof leaves General unavailable before vacuity"
         );
     }
 }
