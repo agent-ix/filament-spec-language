@@ -30,6 +30,7 @@ pub use relation::{
 
 use super::closure::{CertificateRejection, TemporalCertificateCheck};
 use super::scc::{check_partition, CertificateState, Component, ComponentWitness, ProductGraph};
+use super::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
 use super::{CertificateLocus, CertificateRule};
 use crate::shared_wire::state_key_text;
 use crate::{IncompleteCause, ModelCheckLimit, ModelCheckLimits};
@@ -196,10 +197,14 @@ pub struct ProductClosureRequest<'a> {
     pub package: &'a CheckedPackage,
     /// The clause being proved.
     pub clause: ProductClosureClause<'a>,
-    /// One source model subject per distinct alias, in clause alias order.
+    /// One subject binding per distinct alias, in clause alias order.
     /// A unit that selects several models carries, per alias, the snapshot
-    /// provision reduced to that alias's model.
-    pub subjects: &'a [ModelSubject<'a>],
+    /// provision reduced to that alias's model. The checker reads each
+    /// alias's model input from `package` itself (FR-1051 "No producer
+    /// objects").
+    pub subjects: &'a [SubjectBinding<'a>],
+    /// The limits every alias's model system runs under.
+    pub limits: SubjectRunLimits,
     /// Atom and match accounting limits.
     pub meter: ScalarLimits,
 }
@@ -237,6 +242,26 @@ pub fn check_model_relation_closure(
 }
 
 impl<'a> ProductClosureRequest<'a> {
+    /// The checker's own model subject of each alias: its binding over the
+    /// model input the checker reads from `package`.
+    pub(crate) fn model_subjects(&self) -> Vec<ModelSubject<'a>> {
+        self.subjects
+            .iter()
+            .map(|binding| {
+                CheckedSubject {
+                    package: SubjectPackage::Source {
+                        package: self.package,
+                        read: None,
+                    },
+                    binding: binding.clone(),
+                    limits: self.limits,
+                    proof_bounds: Vec::new(),
+                }
+                .model_subject()
+            })
+            .collect()
+    }
+
     /// Read the temporal owner, refusing a relation passed to a temporal operation.
     pub(crate) fn hyper_clause(&self) -> Result<&'a CheckedHyperClause, ProductClosureRefusal> {
         match self.clause {
@@ -427,6 +452,7 @@ fn rejected(rule: CertificateRule, key: ProductStateKey) -> TemporalCertificateC
 /// # Errors
 ///
 /// A subject that does not admit.
+#[implements("FR-173-AC-6")]
 fn alias_systems<'a>(
     request: &HyperOriginals<'_, 'a>,
 ) -> Result<Vec<ModelSystem<'a>>, ProductClosureRefusal> {
@@ -437,12 +463,20 @@ fn alias_systems<'a>(
         .iter()
         .zip(clause.aliases())
         .map(|(subject, alias)| {
-            ModelSystem::for_hyper_alias(
-                subject.simulation.clone(),
-                &evaluator_clause,
-                alias.as_str(),
-            )
-            .map_err(|_| ProductClosureRefusal::Input("model-subject"))
+            let system = match clause.package_subject_models() {
+                Some(models) => ModelSystem::for_hyper_alias_with_package_models(
+                    subject.simulation.clone(),
+                    evaluator_clause,
+                    alias.as_str(),
+                    models,
+                ),
+                None => ModelSystem::for_hyper_alias(
+                    subject.simulation.clone(),
+                    evaluator_clause,
+                    alias.as_str(),
+                ),
+            };
+            system.map_err(|_| ProductClosureRefusal::Input("model-subject"))
         })
         .collect()
 }
@@ -459,12 +493,13 @@ pub(crate) fn complete_scope(
             Err(ProductClosureRefusal::Input("certificate-scope"))
         };
     }
+    let subjects = request.model_subjects();
     complete_hyper_scope(
         &HyperOriginals {
             clause: request.hyper_clause()?,
             evaluator_clause: request.hyper_clause()?.evaluator_view(),
             evaluator: request.package,
-            subjects: request.subjects,
+            subjects: &subjects,
             meter: request.meter,
         },
         certificates,
@@ -580,6 +615,7 @@ pub fn check_product_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let subjects = request.model_subjects();
     let result = match request.clause {
         ProductClosureClause::Relation(clause) => {
             let relation = ModelRelationDescriptor::of_source(request.package, clause)
@@ -588,7 +624,7 @@ pub fn check_product_closure(
                 &ModelRelationClosureRequest {
                     relation: &relation,
                     evaluator: request.package,
-                    subjects: request.subjects,
+                    subjects: &subjects,
                     meter: request.meter,
                 },
                 certificate,
@@ -601,7 +637,7 @@ pub fn check_product_closure(
                 clause,
                 evaluator_clause: clause.evaluator_view(),
                 evaluator: request.package,
-                subjects: request.subjects,
+                subjects: &subjects,
                 meter: request.meter,
             },
             certificate,
@@ -1260,68 +1296,113 @@ pub fn product_certificate(
     })
 }
 
-fn components_of(
-    graph: &Graph,
-    analyses: &[Analysis],
-    keys: &[ProductStateKey],
-) -> Result<Vec<Component<ProductStateKey>>, ProductClosureRefusal> {
-    let mut owner = BTreeMap::new();
-    for (index, analysis) in analyses.iter().enumerate() {
-        for vertex in analysis.vertices() {
-            owner.insert(*vertex, index);
+#[cfg(test)]
+mod components_tests;
+
+/// What the fairness analysis found for a component, with the analyses of
+/// its refinement.
+enum Shape<'a, A> {
+    Trivial,
+    MissingAcceptance(usize),
+    UnfairWeak(usize),
+    Strong(&'a [usize], &'a [A]),
+    Visibility(&'a [usize], &'a [A]),
+    Fair,
+}
+
+/// A fairness analysis of one component: its states, the edge identities
+/// removed above it, and what was found.
+trait Refined: Sized {
+    fn vertices(&self) -> &[fsl_eval::fairness::Vertex];
+    fn removed(&self) -> &BTreeSet<Identity>;
+    fn outcome(&self) -> Shape<'_, Self>;
+}
+
+impl Refined for Analysis {
+    fn vertices(&self) -> &[fsl_eval::fairness::Vertex] {
+        self.vertices()
+    }
+
+    fn removed(&self) -> &BTreeSet<Identity> {
+        self.removed()
+    }
+
+    fn outcome(&self) -> Shape<'_, Self> {
+        match self.outcome() {
+            Outcome::Trivial => Shape::Trivial,
+            Outcome::MissingAcceptance { set } => Shape::MissingAcceptance(*set),
+            Outcome::UnfairWeak { constraint } => Shape::UnfairWeak(*constraint),
+            Outcome::UnfairStrong { constraints, sub } => Shape::Strong(constraints, sub),
+            Outcome::UnfairVisibility { constraints, sub } => Shape::Visibility(constraints, sub),
+            Outcome::Fair => Shape::Fair,
         }
     }
-    let mut listed = BTreeSet::new();
-    let mut components = Vec::new();
-    while listed.len() < analyses.len() {
-        let ready = analyses
+}
+
+/// The components of one list of analyses, in the order their edges allow.
+struct Pass<'a, A> {
+    analyses: &'a [A],
+    owner: BTreeMap<fsl_eval::fairness::Vertex, usize>,
+    listed: BTreeSet<usize>,
+    components: Vec<Component<ProductStateKey>>,
+    /// The analysis whose nested components are being listed, and how its
+    /// witness takes them.
+    waiting: Option<(usize, Nested, Vec<u32>)>,
+}
+
+#[derive(Clone, Copy)]
+enum Nested {
+    Strong,
+    Visibility,
+}
+
+impl<'a, A: Refined> Pass<'a, A> {
+    fn new(analyses: &'a [A]) -> Self {
+        let mut owner = BTreeMap::new();
+        for (index, analysis) in analyses.iter().enumerate() {
+            for vertex in analysis.vertices() {
+                owner.insert(*vertex, index);
+            }
+        }
+        Self {
+            analyses,
+            owner,
+            listed: BTreeSet::new(),
+            components: Vec::new(),
+            waiting: None,
+        }
+    }
+
+    /// The next analysis none of the unlisted ones must precede.
+    fn ready(&self, graph: &Graph) -> Result<usize, ProductClosureRefusal> {
+        let analyses = self.analyses;
+        analyses
             .iter()
             .enumerate()
-            .filter(|(index, _)| !listed.contains(index))
+            .filter(|(index, _)| !self.listed.contains(index))
             .filter(|(index, _)| {
-                owner.iter().all(|(source, source_owner)| {
+                self.owner.iter().all(|(source, source_owner)| {
                     source_owner == index
-                        || listed.contains(source_owner)
+                        || self.listed.contains(source_owner)
                         || !graph.edges_from(*source).iter().any(|edge| {
                             fsl_eval::fairness::is_live(edge, analyses[*source_owner].removed())
-                                && owner.get(&edge.target) == Some(index)
+                                && self.owner.get(&edge.target) == Some(index)
                         })
                 })
             })
             .min_by_key(|(_, analysis)| analysis.vertices().first().map(|vertex| vertex.index()))
             .map(|(index, _)| index)
-            .ok_or(ProductClosureRefusal::Recompute("component-order"))?;
-        let analysis = &analyses[ready];
-        let index = |value| {
-            u32::try_from(value).map_err(|_| ProductClosureRefusal::Recompute("component-index"))
-        };
-        let witness = match analysis.outcome() {
-            Outcome::Trivial => ComponentWitness::Trivial,
-            Outcome::MissingAcceptance { set } => {
-                ComponentWitness::MissingAcceptance { set: index(*set)? }
-            }
-            Outcome::UnfairWeak { constraint } => ComponentWitness::UnfairWeak {
-                constraint: index(*constraint)?,
-            },
-            Outcome::UnfairStrong { constraints, sub } => ComponentWitness::UnfairStrong {
-                constraints: constraints
-                    .iter()
-                    .map(|value| index(*value))
-                    .collect::<Result<_, _>>()?,
-                sub: components_of(graph, sub, keys)?,
-            },
-            Outcome::UnfairVisibility { constraints, sub } => ComponentWitness::UnfairVisibility {
-                constraints: constraints
-                    .iter()
-                    .map(|value| index(*value))
-                    .collect::<Result<_, _>>()?,
-                sub: components_of(graph, sub, keys)?,
-            },
-            Outcome::Fair => {
-                return Err(ProductClosureRefusal::Recompute("fair-accepting-component"));
-            }
-        };
-        let mut states = analysis
+            .ok_or(ProductClosureRefusal::Recompute("component-order"))
+    }
+
+    /// List analysis `ready` with its `witness`.
+    fn list(
+        &mut self,
+        ready: usize,
+        witness: ComponentWitness<ProductStateKey>,
+        keys: &[ProductStateKey],
+    ) -> Result<(), ProductClosureRefusal> {
+        let mut states = self.analyses[ready]
             .vertices()
             .iter()
             .map(|vertex| {
@@ -1331,10 +1412,77 @@ fn components_of(
             })
             .collect::<Result<Vec<_>, _>>()?;
         states.sort();
-        components.push(Component { states, witness });
-        listed.insert(ready);
+        self.components.push(Component { states, witness });
+        self.listed.insert(ready);
+        Ok(())
     }
-    Ok(components)
+}
+
+/// The components of `analyses`, nested components included, from an
+/// explicit stack of passes so the nesting of the analyses never nests the
+/// native stack (FR-356-AC-5).
+#[implements("FR-356-AC-5")]
+fn components_of<A: Refined>(
+    graph: &Graph,
+    analyses: &[A],
+    keys: &[ProductStateKey],
+) -> Result<Vec<Component<ProductStateKey>>, ProductClosureRefusal> {
+    let mut stack = vec![Pass::new(analyses)];
+    let mut returned: Option<Vec<Component<ProductStateKey>>> = None;
+    loop {
+        let Some(pass) = stack.last_mut() else {
+            return Ok(returned.unwrap_or_default());
+        };
+        if let Some(sub) = returned.take() {
+            let Some((ready, nested, constraints)) = pass.waiting.take() else {
+                return Err(ProductClosureRefusal::Recompute("component-order"));
+            };
+            let witness = match nested {
+                Nested::Strong => ComponentWitness::UnfairStrong { constraints, sub },
+                Nested::Visibility => ComponentWitness::UnfairVisibility { constraints, sub },
+            };
+            pass.list(ready, witness, keys)?;
+        }
+        if pass.listed.len() >= pass.analyses.len() {
+            returned = stack.pop().map(|done| done.components);
+            if stack.is_empty() {
+                return Ok(returned.unwrap_or_default());
+            }
+            continue;
+        }
+        let ready = pass.ready(graph)?;
+        let analysis = &pass.analyses[ready];
+        let index = |value| {
+            u32::try_from(value).map_err(|_| ProductClosureRefusal::Recompute("component-index"))
+        };
+        let (nested, constraints, sub) = match analysis.outcome() {
+            Shape::Strong(constraints, sub) => (Nested::Strong, constraints, sub),
+            Shape::Visibility(constraints, sub) => (Nested::Visibility, constraints, sub),
+            _ => (Nested::Strong, &[][..], &[][..]),
+        };
+        let witness = match analysis.outcome() {
+            Shape::Trivial => ComponentWitness::Trivial,
+            Shape::MissingAcceptance(set) => {
+                ComponentWitness::MissingAcceptance { set: index(set)? }
+            }
+            Shape::UnfairWeak(constraint) => ComponentWitness::UnfairWeak {
+                constraint: index(constraint)?,
+            },
+            Shape::Strong(..) | Shape::Visibility(..) => {
+                let constraints = constraints
+                    .iter()
+                    .map(|value| index(*value))
+                    .collect::<Result<_, _>>()?;
+                pass.waiting = Some((ready, nested, constraints));
+                stack.push(Pass::new(sub));
+                continue;
+            }
+            Shape::Fair => {
+                return Err(ProductClosureRefusal::Recompute("fair-accepting-component"));
+            }
+        };
+        pass.list(ready, witness, keys)?;
+    }
 }
 
 fn fairness_graph(

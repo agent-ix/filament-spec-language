@@ -13,6 +13,8 @@
 use filament_exact::{Identifier, Rational, ValueType};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
+use ix_trace_rs::implements;
+
 use super::profile::TemporalProfile;
 
 mod callee;
@@ -283,6 +285,41 @@ pub enum HybridTerm {
     Call(CheckedFunctionRef, Vec<HybridTerm>),
 }
 
+impl Drop for HybridTerm {
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, Self::take_children);
+    }
+}
+
+impl HybridTerm {
+    /// Move the terms nested directly under `self` onto `out`, leaving a
+    /// constant in their place (the iterative drop of FR-356-AC-8).
+    #[implements("FR-356-AC-8")]
+    fn take_children(&mut self, out: &mut Vec<Self>) {
+        let mut take = |child: &mut Box<Self>| {
+            out.push(core::mem::replace(&mut **child, Self::Boolean(false)))
+        };
+        match self {
+            Self::Variable(_)
+            | Self::ActivationVariable(_)
+            | Self::Capture(_)
+            | Self::Constant(_)
+            | Self::Boolean(_) => {}
+            Self::Negate(a) | Self::Not(a) => take(a),
+            Self::Arithmetic(_, a, b) | Self::Compare(_, a, b) | Self::Logic(_, a, b) => {
+                take(a);
+                take(b);
+            }
+            Self::Conditional(a, b, c) => {
+                take(a);
+                take(b);
+                take(c);
+            }
+            Self::Call(_, arguments) => out.append(arguments),
+        }
+    }
+}
+
 /// One checked hybrid claim: a `temporal` clause whose `over` parameter is
 /// typed by a `hybrid` declaration (FR-447 "Hybrid claims").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -409,6 +446,43 @@ pub enum HybridFormula {
     ),
 }
 
+impl Drop for HybridFormula {
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, Self::take_children);
+    }
+}
+
+impl HybridFormula {
+    /// Move the formulas nested directly under `self` onto `out`, leaving
+    /// an atom in their place (the iterative drop of FR-356-AC-8). A term
+    /// under `Holds` drops through its own iterative drop.
+    #[implements("FR-356-AC-8")]
+    fn take_children(&mut self, out: &mut Vec<Self>) {
+        let mut take = |child: &mut Box<Self>| {
+            out.push(core::mem::replace(
+                &mut **child,
+                Self::Holds(HybridTerm::Boolean(false)),
+            ))
+        };
+        match self {
+            Self::Holds(_) => {}
+            Self::Not(a)
+            | Self::Always(_, a)
+            | Self::Eventually(_, a)
+            | Self::Historically(_, a)
+            | Self::Once(_, a) => take(a),
+            Self::Logic(_, a, b)
+            | Self::Until(_, a, b)
+            | Self::Release(_, a, b)
+            | Self::Since(_, a, b)
+            | Self::Triggered(_, a, b) => {
+                take(a);
+                take(b);
+            }
+        }
+    }
+}
+
 /// An operator's interval: seconds under `model-time`, positions under
 /// `model-steps`, every bound an exact rational.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -423,5 +497,5 @@ pub struct HybridInterval {
     pub upper_open: bool,
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;

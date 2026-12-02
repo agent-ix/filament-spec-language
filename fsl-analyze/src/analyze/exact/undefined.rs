@@ -11,8 +11,16 @@ use fsl_replay::ProbabilityUndefinedWitness;
 use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-203-AC-33")]
+#[implements(
+    "FR-203-AC-33",
+    "FR-203-AC-18",
+    "FR-203-AC-19",
+    "FR-203-AC-21",
+    "FR-203-AC-22"
+)]
+#[implements("FR-921-AC-29")]
 #[implements("FR-1042-AC-11")]
+#[implements("FR-940-AC-39")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -38,10 +46,14 @@ pub(super) fn run(
     ) {
         return not_yet();
     }
+    let refusal_claim = match &claim.activation {
+        fsl_semantics::check::ClaimActivation::Origin => Some(claim),
+        fsl_semantics::check::ClaimActivation::Each { .. } => None,
+    };
     let checker = check_subject(&simulation, cancel);
-    let system = match ModelSystem::new_with_cancel(simulation, cancel) {
+    let system = match admit_in_scope(simulation, work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Err(error) => return build_refusal(error, subject),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -58,14 +70,13 @@ pub(super) fn run(
     let (mut witness, scheduler) = match built {
         Ok(built) => built,
         Err(ProducerFailure::Invariant) => return broken(),
-        Err(ProducerFailure::Stopped(error)) => return failure(error, subject, limits),
+        Err(ProducerFailure::Stopped(error)) => {
+            return failure(error, subject, limits, refusal_claim)
+        }
     };
     if let Some(tamper) = tamper {
         tamper(&mut witness.path);
     }
-    let Some(package) = system.source_package() else {
-        return not_yet();
-    };
     record_work_checkpoint(ExactWorkPhase::UndefinedReplay, work, false);
     let replay = checker.replay_undefined_with_work_scope(
         &witness.path.item,
@@ -93,7 +104,6 @@ pub(super) fn run(
                     bound
                 }
             };
-            let scope = package.graph().scope();
             let Some(occurrence) = claim.occurrence() else {
                 return broken();
             };
@@ -101,11 +111,7 @@ pub(super) fn run(
                 &witness,
                 occurrence,
                 &bound,
-                &fsl_replay::ProbabilisticValueSchema::new(
-                    scope.types(),
-                    scope.variant_types(),
-                    scope.enums(),
-                ),
+                &claim_subject::value_schema(system.input()),
                 &|state| {
                     system
                         .state_key(
@@ -117,21 +123,27 @@ pub(super) fn run(
                 },
                 &scheduler,
             );
-            EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(wire))))
+            super::refuted_output(token, wire, &system, cancel)
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => failure(error, subject, limits),
+        Err(error) => failure(error, subject, limits, refusal_claim),
     }
 }
 
+#[implements("FR-203-AC-33", "FR-921-AC-29")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 pub(super) fn failure(
     error: ProbabilityWitnessError,
     subject: SubjectLimits<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
+    claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
 ) -> EngineReport {
     match error {
+        ProbabilityWitnessError::Subject(error) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
+        }
         ProbabilityWitnessError::Build(issue) => settled(&issue, subject),
         ProbabilityWitnessError::Limit { limit, value } => {
             settled(&ExactProbBuildIssue::Limit { limit, value }, subject)
@@ -146,7 +158,10 @@ pub(super) fn failure(
         ProbabilityWitnessError::Refused => {
             EngineReport::Exact(Box::new(ExactReport::ReplayRefused))
         }
-        ProbabilityWitnessError::Graph(error) => graph_failure(error, limits, subject),
+        ProbabilityWitnessError::Graph(error) => match claim {
+            Some(claim) => graph_failure_at_claim(error, limits, subject, Some(claim)),
+            None => graph_failure(error, limits, subject),
+        },
     }
 }
 
@@ -156,6 +171,7 @@ type SpelledScheduler = Vec<(
 )>;
 
 #[implements("FR-203-AC-33")]
+#[implements("FR-196-AC-12")]
 fn materialize(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -169,7 +185,7 @@ fn materialize(
         .map_err(ProducerFailure::from)
 }
 
-#[implements("FR-203-AC-33")]
+#[implements("FR-203-AC-33", "FR-196-AC-12")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -397,7 +413,7 @@ fn materialize_inner(
     let mut state = initial.clone();
     let timed_system = if timed {
         Some(
-            TimedSystem::new(system, &claim.subject.alias)
+            TimedSystem::for_subject(system, &claim.subject)
                 .map_err(|_| ProbabilityWitnessError::Refused)?,
         )
     } else {
@@ -425,7 +441,7 @@ fn materialize_inner(
         .key
         .certificate_state
         .as_ref()
-        .and_then(|_| TimedSystem::new(system, &claim.subject.alias).ok())
+        .and_then(|_| TimedSystem::for_subject(system, &claim.subject).ok())
         .map(|_| {
             path.steps.iter().fold(
                 Rational::from_integer(filament_exact::Integer::zero()),
@@ -538,6 +554,7 @@ fn materialize_inner(
             timed_state = Some(reached.ok_or(ProbabilityWitnessError::Refused)?);
         }
         let post_key = key(&step.target)?;
+        let resolved = step.resolved.as_deref().map(key).transpose()?;
         if measured
             && timed_system.is_none()
             && step.resolved.is_some()
@@ -608,6 +625,7 @@ fn materialize_inner(
             draw: Some(draw),
             post: post.clone(),
             post_key: post_key.clone(),
+            resolved,
             elapsed: step.elapsed.clone(),
         });
         source_key = post_key;
@@ -618,6 +636,7 @@ fn materialize_inner(
         UndefinedRead::Atom(atom) => (fsl_replay::UndefinedLocus::Atom(*atom), None),
         UndefinedRead::Predicate(role) => (
             fsl_replay::UndefinedLocus::ClaimPredicate(match role {
+                PredicateRole::Activation => return Err(ProbabilityWitnessError::Refused),
                 PredicateRole::From => fsl_replay::ClaimPredicate::From,
                 PredicateRole::Until => fsl_replay::ClaimPredicate::Until,
                 PredicateRole::Target => fsl_replay::ClaimPredicate::Target,

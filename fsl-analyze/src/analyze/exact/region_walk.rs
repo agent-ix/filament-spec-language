@@ -78,7 +78,7 @@ pub(super) fn region_key_places(
     }
     let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }
@@ -136,10 +136,31 @@ pub(super) fn region_key_places(
 /// clocks and the claim clock, recomputed from the delays the path states,
 /// never read from a key. The claim clock is the never-reset deadline clock, or
 /// an elapsed measure's clock, `None` before activation; a key says only
-/// whether it runs.
+/// whether it runs. A window form's walk also threads its monitor's
+/// obligation clocks (`window`), which are clocks of the region.
 pub(super) struct Walk {
     pub(super) clocks: ClockValuation,
     z: Option<Rational>,
+    window: Option<crate::exact_probabilistic::WindowRun>,
+}
+
+/// The `["window",residual]` member of a key's monitor, if it has one.
+fn window_member(key: &fsl_replay::ProbabilityProductKey) -> Option<JsonValue> {
+    let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
+    let monitor = root.get(5)?;
+    (monitor.get(0).and_then(JsonValue::as_str) == Some("window"))
+        .then(|| monitor.get(1).cloned())
+        .flatten()
+}
+
+fn classes(places: &[ClockPlace]) -> Vec<u32> {
+    places
+        .iter()
+        .map(|place| match place {
+            ClockPlace::Open { class, .. } => *class,
+            ClockPlace::Integer(_) | ClockPlace::Saturated => 0,
+        })
+        .collect()
 }
 
 /// Whether `key` holds a claim clock after its model clocks.
@@ -148,7 +169,7 @@ fn holds_claim_clock(
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<bool> {
-    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
 }
 
@@ -158,15 +179,29 @@ pub(super) fn initial_walk(
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<Walk> {
-    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     let mut initial = timed.initial().into_iter();
     let first = initial.next()?;
     if initial.next().is_some() {
         return None;
     }
+    let window = match window_member(key) {
+        Some(member) => {
+            let places = region_key_places(system, claim, key)?;
+            Some(crate::exact_probabilistic::window_run(
+                system,
+                &timed,
+                claim,
+                &member,
+                &classes(&places.places),
+            )?)
+        }
+        None => None,
+    };
     Some(Walk {
         clocks: first.clocks().clone(),
         z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
+        window,
     })
 }
 
@@ -198,7 +233,12 @@ impl Walk {
                 // are in the model's base unit.
                 let scale = whole(target.scale);
                 let ticks: Vec<Rational> = values.iter().map(|value| value.mul(&scale)).collect();
-                realise_delay(&ticks, &target.caps, &target.places)?.div(&scale)
+                match &self.window {
+                    Some(run) => run
+                        .delay_into(&ticks, &target.caps, &target.places, &window_member(post)?)?
+                        .div(&scale),
+                    None => realise_delay(&ticks, &target.caps, &target.places)?.div(&scale),
+                }
             }
             _ => Some(stated.clone()),
         }
@@ -206,7 +246,9 @@ impl Walk {
 
     /// The walk after a step of `elapsed` into `post`: the valuation the
     /// timed step produced, or the delayed one for a step that takes no model
-    /// step. A claim clock `post` first holds starts at zero.
+    /// step. A claim clock `post` first holds starts at zero, and a window
+    /// monitor's obligation clocks are threaded as `post` holds them; `None`
+    /// when the window run has no one exact continuation to `post`.
     pub(super) fn advance(
         &mut self,
         system: &ModelSystem<'_>,
@@ -221,7 +263,27 @@ impl Walk {
                 .map_or_else(|| whole(0), |clock| clock.add(elapsed))
         });
         self.clocks = stepped.unwrap_or_else(|| self.clocks.delayed(elapsed));
-        Some(())
+        let Some(run) = self.window.as_mut() else {
+            return Some(());
+        };
+        let target = region_key_places(system, claim, post)?;
+        let scale = whole(target.scale);
+        let ticks: Vec<Rational> = self
+            .clocks
+            .values()
+            .iter()
+            .map(|value| value.mul(&scale))
+            .collect();
+        if target.places.len() != ticks.len() {
+            return None;
+        }
+        run.after_step(
+            &elapsed.mul(&scale),
+            &ticks,
+            &target.caps,
+            &target.places,
+            &window_member(post)?,
+        )
     }
 }
 

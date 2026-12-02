@@ -136,11 +136,13 @@ fn objective(checked: &CheckedSynthesis) -> PlanObjective {
     "FR-569-AC-9",
     "FR-480-AC-2"
 )]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run(
     plan: PlanRun<'_, '_>,
     overrides: &super::RequestOverrides<'_>,
     started: std::time::Instant,
+    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     let PlanRun {
         package_name,
@@ -231,7 +233,10 @@ pub(super) fn run(
                         "the source intake byte allowance exceeds the native emit limit representation",
                     )
                 })?,
-            }),
+            }).with_use_location_limits(
+                effective.spine.package.use_location_work_units,
+                effective.spine.package.use_location_storage,
+            ),
         },
         model_identity,
     )
@@ -379,6 +384,9 @@ pub(super) fn run(
                 lengths,
                 limits: request.limits,
                 cancel: &cancel,
+                #[cfg(feature = "test-support")]
+                fault: plan_fault,
+                #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
         )
@@ -569,13 +577,18 @@ fn render(
     Ok(Some(RenderedPlan { steps, states }))
 }
 
+/// A reported step argument or receiver in FSpec FR-181's wire form: the
+/// engine holds an object identity as its key text, the wire as the lowercase
+/// hexadecimal of its UTF-8 bytes.
+#[implements("FR-741-AC-7")]
 fn rendered_argument(text: &str) -> Result<Json, RunCause> {
     let value: Json = serde_json::from_str(text)
         .map_err(|_| method_failure("a reported argument is not canonical typed JSON"))?;
     if !value.is_object() || value.get("type").and_then(Json::as_str).is_none() {
         return Err(method_failure("a reported argument has no typed value"));
     }
-    Ok(value)
+    fsl_replay::shared_wire::typed_value_wire(text)
+        .map_err(|_| method_failure("a reported argument has an identity with no spelling"))
 }
 
 fn method_failure(reason: &str) -> RunCause {
@@ -633,6 +646,8 @@ fn state_document(
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
+
     use super::*;
 
     #[test]
@@ -653,5 +668,20 @@ mod tests {
             rendered_argument(r#"{"type":"integer","value":"3"}"#).unwrap(),
             json!({"type":"integer", "value":"3"})
         );
+    }
+
+    /// FR-741-AC-7: a plan step's receiver reads as the FR-181 reference with the
+    /// lowercase hexadecimal identity, as an argument holding one does.
+    #[trace("FR-741-AC-7")]
+    #[test]
+    fn a_reported_reference_is_written_with_its_hex_identity() {
+        let reference = |identity: &str| {
+            format!(
+                r#"{{"type":"reference","universe":{{"package":"p","path":["model"],"ordinal":0}},"object_type":{{"owner_effective_type":null,"original":{{"package":"p","node":"ix://p/T"}}}},"identity":"{identity}"}}"#
+            )
+        };
+        let written = rendered_argument(&reference("m")).expect("a reference is spelled");
+        assert_eq!(written["identity"], "6d");
+        assert_eq!(written["type"], "reference");
     }
 }

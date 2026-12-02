@@ -28,6 +28,8 @@ use crate::relation_claims_support::{
     step_with_result_document, subjects, DETERMINISTIC,
 };
 
+mod false_claim;
+
 struct Fixture {
     package: CheckedPackage,
     relation: CheckedModelRelation,
@@ -101,7 +103,8 @@ impl Fixture {
             &ProductClosureRequest {
                 package: &self.package,
                 clause: ProductClosureClause::Relation(&self.relation),
-                subjects: &subjects,
+                subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+                limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
                 meter: UNLIMITED,
             },
             proof,
@@ -119,7 +122,8 @@ impl Fixture {
         let request = ProductClosureRequest {
             package: &self.package,
             clause: ProductClosureClause::Relation(&self.relation),
-            subjects: &subjects,
+            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
             meter: UNLIMITED,
         };
         settle_hyper_check(
@@ -692,9 +696,14 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
             assert_eq!(edge["pre_state"], state_locus(&expected.pre_state));
             assert_eq!(edge["post_state"], state_locus(&expected.post_state));
             assert_eq!(edge["transition"]["type"], "transition");
+            // FSpec FR-181: a declaration identity is written as its `node` URI.
+            let declared =
+                serde_json::from_str::<serde_json::Value>(expected.transition.operation())
+                    .ok()
+                    .and_then(|identity| identity["node"].as_str().map(str::to_owned));
             assert_eq!(
                 edge["transition"]["operation"],
-                expected.transition.operation()
+                declared.unwrap_or_else(|| expected.transition.operation().to_owned())
             );
             assert!(edge["result"].is_null());
         }
@@ -941,7 +950,8 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
         &ProductClosureRequest {
             package: &fixture.package,
             clause: ProductClosureClause::Relation(&fixture.relation),
-            subjects: &subjects,
+            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
             meter: UNLIMITED,
         },
         &proof,

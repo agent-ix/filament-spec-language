@@ -410,7 +410,8 @@ impl TerminalRecord {
                 FslOnlyCause::ReplayParity,
             )),
             InconclusiveCause::ReplayRefused(_)
-            | InconclusiveCause::ReplayRefusedAtBound { .. } => Err(
+            | InconclusiveCause::ReplayRefusedAtBound { .. }
+            | InconclusiveCause::ReplayRefusedAtLimit { .. } => Err(
                 PluginResultRefusal::FslOnlyCause(FslOnlyCause::ReplayRefused),
             ),
             InconclusiveCause::PremiseUnproved { .. } => Err(PluginResultRefusal::FslOnlyCause(

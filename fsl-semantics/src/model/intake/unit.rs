@@ -1008,7 +1008,7 @@ pub fn admit_units_with_cancel(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod selected_exact_identity_tests {
     use super::*;
     use crate::model::domain_package::{

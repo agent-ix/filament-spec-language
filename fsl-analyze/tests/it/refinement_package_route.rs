@@ -140,7 +140,8 @@ fn request<'a>(
     claimed: &str,
 ) -> SimulationCertificateRequest<'a> {
     SimulationCertificateRequest {
-        concrete: concrete(world, input),
+        concrete: fsl_analyze::analyze::checked_subject(&concrete(world, input), Vec::new())
+            .expect("the concrete input names its package"),
         refinement: claimed.to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
@@ -337,7 +338,11 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
         panic!("the twin refinement's safety half holds");
     };
     let claim = |claimed: &str| SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: claimed.to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };

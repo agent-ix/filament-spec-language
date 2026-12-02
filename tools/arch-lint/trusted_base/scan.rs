@@ -135,26 +135,50 @@ impl Scanner<'_> {
         }
     }
 
-    /// Record the function paths a `serde` attribute writes as strings.
+    /// Record the function paths a `serde` attribute writes as strings,
+    /// inside any nesting of `cfg_attr`.
+    #[implements("FR-356-AC-10")]
     fn serde_paths(&mut self, meta: &syn::Meta) {
-        let syn::Meta::List(list) = meta else {
-            return;
-        };
-        let Ok(members) =
-            list.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-        else {
-            return;
-        };
-        if list.path.is_ident("cfg_attr") {
-            for member in &members {
-                self.serde_paths(member);
+        struct Serde<'s, 'a>(&'s mut Scanner<'a>);
+        impl filament_walk::Walk for Serde<'_, '_> {
+            type Node = syn::Meta;
+            type Frame = ();
+            type Stop = std::convert::Infallible;
+
+            fn enter(
+                &mut self,
+                meta: syn::Meta,
+                children: &mut filament_walk::Children<'_, syn::Meta>,
+            ) -> std::ops::ControlFlow<Self::Stop> {
+                let syn::Meta::List(list) = meta else {
+                    return std::ops::ControlFlow::Continue(());
+                };
+                if list.path.is_ident("cfg_attr") {
+                    if let Some(members) = arch_lint::walk::meta_members(&list.tokens) {
+                        children.extend(members);
+                    }
+                } else if list.path.is_ident("serde") {
+                    if let Ok(members) = list
+                        .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                    {
+                        self.0.serde_members(&members);
+                    }
+                }
+                std::ops::ControlFlow::Continue(())
             }
-            return;
+
+            fn exit(&mut self, (): ()) -> std::ops::ControlFlow<Self::Stop> {
+                std::ops::ControlFlow::Continue(())
+            }
         }
-        if !list.path.is_ident("serde") {
-            return;
-        }
-        for member in &members {
+        let std::ops::ControlFlow::Continue(()) =
+            filament_walk::walk(&mut Serde(self), meta.clone());
+    }
+
+    /// Record the function paths the members of one `serde` attribute
+    /// write as strings.
+    fn serde_members(&mut self, members: &Punctuated<syn::Meta, syn::Token![,]>) {
+        for member in members {
             let syn::Meta::NameValue(pair) = member else {
                 continue;
             };
@@ -455,7 +479,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 continue;
             }
             let mut leaves = Vec::new();
-            use_leaves(&declaration.tree, &mut Vec::new(), &mut leaves);
+            use_leaves(&declaration.tree, &mut leaves);
             for (mut segments, bound, _) in leaves {
                 if segments.last().is_some_and(|last| last == "self") {
                     segments.pop();
@@ -484,7 +508,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         let mut leaves = Vec::new();
-        use_leaves(&node.tree, &mut Vec::new(), &mut leaves);
+        use_leaves(&node.tree, &mut leaves);
         for (mut segments, bound, line) in leaves {
             if segments.last().is_some_and(|last| last == "self") {
                 segments.pop();
@@ -595,4 +619,58 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
         found.append(&mut scanner.found);
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-10: a `serde(with = "m")` inside 100,000 nested
+    /// `cfg_attr`s, parsed (its nested lists stay tokens), is read on a
+    /// 512 KiB stack: exactly `m::serialize` and `m::deserialize` are named.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_serde_path_under_100000_cfg_attrs_is_read_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let text = format!(
+                    "{}serde(with = \"m\"){}",
+                    "cfg_attr(a, ".repeat(100_000),
+                    ")".repeat(100_000)
+                );
+                // Lexed by proc-macro2 and split without syn's parser, whose token
+                // buffer is built recursively.
+                let stream: proc_macro2::TokenStream = text.parse().expect("the attribute lexes");
+                let meta = arch_lint::walk::meta_members(&stream)
+                    .and_then(|mut members| members.pop())
+                    .expect("one attribute");
+                let index = super::super::index::one_target(&["m"]);
+                let mut scanner = Scanner {
+                    index: &index,
+                    module: 0,
+                    within: String::new(),
+                    self_type: None,
+                    blocks: Vec::new(),
+                    found: Vec::new(),
+                };
+                scanner.serde_paths(&meta);
+                scanner
+                    .found
+                    .into_iter()
+                    .map(|reference| reference.target)
+                    .collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(
+            found,
+            [
+                Resolved::External("m::serialize".to_owned()),
+                Resolved::External("m::deserialize".to_owned()),
+            ]
+        );
+    }
 }

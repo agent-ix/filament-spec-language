@@ -216,7 +216,9 @@ fn replay(
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
-        ProbabilityWitnessReplay::Reproduced(token) => token.mass().clone(),
+        ProbabilityWitnessReplay::Reproduced(token) => {
+            token.mass().expect("replayed path-set mass").clone()
+        }
         ProbabilityWitnessReplay::Parity => panic!("expected reproduced bounded refutation"),
     }
 }
@@ -618,6 +620,7 @@ fn all_workload_first_hit_cylinders_have_exact_mass_fifty_five_over_sixty_four()
                 draw: Some(draw.random),
                 post,
                 post_key: failures.initial_key.clone(),
+                resolved: None,
                 elapsed: ratio(0, 1),
             });
             if !accepting.paths.iter().any(|previous| {

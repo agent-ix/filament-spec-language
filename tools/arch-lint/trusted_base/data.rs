@@ -22,6 +22,7 @@ const CLASSES: Classes = Classes {
         "model_check/race_replay.rs",
         "timed/explore.rs",
         "model_check/graph_replay.rs",
+        "model_check/graph_evidence_read.rs",
         "model_check/graph_hyper.rs",
         "model_check/hyper_replay.rs",
         "model_check/finite_hyper_replay.rs",
@@ -29,6 +30,7 @@ const CLASSES: Classes = Classes {
         "refinement/**",
         "model_check/refinement_replay.rs",
         "contract_check.rs",
+        "contract_check/**",
     ],
     checker_items: &[
         (
@@ -132,6 +134,7 @@ const CLASSES: Classes = Classes {
         "protocol_analysis.rs",
         "reference_budget.rs",
         "reference_codec/json.rs",
+        "reference_codec/output.rs",
         "reference_codec.rs",
         "reference_codec/values.rs",
         "refinement_query/handoff.rs",
@@ -148,6 +151,7 @@ const CLASSES: Classes = Classes {
         "shared_wire.rs",
         "shared_wire/bound.rs",
         "shared_wire/dbm.rs",
+        "shared_wire/graph_evidence.rs",
         "shared_wire/rational.rs",
         "shared_wire/state.rs",
         "shared_wire/transition.rs",
@@ -349,6 +353,7 @@ const BASE: &[BaseRow] = &[
             "application",
             "model_check::identity",
             "model_check::limits",
+            "outcome",
             "spine_eval_api",
         ],
         prefix: "fsl_replay::",
@@ -384,6 +389,7 @@ const BASE: &[BaseRow] = &[
             "shared_wire",
             "shared_wire::bound",
             "shared_wire::dbm",
+            "shared_wire::graph_evidence",
             "shared_wire::rational",
             "shared_wire::state",
             "shared_wire::transition",
@@ -415,17 +421,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[
             ("fsl_eval::automaton", &["fsl_eval::automaton"]),
             ("model_check::item", &["fsl_replay::model_check::item"]),
-        ],
-    ),
-    row(
-        "S-2",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::probabilistic", &[]),
-            (
-                "advance_nested_timed_deadline",
-                &["fsl_eval::probabilistic::advance_nested_timed_deadline"],
-            ),
         ],
     ),
     row(
@@ -695,19 +690,7 @@ const EXCEPTIONS: &[ExceptionRow] = &[
                 "certificate/closure.rs",
                 &["fsl-replay/src/certificate/closure.rs"],
             ),
-            (
-                "certificate/product.rs",
-                &["fsl-replay/src/certificate/product.rs"],
-            ),
-            (
-                "certificate/simulation.rs",
-                &["fsl-replay/src/certificate/simulation.rs"],
-            ),
             ("certificate/smt.rs", &["fsl-replay/src/certificate/smt.rs"]),
-            (
-                "certificate/state_graph.rs",
-                &["fsl-replay/src/certificate/state_graph.rs"],
-            ),
             (
                 "certificate/zone_certificate.rs",
                 &["fsl-replay/src/certificate/zone_certificate.rs"],
@@ -722,7 +705,7 @@ const ROUTES: &[&str] = &[
     "R-26", "R-27", "R-28", "R-29", "R-30", "R-31", "R-32", "R-33", "R-34", "R-35", "R-36", "R-37",
     "R-38", "R-39", "R-40", "R-41", "R-42", "R-43", "R-44", "R-45", "R-46", "R-47", "R-48", "R-49",
     "R-50", "R-51", "R-52", "R-53", "R-54", "R-55", "R-56", "R-57", "R-58", "R-59", "R-60", "R-61",
-    "R-62",
+    "R-62", "R-63",
 ];
 
 /// The check's data for this repository.
@@ -778,23 +761,6 @@ pub(crate) const FSL: Policy = Policy {
     named_from: &[NamedFrom {
         row: "S-1",
         files: &["probability_certificate.rs", "probability_certificate/**"],
-        allowed: &[
-            (
-                "fsl_eval::automaton::key::ContextBinding::instance",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::for_observations",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::new",
-                "QSL-3654",
-            ),
-            (
-                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::supports",
-                "QSL-3654",
-            ),
-        ],
+        allowed: &[],
     }],
 };

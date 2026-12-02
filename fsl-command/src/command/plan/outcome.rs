@@ -287,6 +287,11 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
             entry
         }
         PlanResult::Simulation(runs) => runs.clone(),
+        PlanResult::ReferenceOutput(error) => {
+            let code = error.catalog_code();
+            json!({"refusal": {"code":code.code(), "cause":code.cause(),
+                "pointer":error.pointer(), "message":error.to_string()}})
+        }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
             super::super::model_based_test::result_record(record, package)
                 .map_err(|_| serde::ser::Error::custom("the run selected no clause node"))?,

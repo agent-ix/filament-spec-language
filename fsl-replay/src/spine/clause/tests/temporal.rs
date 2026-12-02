@@ -244,6 +244,9 @@ pub(in crate::spine::clause::tests) enum Unit {
     /// where `c.value` is 1 or more (FR-327 "Refused condition"), under the
     /// bounded profile.
     Refusing,
+    /// A nested `InUnitAny` call, which refuses while coercing its argument
+    /// to `InUnit`'s narrower parameter type.
+    InUnitRefused,
     /// The same atom under infinite-trace.
     RefusingInfinite,
 }
@@ -263,7 +266,8 @@ impl Unit {
             | Self::GuardUndefined
             | Self::Decisive
             | Self::DescentBounded
-            | Self::Refusing => {
+            | Self::Refusing
+            | Self::InUnitRefused => {
                 "profile t = \"filament.temporal.event-position.false-extension/v1\";\n"
             }
             Self::Timestamped => {
@@ -471,6 +475,11 @@ impl Unit {
                  { always[0,2] (holds(temporal_mod_undefined(c.value)) and \
                  holds(refusingCount(c.value) = 0)) }\n",
             ),
+            Self::InUnitRefused => {
+                "temporal RefusedInUnit using t over (c: Counters::Counter) \
+                 clock \"model-steps\" on origin \
+                 { always[0,1] holds(InUnitAny(c.value)) }\n"
+            }
             Self::RefusingInfinite => concat!(
                 "type Zero = Int[0, 0];\n",
                 "function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] \
@@ -625,6 +634,12 @@ fn request(
     if text.contains("refusingCount(") {
         text.push_str("function refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }\n");
     }
+    if text.contains("InUnitAny(") {
+        text.push_str(
+            "function InUnit using v(x: Int[0, 1]): Boolean pure { x >= 0 }\n\
+             function InUnitAny using v(x: Int[0, 3]): Boolean pure { InUnit(x) }\n",
+        );
+    }
     if text.contains("temporal_mod_undefined(") {
         text.push_str(TEMPORAL_MOD_UNDEFINED);
     }
@@ -726,7 +741,12 @@ pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> Clau
         }
     };
     let mut modes = BTreeMap::new();
-    for name in ["temporal_mod_undefined", "refusingCount"] {
+    for name in [
+        "temporal_mod_undefined",
+        "refusingCount",
+        "InUnit",
+        "InUnitAny",
+    ] {
         let call = format!("{name}(");
         if request
             .source

@@ -8,6 +8,9 @@ use super::*;
 use ix_trace_rs::implements;
 
 mod elapsed_region;
+pub(in crate::probability_certificate) use elapsed_region::long_run::{
+    check as check_general_long_run, replay as replay_general_long_run,
+};
 
 pub(super) use elapsed_region::eligible as symbolic_eligible;
 
@@ -281,7 +284,7 @@ pub(super) fn check_event(
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let Some((_, watch)) = super::bounded_event(claim, scale) else {
+    let Some((_, watch)) = super::bounded_event(claim, scale, super::window_subdivisions()) else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let binding = claim_binding(system, claim)
@@ -295,6 +298,7 @@ pub(super) fn check_event(
         timed,
         claim,
         binding.as_ref(),
+        None,
         &watch,
         window,
         scale,
@@ -304,6 +308,7 @@ pub(super) fn check_event(
         storage,
         &mut terminals,
         &mut activated,
+        None,
     )?;
     let mut targets = terminals
         .iter()
@@ -424,6 +429,7 @@ fn enumerate(
             timed,
             claim,
             binding.as_ref(),
+            None,
             &watch,
             window,
             scale,
@@ -433,6 +439,7 @@ fn enumerate(
             storage,
             &mut terminals,
             &mut activated,
+            None,
         )?
     };
     Ok((graph, terminals, activated))
@@ -488,7 +495,7 @@ pub(super) fn replay(
     if !claim.fairness.is_empty() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
     let route = super::admission::certificate_route(
         system,
         &timed,
@@ -577,6 +584,7 @@ pub(super) fn replay(
         timed: &timed,
         claim,
         binding: reference.as_ref(),
+        activation_binding: None,
         route,
         grid: scale,
         bound: time_units(&query.within, scale).ok_or_else(unsupported)?,

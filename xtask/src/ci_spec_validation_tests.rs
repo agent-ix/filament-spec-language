@@ -54,9 +54,17 @@ fn make_with_file(root: &Path, file: &Path) -> Command {
         .arg("-rR")
         .arg("-f")
         .arg(file)
+        .env("SIBLINGS", root.join("fixture-siblings"))
         .env_remove("MAKEFLAGS")
         .env_remove("MFLAGS")
         .env_remove("MAKEFILES")
+        .env_remove("GNUMAKEFLAGS")
+        .env_remove("MAKEOVERRIDES")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_CEILING_DIRECTORIES")
         .env_remove("SPEC_VALIDATION_DOCUMENTS");
     command
 }
@@ -95,14 +103,17 @@ fn main() {
 }
 "#;
 
-fn rustc_directory() -> PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").expect("test process PATH"))
+fn rustc_bin(root: &Path) -> PathBuf {
+    let rustc = std::env::split_paths(&std::env::var_os("PATH").expect("test process PATH"))
         .map(|directory| directory.join("rustc"))
         .find(|candidate| candidate.is_file())
         .expect("rustc on the test process PATH")
-        .parent()
-        .expect("rustc has a parent directory")
-        .to_path_buf()
+        .canonicalize()
+        .expect("canonicalize rustc");
+    let bin = root.join("rustc only bin");
+    std::fs::create_dir(&bin).expect("rustc-only PATH directory");
+    std::os::unix::fs::symlink(rustc, bin.join("rustc")).expect("link rustc into PATH");
+    bin
 }
 
 fn compile_recorder(root: &Path, name: &str, source: &str) -> PathBuf {
@@ -146,7 +157,7 @@ fn write_npm_launcher(root: &Path) -> PathBuf {
 #[cfg(unix)]
 fn write_native_quire(bin: &Path) -> PathBuf {
     let quire = bin.join("quire");
-    std::os::unix::fs::symlink("/bin/true", &quire).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/true", &quire).unwrap();
     quire
 }
 
@@ -169,7 +180,7 @@ fn spec_validation_selects_npm_launcher_when_native_quire_is_first() {
     let native_quire = write_native_quire(&native_bin);
     let path_quire = npm_bin.join("quire");
     std::os::unix::fs::symlink(&launcher, &path_quire).unwrap();
-    let path = prepend_path(&[&tools, &native_bin, &npm_bin, &rustc_directory()]);
+    let path = prepend_path(&[&tools, &native_bin, &npm_bin, &rustc_bin(root)]);
     let calls = root.join("node calls");
     let output = run(make(root)
         .arg("check-spec-validation")
@@ -222,6 +233,7 @@ fn spec_validation_uses_lexicographically_first_npm_launcher_independent_of_path
     std::os::unix::fs::symlink(&first_launcher, first_bin.join("quire")).unwrap();
     std::os::unix::fs::symlink(&second_launcher, second_bin.join("quire")).unwrap();
     let calls = root.join("node calls");
+    let rustc = rustc_bin(root);
 
     for launcher_order in [[&first_bin, &second_bin], [&second_bin, &first_bin]] {
         let path = prepend_path(&[
@@ -229,7 +241,7 @@ fn spec_validation_uses_lexicographically_first_npm_launcher_independent_of_path
             &native_bin,
             launcher_order[0],
             launcher_order[1],
-            &rustc_directory(),
+            &rustc,
         ]);
         let output = run(make(root)
             .arg("check-spec-validation")
@@ -256,7 +268,7 @@ fn native_quire_without_npm_launcher_fails_with_a_clear_diagnostic() {
     let node = compile_recorder(root, "node", NODE_RECORDER);
     std::fs::copy(node, tools.join("node")).unwrap();
     write_native_quire(&native_bin);
-    let rustc_dir = rustc_directory();
+    let rustc_dir = rustc_bin(root);
     let path = std::env::join_paths([
         tools.as_path(),
         native_bin.as_path(),
@@ -295,7 +307,7 @@ fn check_spec_validation_reports_missing_rustc_and_helper() {
     std::fs::copy(workspace().join("Makefile"), &fixture_makefile).unwrap();
     let no_helper = run(make_with_file(root, &fixture_makefile)
         .arg("check-spec-validation")
-        .env("PATH", prepend_path(&[&rustc_directory()])));
+        .env("PATH", prepend_path(&[&rustc_bin(root)])));
     refused(&no_helper, "Rust validator helper is missing");
 }
 

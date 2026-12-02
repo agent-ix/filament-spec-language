@@ -19,13 +19,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_checked::model::protocol::AccessClass;
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_semantics::source::{
     CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId,
 };
+use ix_trace_rs::implements;
 
 use super::access::{
     EnabledApplication, EnabledReader, InstanceAccess, StateWeakAccesses, ThreadAttempt,
@@ -1041,6 +1042,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         clippy::too_many_arguments,
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
+    #[implements("FR-1048-AC-1", "FR-1048-AC-2")]
     fn event(
         &self,
         state: &ProtocolState<M>,
@@ -1066,7 +1068,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .unwrap_or(0);
             (
                 occurrence,
-                super::BusinessEffectOccurrence::new(ordinal, node, path.clone(), occurrence),
+                super::BusinessEffectOccurrence::new(
+                    ordinal,
+                    text.clone(),
+                    path.clone(),
+                    occurrence,
+                ),
             )
         });
         // ST-2: an `effect` is enabled only while its attempt's binder is
@@ -1486,6 +1493,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// ST-7's enabledness: the join policy holds over the dispositions of
     /// the labels it awaits, a branch counting once `completed`.
+    #[implements("FR-226-AC-13")]
     fn join_enabled(
         &self,
         instance: &Instance,
@@ -1513,7 +1521,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .collect();
             let evaluation = self
                 .evaluator
-                .evaluate_join_predicate(function, arguments, &mut Meter::new(self.model.meter()))
+                .evaluate_join_predicate(function, arguments, &mut self.model.fresh_meter())
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
             return match verdict(&evaluation.outcome) {
                 Verdict::True => Ok(true),
@@ -1644,6 +1652,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// FR-206: emit each checked call as a typed recommendation while
     /// keeping the model component untouched.
+    #[implements("FR-1048-AC-1")]
     fn recommend(
         &self,
         state: &ProtocolState<M>,
@@ -1689,6 +1698,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .push(undetermined(self.program.text(step.node)?, outcome));
                 return Ok(());
             }
+        }
+        if !self.related_admits(
+            instance,
+            step.path,
+            step.node,
+            None,
+            None,
+            &observed,
+            &mut gathered.findings,
+        )? {
+            return Ok(());
         }
         let text = self.program.text(step.node)?.to_owned();
         for application in applications.applications {

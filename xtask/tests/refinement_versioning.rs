@@ -21,7 +21,6 @@ const AUTHORITY: &str = "agent-ix";
 const IDENTITY: &str = "ix://example/config-version/spine/unit";
 /// The ConfigVersion domain package, named in place by its repository path.
 const PACKAGE: &str = "repo:examples/config-version/model.semantic-ir.json";
-const MIXED_WORKLOAD_PACKAGE: &str = "repo:fsl-conformance/cases/mixed-workload-package.json";
 const POPULATION: &str = "ix://example/config-version/config_history";
 const PARENT_ORDER: &str = "deref(value(self.parent)).versionNumber < self.versionNumber";
 
@@ -71,16 +70,19 @@ fn broken() -> String {
     broken
 }
 
-/// The unit with a workload over two unrelated operation owners, which S4
-/// refuses without changing the ConfigVersion clauses (TC-865 step 1).
+/// A timed interval in a hyper clause is parsed but not checked by the timed
+/// profile, producing the compile-time `not-yet-implemented` outcome needed
+/// to exercise FR-343's unresolved-unsupported row.
 fn unsupported() -> String {
-    unit().replace(
-        &format!("model Config = {:?};\n", config_version::PACKAGE_IDENTITY),
-        &format!(
-            "model Config = {:?};\nmodel Unemittable = \"test/mixed-workload\";\n",
-            config_version::PACKAGE_IDENTITY,
-        ),
-    ) + "workload Both on Unemittable { weight A::step = 1; weight B::step = 1; }\n"
+    let source = unit().replacen(
+        "model Config =",
+        "profile inf = \"filament.temporal.timed/v1\";\nmodel Config =",
+        1,
+    );
+    source
+        + "hyper H using inf over behaviours (v: Config::ConfigVersion) \
+           forall trace a of Config { eventually[0 ms, 3 ms] \
+           holds(v.versionNumber @ a = 0) }\n"
 }
 
 /// The unit with more work in `ParentOrder` and the same meaning.
@@ -191,11 +193,6 @@ impl<'a> Pair<'a> {
             cases,
             packages: vec![PACKAGE],
         }
-    }
-
-    fn with_mixed_workload(mut self) -> Self {
-        self.packages.push(MIXED_WORKLOAD_PACKAGE);
-        self
     }
 
     fn json(&self) -> Value {
@@ -757,8 +754,7 @@ fn an_unsupported_compile_on_either_side_is_unresolved() {
     ] {
         let corpus = corpus(&[(
             "pair",
-            Pair::new(prior, superseding, vec![clause_case("healthy-parent")])
-                .with_mixed_workload(),
+            Pair::new(prior, superseding, vec![clause_case("healthy-parent")]),
         )]);
         let report = versioning::run(corpus.path(), &repository());
         assert_eq!(
@@ -767,7 +763,9 @@ fn an_unsupported_compile_on_either_side_is_unresolved() {
                 "clause",
                 "healthy-parent",
                 "unresolved (unsupported)"
-            )]
+            )],
+            "{side}: {}",
+            report.to_json().unwrap()
         );
         let entry = &listed(&report)[0];
         let other = if side == "prior" {

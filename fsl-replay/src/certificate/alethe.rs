@@ -42,29 +42,33 @@ use std::str::FromStr;
 
 use filament_exact::{Integer, Rational};
 
-/// The deepest nesting of parentheses the reader admits; a deeper proof or
-/// query is malformed rather than read recursively without bound.
-const MAX_DEPTH: usize = 512;
+mod fold;
+mod term;
+mod walks;
+
+#[cfg(test)]
+mod deep_tests;
+
+use self::walks::{
+    aci_normal, alpha_equal, evaluate_integer, free_symbols, linear, polynomial, render, search,
+    sort_of, substitute, term_nodes,
+};
 
 /// An S-expression as the SMT-LIB and Alethe readers see it.
-#[derive(Clone, Debug, Eq, PartialEq)]
 enum Sexpr {
     Atom(Rc<str>),
     List(Vec<Sexpr>),
 }
 
 /// Read every top-level S-expression of `text`; `None` when it does not
-/// parse (an unbalanced parenthesis, an unterminated string or quoted
-/// symbol, or nesting deeper than [`MAX_DEPTH`]).
+/// parse (an unbalanced parenthesis, or an unterminated string or quoted
+/// symbol).
 fn read_sexprs(text: &str) -> Option<Vec<Sexpr>> {
     let mut stack: Vec<Vec<Sexpr>> = vec![Vec::new()];
     let mut chars = text.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
         match c {
             '(' => {
-                if stack.len() > MAX_DEPTH {
-                    return None;
-                }
                 stack.push(Vec::new());
             }
             ')' => {
@@ -121,7 +125,7 @@ fn read_sexprs(text: &str) -> Option<Vec<Sexpr>> {
 
 /// A term of a query or proof, after its `:named` and `define-fun` proxies
 /// are expanded.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone)]
 pub(crate) enum Term {
     /// A symbol: a constant, `true`, `false`, or a bound variable.
     Symbol(Rc<str>),
@@ -305,119 +309,7 @@ impl Names {
     /// `#[string_edge]`: reads an S-expression of the query or proof text into a term.
     #[ix_trace_rs::string_edge]
     fn term(&mut self, sexpr: &Sexpr) -> Option<Rc<Term>> {
-        match sexpr {
-            Sexpr::Atom(atom) => Some(self.atom(atom)),
-            Sexpr::List(items) => {
-                let (head, rest) = items.split_first()?;
-                let Sexpr::Atom(head) = head else {
-                    return Some(Rc::new(Term::Other(render(sexpr).into())));
-                };
-                match &**head {
-                    "!" => {
-                        let (body, attributes) = rest.split_first()?;
-                        let term = self.term(body)?;
-                        let mut attributes = attributes.iter();
-                        while let Some(key) = attributes.next() {
-                            let Sexpr::Atom(key) = key else {
-                                return None;
-                            };
-                            if !key.starts_with(':') {
-                                return None;
-                            }
-                            if &**key == ":named" {
-                                let Some(Sexpr::Atom(name)) = attributes.next() else {
-                                    return None;
-                                };
-                                self.terms.insert(name.clone(), term.clone());
-                            } else if attributes.clone().next().is_some_and(
-                                |value| !matches!(value, Sexpr::Atom(v) if v.starts_with(':')),
-                            ) {
-                                attributes.next();
-                            }
-                        }
-                        Some(term)
-                    }
-                    "forall" | "exists" | "lambda" | "choice" => {
-                        let [Sexpr::List(declared), body] = rest else {
-                            return None;
-                        };
-                        let vars = sorted_vars(declared)?;
-                        let depth = self.bound.len();
-                        self.bound.extend(vars.iter().map(|(name, _)| name.clone()));
-                        let body = self.term(body);
-                        self.bound.truncate(depth);
-                        Some(Rc::new(Term::Binder {
-                            quantifier: head.clone(),
-                            vars,
-                            body: body?,
-                        }))
-                    }
-                    "let" => {
-                        // `let` is read as the substitution it abbreviates.
-                        let [Sexpr::List(bindings), body] = rest else {
-                            return None;
-                        };
-                        let mut map = HashMap::new();
-                        for binding in bindings {
-                            let Sexpr::List(pair) = binding else {
-                                return None;
-                            };
-                            let [Sexpr::Atom(name), value] = pair.as_slice() else {
-                                return None;
-                            };
-                            map.insert(name.clone(), self.term(value)?);
-                        }
-                        let depth = self.bound.len();
-                        self.bound.extend(map.keys().cloned());
-                        let body = self.term(body);
-                        self.bound.truncate(depth);
-                        Some(substitute(&body?, &map))
-                    }
-                    "_" | "as" => Some(Rc::new(Term::Other(render(sexpr).into()))),
-                    _ => {
-                        let args = rest
-                            .iter()
-                            .map(|arg| self.term(arg))
-                            .collect::<Option<Vec<_>>>()?;
-                        // `(- n)` of a literal is the literal `-n`, as the
-                        // query printer writes negatives.
-                        if &**head == "-" {
-                            if let [arg] = args.as_slice() {
-                                if let Term::Number { value, real } = &**arg {
-                                    return Some(Rc::new(Term::Number {
-                                        value: value.neg(),
-                                        real: *real,
-                                    }));
-                                }
-                            }
-                        }
-                        if &**head == "/" {
-                            if let [numerator, denominator] = args.as_slice() {
-                                if let (
-                                    Term::Number { value: n, .. },
-                                    Term::Number { value: d, .. },
-                                ) = (&**numerator, &**denominator)
-                                {
-                                    if let Some(value) = n.div(d) {
-                                        return Some(Rc::new(Term::Number { value, real: true }));
-                                    }
-                                }
-                            }
-                        }
-                        if !self.bound.contains(head) {
-                            if let Some((parameters, body)) = self.functions.get(head) {
-                                if parameters.len() != args.len() {
-                                    return None;
-                                }
-                                let map = parameters.iter().cloned().zip(args).collect();
-                                return Some(substitute(body, &map));
-                            }
-                        }
-                        Some(Term::app(head, args))
-                    }
-                }
-            }
-        }
+        walks::read_term(self, sexpr)
     }
 
     fn atom(&self, atom: &Rc<str>) -> Rc<Term> {
@@ -448,138 +340,10 @@ fn sorted_vars(declared: &[Sexpr]) -> Option<Vec<(Rc<str>, Rc<str>)>> {
         .collect()
 }
 
-/// The symbols that occur free in `term`.
-fn free_symbols(term: &Term, bound: &mut Vec<Rc<str>>, free: &mut HashSet<Rc<str>>) {
-    match term {
-        Term::Symbol(name) => {
-            if !bound.contains(name) {
-                free.insert(name.clone());
-            }
-        }
-        Term::App(_, args) => {
-            for arg in args {
-                free_symbols(arg, bound, free);
-            }
-        }
-        Term::Binder { vars, body, .. } => {
-            let depth = bound.len();
-            bound.extend(vars.iter().map(|(name, _)| name.clone()));
-            free_symbols(body, bound, free);
-            bound.truncate(depth);
-        }
-        Term::Number { .. } | Term::Other(_) => {}
-    }
-}
-
 fn is_free_in(name: &str, term: &Term) -> bool {
     let mut free = HashSet::new();
     free_symbols(term, &mut Vec::new(), &mut free);
     free.contains(name)
-}
-
-/// `term` with each free symbol of `map`'s domain replaced by its image,
-/// renaming a bound variable that an image would capture.
-fn substitute(term: &Rc<Term>, map: &HashMap<Rc<str>, Rc<Term>>) -> Rc<Term> {
-    if map.is_empty() {
-        return term.clone();
-    }
-    match &**term {
-        Term::Symbol(name) => map.get(name).cloned().unwrap_or_else(|| term.clone()),
-        Term::App(head, args) => {
-            Term::app(head, args.iter().map(|arg| substitute(arg, map)).collect())
-        }
-        Term::Binder {
-            quantifier,
-            vars,
-            body,
-        } => {
-            let mut inner = map.clone();
-            for (name, _) in vars {
-                inner.remove(name);
-            }
-            let mut captured = HashSet::new();
-            for image in inner.values() {
-                free_symbols(image, &mut Vec::new(), &mut captured);
-            }
-            let mut renamed = Vec::with_capacity(vars.len());
-            let mut avoid = captured.clone();
-            free_symbols(body, &mut Vec::new(), &mut avoid);
-            for (name, sort) in vars {
-                if captured.contains(name) {
-                    let mut fresh = format!("{name}'");
-                    while avoid.contains(fresh.as_str()) {
-                        fresh.push('\'');
-                    }
-                    let fresh: Rc<str> = fresh.into();
-                    avoid.insert(fresh.clone());
-                    inner.insert(name.clone(), Rc::new(Term::Symbol(fresh.clone())));
-                    renamed.push((fresh, sort.clone()));
-                } else {
-                    renamed.push((name.clone(), sort.clone()));
-                }
-            }
-            Rc::new(Term::Binder {
-                quantifier: quantifier.clone(),
-                vars: renamed,
-                body: substitute(body, &inner),
-            })
-        }
-        Term::Number { .. } | Term::Other(_) => term.clone(),
-    }
-}
-
-/// Whether `left` and `right` are equal up to the renaming of bound
-/// variables (and the orientation of equalities).
-fn alpha_equal(left: &Term, right: &Term) -> bool {
-    fn equal(left: &Term, right: &Term, pairs: &mut Vec<(Rc<str>, Rc<str>)>) -> bool {
-        match (left, right) {
-            (Term::Symbol(x), Term::Symbol(y)) => {
-                match pairs.iter().rev().find(|(a, b)| a == x || b == y) {
-                    Some((a, b)) => a == x && b == y,
-                    None => x == y,
-                }
-            }
-            (Term::App(f, xs), Term::App(g, ys)) => {
-                f == g
-                    && xs.len() == ys.len()
-                    && (xs.iter().zip(ys).all(|(x, y)| equal(x, y, pairs))
-                        || (op(f) == Some(Op::Eq)
-                            && xs.len() == 2
-                            && equal(&xs[0], &ys[1], pairs)
-                            && equal(&xs[1], &ys[0], pairs)))
-            }
-            (
-                Term::Binder {
-                    quantifier: q,
-                    vars: xs,
-                    body: a,
-                },
-                Term::Binder {
-                    quantifier: r,
-                    vars: ys,
-                    body: b,
-                },
-            ) => {
-                if q != r
-                    || xs.len() != ys.len()
-                    || xs.iter().zip(ys).any(|((_, s), (_, t))| s != t)
-                {
-                    return false;
-                }
-                let depth = pairs.len();
-                pairs.extend(
-                    xs.iter()
-                        .zip(ys)
-                        .map(|((x, _), (y, _))| (x.clone(), y.clone())),
-                );
-                let same = equal(a, b, pairs);
-                pairs.truncate(depth);
-                same
-            }
-            _ => left == right,
-        }
-    }
-    equal(left, right, &mut Vec::new())
 }
 
 /// A numeric literal: an integer numeral (optionally negative), a decimal,
@@ -622,18 +386,6 @@ fn integer(digits: &str) -> Option<Integer> {
         return None;
     }
     Integer::from_str(digits).ok()
-}
-
-/// `sexpr` printed back with single spaces, for a form read only
-/// syntactically.
-fn render(sexpr: &Sexpr) -> String {
-    match sexpr {
-        Sexpr::Atom(atom) => atom.to_string(),
-        Sexpr::List(items) => {
-            let inner: Vec<String> = items.iter().map(render).collect();
-            format!("({})", inner.join(" "))
-        }
-    }
 }
 
 /// The query a part's proof refutes, as the checker reads it.
@@ -722,57 +474,6 @@ enum Unsorted {
     IllSorted,
     /// A symbol or operator the checker does not type.
     Unknown,
-}
-
-/// The sort of `term` over `query`'s declarations and the variables of
-/// `scope`, innermost last.
-fn sort_of(term: &Term, query: &Query, scope: &mut Vec<(Rc<str>, Sort)>) -> Result<Sort, Unsorted> {
-    match term {
-        Term::Symbol(name) => {
-            if let Some((_, sort)) = scope.iter().rev().find(|(bound, _)| bound == name) {
-                return Ok(sort.clone());
-            }
-            match boolean_literal(name) {
-                Some(_) => Ok(Sort::Bool),
-                None => query.sorts.get(name).cloned().ok_or(Unsorted::Unknown),
-            }
-        }
-        Term::Number { real, .. } => Ok(if *real { Sort::Real } else { Sort::Int }),
-        Term::App(head, args) => {
-            let sorts = args
-                .iter()
-                .map(|arg| sort_of(arg, query, scope))
-                .collect::<Result<Vec<_>, _>>()?;
-            application_sort(head, &sorts)
-        }
-        Term::Binder {
-            quantifier,
-            vars,
-            body,
-        } => {
-            let depth = scope.len();
-            scope.extend(
-                vars.iter()
-                    .map(|(name, sort)| (name.clone(), Sort::named(sort))),
-            );
-            let body = sort_of(body, query, scope);
-            scope.truncate(depth);
-            let body = body?;
-            match self::quantifier(quantifier) {
-                Some(Quantifier::Forall | Quantifier::Exists) if body == Sort::Bool => {
-                    Ok(Sort::Bool)
-                }
-                Some(Quantifier::Forall | Quantifier::Exists) => Err(Unsorted::IllSorted),
-                Some(Quantifier::Choice) => match vars.as_slice() {
-                    [(_, sort)] if body == Sort::Bool => Ok(Sort::named(sort)),
-                    [_] => Err(Unsorted::IllSorted),
-                    _ => Err(Unsorted::Unknown),
-                },
-                _ => Err(Unsorted::Unknown),
-            }
-        }
-        Term::Other(_) => Err(Unsorted::Unknown),
-    }
 }
 
 /// The sort of `head` applied to operands of `sorts`.
@@ -1660,125 +1361,6 @@ enum Check {
 
 type Polynomial = std::collections::BTreeMap<Vec<Rc<Term>>, Integer>;
 
-/// Exact integer-polynomial normalisation used only by the two admitted
-/// cvc5 polynomial rules. `None` is an unsupported or non-Int shape.
-fn polynomial(
-    term: &Term,
-    query: &Query,
-    charge: &mut impl FnMut(u64) -> bool,
-) -> Result<Option<Polynomial>, ()> {
-    fn add_into(
-        into: &mut Polynomial,
-        from: Polynomial,
-        factor: &Integer,
-        charge: &mut impl FnMut(u64) -> bool,
-    ) -> Result<(), ()> {
-        for (monomial, coefficient) in from {
-            if !charge(1) {
-                return Err(());
-            }
-            let coefficient = coefficient.mul(factor);
-            let value = into
-                .get(&monomial)
-                .cloned()
-                .unwrap_or_else(Integer::zero)
-                .add(&coefficient);
-            if value.is_zero() {
-                into.remove(&monomial);
-            } else {
-                into.insert(monomial, value);
-            }
-        }
-        Ok(())
-    }
-    if !charge(1) {
-        return Err(());
-    }
-    match term {
-        Term::Number { value, real: false } if value.is_integer() => {
-            let mut result = Polynomial::new();
-            if !value.numerator().is_zero() {
-                result.insert(Vec::new(), value.numerator().clone());
-            }
-            Ok(Some(result))
-        }
-        Term::Number { .. } => Ok(None),
-        Term::Symbol(_) if sort_of(term, query, &mut Vec::new()) == Ok(Sort::Int) => {
-            let mut result = Polynomial::new();
-            result.insert(vec![Rc::new(term.clone())], Integer::one());
-            Ok(Some(result))
-        }
-        Term::Symbol(_) | Term::Binder { .. } | Term::Other(_) => Ok(None),
-        Term::App(name, args) if Operator::of(name) == Some(Operator::Add) && !args.is_empty() => {
-            let mut result = Polynomial::new();
-            for arg in args {
-                let Some(part) = polynomial(arg, query, charge)? else {
-                    return Ok(None);
-                };
-                add_into(&mut result, part, &Integer::one(), charge)?;
-            }
-            Ok(Some(result))
-        }
-        Term::App(name, args) if Operator::of(name) == Some(Operator::Sub) && !args.is_empty() => {
-            let Some(first) = args.first() else {
-                return Ok(None);
-            };
-            let Some(mut result) = polynomial(first, query, charge)? else {
-                return Ok(None);
-            };
-            if args.len() == 1 {
-                for value in result.values_mut() {
-                    *value = value.neg();
-                }
-            } else {
-                for arg in &args[1..] {
-                    let Some(part) = polynomial(arg, query, charge)? else {
-                        return Ok(None);
-                    };
-                    add_into(&mut result, part, &Integer::from(-1_i64), charge)?;
-                }
-            }
-            Ok(Some(result))
-        }
-        Term::App(name, args) if Operator::of(name) == Some(Operator::Mul) && !args.is_empty() => {
-            let mut result = Polynomial::from([(Vec::new(), Integer::one())]);
-            for arg in args {
-                let Some(part) = polynomial(arg, query, charge)? else {
-                    return Ok(None);
-                };
-                let mut product = Polynomial::new();
-                for (left, a) in &result {
-                    for (right, b) in &part {
-                        if !charge(1) {
-                            return Err(());
-                        }
-                        let mut monomial = left.clone();
-                        monomial.extend(right.iter().cloned());
-                        monomial.sort();
-                        if !charge(1) {
-                            return Err(());
-                        }
-                        let coefficient = a.mul(b);
-                        let total = product
-                            .get(&monomial)
-                            .cloned()
-                            .unwrap_or_else(Integer::zero)
-                            .add(&coefficient);
-                        if total.is_zero() {
-                            product.remove(&monomial);
-                        } else {
-                            product.insert(monomial, total);
-                        }
-                    }
-                }
-                result = product;
-            }
-            Ok(Some(result))
-        }
-        Term::App(_, _) => Ok(None),
-    }
-}
-
 fn polynomial_equality(
     term: &Term,
     query: &Query,
@@ -2095,108 +1677,6 @@ impl From<bool> for Check {
         } else {
             Self::Fails
         }
-    }
-}
-
-fn term_nodes(term: &Term) -> u64 {
-    let children = match term {
-        Term::App(_, args) => args
-            .iter()
-            .map(|arg| term_nodes(arg))
-            .fold(0, u64::saturating_add),
-        Term::Binder { body, .. } => term_nodes(body),
-        Term::Symbol(_) | Term::Number { .. } | Term::Other(_) => 0,
-    };
-    children.saturating_add(1)
-}
-
-/// Evaluate only closed integer-literal arithmetic expressions.
-fn evaluate_integer(term: &Term) -> Option<Integer> {
-    match term {
-        Term::Number { value, real: false } if value.is_integer() => {
-            Some(value.numerator().clone())
-        }
-        Term::App(name, args) if Operator::of(name) == Some(Operator::Add) && !args.is_empty() => {
-            args.iter()
-                .map(|arg| evaluate_integer(arg))
-                .try_fold(Integer::zero(), |sum, value| Some(sum.add(&value?)))
-        }
-        Term::App(name, args) if Operator::of(name) == Some(Operator::Sub) && !args.is_empty() => {
-            let [first, rest @ ..] = args.as_slice() else {
-                return None;
-            };
-            let mut value = evaluate_integer(first)?;
-            if rest.is_empty() {
-                return Some(value.neg());
-            }
-            for arg in rest {
-                value = value.sub(&evaluate_integer(arg)?);
-            }
-            Some(value)
-        }
-        Term::App(name, args) if Operator::of(name) == Some(Operator::Mul) && !args.is_empty() => {
-            args.iter()
-                .map(|arg| evaluate_integer(arg))
-                .try_fold(Integer::one(), |product, value| Some(product.mul(&value?)))
-        }
-        _ => None,
-    }
-}
-
-/// Canonicalize just the associative, commutative and idempotent Boolean
-/// junctions, with their neutral and absorbing constants.
-fn aci_normal(term: &Term) -> Option<Rc<Term>> {
-    match term {
-        Term::App(name, args)
-            if matches!(Operator::of(name), Some(Operator::And | Operator::Or)) =>
-        {
-            let conjunction = Operator::of(name) == Some(Operator::And);
-            let mut pending: Vec<Rc<Term>> = args
-                .iter()
-                .map(|arg| aci_normal(arg))
-                .collect::<Option<Vec<_>>>()?;
-            let mut kept: Vec<Rc<Term>> = Vec::new();
-            while let Some(term) = pending.pop() {
-                let same_head = matches!(&*term, Term::App(head, _) if &**head == if conjunction { "and" } else { "or" });
-                if same_head {
-                    if let Term::App(_, nested) = &*term {
-                        pending.extend(nested.iter().cloned());
-                    }
-                } else if term.is_symbol(if conjunction { "false" } else { "true" }) {
-                    return Some(Rc::new(Term::Symbol(
-                        if conjunction { "false" } else { "true" }.into(),
-                    )));
-                } else if term.is_symbol(if conjunction { "true" } else { "false" }) {
-                    continue;
-                } else if !kept.contains(&term) {
-                    kept.push(term);
-                }
-            }
-            kept.sort();
-            match kept.len() {
-                0 => Some(Rc::new(Term::Symbol(
-                    if conjunction { "true" } else { "false" }.into(),
-                ))),
-                1 => kept.pop(),
-                _ => Some(Term::app(if conjunction { "and" } else { "or" }, kept)),
-            }
-        }
-        Term::App(name, args) => Some(Term::app(
-            name,
-            args.iter()
-                .map(|arg| aci_normal(arg))
-                .collect::<Option<Vec<_>>>()?,
-        )),
-        Term::Binder {
-            quantifier,
-            vars,
-            body,
-        } => Some(Rc::new(Term::Binder {
-            quantifier: quantifier.clone(),
-            vars: vars.clone(),
-            body: aci_normal(body)?,
-        })),
-        Term::Symbol(_) | Term::Number { .. } | Term::Other(_) => Some(Rc::new(term.clone())),
     }
 }
 
@@ -3153,45 +2633,6 @@ fn resolution(premises: &[Rc<[Rc<Term>]>], conclusion: &[Rc<Term>], args: &[Rc<T
     search(first.to_vec(), rest, &wanted, &mut budget)
 }
 
-fn search(
-    clause: Vec<Rc<Term>>,
-    rest: &[Rc<[Rc<Term>]>],
-    wanted: &HashSet<&Rc<Term>>,
-    budget: &mut usize,
-) -> Check {
-    let Some((next, later)) = rest.split_first() else {
-        return (set(&clause) == *wanted).into();
-    };
-    let mut pivots: Vec<(&Rc<Term>, bool)> = Vec::new();
-    for literal in &clause {
-        let (base, negative) = polarity(literal);
-        let complemented = next.iter().any(|other| {
-            let (b, n) = polarity(other);
-            b == base && n != negative
-        });
-        if complemented && !pivots.contains(&(base, negative)) {
-            pivots.push((base, negative));
-        }
-    }
-    let mut undecided = false;
-    for pivot in pivots {
-        if *budget == 0 {
-            return Check::Undecided;
-        }
-        *budget -= 1;
-        match search(resolve(&clause, next, pivot), later, wanted, budget) {
-            Check::Holds => return Check::Holds,
-            Check::Undecided => undecided = true,
-            Check::Fails => {}
-        }
-    }
-    if undecided {
-        Check::Undecided
-    } else {
-        Check::Fails
-    }
-}
-
 /// A linear combination: each atom's coefficient, and the constant.
 #[derive(Clone, Debug)]
 struct Linear {
@@ -3241,63 +2682,6 @@ impl Linear {
 
     fn is_constant(&self) -> bool {
         self.terms.is_empty()
-    }
-}
-
-/// `term` as a linear combination of atoms, or `None` when it is not
-/// linear (a product of two non-constant terms, a division by a
-/// non-constant).
-fn linear(term: &Rc<Term>) -> Option<Linear> {
-    match &**term {
-        Term::Number { value, .. } => Some(Linear::constant(value.clone())),
-        Term::App(head, args) => match (&**head, args.as_slice()) {
-            ("+", args) if !args.is_empty() => {
-                let mut sum = Linear::default();
-                for arg in args {
-                    sum.plus(&linear(arg)?);
-                }
-                Some(sum)
-            }
-            ("-", [only]) => {
-                Some(linear(only)?.scaled(&Rational::from_integer(Integer::one()).neg()))
-            }
-            ("-", [first, rest @ ..]) => {
-                let mut sum = linear(first)?;
-                let minus = Rational::from_integer(Integer::one()).neg();
-                for arg in rest {
-                    sum.plus(&linear(arg)?.scaled(&minus));
-                }
-                Some(sum)
-            }
-            ("*", args) if !args.is_empty() => {
-                let mut factor = Rational::from_integer(Integer::one());
-                let mut variable: Option<Linear> = None;
-                for arg in args {
-                    let part = linear(arg)?;
-                    if part.is_constant() {
-                        factor = factor.mul(&part.constant);
-                    } else if variable.is_none() {
-                        variable = Some(part);
-                    } else {
-                        return None;
-                    }
-                }
-                Some(match variable {
-                    Some(variable) => variable.scaled(&factor),
-                    None => Linear::constant(factor),
-                })
-            }
-            ("/", [numerator, denominator]) => {
-                let d = linear(denominator)?;
-                if !d.is_constant() {
-                    return None;
-                }
-                let inverse = Rational::from_integer(Integer::one()).div(&d.constant)?;
-                Some(linear(numerator)?.scaled(&inverse))
-            }
-            _ => Some(atom(term)),
-        },
-        _ => Some(atom(term)),
     }
 }
 

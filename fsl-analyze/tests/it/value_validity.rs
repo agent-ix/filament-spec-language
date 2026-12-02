@@ -1634,7 +1634,10 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
         CodegenDisposition::RequiresBound { .. } => Disposition::RequiresBound,
         other => panic!("the missing-bound request settles requires-bound, got {other:?}"),
     };
-    assert_eq!(fsl_route::routing::route(&[disposition.clone()]), [None]);
+    assert_eq!(
+        fsl_route::routing::route(std::slice::from_ref(&disposition)),
+        [None]
+    );
 
     let occurrence = division.occurrence().clone();
     let target = ValueTarget::select(&package, "q", &occurrence);

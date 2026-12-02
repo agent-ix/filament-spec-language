@@ -659,6 +659,17 @@ pub struct StatePopulation {
     pub symmetric: bool,
 }
 
+/// The populations and relationships of one selected model.
+#[derive(Clone, Debug)]
+pub struct StateModelMembers {
+    /// The model's name: its package identity.
+    pub name: String,
+    /// Its populations, in ascending declaration key.
+    pub populations: Vec<StatePopulation>,
+    /// Its relationships' declaration keys, in ascending order.
+    pub relationships: Vec<DeclarationKey>,
+}
+
 /// FR-106's re-derived model views and the checked type environment.
 #[derive(Debug)]
 pub struct StateModel {
@@ -666,6 +677,7 @@ pub struct StateModel {
     pub(crate) types: StateTypes,
     pub(crate) limits: ModelNormalizationLimits,
     observation_facts: OnceLock<Result<ModelFacts, AdmissionFailure>>,
+    normalized_models: Option<Arc<Vec<NormalizedModel>>>,
 }
 
 #[derive(Debug)]
@@ -793,9 +805,10 @@ impl StateModel {
         Ok(&self.types)
     }
 
-    /// Reconstruct a clause-free dense timed model from the selected domain
-    /// package whose actual object node is `node`. Returns no model for an
-    /// ambiguous selection or a clock place outside required direct fields.
+    /// Reconstruct a dense timed model from the selected domain package whose
+    /// actual object node is `node`. Returns no model for an ambiguous
+    /// selection or a clock place inside a collection slot.
+    #[implements("FR-940-AC-29")]
     pub fn direct_dense_model(
         &self,
         node: &filament_exact::NodeKey,
@@ -896,6 +909,7 @@ impl StateModel {
     /// Refuses absent or repeated selections, incompatible original structural
     /// policies, original normalization denials, native wrapper denials, and
     /// failed vector reservation distinctly.
+    #[implements("FR-940-AC-61")]
     pub fn from_normalized_models(
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: TypeEnvironment,
@@ -907,7 +921,7 @@ impl StateModel {
             selections,
             StateTypes::Owned(Box::new(types)),
             owners,
-            budget,
+            Some(budget),
         )
     }
 
@@ -917,6 +931,7 @@ impl StateModel {
     ///
     /// # Errors
     /// The same typed refusals as [`Self::from_normalized_models`].
+    #[implements("FR-940-AC-61")]
     pub fn from_normalized_models_shared_types(
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: &Arc<TypeEnvironment>,
@@ -934,7 +949,7 @@ impl StateModel {
             selections,
             StateTypes::Shared(types.clone()),
             owners,
-            budget,
+            Some(budget),
         )
     }
 
@@ -953,30 +968,35 @@ impl StateModel {
         )
     }
 
+    #[implements("FR-940-AC-61")]
     fn from_retained_parts(
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: StateTypes,
         owners: &Arc<Vec<NormalizedModel>>,
-        budget: &mut NativeJoinBudget,
+        mut budget: Option<&mut NativeJoinBudget>,
     ) -> Result<Self, RetainedModelFailure> {
-        retain_charge(
-            budget,
-            NativeJoinChargeKind::Storage,
-            (selections.len() as u128) * (std::mem::size_of::<ModelView>() as u128),
-            NativeJoinLocusSource::Package,
-        )?;
+        if let Some(budget) = budget.as_deref_mut() {
+            retain_charge(
+                budget,
+                NativeJoinChargeKind::Storage,
+                (selections.len() as u128) * (std::mem::size_of::<ModelView>() as u128),
+                NativeJoinLocusSource::Package,
+            )?;
+        }
         let mut views: Vec<ModelView> = Vec::new();
         views
             .try_reserve_exact(selections.len())
             .map_err(|_| RetainedModelFailure::Allocation)?;
         let mut limits = None::<(usize, ModelNormalizationLimits)>;
         for (selection, requested) in selections.iter().enumerate() {
-            retain_charge(
-                budget,
-                NativeJoinChargeKind::Work,
-                1,
-                NativeJoinLocusSource::PreparationSelection(selection),
-            )?;
+            if let Some(budget) = budget.as_deref_mut() {
+                retain_charge(
+                    budget,
+                    NativeJoinChargeKind::Work,
+                    1,
+                    NativeJoinLocusSource::PreparationSelection(selection),
+                )?;
+            }
             let mut selected = None;
             for (index, owner) in owners.iter().enumerate() {
                 let actual = owner.view().model_selection();
@@ -1012,12 +1032,14 @@ impl StateModel {
             }
             let index = selected.ok_or(RetainedModelFailure::Selection { selection })?;
             for previous in &views {
-                retain_charge(
-                    budget,
-                    NativeJoinChargeKind::Work,
-                    1,
-                    NativeJoinLocusSource::PreparationSelection(selection),
-                )?;
+                if let Some(budget) = budget.as_deref_mut() {
+                    retain_charge(
+                        budget,
+                        NativeJoinChargeKind::Work,
+                        1,
+                        NativeJoinLocusSource::PreparationSelection(selection),
+                    )?;
+                }
                 if std::ptr::eq::<EffectiveView>(&previous.view, owners[index].view()) {
                     return Err(RetainedModelFailure::Selection { selection });
                 }
@@ -1044,7 +1066,161 @@ impl StateModel {
             types,
             limits: limits.map_or_else(ModelNormalizationLimits::default, |(_, limits)| limits),
             observation_facts: OnceLock::new(),
+            normalized_models: Some(owners.clone()),
         })
+    }
+
+    /// Normalize once at runtime preparation and move the genuine views,
+    /// declaration rows and cumulative meters into a shared owner container.
+    /// No snapshot or independent native-join allowance is introduced.
+    ///
+    /// # Errors
+    /// Preserves ordinary model admission and original normalization denials.
+    #[implements("FR-940-AC-61")]
+    pub fn prepare_normalized_models<'a>(
+        selections: impl Into<ModelSelections<'a>>,
+        packages: &PackageInput,
+        limits: ModelNormalizationLimits,
+    ) -> Result<Arc<Vec<NormalizedModel>>, AdmissionFailure> {
+        let models =
+            crate::model::observation::normalized_model_owners(selections, packages, limits)?;
+        for owner in &models {
+            owner
+                .charge_reference_work(
+                    crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                    1,
+                )
+                .map_err(|incomplete| {
+                    AdmissionFailure::Refused(Box::new(
+                        crate::model::observation::normalization_limit_record(&incomplete),
+                    ))
+                })?;
+        }
+        Ok(Arc::new(models))
+    }
+
+    /// Construct the runtime model over already prepared owners. Explicit
+    /// selections and implicit source packages borrow their original payloads
+    /// and reverse indexes; inspection charges those owners' original meters.
+    ///
+    /// # Errors
+    /// Refuses missing or ambiguous selections, allocation failure and the
+    /// original owner's normalization denial without resetting its policy.
+    #[implements("FR-940-AC-61")]
+    pub fn from_prepared_models<'a>(
+        selections: impl Into<ModelSelections<'a>>,
+        types: &TypeEnvironment,
+        owners: &Arc<Vec<NormalizedModel>>,
+    ) -> Result<Self, AdmissionFailure> {
+        use crate::model::observation::{admission_record, AdmissionRecordExt};
+        let selections = selections.into();
+        let mut selected = Vec::new();
+        selected
+            .try_reserve_exact(selections.selections().len().saturating_add(owners.len()))
+            .map_err(|_| {
+                AdmissionFailure::Refused(Box::new(
+                    admission_record(fsl_foundation::Code::ResourceExhausted, "allocation-failed")
+                        .with(
+                            "requested",
+                            owners
+                                .len()
+                                .saturating_mul(size_of::<ModelView>())
+                                .to_string(),
+                        ),
+                ))
+            })?;
+        selected.extend_from_slice(selections.selections());
+        for owner in owners.iter().filter(|owner| owner.source) {
+            let actual = owner.view().model_selection();
+            let mut included = false;
+            for selection in &selected {
+                if crate::model::key::text_equal_with_work(
+                    &selection.identity,
+                    &actual.identity,
+                    &mut |units| {
+                        owner.charge_reference_work(
+                            crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                            units,
+                        )
+                    },
+                )
+                .map_err(|incomplete| {
+                    AdmissionFailure::Refused(Box::new(
+                        crate::model::observation::normalization_limit_record(&incomplete),
+                    ))
+                })? {
+                    included = true;
+                    break;
+                }
+            }
+            if !included {
+                selected.push(actual.clone());
+            }
+        }
+        Self::from_retained_parts(
+            &selected,
+            StateTypes::Owned(Box::new(types.clone())),
+            owners,
+            None,
+        )
+        .map_err(|failure| match failure {
+            RetainedModelFailure::Normalization { incomplete, .. } => {
+                AdmissionFailure::Refused(Box::new(
+                    crate::model::observation::normalization_limit_record(&incomplete),
+                ))
+            }
+            RetainedModelFailure::Allocation => AdmissionFailure::Refused(Box::new(
+                admission_record(fsl_foundation::Code::ResourceExhausted, "allocation-failed")
+                    .with(
+                        "requested",
+                        selected
+                            .len()
+                            .saturating_mul(size_of::<ModelView>())
+                            .to_string(),
+                    ),
+            )),
+            RetainedModelFailure::Selection { .. }
+            | RetainedModelFailure::IncompatiblePolicy { .. } => {
+                AdmissionFailure::Refused(Box::new(admission_record(
+                    fsl_foundation::Code::InvalidModelBinding,
+                    "wrong-model-selection",
+                )))
+            }
+            RetainedModelFailure::Native { .. } => {
+                AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "model-preparation",
+                    "native-denial-without-native-ledger",
+                ))
+            }
+        })
+    }
+
+    /// Prepare and retain owners at this model's original normalization.
+    ///
+    /// # Errors
+    /// The ordinary model-admission, allocation and original meter refusals.
+    #[implements("FR-940-AC-61")]
+    pub fn new_retaining<'a>(
+        selections: impl Into<ModelSelections<'a>>,
+        types: &TypeEnvironment,
+        packages: &PackageInput,
+        limits: ModelNormalizationLimits,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = selections.into();
+        let owners = Self::prepare_normalized_models(selections, packages, limits)?;
+        Self::from_prepared_models(selections, types, &owners)
+    }
+
+    /// Borrow the genuine owners retained by this runtime model.
+    #[implements("FR-940-AC-61")]
+    pub fn normalized_models(&self) -> Option<&[NormalizedModel]> {
+        self.normalized_models.as_deref().map(Vec::as_slice)
+    }
+
+    /// Share the existing owner container without cloning normalized payloads.
+    #[implements("FR-940-AC-61")]
+    pub fn shared_normalized_models(&self) -> Option<&Arc<Vec<NormalizedModel>>> {
+        self.normalized_models.as_ref()
     }
 
     /// Compare complete native type identities under the caller's work budget.
@@ -1161,6 +1337,7 @@ impl StateModel {
             types: StateTypes::Owned(Box::new(types.clone())),
             limits,
             observation_facts: OnceLock::new(),
+            normalized_models: None,
         })
     }
 
@@ -1177,6 +1354,7 @@ impl StateModel {
             types: StateTypes::Owned(Box::new(types.clone())),
             limits,
             observation_facts: OnceLock::new(),
+            normalized_models: None,
         }
     }
 
@@ -1434,6 +1612,86 @@ impl StateModel {
         populations
     }
 
+    /// The populations and relationships of the selected model that declares
+    /// the object type `context` (FSpec FR-485 "State record"): populations in
+    /// population declaration order, which is the source order of the unit's
+    /// own source model and the ascending declaration key of a domain package,
+    /// then relationships in ascending declaration key. The model's name is its
+    /// package identity.
+    #[implements("FSpec-FR-485-AC-15")]
+    pub fn members_declaring(&self, context: &DeclarationKey) -> Option<StateModelMembers> {
+        let view = self.views.iter().find(|view| {
+            view.view.domain_package().records.iter().any(|record| {
+                matches!(record, DomainPackageRecord::ObjectType(object) if &object.key == context)
+            })
+        })?;
+        let mut populations = Vec::new();
+        let mut relationships = Vec::new();
+        for record in &view.view.domain_package().records {
+            match record {
+                DomainPackageRecord::Population(population) => populations.push(StatePopulation {
+                    key: population.key.clone(),
+                    member_types: population.member_types.clone(),
+                    symmetric: population.symmetric,
+                }),
+                DomainPackageRecord::Relationship(relationship) => {
+                    relationships.push(relationship.key.clone());
+                }
+                _ => {}
+            }
+        }
+        if !view.is_source() {
+            populations.sort_by(|left, right| left.key.cmp(&right.key));
+        }
+        relationships.sort();
+        Some(StateModelMembers {
+            name: view.view.domain_package().model_selection.identity.clone(),
+            populations,
+            relationships,
+        })
+    }
+
+    /// FSpec FR-485 "The context" of `simulation` ordinal 0: the first declared
+    /// member type of the first population, in population declaration order, of
+    /// the first selected model; with no population, the model's one root
+    /// object type.
+    #[implements("FSpec-FR-485-AC-16")]
+    pub fn initial_context(&self) -> Option<DeclarationKey> {
+        let view = self.views.first()?;
+        let records = &view.view.domain_package().records;
+        let mut populations: Vec<&DomainPackageRecord> = records
+            .iter()
+            .filter(|record| matches!(record, DomainPackageRecord::Population(_)))
+            .collect();
+        if !view.is_source() {
+            populations.sort_by(|left, right| left.key().cmp(right.key()));
+        }
+        if let Some(DomainPackageRecord::Population(first)) = populations.first() {
+            return first.member_types.first().cloned();
+        }
+        let mut objects = records.iter().filter_map(|record| match record {
+            DomainPackageRecord::ObjectType(object) => Some(object.key.clone()),
+            _ => None,
+        });
+        let root = objects.next()?;
+        objects.next().is_none().then_some(root)
+    }
+
+    /// The name of the selected model that declares the population or
+    /// relationship `key`.
+    pub fn model_name_declaring(&self, key: &DeclarationKey) -> Option<String> {
+        self.views
+            .iter()
+            .find(|view| {
+                view.view
+                    .domain_package()
+                    .records
+                    .iter()
+                    .any(|record| record.key() == key)
+            })
+            .map(|view| view.view.domain_package().model_selection.identity.clone())
+    }
+
     /// The effective identity of the declared type `key`.
     pub fn type_identity(&self, key: &DeclarationKey) -> Option<EffectiveId> {
         self.views
@@ -1510,6 +1768,24 @@ impl StateModel {
         self.views
             .iter()
             .find_map(|view| view.declaration_key(identity.clone()))
+    }
+
+    /// The original operation member whose declaration key is `key`.
+    /// This borrows the retained normalized domain records; it creates no
+    /// declaration, type identity or operation binding.
+    pub fn operation_by_key(
+        &self,
+        key: &DeclarationKey,
+    ) -> Option<&crate::model::domain_package::OperationMemberRecord> {
+        self.views
+            .iter()
+            .flat_map(|view| &view.view.domain_package().records)
+            .find_map(|record| match record {
+                DomainPackageRecord::OperationMember(operation) if &operation.key == key => {
+                    Some(operation)
+                }
+                _ => None,
+            })
     }
 
     /// The original operation member declared by `owner` under `name`.
@@ -1651,7 +1927,7 @@ impl StateModel {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_owner_tests {
     use super::*;
     use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
@@ -1709,6 +1985,103 @@ mod retained_owner_tests {
         .expect("real snapshot producer retains its model");
         assert_eq!(owners.len(), 1);
         owners.remove(0)
+    }
+
+    #[trace("FR-940-AC-61")]
+    #[test]
+    fn runtime_preparation_without_snapshot_retains_original_payload_indexes_and_meter() {
+        let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
+        let packages = package_input([document.as_slice()]).unwrap();
+        let (reference, document) = crate::model::intake::admit(
+            "example/config-version",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .unwrap();
+        let package = crate::model::intake::read_domain_package(reference, &document).unwrap();
+        let limits = ModelNormalizationLimits::default().with_ancestor_steps(7);
+        let crate::model::normalize::NormalizeOutcome::Completed(checked_view) =
+            crate::model::normalize::normalize(&package, limits)
+        else {
+            panic!("genuine fixture's compile-time view normalizes")
+        };
+        let types = crate::check::model_type_environment("M", &checked_view).unwrap();
+        let selected = [selection("example/config-version")];
+        let first = StateModel::new_retaining(&selected, &types, &packages, limits).unwrap();
+        let owners = first.shared_normalized_models().unwrap();
+        let original = &owners[0];
+        let rows = original.exact_declaration_rows().as_ptr();
+        let payload = original.view().domain_package().records.as_ptr();
+        let before = original.consumed(NormalizationLimitKind::WorkUnits);
+        let second = StateModel::from_prepared_models(&selected, &types, owners).unwrap();
+        assert!(Arc::ptr_eq(
+            owners,
+            second.shared_normalized_models().unwrap()
+        ));
+        assert_eq!(second.ancestor_steps(), 7);
+        assert!(std::ptr::eq(&*first.views[0], &original.data));
+        assert!(std::ptr::eq(&*second.views[0], &original.data));
+        assert_eq!(
+            second.views[0].view.domain_package().records.as_ptr(),
+            payload
+        );
+        assert_eq!(
+            second.normalized_models().unwrap()[0]
+                .exact_declaration_rows()
+                .as_ptr(),
+            rows
+        );
+        let (_, effective) = original.view().type_identities().iter().next().unwrap();
+        let mut work = |units| {
+            original.charge_reference_work(NormalizationChargePoint::ReferenceCatalog, units)
+        };
+        let first_key = first
+            .declaration_key_with_work(effective, &mut work)
+            .unwrap()
+            .unwrap();
+        let second_key = second
+            .declaration_key_with_work(effective, &mut work)
+            .unwrap()
+            .unwrap();
+        assert!(std::ptr::eq(first_key, second_key));
+        assert!(original.consumed(NormalizationLimitKind::WorkUnits) > before);
+        let consumed = original.consumed(NormalizationLimitKind::WorkUnits);
+        second.normalized_models().unwrap()[0]
+            .charge_reference_work(NormalizationChargePoint::ReferenceResult, 5)
+            .unwrap();
+        assert_eq!(
+            first.normalized_models().unwrap()[0].consumed(NormalizationLimitKind::WorkUnits),
+            consumed + 5
+        );
+        assert_eq!(original.normalization_limits(), limits);
+    }
+
+    #[trace("FR-940-AC-61")]
+    #[test]
+    fn runtime_scoping_keeps_selected_original_owner_without_reindexing_the_container() {
+        let models = vec![
+            owner("test/first", ModelNormalizationLimits::default()),
+            owner("test/second", ModelNormalizationLimits::default()),
+        ];
+        let types = crate::check::model_type_environment("M", models[1].view()).unwrap();
+        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let owners = StateModel::retain_normalized_models(models, &mut budget).unwrap();
+        let selected = [selection("test/second")];
+        let scoped = StateModel::from_prepared_models(&selected, &types, &owners).unwrap();
+        assert_eq!(scoped.views.len(), 1);
+        assert!(Arc::ptr_eq(
+            &owners,
+            scoped.shared_normalized_models().unwrap()
+        ));
+        assert_eq!(scoped.normalized_models().unwrap().len(), 2);
+        assert!(std::ptr::eq(&*scoped.views[0], &owners[1].data));
+        assert!(scoped.views[0].view.model_selection().identity == "test/second");
+        assert!(scoped
+            .object_type_identities_for_package("test/first")
+            .is_none());
+        assert!(scoped
+            .object_type_identities_for_package("test/second")
+            .is_some());
     }
 
     #[trace("FR-940-AC-10")]
@@ -1996,7 +2369,7 @@ mod retained_owner_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod shared_state_tests {
     use super::{ModelState, StateObject};
     use filament_checked::key::DeclarationKey;

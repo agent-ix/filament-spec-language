@@ -680,7 +680,7 @@ pub fn to_kernel_value_type(type_node: &CheckedTypeNode) -> ValueType {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{Integer, Origin, Value};
     use ix_trace_rs::trace;

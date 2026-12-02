@@ -115,6 +115,8 @@ enum Family {
     Progress,
     /// The `export.*` settings.
     Export,
+    /// The `export_evidence.*` settings of a target-tool run.
+    Evidence,
     /// Observation admission.
     Observation,
     /// `expansion.max_candidates`.
@@ -123,9 +125,12 @@ enum Family {
 
 /// The family that holds `setting`, or `None` for a setting no run route
 /// holds: every route refuses it.
+#[implements("FR-255-AC-59")]
 fn family(setting: Setting) -> Option<Family> {
     match setting {
-        Setting::EmitOutputBytes => return Some(Family::Emit),
+        Setting::EmitOutputBytes
+        | Setting::EmitUseLocationWorkUnits
+        | Setting::EmitUseLocationStorage => return Some(Family::Emit),
         Setting::ExpansionMaxCandidates => return Some(Family::Expansion),
         _ => {}
     }
@@ -143,6 +148,7 @@ fn family(setting: Setting) -> Option<Family> {
         mut progress,
         package: _,
         mut export,
+        mut evidence,
     } = SpineLimits::default();
     if model.set_bound(setting, 0) {
         Some(Family::Model)
@@ -152,6 +158,8 @@ fn family(setting: Setting) -> Option<Family> {
         Some(Family::Progress)
     } else if export.set_bound(setting, 0) {
         Some(Family::Export)
+    } else if evidence.set_bound(setting, 0) {
+        Some(Family::Evidence)
     } else {
         SpineLimits::default()
             .set_bound(setting, 0)
@@ -191,6 +199,7 @@ macro_rules! compiling {
 }
 
 impl RunRoute {
+    #[implements("FR-255-AC-59")]
     fn reads(self) -> Reads {
         let evaluates = |settings| Reads {
             accounting: true,
@@ -245,7 +254,13 @@ impl RunRoute {
                 settings: Some(&[Family::Imports, Family::Export]),
                 ..NOTHING
             },
-            Self::ExportEvidence | Self::Version | Self::Check => NOTHING,
+            // FR-1022: the evidence route re-derives the export from source and
+            // runs a target tool under the `export_evidence.*` limits.
+            Self::ExportEvidence => Reads {
+                settings: compiling!(Export, Evidence),
+                ..NOTHING
+            },
+            Self::Version | Self::Check => NOTHING,
         }
     }
 }
@@ -366,7 +381,11 @@ pub(super) fn analyze_limits(
         base.observation.set_bound(*setting, *bound);
         base.normalization.set_bound(*setting, *bound);
         match setting {
-            Setting::EmitOutputBytes => base.emit = base.emit.with_output_bytes(*bound),
+            Setting::EmitOutputBytes
+            | Setting::EmitUseLocationWorkUnits
+            | Setting::EmitUseLocationStorage => {
+                base.emit.set_bound(*setting, *bound);
+            }
             Setting::ExpansionMaxCandidates => base.expansion.max_candidates = *bound,
             _ => {}
         }

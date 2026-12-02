@@ -61,14 +61,9 @@ fn routes(name: &str, extra: &str, items: Value) -> (Run, Run) {
 ///   with `unsupported_projection`/`unbounded-extent` (FR-057 "Unbounded
 ///   extent on a bounded-only candidate, no finite bound"; FR-332), exit 21
 ///   (FR-624: exit 21 is unsupported).
-/// - `package`: a `probability [ ... ]` event form is not among the forms
-///   the package's probabilistic claim projection reads (only `eventually`,
-///   expected elapsed and elapsed quantile are), so the request is refused
-///   whole `unsupported_construct`/`not-yet-implemented` with no item, exit
-///   21. FR-940 requires the program route's item instead: this asserted
-///   package outcome is the current behaviour of defect QSL-3708, and the
-///   assertion turns into item parity with the program route when it is
-///   fixed.
+/// - `package`: the bounded event is projected from the admitted nodes, so
+///   negotiation returns the same unsupported item and diagnostic as source,
+///   exit 21. Intake does not replace it with a whole-request refusal.
 ///
 /// Neither is a fault: the source objects' rebuilt model normalizes.
 fn assert_hand_derived_settlement(source: &Run, package: &Run) {
@@ -87,16 +82,12 @@ fn assert_hand_derived_settlement(source: &Run, package: &Run) {
     assert_eq!(record["cause"], "unbounded-extent", "{source_document}");
     let document = package.document();
     assert_eq!(package.exit, 21, "{document}");
-    assert_eq!(document["category"], "unsupported", "{document}");
     assert_eq!(
-        document["diagnostics"][0]["code"], "unsupported_construct",
-        "{document}"
+        package.item(0),
+        source.item(0),
+        "the admitted bounded form reaches the same item rule"
     );
-    assert_eq!(
-        document["diagnostics"][0]["cause"], "not-yet-implemented",
-        "{document}"
-    );
-    assert_eq!(document["items"], json!([]), "{document}");
+    assert_eq!(document["diagnostics"], source_document["diagnostics"]);
 }
 
 fn diagnostic(run: &Run) -> Value {
@@ -127,6 +118,7 @@ fn assert_in_words(diagnostic: &Value) -> String {
 /// fault.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[trace("TC-2958", "FR-940-AC-6")]
+#[trace("FR-940-AC-39", "FR-940-AC-58")]
 #[test]
 fn a_probabilistic_claim_over_a_source_object_package_settles_as_derived() {
     let (source, package) = routes(

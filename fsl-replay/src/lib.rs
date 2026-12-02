@@ -50,6 +50,12 @@ extern crate self as fsl_replay;
 #[path = "../../fsl-analyze/tests/it/timed_world.rs"]
 mod timed_world;
 
+// ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
+// module that reads it.
+#[cfg(test)]
+#[path = "../../tests/support/refinement_cas.rs"]
+mod refinement_cas;
+
 #[cfg(test)]
 #[allow(
     dead_code,
@@ -62,8 +68,12 @@ mod admitted;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
+pub use outcome::statistical_verdict_wire;
 pub use reference_codec::admit_native_value_bytes;
-pub use reference_codec::{ReferenceCodec, ReferenceCodecError, ReferenceFailure, ReferenceScope};
+pub use reference_codec::{
+    with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
+    ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
+};
 mod application;
 mod axes;
 pub mod backends;
@@ -81,6 +91,8 @@ mod composite;
 pub mod contract_check;
 mod exact_probabilistic;
 mod execute;
+#[cfg(test)]
+mod heavy_test;
 mod hybrid;
 mod hybrid_replay;
 mod id_text;
@@ -150,6 +162,7 @@ pub mod value_check;
 mod witness;
 mod witness_entry_name;
 mod written_operation;
+pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
 
@@ -219,11 +232,13 @@ pub use certificate::simulation::{
 };
 pub use certificate::smt::{
     check_refinement_smt_proof, check_smt_proof, ProofFormat, RefinementSmtCertificate,
-    RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck, SmtProofOutcome,
+    RefinementSmtRequest, RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck,
+    SmtProofOutcome,
 };
 pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
+pub use certificate::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
     TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
@@ -246,7 +261,7 @@ pub use certificate::zone_certificate::{
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
-pub use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
+pub use fsl_semantics::check::wire_id::{structural_key, WireGraph, WireIdError};
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
 pub use clause_evaluation::{
@@ -333,6 +348,7 @@ pub use model_check::finite_hyper_replay::{
     replay_finite_hyper_refutation, reproduce_finite_hyper_refutation,
     ReproducedFiniteHyperRefutation,
 };
+pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};
 pub use model_check::graph_replay::{
     replay_model_graph, replay_model_graph_from_package, replay_model_graph_with_cancel,
     replay_model_graph_with_cancel_and_temporal_selections,
@@ -411,10 +427,10 @@ pub use model_check::replay::{
     StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
-    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
-    settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest, CertificateChecker,
-    Execution, ModelCheckRecord, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
-    EXPLICIT_STATE, K_INDUCTION,
+    checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
+    settle_protocol_check, settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest,
+    subject_binding, subject_run_limits, CertificateChecker, Execution, ModelCheckRecord,
+    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
@@ -492,21 +508,22 @@ pub use outcome::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, graph_evidence_wire_for_parameters,
-    hyper_counterexample_wire, omitted_witnesses, probabilistic_undefined_wire, probabilistic_wire,
+    graph_undefined_occurrence, hyper_counterexample_wire, omitted_witnesses,
+    package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_outcome_diagnostics, read_outcome_document,
     read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
-    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
-    task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
-    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire, test_trace_wire,
-    ClauseRunNotAnItem, ConformanceClosureOutput, ConformanceGlobalOutput,
-    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformancePrefixOutput,
-    ConformanceProjectionOutput, ConformanceRecordingIdentity, ConformanceReplayOutput,
-    CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel, OmittedWitness, Operation,
-    OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem,
-    OutcomeItemError, OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError,
-    ParityReason, ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolWire,
-    ReadCounterexample, ResultLimit, ResultValue, SampledSpelling,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
+    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
+    task_transition_wire, temporal_wire, test_trace_wire, ClauseRunNotAnItem,
+    ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceMessageBoundOutput,
+    ConformanceObligationOutput, ConformancePrefixOutput, ConformanceProjectionOutput,
+    ConformanceRecordingIdentity, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
+    ItemCause, ItemLabel, OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead,
+    OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus,
+    OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
+    ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
+    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
     OUTCOME_FORMAT,
 };
@@ -520,35 +537,42 @@ pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
     assemble_measure_probability_document, assemble_probability_proof_document,
     check_probability_certificate_package, check_probability_certificate_source,
-    conditional_measure_probability_certificate, digital_key_clocks,
-    digital_probability_product_key, read_long_run_probability_certificate,
-    read_measure_probability_certificate, read_probability_certificate,
-    read_probability_proof_document, read_value_bounds_measure_certificate,
+    conditional_measure_probability_certificate, digital_key_clocks, timed_certificate_model_state,
+    digital_probability_product_key, read_general_long_run_probability_certificate,
+    read_long_run_probability_certificate, read_measure_probability_certificate,
+    read_probability_certificate, read_probability_proof_document,
+    read_reset_long_run_probability_certificate, read_value_bounds_measure_certificate,
     read_value_bounds_probability_certificate, read_value_bounds_probability_proof_document,
     read_weighted_long_run_probability_certificate, write_elapsed_quantile_subsystem,
-    write_fair_probability_certificate, write_long_run_probability_certificate,
-    write_measure_probability_certificate, write_probability_certificate,
-    write_probability_proof_document, write_probability_proof_document_with_work_scope,
+    write_fair_probability_certificate, write_general_long_run_probability_certificate,
+    write_long_run_probability_certificate, write_measure_probability_certificate,
+    write_on_each_window_document, write_probability_certificate, write_probability_proof_document,
+    write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
     ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization, LongRunPolicyChoice,
-    LongRunPolicyRow, LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective,
-    MeasurePayoffKind, MeasureProbabilityDocument, ProbabilisticCounterexample,
-    ProbabilisticSchedulerChoice, ProbabilityBoundSide, ProbabilityCertificateDocument,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentIoLimits,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityDocumentPathSegment,
-    ProbabilityDocumentWireLocus, ProbabilityKeyAdmission, ProbabilityObjective,
+    ExactProbabilityGraphError, ExactProbabilityValue, GeneralLongRunControl,
+    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
+    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
+    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
+    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
+    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
+    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
+    ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
+    ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityObjective,
     ProbabilityPackageRequest, ProbabilityProductKey, ProbabilityProofDocument,
     ProbabilityRewardObjective, ProbabilitySourceError, ProbabilitySourceLimits,
     ProbabilitySourceRequest, ProbabilityStateEvent, ProbabilitySubsystemCertificate,
     ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
     ProbabilityWitnessPath, ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile,
-    RegionClock, RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain, SubsystemBoundKind,
-    TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    RegionClock, RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor,
+    ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection,
+    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain,
+    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
     TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
     ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
     WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
@@ -559,6 +583,7 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
+pub use probability_certificate::MonitorMember;
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use probability_certificate_wire::{
     check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
@@ -625,7 +650,7 @@ pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
-    ClauseRunStage, CompileRefusal, RunRefusal, SpineLimits,
+    ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, SpineLimits,
 };
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).

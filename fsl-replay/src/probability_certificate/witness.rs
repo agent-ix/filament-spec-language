@@ -40,6 +40,10 @@ pub struct ProbabilityWitnessStep {
     pub post: ModelSimState,
     /// The complete canonical post-product key.
     pub post_key: ProbabilityProductKey,
+    /// The complete post-state key selected by the scheduler after a draw
+    /// with multiple successors. The checker uses this key to validate the
+    /// selected resolution independently of the model-state payload.
+    pub resolved: Option<ProbabilityProductKey>,
     /// Exact time elapsed in the subject's declared time unit. Delay actions
     /// carry their positive duration; non-delay actions carry zero.
     pub elapsed: Rational,
@@ -92,6 +96,18 @@ impl ProbabilitySubsystemCertificate {
     ) -> Result<Self, ProbabilityDocumentError> {
         Ok(Self {
             bytes: write_long_run_probability_certificate(document, limits, cancel)?
+                .into_boxed_slice(),
+        })
+    }
+    /// Encode reset-position long-run evidence without accepting its claim.
+    #[implements("FR-920-AC-7")]
+    pub fn from_reset_long_run(
+        document: &ResetLongRunDocument,
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+    ) -> Result<Self, ProbabilityDocumentError> {
+        Ok(Self {
+            bytes: write_reset_long_run_probability_certificate(document, limits, cancel)?
                 .into_boxed_slice(),
         })
     }
@@ -204,11 +220,26 @@ pub struct ProbabilisticCounterexample {
 impl ReproducedProbabilityWitness {
     /// The reproduction of a path-set refutation whose mass the checker
     /// recomputed itself.
-    pub(super) fn reproduced(evidence: ProbabilisticCounterexample, mass: Rational) -> Self {
+    pub(in crate::probability_certificate) fn reproduced(
+        evidence: ProbabilisticCounterexample,
+        mass: Rational,
+    ) -> Self {
         Self {
             evidence,
-            mass,
+            mass: Some(mass),
             undefined: None,
+        }
+    }
+
+    #[implements("FR-875-AC-9", "FR-875-AC-10")]
+    pub(crate) fn reproduced_undefined(
+        evidence: ProbabilisticCounterexample,
+        witness: ProbabilityUndefinedWitness,
+    ) -> Self {
+        Self {
+            evidence,
+            mass: None,
+            undefined: Some(Box::new(witness)),
         }
     }
 }
@@ -225,7 +256,7 @@ impl ReproducedProbabilityWitness {
 #[derive(Clone, Debug)]
 pub struct ReproducedProbabilityWitness {
     evidence: ProbabilisticCounterexample,
-    mass: Rational,
+    mass: Option<Rational>,
     undefined: Option<Box<ProbabilityUndefinedWitness>>,
 }
 
@@ -234,10 +265,11 @@ impl ReproducedProbabilityWitness {
     pub fn undefined(&self) -> Option<&ProbabilityUndefinedWitness> {
         self.undefined.as_deref()
     }
-    /// The independently recomputed path-set mass. A finite subsystem covers
-    /// the complete probability space and reports mass one.
-    pub fn mass(&self) -> &Rational {
-        &self.mass
+    /// The independently recomputed path-set mass, when this reproduction
+    /// establishes one. Undefined-read witnesses have no path-set mass.
+    #[implements("FR-875-AC-9", "FR-875-AC-10")]
+    pub fn mass(&self) -> Option<&Rational> {
+        self.mass.as_ref()
     }
     /// The evidence bound to this reproduction.
     pub fn evidence(&self) -> &ProbabilisticCounterexample {
@@ -415,6 +447,8 @@ mod randomized_entry_tests {
 /// A replay could not complete; none of these outcomes contains a token.
 #[derive(Clone, Debug)]
 pub enum ProbabilityWitnessError {
+    /// Independent original-subject admission retained its native cause.
+    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// A subject expansion stopped with its original accounting or failure cause.
     Build(Box<crate::ExactProbBuildIssue>),
     /// Model admission, graph enumeration, unsupported shape or cancellation.
@@ -438,8 +472,8 @@ impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
     }
 }
 
-impl From<fsl_eval::automaton::QualifiedBoundedError> for ProbabilityWitnessError {
-    fn from(error: fsl_eval::automaton::QualifiedBoundedError) -> Self {
+impl From<super::bounded_monitor::MonitorError> for ProbabilityWitnessError {
+    fn from(error: super::bounded_monitor::MonitorError) -> Self {
         bounded::monitor_error(error)
     }
 }
@@ -460,6 +494,8 @@ pub enum ProbabilityWitnessSemanticPhase {
     StepEntered,
     /// That path-step call returned without observing cancellation.
     StepReturned,
+    /// A finite timed subsystem passed its checks, before the final token poll.
+    SubsystemFinalPoll,
 }
 
 /// The witness replay of a system the checker itself built (a subject): the
@@ -495,7 +531,8 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
-#[implements("FR-877-AC-14", "FR-877-AC-18")]
+#[implements("FR-1042-AC-11", "FR-202-AC-3")]
+#[implements("FR-877-AC-14", "FR-877-AC-18", "FR-875-AC-11")]
 fn replay_probabilistic_witness_impl(
     probabilistic: &fsl_semantics::check::CheckedProbabilisticModel,
     system: &ModelSystem<'_>,
@@ -514,11 +551,27 @@ fn replay_probabilistic_witness_impl(
         ExactProbabilityGraphError::ClaimNotBound => ProbabilityWitnessError::Refused,
         _ => ProbabilityWitnessError::Graph(error),
     })?;
-    // An `on each` instance has its own replay entry.
-    if witness.instance.is_some() {
+    // An `on each` bounded timed Steps claim is replayed by the window
+    // checker, which independently rebuilds its per-instance product.
+    if witness.instance.is_some()
+        && !(super::document::is_timed_witness_claim(system, claim)
+            && super::document::is_window_claim(claim))
+    {
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
+        if matches!(claim.form, ProbForm::MeanTime { .. }) {
+            return super::document::replay_mean_subsystem(
+                system,
+                claim,
+                witness,
+                limits,
+                cancel,
+                work,
+                #[cfg(feature = "test-support")]
+                observe,
+            );
+        }
         if super::document::is_elapsed_quantile_claim(claim)
             && super::document::is_timed_witness_claim(system, claim)
         {
@@ -569,7 +622,7 @@ fn replay_probabilistic_witness_impl(
         }
     }
     if !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -1007,7 +1060,7 @@ fn replay_probabilistic_witness_impl(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence,
-            mass,
+            mass: Some(mass),
             undefined: None,
         },
     )))
@@ -1497,8 +1550,10 @@ fn check_bits(value: &Rational, max: u64) -> Result<(), ProbabilityWitnessError>
 }
 
 impl From<ProbabilityDocumentError> for ProbabilityWitnessError {
+    #[implements("FR-921-AC-29")]
     fn from(error: ProbabilityDocumentError) -> Self {
         match error {
+            ProbabilityDocumentError::Subject(failure) => Self::Subject(failure),
             ProbabilityDocumentError::Limit { limit, bound, .. } => Self::Limit {
                 limit: limit.model_limit(),
                 value: bound,

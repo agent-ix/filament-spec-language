@@ -547,7 +547,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     assert_eq!(source.exit, 10, "{}", source.document());
     assert_eq!(label(&source_item), "refuted", "{source_item}");
     assert_eq!(source_item["record"]["backend"], "en-5");
-    assert_eq!(source_item["counterexample"]["type"], "probabilistic");
+    assert!(source_item["counterexample"].get("type").is_none());
     assert_eq!(
         source_item["counterexample"]["evidence"]["type"],
         "path-set"
@@ -811,7 +811,10 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     else {
         panic!("the same negative evidence must reproduce");
     };
-    assert_eq!(reproduced.mass(), found.mass());
+    assert_eq!(
+        reproduced.mass().expect("replayed path-set mass"),
+        found.mass().expect("replayed path-set mass")
+    );
     // The other-owner, mixed-selection and foreign-package pairings are the
     // subject's own (FR-1051): a subject holds the one owner its system was
     // built from, so no caller can pair a system with another owner.

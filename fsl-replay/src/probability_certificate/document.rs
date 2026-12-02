@@ -20,9 +20,24 @@ pub(super) mod instances;
 #[cfg(feature = "test-support")]
 pub use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
-pub(crate) use instances::{replay_on_each_witness, replay_on_each_witness_with_work_scope};
+pub(in crate::probability_certificate) use instances::{
+    on_each_outcome, on_each_outcome_with_work_scope,
+    replay_on_each_undefined_witness_with_work_scope,
+};
+pub use instances::{OnEachInstances, OnEachOutcome};
+pub use instances::{
+    write_on_each_window_document, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
+    OnEachWindowResetPolicy, OnEachWindowRoot,
+};
+pub(super) mod general_long_run;
 mod key;
+pub use general_long_run::{
+    read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
+    GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
+};
+pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
+mod scheduler_choice;
 #[cfg(feature = "test-support")]
 pub use mdp::CyclicMdpProbabilityPhase;
 pub use mdp::{
@@ -36,6 +51,12 @@ pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_with_identity,
 };
 pub(super) mod long_run;
+pub(super) mod reset_long_run;
+pub use reset_long_run::{
+    read_reset_long_run_probability_certificate, write_reset_long_run_probability_certificate,
+    ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
+    ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+};
 mod partial;
 pub(super) mod refutation;
 #[cfg(feature = "test-support")]
@@ -54,12 +75,12 @@ pub use long_run::{
 pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use crate::timed::clock_constraints;
-pub use timed::digital_key_clocks;
+pub use timed::{digital_key_clocks, timed_certificate_model_state};
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
-    replay_timed_witness, replay_window_subsystem,
+    replay_mean_subsystem, replay_timed_witness, replay_window_subsystem, replay_window_undefined,
 };
 mod unit;
 mod value_bounds;
@@ -81,10 +102,12 @@ pub fn write_elapsed_quantile_subsystem(
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     writer::write_elapsed_quantile_subsystem(document, limits, cancel)
 }
+pub(super) use key::admit_general_node_with_scope;
 pub(crate) use key::is_model_state_key;
+pub(crate) use key::ModelKeyScope;
 pub(super) use key::{
-    activated_product_key, formula_product_key_with_budget, model_product_key,
-    model_product_key_with_budget,
+    activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
+    model_product_key, model_product_key_with_budget,
 };
 
 const PROFILE: &str = "filament.probability-objective/reachability/v1";
@@ -395,6 +418,9 @@ pub struct ProbabilityDocumentWireLocus {
 /// A document never becomes accepted evidence when one of these occurs.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProbabilityDocumentError {
+    /// Independent original-subject admission retained its native cause.
+    #[error("probability certificate subject admission stopped: {0:?}")]
+    Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// At least one covered state has infinite selected expected reward.
     #[error("finite evidence cannot cover an infinite expected-reward state")]
     MixedInfiniteCoverage,
@@ -493,6 +519,43 @@ pub enum ProbabilityDocumentError {
     /// Subject expansion or predicate admission retained its actual stop cause.
     #[error("probability certificate subject stopped: {0:?}")]
     Build(Box<crate::ExactProbBuildIssue>),
+    /// The original build issue with spelling retained at its actual runtime.
+    #[error("probability product build refused: {issue:?}")]
+    BuildOutput {
+        /// The unmodified native build issue.
+        issue: Box<crate::ExactProbBuildIssue>,
+        /// Its complete backend transition carrier.
+        transition: crate::ReferenceOutput,
+    },
+    /// Reference conversion retained the original typed catalog/resource cause.
+    #[error(transparent)]
+    ReferenceOutput(Box<crate::ReferenceOutputError>),
+}
+
+impl ProbabilityDocumentError {
+    /// Retain a native NotMarkov error's reference spelling before its actual
+    /// runtime ends. Native callers without backend policy keep the original
+    /// error. Every other error passes through unchanged.
+    #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn retain_reference_output(self, system: &ModelSystem<'_>, cancel: &Cancel) -> Self {
+        let Self::Build(issue) = self else {
+            return self;
+        };
+        let crate::ExactProbBuildIssue::NotMarkov(cause) = issue.as_ref() else {
+            return Self::Build(issue);
+        };
+        match crate::with_model_output_context(system, cancel, |scope| {
+            scope.retain_transition(&cause.drawn_transition)
+        }) {
+            Ok(Some(Ok(transition))) => Self::BuildOutput { issue, transition },
+            Ok(None) => Self::Build(issue),
+            Ok(Some(Err(cause))) => {
+                Self::ReferenceOutput(Box::new(crate::ReferenceOutputError::Codec(cause)))
+            }
+            Err(cause) => Self::ReferenceOutput(Box::new(cause)),
+        }
+    }
 }
 
 impl From<ChainRefusal> for ProbabilityDocumentError {
@@ -663,7 +726,18 @@ fn read_timed_objective(
         "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };
-    let unit: Value = serde_json::from_str(wire.unit.get())
+    let unit = read_timed_unit(wire.unit.get())?;
+    Ok(TimedProbabilityObjective {
+        route,
+        unit,
+        scale,
+        form,
+        chain,
+    })
+}
+
+fn read_timed_unit(bytes: &str) -> Result<filament_exact::NodeKey, ProbabilityDocumentError> {
+    let unit: Value = serde_json::from_str(bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
     let Some(parts) = unit.as_array().filter(|parts| parts.len() == 2) else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
@@ -673,13 +747,29 @@ fn read_timed_objective(
     }
     let unit = fsl_foundation::node_wire::node_key_from_json(&parts[1])
         .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
-    Ok(TimedProbabilityObjective {
-        route,
-        unit,
-        scale,
-        form,
-        chain,
-    })
+    Ok(unit)
+}
+
+/// Read the same declared-unit descriptor with the original caller's native
+/// identity admission, without constructing a recursive JSON value tree.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+fn read_timed_unit_with_budget(
+    bytes: &str,
+    budget: &mut dyn filament_exact::IntegerDecimalBudget,
+) -> Result<filament_exact::NodeKey, fsl_foundation::node_wire::NodeWireError> {
+    use fsl_foundation::node_wire::{node_key_from_text_with_budget, NodeWireError};
+    budget
+        .work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+        .map_err(|_| NodeWireError::Denied)?;
+    budget
+        .reserve(bytes.len().saturating_mul(2))
+        .map_err(|_| NodeWireError::Denied)?;
+    let (tag, node): (&str, Box<serde_json::value::RawValue>) =
+        serde_json::from_str(bytes).map_err(|_| NodeWireError::Shape)?;
+    if tag != "declared" {
+        return Err(NodeWireError::Shape);
+    }
+    node_key_from_text_with_budget(node.get(), budget)
 }
 
 fn present_unit<'de, D: serde::Deserializer<'de>>(
@@ -835,17 +925,113 @@ struct WireDocument {
     objective: WireObjective,
     kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    conditional: Option<WireConditional>,
+    conditional: Option<ProbabilityConditional>,
     values: Vec<WireValue>,
     ranking: Vec<WireRank>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<Vec<WirePolicy>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireConditional {
+/// The shared closed conditioning payload. Each enclosing certificate family
+/// still admits only the roles its original checked claim establishes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "mode", deny_unknown_fields)]
+pub enum ProbabilityConditional<D = Box<serde_json::value::RawValue>> {
+    /// A conditional quotient with exact numerator and denominator parts.
+    #[serde(rename = "ratio")]
+    Ratio {
+        /// Evidence for the joint activated numerator.
+        numerator: D,
+        /// Evidence for activation probability.
+        denominator: D,
+    },
+    /// An exact post-activation envelope and original reset/activation proof.
+    #[serde(rename = "optimum")]
+    Optimum {
+        /// Evidence rebuilt in the original first-activation role.
+        post: D,
+        /// Evidence establishing the original activation premise.
+        reset: D,
+    },
+    /// Independent enumeration established that activation is unreachable.
+    #[serde(rename = "vacuous")]
+    Vacuous,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "D: Deserialize<'de>"))]
+struct ConditionalParts<D> {
     mode: String,
+    #[serde(default, deserialize_with = "present_conditional_part")]
+    numerator: Option<D>,
+    #[serde(default, deserialize_with = "present_conditional_part")]
+    denominator: Option<D>,
+    #[serde(default, deserialize_with = "present_conditional_part")]
+    post: Option<D>,
+    #[serde(default, deserialize_with = "present_conditional_part")]
+    reset: Option<D>,
+}
+
+#[implements("FR-920-AC-12")]
+fn present_conditional_part<'de, D: Deserialize<'de>, De: serde::Deserializer<'de>>(
+    deserializer: De,
+) -> Result<Option<D>, De::Error> {
+    D::deserialize(deserializer).map(Some)
+}
+
+impl<'de, D: Deserialize<'de>> Deserialize<'de> for ProbabilityConditional<D> {
+    #[implements("FR-920-AC-12")]
+    fn deserialize<De: serde::Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
+        // An internally tagged enum buffers its payload, losing RawValue's
+        // original octets. Read typed parts directly from the JSON stream.
+        let parts = ConditionalParts::<D>::deserialize(deserializer)?;
+        match (
+            parts.mode.as_str(),
+            parts.numerator,
+            parts.denominator,
+            parts.post,
+            parts.reset,
+        ) {
+            ("ratio", Some(numerator), Some(denominator), None, None) => Ok(Self::Ratio {
+                numerator,
+                denominator,
+            }),
+            ("optimum", None, None, Some(post), Some(reset)) => Ok(Self::Optimum { post, reset }),
+            ("vacuous", None, None, None, None) => Ok(Self::Vacuous),
+            _ => Err(<De::Error as serde::de::Error>::custom(
+                "closed conditional member set",
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod conditional_wire_tests {
+    use super::ProbabilityConditional;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-920-AC-12")]
+    #[test]
+    fn shared_conditional_payload_preserves_raw_parts_and_rejects_mixed_or_null_members() {
+        let bytes = br#"{"mode":"ratio","numerator":{"value" : 1},"denominator":{"value":2}}"#;
+        let ProbabilityConditional::Ratio {
+            numerator,
+            denominator,
+        } = serde_json::from_slice::<ProbabilityConditional>(bytes).expect("typed raw parts")
+        else {
+            panic!("ratio role");
+        };
+        assert_eq!(numerator.get(), r#"{"value" : 1}"#);
+        assert_eq!(denominator.get(), r#"{"value":2}"#);
+        for bytes in [
+            br#"{"mode":"vacuous","post":null}"#.as_slice(),
+            br#"{"mode":"ratio","numerator":{},"denominator":{},"post":{}}"#,
+            br#"{"mode":"ratio","numerator":{}}"#,
+            br#"{"mode":"optimum","post":{},"reset":{},"extra":true}"#,
+        ] {
+            assert!(serde_json::from_slice::<ProbabilityConditional>(bytes).is_err());
+        }
+    }
 }
 
 fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
@@ -857,14 +1043,18 @@ enum ProfileDispatch {
     Measure,
     Exact,
     Timed,
+    ResetLongRun,
+    GeneralLongRun,
     LongRun,
     CyclicMdp,
     CyclicMdpReward,
     BoundedFair,
     FairMdp,
     OnEach,
+    OnEachWindow,
 }
 
+#[implements("FR-920-AC-12", "FR-921-AC-33")]
 fn profile_dispatch(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -899,8 +1089,38 @@ fn profile_dispatch(
                 ProfileDispatch::LongRun
             }
             Some(quire_canonical::Node::String(measure::PROFILE)) => ProfileDispatch::Measure,
-            Some(quire_canonical::Node::String(TIMED_PROFILE)) => ProfileDispatch::Timed,
+            Some(quire_canonical::Node::String(TIMED_PROFILE)) => {
+                if matches!(
+                    parsed
+                        .root()
+                        .get("objective")
+                        .and_then(|node| node.get("timed"))
+                        .and_then(|node| node.get("projection"))
+                        .map(|node| node.node()),
+                    Some(quire_canonical::Node::String("region-corner-envelope/v1"))
+                ) {
+                    ProfileDispatch::GeneralLongRun
+                } else if matches!(
+                    parsed.root().get("kind").map(|node| node.node()),
+                    Some(quire_canonical::Node::String("long-run"))
+                ) && matches!(
+                    parsed
+                        .root()
+                        .get("objective")
+                        .and_then(|node| node.get("timed"))
+                        .and_then(|node| node.get("form"))
+                        .map(|node| node.node()),
+                    Some(quire_canonical::Node::String("delay-weighted-long-run"))
+                ) {
+                    ProfileDispatch::ResetLongRun
+                } else {
+                    ProfileDispatch::Timed
+                }
+            }
             Some(quire_canonical::Node::String(instances::PROFILE)) => ProfileDispatch::OnEach,
+            Some(quire_canonical::Node::String(instances::WINDOW_PROFILE)) => {
+                ProfileDispatch::OnEachWindow
+            }
             Some(quire_canonical::Node::String(CYCLIC_MDP_PROFILE | CYCLIC_MDP_STATE_PROFILE)) => {
                 ProfileDispatch::CyclicMdp
             }
@@ -998,6 +1218,14 @@ fn decode_key_with(
     limits: ProbabilityDocumentLimits,
     on_each: bool,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    decode_key_admitting(text, limits, |parts| key::admit_parts(parts, on_each))
+}
+
+fn decode_key_admitting(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+    admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let bytes = URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
@@ -1037,7 +1265,7 @@ fn decode_key_with(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    key::admit_parts(&parts, on_each)?;
+    admit(&parts)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -1430,7 +1658,7 @@ fn read_document_profile(
     let timed_fair_profile = timed_fair_profile && !wire.objective.fairness.is_empty();
     let vacuous_kind = wire.kind == "conditional"
         && wire.conditional.as_ref().is_some_and(|conditional| {
-            conditional.mode == "vacuous"
+            matches!(conditional, ProbabilityConditional::Vacuous)
                 && wire.values.is_empty()
                 && wire.ranking.is_empty()
                 && wire.objective.targets.is_empty()
@@ -1739,7 +1967,7 @@ fn subject_graph_with_identity(
     }
     if (!claim.fairness.is_empty() && !allow_fair)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -1957,7 +2185,9 @@ fn subject_graph_with_identity(
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
     let (graph, bounded_ranks) = enumerated.map_err(|error| match issue {
-        Some(issue) => ProbabilityDocumentError::Build(Box::new(issue)),
+        Some(issue) => {
+            ProbabilityDocumentError::Build(Box::new(issue)).retain_reference_output(system, cancel)
+        }
         None => match error {
             ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached) => {
                 let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
@@ -2280,6 +2510,8 @@ impl Offer<'_> {
     "FR-201-AC-68",
     "FR-1051-AC-24"
 )]
+#[implements("FR-1042-AC-34")]
+#[implements("FR-921-AC-33")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2294,6 +2526,12 @@ fn check_document_bytes(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let bound_side = offer.side;
     let dispatch = profile_dispatch(bytes, limits, cancel)?;
+    if dispatch == ProfileDispatch::GeneralLongRun {
+        if offer.policy.is_some() || offer.side.is_some() {
+            return document_admission_error(ProbabilityDocumentError::MalformedMember("policy"));
+        }
+        return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
+    }
     // Only a cyclic MDP base resolves hints against its existential choices.
     if offer.policy.is_some()
         && !matches!(
@@ -2345,9 +2583,21 @@ fn check_document_bytes(
                 work,
             );
         }
+        ProfileDispatch::ResetLongRun => {
+            return reset_long_run::check(system, claims, item, bytes, limits, cancel, work);
+        }
+        ProfileDispatch::GeneralLongRun => {
+            return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
+        }
         ProfileDispatch::OnEach => {
             return instances::check(system, claims, item, bytes, limits, cancel, work)
                 .or_else(document_admission_error);
+        }
+        ProfileDispatch::OnEachWindow => {
+            return instances::check_timed_windows(
+                system, claims, item, bytes, limits, cancel, work,
+            )
+            .or_else(document_admission_error);
         }
         ProfileDispatch::LongRun => {
             return long_run::check(system, claims, item, bytes, limits, cancel, work);
@@ -2424,13 +2674,15 @@ fn check_document_bytes(
         }
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Graph)?;
-    let explored = bound_side == Some(SubsystemBoundKind::Lower)
+    let mut explored = bound_side == Some(SubsystemBoundKind::Lower)
         && offer.role == CertificateRole::Claim
         && fairness_records.is_empty()
         && partial::admits(claim);
-    let subject = if explored {
+    let mut found = None;
+    let before_named = storage;
+    if explored {
         let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
-        partial::explored_subject(
+        let named = partial::explored_subject(
             system,
             claims,
             item,
@@ -2447,9 +2699,30 @@ fn check_document_bytes(
             &mut meter,
             &mut storage,
             control,
-        )?
-    } else {
-        subject_graph_with_identity(
+        );
+        // A cyclic expected-reward `lower` whose named states do not reach
+        // every row it names is checked over its whole product, where an
+        // omitted successor takes the base's least value 0 (FR-1042-AC-19);
+        // the whole product then stops at `max_states` as before.
+        let cyclic_reward =
+            document.cyclic_dtmc && matches!(claim.form, ProbForm::ExpectedReward { .. });
+        match named {
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                ..
+            }) if cyclic_reward => {
+                // Working storage holds what is retained, so the discarded named
+                // graph is released; the work meter only accumulates, and the
+                // work the named attempt spent stays charged.
+                storage = before_named;
+                explored = false;
+            }
+            named => found = Some(named?),
+        }
+    }
+    let subject = match found {
+        Some(subject) => subject,
+        None => subject_graph_with_identity(
             system,
             claims,
             item,
@@ -2462,7 +2735,7 @@ fn check_document_bytes(
             &mut meter,
             &mut storage,
             control,
-        )?
+        )?,
     };
     let (graph, objective, bound, bounded_ranks, event, failures, reward, _captured) = subject;
     if objective != document.optimization
@@ -2479,12 +2752,16 @@ fn check_document_bytes(
     // `reachability/v1` base admits workload, minimum and maximum objectives;
     // `check_document_equalities` rederives the objective's one-step values.
     let acyclic_eventual = !document.cyclic_dtmc && is_eventual_reach(claim);
+    let acyclic_state_predicate = !document.cyclic_dtmc && event.is_some();
     let bound_base = if document.cyclic_dtmc {
         event.is_none()
     } else {
-        bounded_ranks.is_some() || acyclic_eventual
+        bounded_ranks.is_some() || acyclic_eventual || acyclic_state_predicate
     };
-    if bound_side.is_some() && (!bound_base || !fairness_records.is_empty()) {
+    let bounded_fair_bounds = bound_side.is_some() && dispatch == ProfileDispatch::BoundedFair;
+    if bound_side.is_some()
+        && (!bound_base || (!fairness_records.is_empty() && !bounded_fair_bounds))
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let relation = offer.relation();
@@ -2571,7 +2848,9 @@ fn check_document_bytes(
     let progress_checked = match bound_side {
         None => true,
         Some(SubsystemBoundKind::Lower) => {
-            (document.cyclic_dtmc && reward.is_none()) || acyclic_eventual
+            (document.cyclic_dtmc && reward.is_none())
+                || acyclic_eventual
+                || acyclic_state_predicate
         }
         Some(SubsystemBoundKind::Upper) => reward_upper,
     };
@@ -2928,6 +3207,7 @@ pub(super) fn arithmetic(
 }
 
 // Admission is shared by the source facade, before compilation or enumeration.
+#[implements("FR-921-AC-33")]
 pub(super) fn certificate_identity(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -2944,8 +3224,29 @@ pub(super) fn certificate_identity(
     if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::OnEach {
         return instances::identity(bytes, limits, cancel);
     }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::OnEachWindow {
+        return instances::timed_window_identity(bytes, limits, cancel);
+    }
     if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::LongRun {
         return long_run::certificate_identity(bytes, limits, cancel);
+    }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::ResetLongRun {
+        return Ok(reset_long_run::read_reset_long_run_probability_certificate(
+            bytes, limits, cancel,
+        )?
+        .certificate
+        .identity);
+    }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::GeneralLongRun {
+        let mut meter = limits.accounting_meter(cancel);
+        let mut storage = 0;
+        return general_long_run::identity_with_budget(
+            bytes,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        );
     }
     Ok(read_probability_proof_document(bytes, limits, cancel)?
         .document()

@@ -80,13 +80,6 @@ impl ExistentialRequest<'_> {
         }
     }
 
-    fn subjects(&self) -> &[ModelSubject<'_>] {
-        match self {
-            Self::Source(request) => request.subjects,
-            Self::Package(request) => request.subjects(),
-        }
-    }
-
     fn evaluator(&self) -> &dyn ModelEvaluator {
         match self {
             Self::Source(request) => request.package,
@@ -147,7 +140,18 @@ fn settle_existential_from(
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
     let clause = request.clause()?;
-    let [subject] = request.subjects() else {
+    // The checker's own subjects on the source route, built from the
+    // request's bindings over its package; the admitted originals on the
+    // package route.
+    let owned;
+    let subjects: &[ModelSubject<'_>] = match request {
+        ExistentialRequest::Source(source) => {
+            owned = source.model_subjects();
+            &owned
+        }
+        ExistentialRequest::Package(package) => package.subjects(),
+    };
+    let [subject] = subjects else {
         return Err(ProductClosureRefusal::Input("HP-5-subject"));
     };
     let alias = clause
@@ -366,6 +370,7 @@ fn settle_existential_from(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             value: row.value,
+            state_constraint: method.state_constraint,
             label: row.label,
             basis: row.basis,
             execution: row.execution,
@@ -550,6 +555,7 @@ fn settle_closed(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             value: row.value,
+            state_constraint: method.state_constraint,
             label: row.label,
             basis: row.basis,
             execution: row.execution,

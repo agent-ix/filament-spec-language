@@ -7,6 +7,7 @@
 //! asserts on the output document. Separately staged extensions retain named ignores.
 
 use crate::support::config_version_spine::{spine, Case};
+use fsl_analyze::plan_search::PlanFault;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -197,7 +198,7 @@ synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in 
     let steps = outcome["plan"]["steps"].as_array().unwrap();
     assert_eq!(steps.len(), 1, "{first}");
     assert_eq!(steps[0]["receiver"]["type"], "reference", "{first}");
-    assert_eq!(steps[0]["receiver"]["identity"], "a", "{first}");
+    assert_eq!(steps[0]["receiver"]["identity"], "61", "{first}");
     assert_eq!(steps[0]["arguments"][0]["parameter"], "r", "{first}");
     assert_eq!(
         steps[0]["arguments"][0]["value"], steps[0]["receiver"],
@@ -1604,19 +1605,6 @@ const PLANNING_FIXTURES: &str = "proposals/planning-v1/fixtures/";
 const COUNTER_REACH: &str =
     "synthesis Reach using p grammar M::Counter domain Upto5 satisfies { Reach.final.value = 8 };";
 
-/// FR-755's `PlanFault` seam. Until `fsl_analyze` exposes it, this stand-in
-/// carries the fault and [`run_with_plan_fault`] runs the request unfaulted,
-/// so the seam assertions fail as they should.
-#[derive(Debug)]
-#[allow(
-    dead_code,
-    reason = "read once fsl_analyze's PlanFault replaces this stand-in"
-)]
-enum PlanFault {
-    ReportPlan(Vec<&'static str>),
-    DropSuccessor { entry: usize, successor: usize },
-}
-
 /// Writes FSpec's published fixture `case` into a directory, the unit with
 /// `edit` applied, and returns the directory and its `native-run/1` request
 /// whose `synthesis` member is the fixture's `plan.json` merged with
@@ -1635,6 +1623,18 @@ fn fixture_request(
         files += 1;
     }
     assert_eq!(files, 4, "FSpec publishes the {case} fixture's four files");
+    // The planning-v1 fixture labels its seed as observation `initial` at a
+    // handler anchor. Native-run initial states use the FR-106 current role
+    // and initialization anchor, so translate the fixture metadata at this
+    // request boundary while preserving its model state verbatim.
+    let snapshot_path = directory.path().join("snapshot.json");
+    let mut snapshot: Value =
+        serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+    assert_eq!(snapshot["observation"], "initial");
+    assert_eq!(snapshot["anchor"]["kind"], "handler");
+    snapshot["observation"] = json!("current");
+    snapshot["anchor"]["kind"] = json!("initialization");
+    std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let unit_path = directory.path().join("unit.native");
     let unit = std::fs::read_to_string(&unit_path).unwrap();
     std::fs::write(&unit_path, edit(unit)).unwrap();
@@ -1653,19 +1653,22 @@ fn fixture_request(
 }
 
 fn run_plan_path(path: &Path) -> (u8, Value) {
-    match fsl_command::command::run(path, &crate::negotiation::Fr290) {
+    run_result(fsl_command::command::run(path, &crate::negotiation::Fr290))
+}
+
+fn run_result(
+    result: std::result::Result<
+        fsl_command::command::RunResult,
+        Box<fsl_command::command::RunError>,
+    >,
+) -> (u8, Value) {
+    match result {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
         ),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }
-}
-
-/// FR-755's `run_with_plan_fault`; see [`PlanFault`].
-fn run_with_plan_fault(path: &Path, fault: &PlanFault) -> (u8, Value) {
-    let _ = fault;
-    run_plan_path(path)
 }
 
 fn fixture(case: &str, edit: &dyn Fn(String) -> String, synthesis: Value) -> (u8, Value) {
@@ -1702,7 +1705,6 @@ fn operations(outcome: &Value) -> Vec<String> {
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-1")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-7")]
-#[ignore = "QSL-2874: plan search over the counter fixture is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_counter_plans_by_length_and_by_step_cost() {
     let (exit, value) = fixture("counter", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1748,7 +1750,6 @@ fn the_counter_plans_by_length_and_by_step_cost() {
 #[trace("TC-2105", "FR-755-AC-2")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-5")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-7")]
-#[ignore = "QSL-2874: the certificate tamper seam is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn a_tampered_certificate_is_rejected_by_the_core() {
     let (_, value) = fixture(
         "counter",
@@ -1762,13 +1763,14 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
     );
 
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (_, value) = run_with_plan_fault(
+    let (_, value) = run_result(fsl_command::command::run_with_plan_fault(
         &path,
+        &crate::negotiation::Fr290,
         &PlanFault::DropSuccessor {
             entry: 0,
             successor: 1,
         },
-    );
+    ));
     let outcome = &value["synthesis"];
     assert_eq!(outcome["status"], "feasible", "{value}");
     assert_eq!(operations(outcome), ["inc", "double", "double"], "{value}");
@@ -1782,13 +1784,14 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
         &counter_goal("Reach.final.value = 21"),
         json!({}),
     );
-    let (exit, value) = run_with_plan_fault(
+    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
         &path,
+        &crate::negotiation::Fr290,
         &PlanFault::DropSuccessor {
             entry: 0,
             successor: 0,
         },
-    );
+    ));
     let outcome = &value["synthesis"];
     assert_eq!(outcome["status"], "incomplete", "{value}");
     names(&outcome["cause"], "certificate-rejected");
@@ -1801,10 +1804,13 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 #[test]
 #[trace("TC-2105", "FR-755-AC-4")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-6")]
-#[ignore = "QSL-2874: the plan substitution seam is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (exit, value) = run_with_plan_fault(&path, &PlanFault::ReportPlan(vec!["double"; 5]));
+    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
+        &path,
+        &crate::negotiation::Fr290,
+        &PlanFault::ReportPlan(vec!["double".to_owned(); 5]),
+    ));
     assert_eq!(exit, 30, "{value}");
     names(&value, "double");
     names(&value, "4");
@@ -1816,7 +1822,6 @@ fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
 #[test]
 #[trace("TC-2862", "FR-1012-AC-6")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-8")]
-#[ignore = "QSL-2874: the canonical plan exploration order is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_canonical_exploration_pins_stopped_counts() {
     for (limits, states, work) in [
         (json!({"max_states": 2}), 2, 6),
@@ -3165,7 +3170,7 @@ fn an_inadmissible_snapshot_or_supplied_premise_is_refused_at_admit() {
 #[test]
 #[trace("TC-2872", "FR-1022-AC-1")]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-1")]
-#[ignore = "QSL-2875: genuine FR-1022 settlement awaits original-package binding and target-result verification contracts"]
+#[ignore = "QSL-2745: genuine FR-1022 settlement awaits original-package binding and target-result verification contracts"]
 fn a_lean_proof_enters_as_trusted_evidence() {
     let (_, exported) = export(
         &low_unit(),
@@ -3197,7 +3202,7 @@ fn a_lean_proof_enters_as_trusted_evidence() {
 /// obligation member.
 #[test]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-3")]
-#[ignore = "QSL-2875: package-key and record applicability verification is not implemented"]
+#[ignore = "QSL-2745: package-key and record applicability verification is not implemented"]
 fn evidence_for_an_unrepresented_record_is_refused() {
     let (exit, value) = run(
         BRAKING,
@@ -3491,7 +3496,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert_eq!(outcome["status"], "optimal", "{value}");
     assert_eq!(
         outcome["plan"]["steps"],
-        json!([{"index":0,"operation":"assign", "receiver":{"type":"reference", "identity":"root", "object_type":{"original":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},"owner_effective_type":null}, "universe":{"package":"example/config-version","path":["model","object_type","ix://example/config-version/ConfigVersion"],"ordinal":0}}, "outcome_ordinal":0, "arguments":[{"parameter":"amount","value":{"type":"integer","value":"3"}}, {"parameter":"accepted","value":{"type":"boolean","value":true}}]}]),
+        json!([{"index":0,"operation":"assign", "receiver":{"type":"reference", "identity":"726f6f74", "object_type":{"original":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},"owner_effective_type":null}, "universe":{"package":"example/config-version","path":["model","object_type","ix://example/config-version/ConfigVersion"],"ordinal":0}}, "outcome_ordinal":0, "arguments":[{"parameter":"amount","value":{"type":"integer","value":"3"}}, {"parameter":"accepted","value":{"type":"boolean","value":true}}]}]),
         "{value}"
     );
     let states = outcome["plan"]["states"].as_array().expect("plan states");

@@ -202,7 +202,10 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
             .probabilistic_counterexample
             .as_ref()
             .unwrap_or_else(|| panic!("{name} has no replayed undefined path"));
-        assert_eq!(witness.mass(), &ratio(1, 2));
+        assert_eq!(
+            witness.mass().expect("replayed path-set mass"),
+            &ratio(1, 2)
+        );
         let undefined = witness.undefined().expect("the undefined read is replayed");
         let product_key: Value =
             serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
@@ -350,7 +353,10 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         undefined.evaluation.site.time.as_ref().unwrap().clocks,
         Vec::<Rational>::new()
     );
-    assert_eq!(witness.mass(), &ratio(1, 2));
+    assert_eq!(
+        witness.mass().expect("replayed path-set mass"),
+        &ratio(1, 2)
+    );
     assert_eq!(
         witness.wire.as_ref().unwrap()["evidence"]["undefined"]["cause"],
         "absent-key"
@@ -523,7 +529,10 @@ fn timed_undefined_replays_every_hop_of_a_tied_race() {
         undefined.evaluation.site.time.as_ref().unwrap().stamp,
         ratio(1, 1)
     );
-    assert_eq!(witness.mass(), &ratio(1, 8));
+    assert_eq!(
+        witness.mass().expect("replayed path-set mass"),
+        &ratio(1, 8)
+    );
     let intermediate: Value = serde_json::from_slice(steps[0].post_key.as_bytes()).unwrap();
     let final_key: Value = serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
     assert_eq!(
@@ -711,7 +720,10 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the first undefined hop replays");
-    assert_eq!(witness.mass(), &ratio(1, 2));
+    assert_eq!(
+        witness.mass().expect("replayed path-set mass"),
+        &ratio(1, 2)
+    );
     let undefined = witness
         .undefined()
         .expect("the undefined read is reproduced");
@@ -810,7 +822,10 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the region undefined path is replayed");
-    assert_eq!(witness.mass(), &ratio(1, 2));
+    assert_eq!(
+        witness.mass().expect("replayed path-set mass"),
+        &ratio(1, 2)
+    );
     let undefined = witness.undefined().expect("the region cause is reproduced");
     assert_eq!(undefined.path.paths[0].steps.len(), 1);
     assert_eq!(undefined.path.paths[0].steps[0].elapsed, ratio(1, 2));
@@ -968,6 +983,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         draw: Some(returning.random),
         post: returning.post,
         post_key: workload.path.initial_key.clone(),
+        resolved: None,
         elapsed: ratio(0, 1),
     };
     workload.path.paths[0].steps.insert(0, repeated);
@@ -980,7 +996,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay(&workload) else {
         panic!("a workload admits the repeated timed product key");
     };
-    assert_eq!(token.mass(), &ratio(1, 8));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 8));
 
     let every = world
         .package

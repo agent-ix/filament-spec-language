@@ -324,11 +324,9 @@ impl fmt::Debug for TypeForm {
 impl Drop for TypeForm {
     /// Moves every descendant onto one heap stack and drops each with its
     /// arguments already taken, so dropping a deep type never recurses.
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        let mut pending = std::mem::take(&mut self.arguments);
-        while let Some(mut form) = pending.pop() {
-            pending.append(&mut form.arguments);
-        }
+        fsl_foundation::walk::drop_children(self, |form, out| out.append(&mut form.arguments));
     }
 }
 
@@ -5306,6 +5304,21 @@ mod tests {
             depths.push(deepest + 1);
         }
         depths.last().copied().unwrap_or(0)
+    }
+
+    /// FR-356-AC-8: a type form nested 1,000,000 deep drops, through
+    /// `drop_children`, on a 512 KiB stack.
+    #[trace("FR-356-AC-8")]
+    #[test]
+    fn deep_type_form_drops_through_drop_children_on_a_small_stack() {
+        on_small_stack(|| {
+            let span = Span { start: 0, end: 0 };
+            let mut form = TypeForm::name("T", span);
+            for _ in 0..1_000_000 {
+                form = TypeForm::name("T", span).with_arguments(vec![form]);
+            }
+            drop(form);
+        });
     }
 
     #[test]

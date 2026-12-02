@@ -21,10 +21,15 @@ use super::causes::{
     NamedPopulationIncomplete, NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause,
     ProtocolClauseSnapshot, UnsupportedConstruct,
 };
+use super::consequent::{
+    ConsequentObservation, ConsequentObservationRefusal, ConsequentState, ContextEntry,
+    OccurrenceParts,
+};
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 use super::s6a::separation::{
-    locatable, occurrence_at, ComparisonReport, InvocationBinding, Provenance, RuntimeValuePath,
-    Separation, SeparationStep, StopReport, Trail, ValuePathStep, ValuePathSubject, WitnessClaim,
+    locatable, occurrence_at, occurrence_at_ref, ComparisonReport, InvocationBinding, Provenance,
+    RuntimeValuePath, Separation, SeparationStep, StopReport, Trail, ValuePathStep,
+    ValuePathSubject, WitnessClaim,
 };
 use super::slot_admission;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
@@ -525,17 +530,28 @@ fn charge_call(meter: &mut Meter) -> Result<(), Stop> {
     Ok(meter.charge(Charge::new(ChargePoint::FunctionCall))?)
 }
 
+/// The declared population `node` reads directly: its objects, or all
+/// instances of a named population. Either way the elements are that
+/// population's members.
+fn declared_population<'a, N: NodeSource<'a>>(node: N) -> Option<&'a str> {
+    match node.kind() {
+        NodeKind::PopulationObjects { population } => Some(&population.node),
+        NodeKind::AllInstances { population }
+            if let NodeKind::NamedPopulation { population, .. } = node.at(*population).kind() =>
+        {
+            Some(&population.node)
+        }
+        _ => None,
+    }
+}
+
 /// The source named by an undefined `only`, through any `where` filter.
 fn only_source_name<'a, N: NodeSource<'a>>(mut node: N) -> Result<&'a str, Halt> {
     loop {
+        if let Some(name) = declared_population(node) {
+            return Ok(name);
+        }
         match node.kind() {
-            NodeKind::PopulationObjects { population } => return Ok(&population.node),
-            NodeKind::AllInstances { population }
-                if let NodeKind::NamedPopulation { population, .. } =
-                    node.at(*population).kind() =>
-            {
-                return Ok(&population.node);
-            }
             NodeKind::Query {
                 visit: Visit::Filter,
                 source,
@@ -788,6 +804,8 @@ fn ordering_composition<'a, N: NodeSource<'a>>(node: N) -> bool {
 
 enum Task<'a, N> {
     Eval(N),
+    ObserveSkipped(N),
+    EndObservationContext(Option<usize>),
     Apply(N),
     /// Apply a division operator against the bounded consumer domain of a
     /// direct `Coerce` wrapper, so the kernel refuses before retaining it.
@@ -947,6 +965,10 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// `with_pre` (`s6a::protocol_clause` and this module's own tests)
     /// supplies a `reads` map.
     family: EvaluationFamily,
+    /// Plan objectives compare their integer literal goal against the full
+    /// mathematical integer domain. A model field may be bounded more
+    /// narrowly; that does not make an out-of-range target a conversion.
+    plan_objective_evaluation: bool,
     meter: &'m mut Meter,
     /// Completed operator occurrences and their values, when a caller needs
     /// expression-level evidence (FR-484 scalar-operation obligations).
@@ -1271,6 +1293,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             reads,
             enclosing_row: None,
             family,
+            plan_objective_evaluation: false,
             meter,
             observed_applications: None,
             operation_capture: None,
@@ -1843,6 +1866,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // one, never once per task.
             let located: N = match &task {
                 Task::Eval(node)
+                | Task::ObserveSkipped(node)
                 | Task::Apply(node)
                 | Task::ApplyDivisionInDomain(node, _)
                 | Task::Branch(node)
@@ -1856,9 +1880,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 Task::Iterate(iteration) => iteration.node,
                 Task::IterateSeq(iteration) => iteration.node,
                 Task::DispatchGuard(guard) => guard.node,
-                Task::Bind(_) | Task::Return | Task::RestoreAnchor(_) | Task::RestorePackage(_) => {
-                    root
-                }
+                Task::Bind(_)
+                | Task::Return
+                | Task::RestoreAnchor(_)
+                | Task::RestorePackage(_)
+                | Task::EndObservationContext(_) => root,
             };
             let applied = matches!(
                 &task,
@@ -2673,9 +2699,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(())
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
+            Task::ObserveSkipped(node) => {
+                self.observe_skipped(node);
+                Ok(())
+            }
+            Task::EndObservationContext(previous) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.current = previous;
+                }
+                Ok(())
+            }
             Task::Apply(node) => self.apply(node),
             Task::ApplyDivisionInDomain(node, domain) => {
                 self.apply_division_in_domain(node, domain)
@@ -2691,6 +2728,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 let condition = self.pop_boolean()?;
                 self.decide(node, condition);
+                if condition {
+                    if self.observation_task() {
+                        self.tasks.push(Task::ObserveSkipped(node.at(*otherwise)));
+                    }
+                } else {
+                    self.observe_skipped(node.at(*then));
+                }
                 let taken = if condition { then } else { otherwise };
                 self.tasks.push(Task::Eval(node.at(*taken)));
                 Ok(())
@@ -2715,6 +2759,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 match skipped {
                     Some(result) => {
+                        self.observe_skipped(node.at(*right));
                         let result = retain_boolean(result, self.meter)?;
                         self.push_value(Value::Boolean(result), false);
                     }
@@ -2816,6 +2861,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 )?;
                 self.tasks.push(Task::ObserveApplication(node));
                 self.tasks.push(Task::Return);
+                let site = self.observation_site(node);
+                self.observe_body(site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 Ok(())
             }
@@ -2940,8 +2987,42 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.apply_as(node, Application::OrderingPart, None)
     }
 
+    /// Mark the synthetic evaluator used by native plan objectives. This
+    /// leaves checked Value and protocol expression range rules unchanged.
+    #[implements("FR-755-AC-2")]
+    pub(crate) fn for_plan_objective(mut self) -> Self {
+        self.plan_objective_evaluation = true;
+        self
+    }
+
+    #[implements("FR-755-AC-2")]
+    fn plan_equality_literal(&self, operand: N) -> Option<N> {
+        if !self.plan_objective_evaluation {
+            return None;
+        }
+        let NodeKind::Coerce(inner, target) = operand.kind() else {
+            return None;
+        };
+        let literal = operand.at(*inner);
+        let NodeKind::Literal(value) = literal.kind() else {
+            return None;
+        };
+        match N::literal(value) {
+            Value::Integer(value) if !target.contains(value) => Some(literal),
+            _ => None,
+        }
+    }
+
     #[implements("FR-1040-AC-10")]
+    #[implements("FR-755-AC-2")]
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
+        if matches!(node.kind(), NodeKind::Case { .. }) {
+            if let Some(observation) = self.consequent_observer() {
+                observation.fail(ConsequentObservationRefusal::Decision);
+            }
+        }
+        self.observe_implication(node, None);
         match node.kind() {
             NodeKind::Coerce(operand, domain)
                 if matches!(node.at(*operand).kind(), NodeKind::IntegerDivision { .. }) =>
@@ -3043,6 +3124,21 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let position = ordering_composition(node).then_some(Position::Ordering);
                 self.tasks.push(Task::Short(node, position));
                 self.push_operand(node.at(*left), position.and_then(Position::left));
+                return Ok(());
+            }
+            NodeKind::Equality(_, _, left, right)
+                if self.plan_objective_evaluation
+                    && (self.plan_equality_literal(node.at(*left)).is_some()
+                        || self.plan_equality_literal(node.at(*right)).is_some()) =>
+            {
+                self.tasks.push(Task::Apply(node));
+                let right = node.at(*right);
+                let left = node.at(*left);
+                self.tasks.push(Task::Eval(
+                    self.plan_equality_literal(right).unwrap_or(right),
+                ));
+                self.tasks
+                    .push(Task::Eval(self.plan_equality_literal(left).unwrap_or(left)));
                 return Ok(());
             }
             NodeKind::Collection { elements, .. } => {
@@ -3766,7 +3862,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 let result = match (&left, &right) {
                     (Value::Integer(l), Value::Integer(r))
-                        if outside_declared_range(*left_node, &left)
+                        if self.plan_equality_literal(node.at(*left_node)).is_some()
+                            || self.plan_equality_literal(node.at(*right_node)).is_some()
+                            || outside_declared_range(*left_node, &left)
                             || outside_declared_range(*right_node, &right) =>
                     {
                         (l == r) == (*operator == EqualityOperator::Equal)
@@ -4069,6 +4167,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks.push(Task::RestoreAnchor(self.anchor));
                 self.anchor = Anchor::Post;
                 self.tasks.push(Task::Return);
+                let site = self.observation_site(node);
+                self.observe_body(site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 return Ok(());
             }
@@ -4114,6 +4214,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     next_charge,
                     true,
                 )?;
+                let observed_site = self.observation_site(node);
                 let previous = self.enter(PackageContext {
                     world: World::Checked {
                         scope: library.evaluator_scope(),
@@ -4129,6 +4230,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks.push(Task::RestoreAnchor(self.anchor));
                 self.anchor = Anchor::Post;
                 self.tasks.push(Task::Return);
+                self.observe_body(observed_site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 return Ok(());
             }
@@ -4565,6 +4667,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             owners: full_owners,
                             reference_origins: full_origins,
                         })));
+                        let site = self.observation_site(node);
+                        self.observe_body(site, callable.body, None);
                         self.tasks.push(Task::Eval(callable.body));
                         return Ok(());
                     }
@@ -4588,6 +4692,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         )?;
                         self.tasks.push(Task::ObserveApplication(node));
                         self.tasks.push(Task::Return);
+                        let site = self.observation_site(node);
+                        self.observe_body(site, callable.body, None);
                         self.tasks.push(Task::Eval(callable.body));
                         return Ok(());
                     }
@@ -4951,6 +5057,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-139: bind the next integer and evaluate the element, charging one
     /// work unit per element; the sequence is empty when `high < low`.
+    #[implements("FR-107-AC-21")]
     fn iterate_seq(&mut self, mut iteration: Box<SeqIteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let NodeKind::Seq { slot, body, .. } = node.kind() else {
@@ -4974,7 +5081,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         *self.slot(*slot)? = Some(Value::Integer(bound));
         iteration.owner = self.step_owner();
         self.set_slot_owner(*slot, iteration.source_owner)?;
+        // `results` contains exactly the earlier body results after step().
+        let index = u64::try_from(iteration.state.results.len());
         self.tasks.push(Task::IterateSeq(iteration));
+        let site = self.observation_site(node);
+        match index {
+            Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
+            Err(_) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.fail(ConsequentObservationRefusal::Limit);
+                }
+            }
+        }
         self.tasks.push(Task::Eval(node.at(*body)));
         Ok(())
     }
@@ -5364,13 +5482,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Whether `operand` reads a slot FR-106 check 6.5 witnessed out of
     /// range: an `Attribute` node whose latest read was witnessed, seen
     /// through `value(..)`.
-    fn reads_witnessed(&self, operand: N) -> bool {
-        match operand.kind() {
-            NodeKind::Attribute { .. } => operand
-                .location()
-                .is_some_and(|location| self.witnessed_reads.contains(location)),
-            NodeKind::Value(inner) => self.reads_witnessed(operand.at(*inner)),
-            _ => false,
+    fn reads_witnessed(&self, mut operand: N) -> bool {
+        loop {
+            match operand.kind() {
+                NodeKind::Attribute { .. } => {
+                    return operand
+                        .location()
+                        .is_some_and(|location| self.witnessed_reads.contains(location));
+                }
+                NodeKind::Value(inner) => operand = operand.at(*inner),
+                _ => return false,
+            }
         }
     }
 
@@ -5464,22 +5586,21 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => return Err(invariant("iteration-node-invalid")),
         };
         let population_origin = loop {
+            if let Some(declared) = declared_population(operand) {
+                let objects = self.objects_for(node)?;
+                break objects
+                    .population_node(declared)
+                    .filter(|key| objects.population_provenance(key).is_some())
+                    .map(|population| {
+                        ReferenceOrigins::from_occurrences(vec![
+                            fsl_semantics::model::object_environment::ReferenceOccurrence {
+                                path: Vec::new(),
+                                population: population.clone(),
+                            },
+                        ])
+                    });
+            }
             match operand.kind() {
-                NodeKind::PopulationObjects { population } => {
-                    let objects = self.objects_for(node)?;
-                    let origin = objects
-                        .population_node(&population.node)
-                        .filter(|key| objects.population_provenance(key).is_some())
-                        .map(|population| {
-                            ReferenceOrigins::from_occurrences(vec![
-                                fsl_semantics::model::object_environment::ReferenceOccurrence {
-                                    path: Vec::new(),
-                                    population: population.clone(),
-                                },
-                            ])
-                        });
-                    break origin;
-                }
                 NodeKind::Query {
                     visit: Visit::Filter,
                     source,
@@ -5522,6 +5643,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }))
     }
 
+    #[implements("FR-107-AC-21")]
     fn iterate(&mut self, mut iteration: Box<Iteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let spec = match Self::iteration_spec(node) {
@@ -5623,19 +5745,147 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => return Err(invariant("iteration-node-invalid")),
         };
         self.tasks.push(Task::Iterate(iteration));
+        let site = self.observation_site(node);
+        match u64::try_from(position) {
+            Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
+            Err(_) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.fail(ConsequentObservationRefusal::Limit);
+                }
+            }
+        }
         self.tasks.push(Task::Eval(node.at(*body)));
         Ok(())
     }
 
     /// FR-265: record `value` as the decision of the `and`, `or`,
     /// `implies` or `if` at `node`, on the claim's own level.
+    #[implements("FR-107-AC-21", "FR-265-AC-10", "FR-531-AC-71")]
     fn decide(&mut self, node: N, value: bool) {
+        if matches!(
+            node.kind(),
+            NodeKind::Connective(Connective::Implies, ConnectiveOrigin::Authored, ..)
+        ) {
+            if let Some(observation) = self.consequent_observer() {
+                observation.decide(value);
+            }
+        }
         if self.on_claim_level() {
             if let Some(trail) = self.trail.as_mut() {
                 if let Some(location) = node.location() {
                     trail.decide(location, value);
+                } else if let Some(position) = node.runtime_position() {
+                    trail.decide_runtime(position, value);
                 }
             }
+        }
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn consequent_observer(&mut self) -> Option<&mut ConsequentObservation> {
+        self.trail.as_mut()?.consequents.as_mut()
+    }
+
+    #[implements("FR-107-AC-22", "FR-107-AC-23")]
+    fn observation_site(&self, node: N) -> Option<OccurrenceParts<'a>> {
+        if !self.trail.as_ref()?.consequents.as_ref()?.active() {
+            return None;
+        }
+        node.occurrence_ref()
+            .map(|key| (key.node(), key.origin()))
+            .or_else(|| occurrence_at_ref(self.world.graph()?, node.location()?, None))
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn observation_task(&mut self) -> bool {
+        self.consequent_observer()
+            .is_some_and(|observation| observation.admit(std::mem::size_of::<Task<'a, N>>(), 1))
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    fn observe_body(&mut self, site: Option<OccurrenceParts<'a>>, body: N, index: Option<u64>) {
+        if !self.observation_task() {
+            return;
+        }
+        let kind = match index {
+            Some(index) => Some(ContextEntry::Element(index)),
+            None => self.observation_site(body).map(ContextEntry::Call),
+        };
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        let (Some(site), Some(kind)) = (site, kind) else {
+            observation.fail(ConsequentObservationRefusal::Attribution);
+            return;
+        };
+        let previous = observation.enter(site, kind);
+        if observation.active() {
+            self.tasks.push(Task::EndObservationContext(previous));
+        }
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    fn observe_implication(&mut self, node: N, state: Option<ConsequentState>) {
+        let NodeKind::Connective(Connective::Implies, ConnectiveOrigin::Authored, _, consequent) =
+            node.kind()
+        else {
+            return;
+        };
+        let implication = self.observation_site(node);
+        let consequent = self.observation_site(node.at(*consequent));
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        if !observation.active() {
+            return;
+        }
+        match (implication, consequent) {
+            (Some(implication), Some(consequent)) => {
+                observation.implication(implication, consequent, state)
+            }
+            _ => observation.fail(ConsequentObservationRefusal::Attribution),
+        }
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    fn observe_skipped(&mut self, root: N) {
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        if !observation.admit(0, 1) {
+            return;
+        }
+        let mut pending = Vec::new();
+        if observation.reserve_output(&mut pending).is_err() {
+            return;
+        }
+        pending.push(root);
+        while let Some(node) = pending.pop() {
+            if !self
+                .consequent_observer()
+                .is_some_and(|observation| observation.admit(0, 1))
+            {
+                return;
+            }
+            self.observe_implication(node, Some(ConsequentState::NotReached));
+            let start = pending.len();
+            let Some(observation) = self.consequent_observer() else {
+                return;
+            };
+            if node
+                .try_for_each_child(&mut |child| {
+                    if !observation.admit(0, 1) {
+                        return Err(());
+                    }
+                    observation.reserve_output(&mut pending).map_err(|_| ())?;
+                    pending.push(child);
+                    Ok(())
+                })
+                .is_err()
+            {
+                return;
+            }
+            pending[start..].reverse();
         }
     }
 
@@ -5783,13 +6033,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Whether `node` is a relationship navigation, possibly under `value`,
     /// `pre` or a coercion.
-    fn navigated(node: N) -> bool {
-        match node.kind() {
-            NodeKind::Navigate { .. } => true,
-            NodeKind::Value(operand) | NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => {
-                Self::navigated(node.at(*operand))
+    fn navigated(mut node: N) -> bool {
+        loop {
+            match node.kind() {
+                NodeKind::Navigate { .. } => return true,
+                NodeKind::Value(operand)
+                | NodeKind::Pre(operand)
+                | NodeKind::Coerce(operand, _) => node = node.at(*operand),
+                _ => return false,
             }
-            _ => false,
         }
     }
 
@@ -5804,31 +6056,42 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// The path of the value `node` evaluated to, when it has one: a clause
     /// binding, a quantifier element, a selection or the payload of an
     /// optional value read from one.
-    fn located(&self, node: N) -> Option<RuntimeValuePath> {
+    fn located(&self, mut node: N) -> Option<RuntimeValuePath> {
         let trail = self.trail.as_ref()?;
-        match node.kind() {
-            NodeKind::Local(slot) => trail.element_paths.get(slot).cloned().or_else(|| {
-                let subject = trail.bindings.get(*slot)?.clone()?;
-                Some(RuntimeValuePath {
-                    observation: trail.observation.clone(),
-                    subject,
-                    steps: Vec::new(),
-                })
-            }),
-            NodeKind::Attribute { .. } | NodeKind::Field { .. } => node
-                .location()
-                .and_then(|location| trail.selection_path(location))
-                .cloned(),
-            NodeKind::Value(operand) => {
-                let mut path = self.located(node.at(*operand))?;
-                path.steps.push(ValuePathStep::OptionValue);
-                Some(path)
+        // Each `value(..)` layer above the located node appends one
+        // `OptionValue` step once the inner path is known.
+        let mut option_layers = 0_usize;
+        let mut path = loop {
+            match node.kind() {
+                NodeKind::Local(slot) => {
+                    break trail.element_paths.get(slot).cloned().or_else(|| {
+                        let subject = trail.bindings.get(*slot)?.clone()?;
+                        Some(RuntimeValuePath {
+                            observation: trail.observation.clone(),
+                            subject,
+                            steps: Vec::new(),
+                        })
+                    })?;
+                }
+                NodeKind::Attribute { .. } | NodeKind::Field { .. } => {
+                    break node
+                        .location()
+                        .and_then(|location| trail.selection_path(location))
+                        .cloned()?;
+                }
+                NodeKind::Value(operand) => {
+                    option_layers += 1;
+                    node = node.at(*operand);
+                }
+                NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => node = node.at(*operand),
+                _ => return None,
             }
-            NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => {
-                self.located(node.at(*operand))
-            }
-            _ => None,
-        }
+        };
+        path.steps.extend(core::iter::repeat_n(
+            ValuePathStep::OptionValue,
+            option_layers,
+        ));
+        Some(path)
     }
 
     /// FR-107 "Read paths": the quantifier element at `position` of
@@ -6200,6 +6463,98 @@ mod tests {
         PopulationDocument, PopulationMember,
     };
     use ix_trace_rs::trace;
+
+    #[trace("FR-107-AC-23")]
+    #[test]
+    fn observed_unlocated_body_refuses_attribution_without_changing_native_evaluation() {
+        use super::super::ConsequentObservationLimits;
+        use fsl_semantics::CheckedBody;
+        let package = fsl_package::CheckedPackage::link(
+            {
+                let mut declarations = PackageDeclarations::new(
+                    fsl_semantics::check::fixture_source(),
+                    "fixture".to_owned(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                );
+                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+                    [crate::test_ids::declared_type()],
+                    [],
+                )
+                .unwrap();
+                declarations
+            }
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &crate::value::S6aRewardEvaluator,
+            )
+            .unwrap(),
+        );
+        let body = CheckedBody::from_nodes(vec![
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+            ),
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+            ),
+            (
+                NodeKind::Connective(
+                    Connective::Implies,
+                    ConnectiveOrigin::Authored,
+                    CheckedBody::id_at(0),
+                    CheckedBody::id_at(1),
+                ),
+                ValueType::Boolean,
+            ),
+        ]);
+        let evaluator_body = body.evaluator_view();
+        let run = |limits: Option<ConsequentObservationLimits>| {
+            let objects = ObjectEnvironment::default();
+            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let mut trail = Trail::new(
+                super::super::s6a::separation::ObservationIdentity {
+                    authority: "test".to_owned(),
+                    identity: "current".to_owned(),
+                },
+                None,
+            );
+            trail.consequents = limits.map(ConsequentObservation::new);
+            let (evaluation, trail) = Machine::new(
+                package.graph().evaluator_scope(),
+                package.graph(),
+                &objects,
+                &mut meter,
+                &[],
+            )
+            .with_trail(trail)
+            .run_traced(evaluator_body.root(), 0, Vec::new())
+            .unwrap();
+            (evaluation, trail, meter)
+        };
+        let (ordinary, ordinary_trail, ordinary_meter) = run(None);
+        let (observed, observed_trail, observed_meter) = run(Some(ConsequentObservationLimits {
+            retained_bytes: 10_000,
+            work_units: 10_000,
+        }));
+        for evaluation in [ordinary, observed] {
+            assert!(matches!(
+                evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+            ));
+        }
+        assert_eq!(
+            ordinary_meter.admitted_charges(),
+            observed_meter.admitted_charges()
+        );
+        assert_eq!(ordinary_trail.decision(body.root().location()), Some(true));
+        assert_eq!(observed_trail.decision(body.root().location()), Some(true));
+        assert_eq!(
+            observed_trail.consequents.as_ref().unwrap().events(),
+            Err(ConsequentObservationRefusal::Attribution)
+        );
+    }
 
     // `TypeForm`'s span carries no identity (ADR-011 §2.2 row E2).
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
@@ -7371,7 +7726,7 @@ mod tests {
     #[trace("TC-1091", "FR-397-AC-12")]
     #[test]
     fn a_connective_records_a_decision_by_its_origin_not_its_location() {
-        use fsl_semantics::check::CheckedBody;
+        use fsl_semantics::CheckedBody;
         let package = fsl_package::CheckedPackage::link(
             {
                 let mut declarations = PackageDeclarations::new(

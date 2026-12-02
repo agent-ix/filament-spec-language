@@ -225,6 +225,7 @@ const COMMON: &[Setting] = &[
     Setting::I2Diagnostics,
     Setting::I2WorkUnits,
     Setting::I2NativeJoinStorage,
+    Setting::I2ReadStorageBytes,
     Setting::DependencyLibraries,
     Setting::DependencyImportEdges,
     Setting::DependencySourceBytes,
@@ -240,7 +241,12 @@ const COMMON: &[Setting] = &[
 
 /// What `analyze` consumes beyond [`COMMON`]: the replay read bound and the
 /// package emission bound.
-const ANALYZE_ONLY: &[Setting] = &[Setting::ReplayInputBytes, Setting::EmitOutputBytes];
+const ANALYZE_ONLY: &[Setting] = &[
+    Setting::ReplayInputBytes,
+    Setting::EmitOutputBytes,
+    Setting::EmitUseLocationWorkUnits,
+    Setting::EmitUseLocationStorage,
+];
 
 /// What `monitor` consumes beyond [`COMMON`].
 const MONITOR_ONLY: &[Setting] = &[
@@ -258,6 +264,8 @@ const MONITOR_ONLY: &[Setting] = &[
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
+    Setting::EmitUseLocationWorkUnits,
+    Setting::EmitUseLocationStorage,
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -346,7 +354,7 @@ impl CommandLimits {
                 LimitedOperation::Monitor => {
                     MONITOR_ONLY.contains(&setting)
                         || ENGINE_SETTINGS.contains(&setting)
-                        || setting == Setting::EmitOutputBytes
+                        || setting.is_emission_limit()
                 }
                 LimitedOperation::Replay => REPLAY_ONLY.contains(&setting),
             }
@@ -393,7 +401,7 @@ impl CommandLimits {
     ) -> Result<(), SettingUnavailable> {
         for setting in self.stage.keys() {
             if ENGINE_SETTINGS.contains(setting)
-                || *setting == Setting::EmitOutputBytes
+                || setting.is_emission_limit()
                 || (*setting == Setting::MonitorMaxActivations && !has_target)
             {
                 return Err(SettingUnavailable {
@@ -434,6 +442,7 @@ impl CommandLimits {
 
     /// The compile limits: the published defaults with each set stage
     /// setting.
+    #[implements("FR-255-AC-51")]
     #[must_use]
     pub fn spine(&self) -> SpineLimits {
         self.resolved().spine
@@ -456,8 +465,10 @@ impl CommandLimits {
         limits.normalization = caller.spine.model;
         limits.replay = caller.replay;
         limits.read = caller.spine.imports;
-        if let Some(bound) = self.stage.get(&Setting::EmitOutputBytes) {
-            limits.emit = limits.emit.with_output_bytes(*bound);
+        for (setting, bound) in &self.stage {
+            if setting.is_emission_limit() {
+                limits.emit.set_bound(*setting, *bound);
+            }
         }
         // The model-check clause-root read-back runs under the caller's
         // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).
@@ -625,6 +636,7 @@ mod tests {
         "i2.diagnostics",
         "i2.work_units",
         "i2.native_join_storage",
+        "i2.read_storage_bytes",
         "dependency.libraries",
         "dependency.import_edges",
         "dependency.source_bytes",
@@ -777,7 +789,7 @@ mod tests {
     }
 
     /// TC-721 step 11, for the settings exposed today: each accepted setting changes only its own bound.
-    #[trace("TC-721")]
+    #[trace("TC-721", "FR-255-AC-16", "FR-255-AC-51")]
     #[test]
     fn each_accepted_setting_changes_only_its_bound() {
         for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
@@ -791,6 +803,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[trace("TC-721", "FR-255-AC-51")]
+    #[test]
+    fn strict_read_storage_setting_reaches_spine_limits() {
+        let mut limits = CommandLimits::analyze();
+        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
+
+        let spine = limits.spine();
+        let default_storage = SpineLimits::default().imports.storage;
+        assert_eq!(spine.imports.read_storage_bytes, 0);
+        assert_eq!(spine.imports.storage, default_storage);
     }
 
     /// TC-721 step 11, for the settings exposed today: a recognized setting the operation does not execute is

@@ -1019,13 +1019,16 @@ impl ProtocolReferenceCause {
 /// The catalog code and tag a [`ProtocolAnchorCause::BinderType`] refuses
 /// with: the same classes `type_form::TypeFormError`'s own refusal uses
 /// (a missing or ambiguous name, else a type mismatch).
+#[implements("FR-091-AC-44")]
 pub(super) fn type_fault_class(fault: &super::type_form::TypeFormFault) -> (Code, &'static str) {
     use super::type_form::TypeFormFault as F;
     match fault {
         F::MissingName(_) | F::MissingQualifiedName(_) | F::UnresolvedUnitName { .. } => {
             (Code::MissingDeclaration, "missing-name")
         }
-        F::AmbiguousName(_) => (Code::AmbiguousDeclaration, "ambiguous-name"),
+        F::AmbiguousName(_) | F::AmbiguousUnitName { .. } => {
+            (Code::AmbiguousDeclaration, "ambiguous-name")
+        }
         F::UnitArithmetic(_) => (Code::IllTyped, "operator-ineligible"),
         F::IneligibleMapKey => (Code::IllTyped, "operator-ineligible"),
         F::UnitIdentity(IdentityRefusal::InputBytes { .. }) => (
@@ -1358,6 +1361,10 @@ pub enum ExcludedClauseForm {
     /// A guard disjunct that constrains no clock (`GJ-01`): a `clock_guard`
     /// part names at least one constraint.
     DataOnlyDisjunct,
+    /// A disjunct of a claim predicate that reads a clock which constrains
+    /// no clock itself: a `clock_predicate` part names at least one
+    /// constraint (FSpec FR-322 "Clock-reading predicate expression").
+    DataOnlyPredicateDisjunct,
     /// A clock collection written other than by a reset of its elements: a
     /// collection literal, `filter` and the like (`CW-01`, `CW-02`).
     CollectionWrite,
@@ -1374,6 +1381,9 @@ impl ExcludedClauseForm {
     pub const fn description(self) -> &'static str {
         match self {
             Self::DataOnlyDisjunct => "a guard disjunct that constrains no clock",
+            Self::DataOnlyPredicateDisjunct => {
+                "a claim predicate disjunct that constrains no clock"
+            }
             Self::CollectionWrite => "a clock collection written other than by a reset",
             Self::PresenceDrop => "a clock place set absent",
             Self::ElementDataSelection => "a reset by selection that reads the element's data",
@@ -2784,6 +2794,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
     /// `StageFailure::Limit` arm. Matched exhaustively rather than with a
     /// `_` catch-all, so a new setting forces a decision here. Every other
     /// setting names a limit of a stage other than checking, and refuses.
+    #[implements("FR-255-AC-50", "FR-255-AC-51")]
     fn try_from(setting: Setting) -> Result<Self, Setting> {
         match setting {
             Setting::S3Nodes => Ok(Self::Nodes),
@@ -2848,10 +2859,17 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::I2Diagnostics
             | Setting::I2WorkUnits
             | Setting::I2NativeJoinStorage
+            | Setting::I2ReadStorageBytes
             | Setting::EmitOutputBytes
+            | Setting::EmitUseLocationWorkUnits
+            | Setting::EmitUseLocationStorage
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
             | Setting::ExportWorkUnits
+            | Setting::ExportEvidenceMaxWallTime
+            | Setting::ExportEvidenceMaxMemory
+            | Setting::ExportEvidenceMaxOutput
+            | Setting::ExportEvidenceMaxArtifact
             | Setting::ExploreStates
             | Setting::ExploreTransitions
             | Setting::ModelCheckMaxStates
@@ -4324,7 +4342,7 @@ impl SemanticCheckRefusal {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::{CheckCause, CheckingLimitKind, CheckingStage, KeyFault, Setting, StageLimitCause};
     use fsl_foundation::diagnostic::Code;
@@ -4483,6 +4501,7 @@ mod tests {
     /// The four settings a checking limit names convert back; every other
     /// setting names a limit of another stage, refuses, and names the
     /// `KeyFault` `check::mod` raises for it.
+    #[trace("FR-255-AC-50")]
     #[test]
     fn only_checking_settings_convert_from_a_setting() {
         for setting in Setting::ALL.iter().copied() {

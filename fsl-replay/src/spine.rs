@@ -252,7 +252,7 @@ pub use call::{
 };
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
-pub(crate) use call::{run_reading, run_reading_with_integer_division};
+pub(crate) use call::{run_reading, run_reading_with_integer_division, CallEmissionPolicy};
 pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
@@ -261,6 +261,10 @@ pub use package_call::{
     PackageSourceAttributionFailure,
 };
 pub(crate) use run_value::unit_bound_defect;
+pub(crate) use run_value::{
+    catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
+    reference_error_code, reference_error_pointer,
+};
 pub use run_value::{ArgumentDefect, UnitBoundDefect};
 
 pub(crate) mod clause;
@@ -268,9 +272,10 @@ pub use clause::{
     admit_progress, assertion_json, assertion_of, authenticate_emission,
     authenticate_package_trace, clause_trace_binding, disposition_report, incomplete_json,
     incomplete_of, name_clause_atom, pending_report, profile_reads, read_evidence_ledger,
-    read_ledger, render_clause_atom, run_clause, run_clause_batch, run_clause_with_source_map,
-    run_clause_with_temporal_selections, run_package_behaviours, run_package_sampled,
-    run_package_sampled_authenticated, run_package_snapshots, run_package_temporal,
+    read_ledger, render_clause_atom, run_clause, run_clause_batch, run_clause_observed,
+    run_clause_with_source_map, run_clause_with_temporal_selections, run_package_behaviours,
+    run_package_sampled, run_package_sampled_authenticated,
+    run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_temporal,
     run_package_temporal_bounded, run_package_trace_subject, run_package_valuation,
     run_program_batch, run_temporal_behaviours, run_temporal_valuation, run_trace_subject_clause,
     sample_position, settle_correction, settle_run_correction, temporal_batch_exit_code,
@@ -279,7 +284,8 @@ pub use clause::{
     ClauseDisposition, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal,
     ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunReport,
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage, ClauseRunUsage,
-    ClauseState, ClauseTraceKind, ConsequentEventRefusal, ConsequentSourceEvent,
+    ClauseState, ClauseTraceKind, ConsequentContext, ConsequentContextKind, ConsequentContextRef,
+    ConsequentEventRefusal, ConsequentObservationLimits, ConsequentSourceEvent,
     ConsequentSourceEvents, ConsequentState, ContradictedDimension, CorrectionRecord,
     CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError, FiniteWindowAssessment,
     FiniteWindowPremises, FiniteWindowReport, FiniteWindowSupport, LateEntry, LateInputs,
@@ -310,6 +316,7 @@ mod protocol_proof;
 mod protocol_structure;
 #[cfg(test)]
 pub(crate) use native_result::reencode_clause_document as native_result_reencode_for_tests;
+pub(crate) use native_result::undefined_cause;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
     item_run_result_value, read_labelled, read_native_run_result, read_native_run_result_bounded,
@@ -322,8 +329,8 @@ pub use native_result::{
     NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
     OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind, ProtocolAnalysisRecord,
     ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError,
-    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord,
-    UndefinedLocusRead, UnsupportedDiagnostic,
+    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, StepTag,
+    TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
@@ -477,7 +484,7 @@ pub enum CompileRefusal {
         /// library that refused, that library last.
         path: Vec<LibraryName>,
         /// The library's own refusal; never itself a `Dependency`.
-        refusal: Box<CompileRefusal>,
+        refusal: NestedRefusal,
     },
     /// E4: the link step refused the unit's dependency closure.
     #[error("{0}")]
@@ -497,12 +504,75 @@ pub enum CompileRefusal {
     Omitted(Vec<OmittedNode>),
 }
 
+/// A library's own refusal, held under its [`CompileRefusal::Dependency`].
+/// A refusal nested under many imports is a chain of these: dropping one
+/// walks the chain from a loop, so a deep chain never recurses. The owner
+/// is a newtype because `CompileRefusal` itself is taken apart by value.
+#[derive(Debug)]
+pub struct NestedRefusal(Box<CompileRefusal>);
+
+impl NestedRefusal {
+    /// Hold `refusal`.
+    pub fn new(refusal: CompileRefusal) -> Self {
+        Self(Box::new(refusal))
+    }
+
+    /// The held refusal, boxed.
+    pub fn into_boxed(mut self) -> Box<CompileRefusal> {
+        std::mem::replace(&mut self.0, Box::new(CompileRefusal::Omitted(Vec::new())))
+    }
+}
+
+impl From<Box<CompileRefusal>> for NestedRefusal {
+    fn from(refusal: Box<CompileRefusal>) -> Self {
+        Self(refusal)
+    }
+}
+
+impl AsRef<CompileRefusal> for NestedRefusal {
+    fn as_ref(&self) -> &CompileRefusal {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for NestedRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&*self.0, formatter)
+    }
+}
+
+impl std::ops::Deref for NestedRefusal {
+    type Target = CompileRefusal;
+    fn deref(&self) -> &CompileRefusal {
+        &self.0
+    }
+}
+
+impl Drop for NestedRefusal {
+    /// Each held refusal is emptied of its own nested refusal before it is
+    /// dropped, so the drop that follows finds nothing to descend into.
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        let mut next =
+            std::mem::replace(&mut self.0, Box::new(CompileRefusal::Omitted(Vec::new())));
+        while let CompileRefusal::Dependency { refusal, .. } = &mut *next {
+            let inner = std::mem::replace(
+                &mut refusal.0,
+                Box::new(CompileRefusal::Omitted(Vec::new())),
+            );
+            drop(next);
+            next = inner;
+        }
+    }
+}
+
 impl CompileRefusal {
     /// The limit this refusal reports, directly or through the library
     /// dependency chain whose innermost refusal it is.
     pub fn limit(&self) -> Option<&LimitExceeded> {
         match self {
             Self::Limit(limit) => Some(limit),
+            Self::Emit(refusal, _) => refusal.limit(),
             Self::Dependency { refusal, .. } => refusal.limit(),
             _ => None,
         }
@@ -515,6 +585,11 @@ impl CompileRefusal {
     pub fn render_for(&self, request: fsl_foundation::diagnostic::RequestKind) -> String {
         match self {
             Self::Limit(limit) => limit.render(request).to_string(),
+            Self::Emit(refusal, _) if refusal.limit().is_some() => refusal
+                .limit()
+                .expect("guarded reached producer limit")
+                .render(request)
+                .to_string(),
             Self::Dependency { path, refusal } => {
                 library_refused(path, refusal.render_for(request))
             }
@@ -702,6 +777,10 @@ impl CompileRefusal {
                 | Setting::ExportOutputBytes
                 | Setting::ExportNodes
                 | Setting::ExportWorkUnits
+                | Setting::ExportEvidenceMaxWallTime
+                | Setting::ExportEvidenceMaxMemory
+                | Setting::ExportEvidenceMaxOutput
+                | Setting::ExportEvidenceMaxArtifact
                 | Setting::RenderOutputBytes
                 | Setting::PrepareCompileWorkUnits
                 | Setting::PrepareCodeBytes => {
@@ -709,7 +788,9 @@ impl CompileRefusal {
                         "format, render, export and prepare limits are not compile refusals"
                     )
                 }
-                Setting::EmitOutputBytes => SpineStage::Emit,
+                Setting::EmitOutputBytes
+                | Setting::EmitUseLocationWorkUnits
+                | Setting::EmitUseLocationStorage => SpineStage::Emit,
                 Setting::S1InputBytes
                 | Setting::S1Tokens
                 | Setting::S1Nodes
@@ -747,7 +828,8 @@ impl CompileRefusal {
                 | Setting::I2Occurrences
                 | Setting::I2Diagnostics
                 | Setting::I2WorkUnits
-                | Setting::I2NativeJoinStorage => SpineStage::Intake,
+                | Setting::I2NativeJoinStorage
+                | Setting::I2ReadStorageBytes => SpineStage::Intake,
                 // Limits of operations outside the front-end compile: no
                 // front-end refusal carries one, so they name no stage of it.
                 // The `temporal_evidence.*` ceilings are of this kind: a
@@ -3237,6 +3319,8 @@ pub struct SpineLimits {
     /// The export limits a caller supplied (`export.*`, FR-1015): each is
     /// `None` until given, so a request that also names one is refused.
     pub export: ExportLimits,
+    /// The `export_evidence.*` limits of a target-tool run (FR-1022).
+    pub evidence: EvidenceLimits,
 }
 
 /// `i2.native_join_storage` default, in logical ownership units (FR-255,
@@ -3261,6 +3345,7 @@ impl Default for SpineLimits {
             progress: ProgressLimits::default(),
             package: PackageLimits::default(),
             export: ExportLimits::default(),
+            evidence: EvidenceLimits::default(),
         }
     }
 }
@@ -3277,6 +3362,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
         bounds.extend(self.progress.bounds());
         bounds.extend(self.package.bounds());
         bounds.extend(self.export.bounds());
+        bounds.extend(self.evidence.bounds());
         bounds
     }
 
@@ -3290,6 +3376,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
             || self.progress.set_bound(setting, bound)
             || self.package.set_bound(setting, bound)
             || self.export.set_bound(setting, bound)
+            || self.evidence.set_bound(setting, bound)
     }
 }
 
@@ -3327,6 +3414,60 @@ impl fsl_foundation::SettingLimits for ExportLimits {
             _ => return false,
         };
         *slot = Some(bound);
+        true
+    }
+}
+
+/// The ceilings on one target-tool run over an export (`export_evidence.*`,
+/// FR-1022, FR-255): wall-clock seconds, peak summed resident bytes of the
+/// tool's process group, bytes of its output and bytes of each artifact
+/// read. They are outside the request key and each is used as given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EvidenceLimits {
+    /// `export_evidence.max_wall_time`, whole seconds. Defaults to 120.
+    pub max_wall_time: u64,
+    /// `export_evidence.max_memory`, bytes. Defaults to 2147483648.
+    pub max_memory: u64,
+    /// `export_evidence.max_output`, bytes. Defaults to 4194304.
+    pub max_output: u64,
+    /// `export_evidence.max_artifact`, bytes. Defaults to 16777216.
+    pub max_artifact: u64,
+}
+
+impl Default for EvidenceLimits {
+    fn default() -> Self {
+        let published = |setting: Setting| setting.default_bound().unwrap_or(u64::MAX);
+        Self {
+            max_wall_time: published(Setting::ExportEvidenceMaxWallTime),
+            max_memory: published(Setting::ExportEvidenceMaxMemory),
+            max_output: published(Setting::ExportEvidenceMaxOutput),
+            max_artifact: published(Setting::ExportEvidenceMaxArtifact),
+        }
+    }
+}
+
+/// FR-255: the `export_evidence.*` settings.
+impl fsl_foundation::SettingLimits for EvidenceLimits {
+    #[implements("FR-255-AC-59")]
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (Setting::ExportEvidenceMaxWallTime, self.max_wall_time),
+            (Setting::ExportEvidenceMaxMemory, self.max_memory),
+            (Setting::ExportEvidenceMaxOutput, self.max_output),
+            (Setting::ExportEvidenceMaxArtifact, self.max_artifact),
+        ]
+    }
+
+    #[implements("FR-255-AC-59")]
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let slot = match setting {
+            Setting::ExportEvidenceMaxWallTime => &mut self.max_wall_time,
+            Setting::ExportEvidenceMaxMemory => &mut self.max_memory,
+            Setting::ExportEvidenceMaxOutput => &mut self.max_output,
+            Setting::ExportEvidenceMaxArtifact => &mut self.max_artifact,
+            _ => return false,
+        };
+        *slot = bound;
         true
     }
 }
@@ -3450,86 +3591,110 @@ fn signature_source(parameters: &[filament_exact::ValueType]) -> String {
 fn value_type_source(value_type: &filament_exact::ValueType) -> String {
     use filament_exact::{CollectionKind, RoundingMode, ValueType};
     use fsl_foundation::diagnostic::{spell_decimal, spell_int, spell_rational};
-    match value_type {
-        ValueType::Boolean => "Boolean".to_owned(),
-        ValueType::Integer => "Integer".to_owned(),
-        ValueType::Int(interval) => spell_int(interval),
-        ValueType::Rational(domain) => spell_rational(domain),
-        ValueType::Decimal(decimal) => spell_decimal(decimal),
-        ValueType::Float(float) => {
-            let bare = format!("Float{}", float.width().bits());
-            match float.rounding() {
-                RoundingMode::Exact => bare,
-                mode => format!("{bare}[{}]", mode.as_str()),
-            }
-        }
-        ValueType::Quantity(unit) => format!("Quantity[{}]", unit_spelling(unit)),
-        ValueType::BoundedQuantity(bounded) => {
-            format!("BoundedQuantity[{}]", unit_spelling(bounded.unit()))
-        }
-        // FR-497: `Quantity<unit, carrier>`, the rounding mode written
-        // inside the carrier bracket.
-        ValueType::CarriedQuantity(carried) => {
-            let carrier = match carried.carrier() {
-                filament_exact::QuantityCarrier::Decimal(decimal) => {
-                    carrier_with_mode(&spell_decimal(decimal), decimal.rounding())
-                }
-                filament_exact::QuantityCarrier::Integer { domain, rounding } => {
-                    carrier_with_mode(&spell_int(domain), *rounding)
-                }
-                // A Rational[..] carrier names no mode (FR-497).
-                filament_exact::QuantityCarrier::Rational(domain) => spell_rational(domain),
-            };
-            format!("Quantity<{}, {carrier}>", unit_spelling(carried.unit()))
-        }
-        ValueType::Map(map) => {
-            let key = value_type_source(map.key());
-            let values = value_type_source(map.values());
-            match map.bound() {
-                Some(bound) => format!(
-                    "Map<{key}, {values}>[{}, {}]",
-                    bound.minimum(),
-                    bound.maximum()
-                ),
-                None => format!("Map<{key}, {values}>"),
-            }
-        }
-        ValueType::Text(text) => format!(
-            "Text[{}, {}; {}]",
-            text.min(),
-            text.max(),
-            text.profile().as_str()
-        ),
-        ValueType::String => "String".to_owned(),
-        ValueType::Bytes => "Bytes".to_owned(),
-        ValueType::JsonObject => "JsonObject".to_owned(),
-        ValueType::Uuid => "Uuid".to_owned(),
-        ValueType::Timestamp => "Timestamp".to_owned(),
-        ValueType::Enum(_) => "Enum".to_owned(),
-        ValueType::Option(inner) => format!("Option<{}>", value_type_source(inner)),
-        ValueType::Composite(key) => format!("Composite[{key}]"),
-        ValueType::Collection(collection) => {
-            let kind = match collection.kind() {
-                CollectionKind::Sequence => "Sequence",
-                CollectionKind::Set => "Set",
-                CollectionKind::Bag => "Bag",
-                CollectionKind::OrderedSet => "OrderedSet",
-            };
-            let element = value_type_source(collection.element());
-            match collection.bound() {
-                Some(bound) => format!(
-                    "{kind}<{element}>[{}, {}]",
-                    bound.minimum(),
-                    bound.maximum()
-                ),
-                None => format!("{kind}<{element}>"),
-            }
-        }
-        ValueType::Reference(id) => format!("Reference[{}]", effective_spelling(id)),
-        ValueType::Population(Some(maximum)) => format!("Population<_>[{maximum}]"),
-        ValueType::Population(None) => "Population<_>".to_owned(),
-        ValueType::ClockReference => "Reference<Clock>".to_owned(),
+    /// A piece of the spelling: literal text, or a type still to spell.
+    enum Piece<'a> {
+        Text(String),
+        Type(&'a ValueType),
     }
+    // The spelling is written from an explicit heap stack, so a type of any
+    // depth runs on a small native stack.
+    let mut out = String::new();
+    let mut pending = vec![Piece::Type(value_type)];
+    while let Some(piece) = pending.pop() {
+        let value_type = match piece {
+            Piece::Text(text) => {
+                out.push_str(&text);
+                continue;
+            }
+            Piece::Type(value_type) => value_type,
+        };
+        let spelled = match value_type {
+            ValueType::Map(map) => {
+                let tail = match map.bound() {
+                    Some(bound) => format!(">[{}, {}]", bound.minimum(), bound.maximum()),
+                    None => ">".to_owned(),
+                };
+                pending.push(Piece::Text(tail));
+                pending.push(Piece::Type(map.values()));
+                pending.push(Piece::Text(", ".to_owned()));
+                pending.push(Piece::Type(map.key()));
+                pending.push(Piece::Text("Map<".to_owned()));
+                continue;
+            }
+            ValueType::Option(inner) => {
+                pending.push(Piece::Text(">".to_owned()));
+                pending.push(Piece::Type(inner));
+                pending.push(Piece::Text("Option<".to_owned()));
+                continue;
+            }
+            ValueType::Collection(collection) => {
+                let kind = match collection.kind() {
+                    CollectionKind::Sequence => "Sequence",
+                    CollectionKind::Set => "Set",
+                    CollectionKind::Bag => "Bag",
+                    CollectionKind::OrderedSet => "OrderedSet",
+                };
+                let tail = match collection.bound() {
+                    Some(bound) => format!(">[{}, {}]", bound.minimum(), bound.maximum()),
+                    None => ">".to_owned(),
+                };
+                pending.push(Piece::Text(tail));
+                pending.push(Piece::Type(collection.element()));
+                pending.push(Piece::Text(format!("{kind}<")));
+                continue;
+            }
+            ValueType::Boolean => "Boolean".to_owned(),
+            ValueType::Integer => "Integer".to_owned(),
+            ValueType::Int(interval) => spell_int(interval),
+            ValueType::Rational(domain) => spell_rational(domain),
+            ValueType::Decimal(decimal) => spell_decimal(decimal),
+            ValueType::Float(float) => {
+                let bare = format!("Float{}", float.width().bits());
+                match float.rounding() {
+                    RoundingMode::Exact => bare,
+                    mode => format!("{bare}[{}]", mode.as_str()),
+                }
+            }
+            ValueType::Quantity(unit) => format!("Quantity[{}]", unit_spelling(unit)),
+            ValueType::BoundedQuantity(bounded) => {
+                format!("BoundedQuantity[{}]", unit_spelling(bounded.unit()))
+            }
+            // FR-497: `Quantity<unit, carrier>`, the rounding mode written
+            // inside the carrier bracket.
+            ValueType::CarriedQuantity(carried) => {
+                let carrier = match carried.carrier() {
+                    filament_exact::QuantityCarrier::Decimal(decimal) => {
+                        carrier_with_mode(&spell_decimal(decimal), decimal.rounding())
+                    }
+                    filament_exact::QuantityCarrier::Integer { domain, rounding } => {
+                        carrier_with_mode(&spell_int(domain), *rounding)
+                    }
+                    // A Rational[..] carrier names no mode (FR-497).
+                    filament_exact::QuantityCarrier::Rational(domain) => spell_rational(domain),
+                };
+                format!("Quantity<{}, {carrier}>", unit_spelling(carried.unit()))
+            }
+            ValueType::Text(text) => format!(
+                "Text[{}, {}; {}]",
+                text.min(),
+                text.max(),
+                text.profile().as_str()
+            ),
+            ValueType::String => "String".to_owned(),
+            ValueType::Bytes => "Bytes".to_owned(),
+            ValueType::JsonObject => "JsonObject".to_owned(),
+            ValueType::Uuid => "Uuid".to_owned(),
+            ValueType::Timestamp => "Timestamp".to_owned(),
+            ValueType::Enum(_) => "Enum".to_owned(),
+            ValueType::Composite(key) => format!("Composite[{key}]"),
+            ValueType::Reference(id) => format!("Reference[{}]", effective_spelling(id)),
+            ValueType::Population(Some(maximum)) => format!("Population<_>[{maximum}]"),
+            ValueType::Population(None) => "Population<_>".to_owned(),
+            ValueType::ClockReference => "Reference<Clock>".to_owned(),
+        };
+        out.push_str(&spelled);
+    }
+    out
 }
 
 /// `Decimal[..; mode]` or `Int[..; mode]`: `bracketed` (`Name[..]`) with the
@@ -3780,6 +3945,24 @@ mod tests {
         assert!(limits.set_bound(Setting::I2NativeJoinStorage, 4096));
         assert_eq!(limits.imports.storage, 4096);
         assert_eq!(limits.imports.work, 1_000_000);
+    }
+
+    /// FR-255-AC-51: strict-read heap bytes have an independent setting.
+    #[trace("FR-255-AC-51", "TC-721")]
+    #[test]
+    fn strict_read_storage_uses_its_named_setting_and_default() {
+        let mut limits = SpineLimits::default();
+        assert_eq!(
+            limits.imports.read_storage_bytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        );
+        assert!(limits.bounds().contains(&(
+            Setting::I2ReadStorageBytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        )));
+        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
+        assert_eq!(limits.imports.read_storage_bytes, 0);
+        assert_eq!(limits.imports.storage, 16_777_216);
     }
 
     /// FR-447: a hybrid checker refusal may belong to a temporal claim, so
@@ -4587,5 +4770,31 @@ mod clock_reference_tests {
             value_type_source(&filament_exact::ValueType::ClockReference),
             "Reference<Clock>"
         );
+    }
+}
+
+#[cfg(test)]
+mod deep_type_tests {
+    use super::value_type_source;
+    use filament_exact::ValueType;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: a type nested 100,000 deep is spelled on a 512 KiB stack.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn deep_type_spells_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value_type = ValueType::Boolean;
+                for _ in 0..100_000 {
+                    value_type = ValueType::option(value_type);
+                }
+                let spelled = value_type_source(&value_type);
+                assert_eq!(spelled.len(), 100_000 * "Option<>".len() + "Boolean".len());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the spelling does not overflow the stack");
     }
 }

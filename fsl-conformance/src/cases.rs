@@ -111,22 +111,6 @@ const REPEAT_NO_PROGRESS: Input = input(
     include_bytes!("../cases/repeat-no-progress.native"),
 );
 
-/// FR-185-AC-12's still-unsupported workload over unrelated object types.
-const MIXED_WORKLOAD: Input = input(
-    "mixed-workload.native",
-    include_bytes!("../cases/mixed-workload.native"),
-);
-const MIXED_WORKLOAD_PACKAGE: Input = input(
-    "mixed-workload-package.json",
-    include_bytes!("../cases/mixed-workload-package.json"),
-);
-
-/// `Service` with the probabilistic claim `Two` (FR-188).
-const SERVICE_CLAIM: Input = input(
-    "service-claim.native",
-    include_bytes!("../cases/service-claim.native"),
-);
-
 /// The counter model with the temporal clauses `P`, `Q` and `F`.
 const COUNTER_MONITOR: Input = input(
     "counter-monitor.native",
@@ -173,17 +157,9 @@ const LINK_PACKAGE: Input = input(
 );
 const LINK_S0: Input = input("link-s0.json", include_bytes!("../cases/link-s0.json"));
 
-const SERVICE_PACKAGE: Input = input(
-    "service-package.json",
-    include_bytes!("../cases/service-package.json"),
-);
 const COUNTER_PACKAGE: Input = input(
     "counter-package.json",
     include_bytes!("../cases/counter-package.json"),
-);
-const SERVICE_S0: Input = input(
-    "service-s0.json",
-    include_bytes!("../cases/service-s0.json"),
 );
 
 /// The counter snapshots `v0` to `v3`: one counter `c1` with that `value`.
@@ -227,12 +203,6 @@ const TRACE_OUT_OF_RANGE: Input = input(
     include_bytes!("../cases/trace-out-of-range.json"),
 );
 
-const SERVICE_POPULATION: PopulationInput = PopulationInput {
-    package: "test/service",
-    node: "ix://test/service/servers",
-    keys: &["s"],
-};
-
 /// FR-280-AC-6: a universe naming a population the package does not declare.
 const UNDECLARED_POPULATION: PopulationInput = PopulationInput {
     package: "test/service",
@@ -252,6 +222,11 @@ const COUNTER_STEP_SUBJECT: SubjectInput = SubjectInput {
     snapshots: &[COUNTER_STEP_V0],
     initial: &[("test", "v0")],
     population: COUNTER_POPULATION,
+};
+
+const COUNTER_STEP_UNDECLARED_SUBJECT: SubjectInput = SubjectInput {
+    population: UNDECLARED_POPULATION,
+    ..COUNTER_STEP_SUBJECT
 };
 
 const COUNTER_UNBOUNDED_SUBJECT: SubjectInput = SubjectInput {
@@ -278,21 +253,17 @@ const LINK_SUBJECT: SubjectInput = SubjectInput {
     },
 };
 
-const TWO: EngineItem = EngineItem::Statistical { claim: "Two" };
+/// The Link subject with a population from a different package. The checked
+/// package is admitted so analyze reaches the binding's wrong-role refusal.
+const LINK_UNDECLARED_SUBJECT: SubjectInput = SubjectInput {
+    population: UNDECLARED_POPULATION,
+    ..LINK_SUBJECT
+};
+
 const EN1_ITEM: EngineItem = EngineItem::Clause;
 /// A clause item with the `unsupported` disposition (FR-281-AC-3).
 const UNSUPPORTED_CLAUSE: EngineItem = EngineItem::UnsupportedClause;
 const EN5_ITEM: EngineItem = EngineItem::Exact { claim: "Likely" };
-
-const fn service_subject(population: PopulationInput) -> SubjectInput {
-    SubjectInput {
-        unit: SERVICE_CLAIM,
-        packages: &[SERVICE_PACKAGE],
-        snapshots: &[SERVICE_S0],
-        initial: &[("test", "s0")],
-        population,
-    }
-}
 
 const fn monitor_input(trace: Input, clauses: &'static [&'static str]) -> MonitorInput {
     MonitorInput {
@@ -309,15 +280,15 @@ const fn monitor_input(trace: Input, clauses: &'static [&'static str]) -> Monito
 /// The `s3.nodes` counter of [`COMPILE`] less one.
 const COMPILE_S3_NODES_BELOW: u64 = 10;
 /// FR-564-AC-2 and FR-277-AC-1: the `emit.output_bytes` counter of [`COMPILE`]'s
-/// package less one. The canonical package is 26_485 bytes, so the limit one
-/// below is 26_484. A
+/// package less one. The canonical package is 26_504 bytes, so the limit one
+/// below is 26_503. A
 /// literal on purpose: it is fixed by an independent measurement (the package
 /// bytes read back with `quire_canonical::read` and re-encoded by
 /// `quire_canonical::to_vec`, the canonical encoder whose byte meter
 /// `emit.output_bytes` bounds, FR-255, FR-277-AC-1), never by the emitter's
 /// own output length. When the emitted package changes size the test below
 /// names this constant as the single value to re-measure.
-const COMPILE_OUTPUT_BYTES_BELOW: u64 = 26_484;
+const COMPILE_OUTPUT_BYTES_BELOW: u64 = 26_503;
 
 const fn front_end(unit: Input, limit: FrontEndLimit) -> FrontEndInput {
     FrontEndInput {
@@ -441,8 +412,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Package,
         OutcomeKind::Unsupported,
         CaseInput::Package(FrontEndInput {
-            unit: MIXED_WORKLOAD,
-            packages: &[MIXED_WORKLOAD_PACKAGE],
+            unit: REPEAT_NO_PROGRESS,
+            packages: &[COUNTER_PACKAGE],
             limit: FrontEndLimit::Default,
         }),
         Cancellation::None,
@@ -567,8 +538,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Analyze,
         OutcomeKind::Refusal,
         CaseInput::Analyze(AnalyzeInput::Engine {
-            subject: service_subject(UNDECLARED_POPULATION),
-            item: TWO,
+            subject: LINK_UNDECLARED_SUBJECT,
+            item: EN5_ITEM,
             deadline: DeadlineSupply::Unbounded,
         }),
         Cancellation::None,
@@ -591,8 +562,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Analyze,
         OutcomeKind::Timeout,
         CaseInput::Analyze(AnalyzeInput::Engine {
-            subject: service_subject(SERVICE_POPULATION),
-            item: TWO,
+            subject: LINK_SUBJECT,
+            item: EN5_ITEM,
             deadline: DeadlineSupply::Milliseconds(1),
         }),
         DEADLINE,
@@ -603,8 +574,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Analyze,
         OutcomeKind::Cancellation,
         CaseInput::Analyze(AnalyzeInput::Engine {
-            subject: service_subject(SERVICE_POPULATION),
-            item: TWO,
+            subject: LINK_SUBJECT,
+            item: EN5_ITEM,
             deadline: DeadlineSupply::Unbounded,
         }),
         REQUESTED,
@@ -715,8 +686,8 @@ static MATRIX: &[MatrixCell] = &[
         Verb::Prove,
         OutcomeKind::Refusal,
         CaseInput::Prove(ProveInput::Provider {
-            subject: service_subject(UNDECLARED_POPULATION),
-            item: TWO,
+            subject: COUNTER_STEP_UNDECLARED_SUBJECT,
+            item: EN1_ITEM,
         }),
         Cancellation::None,
         Category::Refusal,

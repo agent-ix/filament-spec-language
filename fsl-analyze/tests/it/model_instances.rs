@@ -413,6 +413,7 @@ impl World {
                 deadlock_freedom: false,
                 max_depth: None,
                 limits,
+                workers: 1,
                 seed: None,
                 retained: None,
             },
@@ -771,7 +772,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .position(|node| {
             matches!(
                 node,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             )
         })
         .expect("Thing has one holds atom");
@@ -799,7 +800,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .position(|node| {
             matches!(
                 node,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             )
         })
         .expect("Lamp has one holds atom");
@@ -1688,7 +1689,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                     .position(|node| {
                         matches!(
                             node,
-                            filament_checked::model::temporal::FormulaNode::Holds { .. }
+                            filament_checked::model::temporal::FormulaNode::Holds
                         )
                     })
                     .expect("a holds atom");
@@ -2480,13 +2481,15 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     let request = ProductClosureRequest {
         package: &package,
         clause: ProductClosureClause::Hyper(clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let method = StateGraphMethod {
         limits,
         max_depth: None,
         seed: 0,
+        state_constraint: false,
     };
     let held = settle_existential(&request, &run.instances[0], &method, &Cancel::new())
         .expect("replay binds the key the engine listed");

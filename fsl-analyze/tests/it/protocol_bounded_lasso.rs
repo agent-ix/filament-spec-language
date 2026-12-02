@@ -12,6 +12,8 @@
 //! `counts` flags, from the replayed counterexample) with a position-keyed
 //! atom.
 
+mod false_claim;
+
 use crate::protocol_bounded_support::{echo_body, ECHO_RUN};
 use std::cell::Cell;
 use std::collections::BTreeSet;

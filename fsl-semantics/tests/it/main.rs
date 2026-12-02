@@ -59,7 +59,6 @@ mod model_conformance;
 #[cfg(feature = "test-support")]
 mod model_conformance_boundary;
 #[cfg(feature = "test-support")]
-mod model_dispatch;
 #[cfg(feature = "test-support")]
 mod model_identity_contracts;
 #[cfg(feature = "test-support")]
@@ -124,6 +123,8 @@ mod refinement_populations;
 mod refinement_protocol;
 #[cfg(feature = "test-support")]
 mod refinement_step_simulation;
+#[cfg(feature = "test-support")]
+mod refinement_wire_path;
 #[cfg(feature = "test-support")]
 mod relationship_extents;
 #[cfg(feature = "test-support")]

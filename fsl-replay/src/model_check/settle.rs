@@ -50,7 +50,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
-    activates_on_each, live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
+    live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
     PackageProtocolProgram, ProtocolRefusal, ProtocolTransition, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::{ExpansionStop, SubjectTransition};
@@ -197,6 +197,8 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition> {
     /// value, outside the counterexample, its replay identity and the
     /// obligation identity, and changing no verdict.
     pub warnings: Vec<RecordWarning>,
+    /// The native verdict-phase cancellation snapshot, before diagnostics.
+    pub(crate) verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     /// The memory bound the run used and whether it was reached (ADR-025
     /// MB-2, FR-225); `None` for a subject whose memory model has no bound,
     /// such as one under `sc`.
@@ -246,6 +248,13 @@ impl CertificateChecker {
 }
 
 impl<T: SubjectTransition> ModelCheckRecord<T> {
+    /// The request cancellation captured before late diagnostic work, when
+    /// this settlement has a separate diagnostic phase.
+    #[implements("FR-226-AC-13")]
+    pub fn verdict_cancellation(&self) -> Option<fsl_foundation::budget::VerdictCancellation> {
+        self.verdict_cancellation
+    }
+
     /// This record as the FR-331 terminal record of the item at
     /// `request_index`, produced by `backend` (FR-280, FR-281). Its
     /// counterexample stays on this record: the terminal record carries the
@@ -256,17 +265,31 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
     /// `refuted` value with no counterexample: the settlement keeps one only
     /// when replay reproduced it.
+    #[implements("FR-226-AC-6")]
     pub fn to_terminal(
         &self,
         request_index: RequestIndex,
         backend: BackendId,
     ) -> Result<TerminalRecord, TerminalRecordRefusal> {
-        TerminalRecord::of_model_settlement(
+        let terminal = TerminalRecord::of_model_settlement(
             request_index,
             backend,
             self.value.clone(),
             self.counterexample.as_ref(),
-        )
+        )?;
+        let warnings = self
+            .warnings
+            .iter()
+            .map(|warning| match warning {
+                RecordWarning::LoadBufferingShape { load, store } => {
+                    crate::RecordedWarning::LoadBufferingShape {
+                        load: crate::shared_wire::TransitionIdentity::owned(load.clone()),
+                        store: crate::shared_wire::TransitionIdentity::owned(store.clone()),
+                    }
+                }
+            })
+            .collect();
+        Ok(terminal.with_warnings(warnings))
     }
 }
 
@@ -466,6 +489,8 @@ pub fn settle_model_check_over_stutter_closure(
 /// production [`replay_protocol_trace`]).
 ///
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
+#[implements("FR-226-AC-13")]
+#[implements("FR-1048-AC-5")]
 pub fn settle_protocol_check(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
@@ -490,6 +515,8 @@ pub fn settle_protocol_check(
         },
         replay,
     );
+    record.verdict_cancellation =
+        Some(fsl_foundation::budget::VerdictCancellation::capture(cancel));
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
         certificate.max_store_buffer,
@@ -558,14 +585,10 @@ pub fn settle_protocol_check(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let on_each = certificate
-        .subject
-        .model
-        .simulation
-        .input
-        .evaluator
-        .protocol(&certificate.subject.protocol)
-        .is_some_and(activates_on_each);
+    let input = &certificate.subject.model.simulation.input;
+    let on_each = input
+        .protocol_definition(&certificate.subject.protocol)
+        .is_some_and(|definition| input.protocol_activates_on_each(&definition));
     record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
@@ -824,6 +847,7 @@ fn settle<T: SubjectTransition>(
         counterexample,
         hints,
         warnings: Vec::new(),
+        verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
         exploration: Some(outcome.stats()),
@@ -1035,4 +1059,58 @@ impl Row {
             }
         }
     }
+}
+
+/// The binding a run's `simulation` request carries: its provisions,
+/// initial states and universes, as plain data (FR-1051 "No producer
+/// objects").
+pub fn subject_binding<'a>(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+) -> crate::certificate::subject::SubjectBinding<'a> {
+    crate::certificate::subject::SubjectBinding {
+        packages: simulation.packages,
+        snapshots: simulation.snapshots,
+        initial: simulation.initial.clone(),
+        universes: simulation.universes.clone(),
+    }
+}
+
+/// The limits a run's `simulation` request runs under, as plain data.
+pub fn subject_run_limits(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
+) -> crate::certificate::subject::SubjectRunLimits {
+    crate::certificate::subject::SubjectRunLimits {
+        normalization: simulation.normalization,
+        observation: simulation.observation,
+        expansion: simulation.expansion,
+        meter: simulation.meter,
+        emit: simulation.emit,
+    }
+}
+
+/// The checked subject of a run's `simulation` request (FR-1051 "No
+/// producer objects"): the package its input names (the source package with
+/// the run's held read, or the package route's owner), its binding, its
+/// limits and `proof_bounds`. The input itself, with its evaluator and
+/// tables, is not kept: the checker reads its own from the package. `None`
+/// when the input names no package.
+pub fn checked_subject<'a>(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
+) -> Option<crate::certificate::subject::CheckedSubject<'a>> {
+    use crate::certificate::subject::{CheckedSubject, SubjectPackage};
+    let input = &simulation.input;
+    let package = match input.source {
+        Some(package) => SubjectPackage::Source {
+            package,
+            read: input.source_read,
+        },
+        None => SubjectPackage::Package(input.package_owner()?),
+    };
+    Some(CheckedSubject {
+        package,
+        binding: subject_binding(simulation),
+        limits: subject_run_limits(simulation),
+        proof_bounds,
+    })
 }

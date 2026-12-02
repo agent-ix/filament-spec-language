@@ -16,19 +16,20 @@ use serde_json::{json, Value};
 use super::*;
 use crate::shared_wire::TransitionIdentity;
 
-/// The base profiles a wrapper may carry: bounded reachability, which FR-197's
-/// backward induction rounds into an interval, unbounded eventual
-/// reachability over a cyclic chain or MDP, and the expected rewards.
+/// Whether `profile` is an exact objective FR-1042 permits a wrapper to carry.
+#[implements("FR-1042-AC-34")]
 fn is_wrappable_base(profile: &str) -> bool {
     matches!(
         profile,
         PROFILE
+            | STATE_PROFILE
             | CYCLIC_PROFILE
             | CYCLIC_MDP_PROFILE
             | REWARD_PROFILE
             | CYCLIC_REWARD_PROFILE
             | CYCLIC_MDP_REWARD_PROFILE
             | measure::PROFILE
+            | BOUNDED_FAIR_PROFILE
             | "filament.probability-objective/cyclic-mdp-fair-eventual/v1"
     )
 }
@@ -225,6 +226,7 @@ fn read_policy_hints(
 }
 
 #[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn read_wrapper_projection(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -294,10 +296,13 @@ fn read_wrapper_projection(
         .as_str()
         .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
     let wrapper = WrapperProfile::from_name(profile);
-    let policy = root
-        .get("policy")
-        .map(|value| read_policy_hints(value, limits, cancel))
-        .transpose()?;
+    let policy = if wrapper == Some(WrapperProfile::Timed) {
+        None
+    } else {
+        root.get("policy")
+            .map(|value| read_policy_hints(value, limits, cancel))
+            .transpose()?
+    };
     let mut fair = false;
     let mut reward = false;
 
@@ -368,6 +373,15 @@ fn read_wrapper_projection(
             objective.pointer("/timed/form").and_then(Value::as_str) == Some("elapsed-quantile");
         if quantile && side == SubsystemBoundKind::Upper {
             return Err(ProbabilityDocumentError::Unsupported);
+        }
+        if side == SubsystemBoundKind::Lower
+            && objective.pointer("/timed/form").and_then(Value::as_str) == Some("expected-elapsed")
+            && objective.get("optimization").and_then(Value::as_str) == Some("minimum")
+        {
+            if root.contains_key("ranking") {
+                return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+            }
+            root.insert("ranking".into(), json!([]));
         }
     }
 
@@ -505,6 +519,7 @@ fn side_of(kind: &str) -> Option<SubsystemBoundKind> {
 /// `policy` member is removed from the exact document and returned unchecked
 /// for the base's checker to resolve.
 #[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 pub(super) fn unwrap(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -629,6 +644,16 @@ pub(super) fn unwrap(
                 == Some("elapsed-quantile");
             if quantile && side == SubsystemBoundKind::Upper {
                 return Ok(None);
+            }
+            let minimum_mean = root.get("objective").is_some_and(|objective| {
+                objective.pointer("/timed/form").and_then(Value::as_str) == Some("expected-elapsed")
+                    && objective.get("optimization").and_then(Value::as_str) == Some("minimum")
+            });
+            if minimum_mean && side == SubsystemBoundKind::Lower {
+                if root.contains_key("ranking") {
+                    return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+                }
+                root.insert("ranking".into(), json!([]));
             }
         }
         _ => return Ok(None),

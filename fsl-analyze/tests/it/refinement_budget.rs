@@ -85,7 +85,11 @@ fn budget() -> u64 {
 /// The certificate request of `world` under the work-unit budget `work`.
 fn certified(world: &RingWorld, work: u64) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: world.concrete_request(meter(work)),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(meter(work)),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }

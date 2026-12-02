@@ -13,9 +13,11 @@ use super::wire::{
     CallLocation, Category, DeclarationKeyWire, Disposition, DocumentRefWire, Outcome, Stage,
 };
 use super::{NativeRunReadError, NativeRunResultError};
+use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
     CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
 };
+use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
 use crate::spine::{
@@ -30,7 +32,7 @@ use ix_trace_rs::implements;
 
 mod model_read;
 use crate::shared_wire::StateLocus;
-pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead};
+pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
@@ -54,7 +56,7 @@ const RETAINED_IDENTITIES_SETTING: &str = "monitor.retained_identities";
 
 /// The undefined cause an FR-100 `reason` names: a kernel reason, or a
 /// family reason with the empty payload (the outcome carries no `fields`).
-fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
+pub(crate) fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
     use filament_exact::Undefined;
     use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
     let kernel = [
@@ -142,6 +144,10 @@ pub(crate) enum TemporalWire {
         clock: String,
         retained: ProgressValueWire,
         asserted: ProgressValueWire,
+    },
+    /// A refused `holds` condition, located at its trace position.
+    ConditionRefused {
+        position: u64,
     },
     TraceRefused {
         variant: &'static str,
@@ -679,10 +685,9 @@ pub(super) fn verdict_wire(
                 None,
             )),
         ),
-        TemporalVerdict::Incomplete(incomplete) => (
-            TemporalWire::Incomplete,
-            Some(Outcome::incomplete(incomplete.limit_kind.as_str())),
-        ),
+        TemporalVerdict::Incomplete(incomplete) => {
+            (TemporalWire::Incomplete, Some(Outcome::metered(incomplete)))
+        }
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
         // row; no limit ran out, so its outcome names none.
         TemporalVerdict::Cancelled(_) => (TemporalWire::Incomplete, None),
@@ -715,11 +720,24 @@ pub(super) fn verdict_wire(
         ),
         // FR-267 registers no kind of its own for a model run's stop: it is
         // the `incomplete` row, its outcome naming the limit (the candidate
-        // bound `max_candidates`, or the `accounting.*` counter).
-        TemporalVerdict::ExpansionLimitReached(reached) => (
-            TemporalWire::Incomplete,
-            Some(Outcome::incomplete(reached.limit.as_str())),
-        ),
+        // bound `max_candidates`, or the `accounting.*` counter), its value
+        // and its setting.
+        TemporalVerdict::ExpansionLimitReached(reached) => {
+            let limit = match reached.limit {
+                ModelCheckLimit::EvaluationMeter { counter } => {
+                    AccountingLimits::limit_field(counter)
+                }
+                other => other.as_str(),
+            };
+            (
+                TemporalWire::Incomplete,
+                Some(Outcome::reached(
+                    limit,
+                    reached.value,
+                    reached.limit.setting(),
+                )),
+            )
+        }
     })
 }
 
@@ -1521,9 +1539,19 @@ impl<'de> Deserialize<'de> for StepRead {
                 sample: step.sample,
             })
         } else {
-            serde_path_to_error::deserialize(value)
-                .map(Self::Model)
-                .map_err(serde::de::Error::custom)
+            let step: ModelStepRead =
+                serde_path_to_error::deserialize(value).map_err(serde::de::Error::custom)?;
+            // A temporal result step is a source transition or a terminal
+            // stutter; graph steps and task transitions are not its arm.
+            if step.kind.is_some()
+                || step.delay.is_some()
+                || matches!(step.transition, ModelTransitionRead::Task(_))
+            {
+                return Err(serde::de::Error::custom(
+                    "a temporal model step has transition and post_state only",
+                ));
+            }
+            Ok(Self::Model(step))
         }
     }
 }
@@ -1900,7 +1928,7 @@ pub(super) fn validate_temporal(
         )),
     };
     let incomplete = |window: bool| match outcome {
-        Some(Outcome::Incomplete { limit }) if is_window_limit(limit) == window => Ok(()),
+        Some(Outcome::Incomplete { limit, .. }) if is_window_limit(limit) == window => Ok(()),
         _ => Err(invalid(
             "disposition.outcome",
             "outcome disagrees with the temporal row",
@@ -2159,7 +2187,7 @@ pub(super) fn refuse_temporal_only_outcome(
             "disposition.outcome.reason",
             "insufficient-data is read in the insufficient-data row only",
         )),
-        Some(Outcome::Incomplete { limit }) if is_window_limit(limit) => Err(invalid(
+        Some(Outcome::Incomplete { limit, .. }) if is_window_limit(limit) => Err(invalid(
             "disposition.outcome.limit",
             "max_window_values is read in the window-limit-reached row only",
         )),

@@ -202,6 +202,7 @@ impl InvocationLabels {
 
 /// FR-106 check 5: a snapshot that names an invocation names the selected
 /// invocation's own identity. A snapshot that names none is unbound.
+#[implements("FR-106-AC-3")]
 pub(super) fn check_snapshot_invocation(
     snapshot: &SnapshotDocument,
     snapshot_identity: &DocumentRef,
@@ -1366,7 +1367,7 @@ impl<'a> References<'a> {
     /// to object fields (SR-750 FND-019). Object fields get this check from
     /// [`check_population_closure`]; this is the same rule for the values
     /// check 10 admits (SR-771 FND-001).
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     fn check_closure(&self, raw: &SnapshotValue) -> Result<(), AdmissionRecord> {
         let mut refs = Vec::new();
         collect_references(raw, &mut refs);
@@ -4074,6 +4075,7 @@ fn population_qualified_identity_refusal(
 }
 
 #[implements("FR-663-AC-5")]
+#[implements("FR-106-AC-3")]
 pub(super) fn admit_population_values<'t>(
     views: &[ModelView],
     types: &'t TypeEnvironment,
@@ -4194,15 +4196,14 @@ pub(super) fn admit_population_values<'t>(
                         .with("field", field),
                 ));
             }
-            // 6.3: duplicate key. `seen.insert` still runs first (its
-            // result feeds `keys_by_population`, check 8's own input,
-            // whichever way this object's own admission ends), but the
-            // refusal is raised only after 6.1 has already passed for this
-            // object.
+            // 6.3: every repeated object identity has the standard's
+            // duplicate-object refusal, independent of the later object's
+            // type or field contents. Check 6.1 has already admitted its
+            // population/type mapping.
             let is_duplicate = !seen.insert(object.key.clone());
             if is_duplicate {
                 return Err(refuse(
-                    admission_record(Code::InvalidRuntimeInput, "conflicting-identity")
+                    admission_record(Code::DuplicateObject, "duplicate-identity")
                         .with("object", object.key.clone())
                         .with("population", entry.population.clone())
                         .with("field", "key")
@@ -5725,7 +5726,7 @@ pub fn unit_id_named(
         .find(|unit| unit_name_of(types, own_package, unit).as_deref() == Some(name))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::model::domain_package::{

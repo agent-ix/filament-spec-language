@@ -13,7 +13,7 @@ relationships:
 Verify that each protocol form whose source behavior another requirement owns
 is selected, executed and replayed from an admitted package with the source
 route's records, and that no such form settles `unsupported` on the package
-route. Scope: FR-1048-AC-1 to FR-1048-AC-7.
+route. Scope: FR-1048-AC-1 to FR-1048-AC-8.
 
 ## Test Procedure
 
@@ -24,8 +24,10 @@ compare the item records, counterexamples, replays and process exit.
 1. Correlated `attempt` and `recommend` (FR-1048-AC-1), including the altered
    `arguments` replay and a package with a nonempty `related` and no clause
    member.
-2. `effect`, `event`, `commit` and `fence` over a repeat, and the same actions
-   behind `observe sequence Review` (FR-1048-AC-2).
+2. `effect`, ordinary `event`, `commit` and `fence` over a repeat. Behind
+   `observe sequence Review`, check admission refusal of `attempt`, `effect`,
+   `send`, `commit` and `event` with a `for` target, and admission of ordinary
+   domain events without `for` and fences (FR-1048-AC-2).
 3. A compensation template under `attempts 2`, a package with malformed
    template rows, and a template whose execution fails beside a sibling item
    (FR-1048-AC-3).
@@ -38,6 +40,11 @@ compare the item records, counterexamples, replays and process exit.
    repeated, then with the source deleted (FR-1048-AC-6).
 7. `join quorum(2)` under `cancel` and `continue`, packages with `count` 0,
    above the branches and absent, and a `predicate` join (FR-1048-AC-7).
+8. Correlated send/receive under SC, TSO and RA inside, outside and beside
+   weak parallels, with payload, capture, earlier-binder and model-state
+   ends. Exercise false and undefined premises, authored alias order and
+   duplicate canonical premises, replay corruption and missing provenance,
+   then overwrite the source and remove handoff `sources/` (FR-1048-AC-8).
 
 ## Expected Results
 
@@ -46,3 +53,8 @@ compare the item records, counterexamples, replays and process exit.
   criteria state.
 - Step 7: equal quorum results; `invalid_package`/`invalid-value` for the two range defects and the reader refusal for the absent count, all
   before any engine runs; the predicate join `unsupported`.
+- Step 8: equal states, identities, footprints, item records and replay
+  outcomes with the same resolved memory choices and budgets; correlation
+  ends use their control constraint's observation. Preserve unavailable
+  provenance, false-constraint precedence and the first failing authored
+  alias, including after removal of source artifacts.

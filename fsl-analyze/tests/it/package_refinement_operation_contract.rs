@@ -304,7 +304,10 @@ fn assert_generated_occurrences(
         assert_eq!(item["request_index"], json!(index), "{document}");
         let claim = &item["request"]["claim"];
         assert_eq!(claim["node"], *refinement_node);
-        assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
+        assert_eq!(
+            claim["node"]["path"],
+            json!(["relation", "refinement", "CasRefinesCounter"])
+        );
         assert_eq!(claim["occurrence"]["role"], "generated");
         actual_ordinals.push(
             claim["occurrence"]["ordinal"]
@@ -840,7 +843,10 @@ fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
             assert_eq!(item["request_index"], 0, "case {case}: {item}");
             let claim = &item["request"]["claim"];
             assert_eq!(claim["node"], source_owner, "case {case}: {item}");
-            assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
+            assert_eq!(
+                claim["node"]["path"],
+                json!(["relation", "refinement", "CasRefinesCounter"])
+            );
             assert_eq!(claim["occurrence"]["role"], "declaration");
             assert_eq!(claim["occurrence"]["ordinal"], 0);
             assert_eq!(label(item), "unsupported", "case {case}: {item}");
@@ -874,10 +880,9 @@ fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
                 .as_array()
                 .expect("requirement rows")
                 .iter()
-                .all(
-                    |row| row["claim"]["node"]["path"] != json!(["CasRefinesCounter"])
-                        || row["kind"] != "operation-contract"
-                ),
+                .all(|row| row["claim"]["node"]["path"]
+                    != json!(["relation", "refinement", "CasRefinesCounter"])
+                    || row["kind"] != "operation-contract"),
             "case {case} has no FR-146 generated rows"
         );
     }
@@ -939,7 +944,10 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
             assert_eq!(item["request_index"], json!(index), "{document}");
             let claim = &item["request"]["claim"];
             assert_eq!(claim["node"], source_owner, "{document}");
-            assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
+            assert_eq!(
+                claim["node"]["path"],
+                json!(["relation", "refinement", "CasRefinesCounter"])
+            );
             assert_eq!(claim["occurrence"]["role"], "generated");
             actual.push(
                 claim["occurrence"]["ordinal"]
@@ -954,7 +962,7 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
         assert_eq!(sibling["request"]["claim"]["node"], source_owner);
         assert_eq!(
             sibling["request"]["claim"]["node"]["path"],
-            json!(["CasRefinesCounter"])
+            json!(["relation", "refinement", "CasRefinesCounter"])
         );
         assert_eq!(
             sibling["request"]["claim"]["occurrence"]["role"],
@@ -1003,7 +1011,10 @@ fn package_refinement_operation_contract_expansion_preserves_sibling_indices() {
         assert_eq!(item["request"]["kind"], "operation-contract", "{document}");
         let claim = &item["request"]["claim"];
         assert_eq!(claim["node"], owner, "{document}");
-        assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
+        assert_eq!(
+            claim["node"]["path"],
+            json!(["relation", "refinement", "CasRefinesCounter"])
+        );
         assert_eq!(claim["occurrence"]["role"], "generated", "{document}");
         actual.push(
             claim["occurrence"]["ordinal"]

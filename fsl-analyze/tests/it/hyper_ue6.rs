@@ -81,7 +81,8 @@ fn single_in(
     let request = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let record = fsl_replay::settle_existential(
@@ -91,6 +92,7 @@ fn single_in(
             limits,
             max_depth: None,
             seed: 0,
+            state_constraint: false,
         },
         &Cancel::new(),
     )
@@ -207,7 +209,8 @@ fn hyper(
     let certificate = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let record = fsl_replay::settle_hyper_check(
@@ -466,7 +469,8 @@ fn settled(world: &World) -> (HyperOutcome, String) {
     let certificate = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let record = fsl_replay::settle_hyper_check(

@@ -283,7 +283,7 @@ fn subject(
         || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
             != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -900,6 +900,7 @@ fn classified_union(
 
 /// Admit any subsystem certificate a probabilistic counterexample may carry:
 /// long-run, this role's value bounds, or FR-1043's mean evidence.
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 pub(in crate::probability_certificate) fn admit_subsystem(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -907,6 +908,18 @@ pub(in crate::probability_certificate) fn admit_subsystem(
 ) -> Result<(), ProbabilityDocumentError> {
     match profile_dispatch(bytes, limits, cancel)? {
         ProfileDispatch::LongRun => return super::long_run::admit(bytes, limits, cancel),
+        ProfileDispatch::ResetLongRun => {
+            return super::reset_long_run::read_reset_long_run_probability_certificate(
+                bytes, limits, cancel,
+            )
+            .map(|_| ());
+        }
+        ProfileDispatch::GeneralLongRun => {
+            return super::general_long_run::read_general_long_run_probability_certificate(
+                bytes, limits, cancel,
+            )
+            .map(|_| ());
+        }
         // A time-window fraction's subsystem is its timed-product document,
         // exact or a bound of it.
         ProfileDispatch::Timed => {
@@ -915,6 +928,9 @@ pub(in crate::probability_certificate) fn admit_subsystem(
                 .as_ref()
                 .map_or(bytes, |wrapped| wrapped.exact.as_slice());
             return super::read_probability_certificate(exact, limits, cancel).map(|_| ());
+        }
+        ProfileDispatch::OnEachWindow => {
+            return super::instances::admit_on_each_window_subsystem(bytes, limits, cancel);
         }
         _ => {}
     }
@@ -1278,4 +1294,77 @@ pub(super) fn enabled_schedules(
         schedules.insert(key, row);
     }
     Ok(schedules)
+}
+
+/// Compare already source-checked exact values at an original native initial
+/// state. Both dense long-run families retain this one strict-refutation owner.
+#[implements("FR-921-AC-24", "FR-921-AC-28", "FR-921-AC-29", "FR-921-AC-33")]
+pub(super) fn replay_exact_initial_value<'a>(
+    system: &ModelSystem<'_>,
+    witness: &crate::ProbabilisticCounterexample,
+    roots: impl Iterator<
+        Item = (
+            &'a ProbabilityProductKey,
+            &'a Option<ObjectReference>,
+            Option<&'a ModelSimState>,
+        ),
+    >,
+    values: &[ExactProbabilityValue],
+    bound: &Bound,
+    cx: &mut super::reset_long_run::ScaleAdmission<'_>,
+) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
+    let super::reset_long_run::ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    } = cx;
+    let mut actual = false;
+    for (key, binding, initial) in roots {
+        super::timed::charge_work(meter, cancel, 1)?;
+        if key != &witness.initial_key || binding != &witness.binding {
+            continue;
+        }
+        let initial = initial.ok_or(ProbabilityDocumentError::Malformed)?;
+        if initial.anchor() != witness.initial.anchor()
+            || initial.reached_by() != witness.initial.reached_by()
+        {
+            continue;
+        }
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let left = system
+            .state_key_bytes_with_budget(initial, identity, &mut admission, cancel)
+            .map_err(|error| admission.refusal(error))?;
+        let right = system
+            .state_key_bytes_with_budget(&witness.initial, identity, &mut admission, cancel)
+            .map_err(|error| admission.refusal(error))?;
+        if left == right {
+            actual = true;
+            break;
+        }
+    }
+    if !actual {
+        return Err(crate::ProbabilityWitnessError::Refused);
+    }
+    let value = values
+        .iter()
+        .find(|row| row.state == witness.initial_key)
+        .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+    let refutes = match bound {
+        Bound::AtLeast(threshold) => &value.value < threshold,
+        Bound::AtMost(threshold) => &value.value > threshold,
+    };
+    super::poll(cancel)?;
+    Ok(if refutes {
+        crate::ProbabilityWitnessReplay::Reproduced(Box::new(
+            crate::ReproducedProbabilityWitness::reproduced(
+                witness.clone(),
+                Rational::from_integer(Integer::from(1_u64)),
+            ),
+        ))
+    } else {
+        crate::ProbabilityWitnessReplay::Parity
+    })
 }

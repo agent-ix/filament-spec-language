@@ -241,7 +241,7 @@ fn build_configured(
     let limits = limits_all.model;
     let probabilistic = subject.simulation.input.probabilistic;
     let system = admit_in_scope(subject.simulation, work, cancel)?;
-    match TimedSystem::new(&system, &claim.subject.alias) {
+    match TimedSystem::for_subject(&system, &claim.subject) {
         Ok(timed) => {
             if key_policy.is_some() {
                 return Err(
@@ -456,6 +456,7 @@ mod tests {
     fn partial_completion_preserves_omitted_successor_mass() {
         let key = |model| ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -493,8 +494,9 @@ mod tests {
             draw: None,
             probability: half,
             rewards: Vec::new(),
+            elapsed: Rational::from_integer(Integer::zero()),
         };
-        let completed = lower_completion(&product, vec![(0, omitted)]);
+        let completed = lower_completion(&product, vec![(0, omitted)], &[]);
         // `outgoing` reads the row, so it holds only when the omitted edge
         // stands before state 1's edge.
         let source_mass = completed
@@ -624,15 +626,16 @@ struct Planned {
 }
 
 /// The solver edge for a successor omitted from partial exploration.
-struct OmittedEdge {
+pub(super) struct OmittedEdge {
     /// How many edges the product held when this one was omitted: its place
     /// in exploration order.
-    kept_before: usize,
-    choice: ProductAction,
-    action: Option<ScheduledIdentity>,
-    draw: Option<Vec<Value>>,
-    probability: Rational,
-    rewards: Vec<(Identifier, Value)>,
+    pub(super) kept_before: usize,
+    pub(super) choice: ProductAction,
+    pub(super) action: Option<ScheduledIdentity>,
+    pub(super) draw: Option<Vec<Value>>,
+    pub(super) probability: Rational,
+    pub(super) rewards: Vec<(Identifier, Value)>,
+    pub(super) elapsed: Rational,
 }
 
 /// The step retained during exploration. Its complete product target is
@@ -719,9 +722,14 @@ struct Hit {
 /// renormalized and each omitted successor contributes exactly its original
 /// mass at the least continuation value.
 #[implements("FR-1042-AC-25", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
-fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -> ProbProduct {
+#[implements("FR-1042-AC-11", "FR-201-AC-88")]
+pub(super) fn lower_completion(
+    product: &ProbProduct,
+    omitted: Vec<(usize, OmittedEdge)>,
+    observed_goals: &[usize],
+) -> ProbProduct {
     let mut completed = product.clone();
-    if omitted.is_empty() {
+    if omitted.is_empty() && observed_goals.is_empty() {
         return completed;
     }
     let sink = completed.states.len();
@@ -755,16 +763,23 @@ fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -
         draw: edge.draw,
         to: ProbStateId(sink),
         probability: edge.probability,
-        elapsed: Rational::from_integer(Integer::from(0_i64)),
+        elapsed: edge.elapsed,
         rewards: edge.rewards,
     };
     // Each omitted edge returns to its place in exploration order, so the
     // edges stay ordered by source and one choice's edges stay adjacent.
     let kept = std::mem::take(&mut completed.edges);
     let mut omitted = omitted.into_iter().peekable();
-    for (position, edge) in kept.into_iter().enumerate() {
+    let mut observed_goals = observed_goals.iter().peekable();
+    for (position, mut edge) in kept.into_iter().enumerate() {
         while let Some(missing) = omitted.next_if(|(_, missing)| missing.kept_before <= position) {
             completed.edges.push(to_sink(missing));
+        }
+        if observed_goals
+            .next_if(|index| **index == position)
+            .is_some()
+        {
+            edge.to = ProbStateId(sink);
         }
         completed.edges.push(edge);
     }
@@ -797,7 +812,7 @@ impl Builder<'_, '_, '_, '_> {
                 let omitted = std::mem::take(&mut self.omitted);
                 let (product, monitor) = self.finish(initial);
                 let build = if partial {
-                    let lower_product = lower_completion(&product, omitted);
+                    let lower_product = lower_completion(&product, omitted, &[]);
                     ProbBuild::Partial {
                         product,
                         lower_product,
@@ -835,6 +850,7 @@ impl Builder<'_, '_, '_, '_> {
                             self.plan.initial_control(&mut self.measure_meter)?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
+                            activation_binding: None,
                             model: hit.model.clone(),
                             monitor,
                             accumulator,
@@ -1056,6 +1072,7 @@ impl Builder<'_, '_, '_, '_> {
     ) -> ProbKey {
         ProbKey {
             binding: self.bindings[binding].0.clone(),
+            activation_binding: None,
             model,
             monitor,
             accumulator,
@@ -1677,6 +1694,7 @@ impl Builder<'_, '_, '_, '_> {
                         draw: edge.draw,
                         probability: edge.probability,
                         rewards: edge.rewards,
+                        elapsed: Rational::from_integer(Integer::from(0_i64)),
                     },
                 ));
                 continue;
@@ -1751,7 +1769,12 @@ impl Builder<'_, '_, '_, '_> {
         let steps = match result? {
             Ok(steps) => steps,
             Err(Unsteppable::NotMarkov(not_markov)) => {
-                return Err(ProductRefusal::NotMarkov(not_markov).into());
+                return Err(crate::analyze::reference_output::not_markov(
+                    self.system,
+                    not_markov,
+                    self.cancel,
+                )
+                .into());
             }
             Err(Unsteppable::UndecidedSuccessor(undecided)) => {
                 return Err(self.undecided_successor(at, undecided));
@@ -1841,14 +1864,18 @@ impl Builder<'_, '_, '_, '_> {
             match successors.len() {
                 0 => {
                     let state = self.key_bytes(model)?;
-                    return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
-                        state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),
-                        transition: action.identity,
-                        drawn_transition: draw.transition,
-                        random: draw.random,
-                        post_states: 0,
-                        post_state_examples: Vec::new(),
-                    }))
+                    return Err(crate::analyze::reference_output::not_markov(
+                        self.system,
+                        Box::new(NotMarkov {
+                            state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),
+                            transition: action.identity,
+                            drawn_transition: draw.transition,
+                            random: draw.random,
+                            post_states: 0,
+                            post_state_examples: Vec::new(),
+                        }),
+                        self.cancel,
+                    )
                     .into());
                 }
                 1 => {
@@ -1988,4 +2015,30 @@ impl Builder<'_, '_, '_, '_> {
             step: Some(taken),
         })
     }
+}
+
+/// Key a window claim's first state with a residual `depth` levels deep
+/// through the builder's own `check_window_key` and `certificate_key`, for a
+/// test on a small stack (QSL-3996).
+///
+/// # Errors
+///
+/// [`ProductRefusal`] when the subject does not admit or is not timed.
+#[cfg(feature = "test-support")]
+pub fn probe_deep_window_keys(
+    request: ProductRequest<'_>,
+    depth: usize,
+    sorted: bool,
+    cancel: &Cancel,
+) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {
+    let ProductRequest {
+        subject,
+        claim,
+        limits,
+    } = request;
+    let work = WorkScope::new(subject.simulation.meter);
+    let system = admit_in_scope(subject.simulation, work, cancel)?;
+    let timed = TimedSystem::for_subject(&system, &claim.subject)
+        .map_err(|_| fault("a-key-probe-subject-is-timed"))?;
+    super::digital::probe_window_keys(&system, timed, claim, &limits, cancel, depth, sorted)
 }

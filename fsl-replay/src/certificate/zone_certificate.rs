@@ -129,7 +129,7 @@ use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
-    StepVerdict, SubjectRefusal, Taken,
+    RefinementRead, StepVerdict, SubjectRefusal, Taken,
 };
 use crate::timed::{clock_constraints, follow_carries};
 
@@ -564,17 +564,18 @@ pub struct CertificateCheckLimits {
     /// `max_automaton_states` stops the search (SR-1647001 FND-002).
     pub max_automaton_states: u64,
     /// FSpec FR-418's `zone_check.max_check_work`: the work units of a
-    /// task-product check (default 100000000).
+    /// task-product check (default 100000).
     pub max_check_work: u64,
 }
 
 impl Default for CertificateCheckLimits {
+    #[implements("FR-239-AC-7", "FR-255-AC-27")]
     fn default() -> Self {
         Self {
             max_certificate_edges: 1 << 24,
             max_certificate_bytes: 1 << 30,
             max_automaton_states: crate::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES,
-            max_check_work: 100_000_000,
+            max_check_work: fsl_foundation::setting::DEFAULT_ZONE_CHECK_MAX_CHECK_WORK,
         }
     }
 }
@@ -1223,19 +1224,19 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
         }
     }
     let auxiliary_timed = match refined.as_ref() {
-        Some(refined)
-            if refined
-                .abstract_system
-                .input()
-                .timed_model(refined.refinement.abstract_model())
-                .is_some() =>
-        {
-            Some(
-                TimedSystem::new(refined.abstract_system, refined.refinement.abstract_model())
-                    .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?,
-            )
-        }
-        _ => None,
+        Some(refined) => refined
+            .refinement
+            .abstract_timed_model(refined.abstract_system.input())
+            .map(|model| {
+                TimedSystem::in_package(
+                    refined.abstract_system,
+                    model.model(),
+                    model.model_node().package(),
+                )
+                .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
+            })
+            .transpose()?,
+        None => None,
     };
     let mut live = None;
     let (claim, window) = match request.item {
@@ -3468,7 +3469,10 @@ impl<O> Checker<'_, '_, O> {
     /// The model state of every node an edge reaches from an initial node,
     /// each reached node's successors, and for each edge the successor it
     /// covers: of its transition identity, guard part and horizon piece,
-    /// whose post-state, automaton state and zone its target holds.
+    /// whose post-state, automaton state and zone its target holds. A listed
+    /// transition identity is compared with the recomputed one by its wire
+    /// spelling, as a certificate read without the package holds it.
+    #[implements("FR-120-AC-40")]
     fn reach(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
         let mut queue: Vec<usize> = (0..self.states.len())
@@ -3517,10 +3521,11 @@ impl<O> Checker<'_, '_, O> {
                         }
                         let own = successor.step.as_ref().map(GuardedStep::transition);
                         let identity_matches = match (own, edge.transition.as_ref()) {
-                            (Some(own), Some(listed)) if self.release_ops.is_some() => {
+                            (Some(own), Some(listed)) => {
                                 super::task_product::same_source_transition(own, listed)
                             }
-                            (own, listed) => own == listed,
+                            (None, None) => true,
+                            _ => false,
                         };
                         let same = identity_matches
                             && successor.part == edge.part
@@ -3899,6 +3904,9 @@ impl<O> Checker<'_, '_, O> {
         if expanded.undefined.is_some() && !self.refutes_undefined_guards() {
             return undecided(());
         }
+        if expanded.undefined.is_none() && expanded.refused.is_some() {
+            return undecided(());
+        }
         Ok(expanded.steps)
     }
 
@@ -3919,14 +3927,12 @@ impl<O> Checker<'_, '_, O> {
         }
         // ADR-018 UE-6: a step guard with no value at the node's state is
         // a violation, whatever the claim reads there.
-        if self
-            .timed
-            .guarded_expansion(state)
-            .or_else(undecided)?
-            .undefined
-            .is_some()
-        {
+        let expanded = self.timed.guarded_expansion(state).or_else(undecided)?;
+        if expanded.undefined.is_some() {
             return Ok(true);
+        }
+        if expanded.refused.is_some() {
+            return undecided(());
         }
         let Some(claim) = &self.claim else {
             return self.deadlocked(node);

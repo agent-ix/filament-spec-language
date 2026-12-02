@@ -27,7 +27,7 @@ use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{
     InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };
-use fsl_foundation::{Setting, SettingLimits};
+use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
 use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
 use fsl_semantics::model::intake::PackageInput;
@@ -47,13 +47,20 @@ mod terminal;
 pub(crate) mod tests;
 mod timed_model;
 
+pub(crate) use clause_root::emitted_identity as emitted_clause_identity;
 pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
+#[cfg(test)]
+pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
 pub(crate) use hybrid::{decimal_range_type, float_rounding_type};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
+pub(crate) use hyper_root::{
+    emitted_identity as emitted_hyper_identity, emitted_wrapper as emitted_hyper_wrapper,
+};
 pub use hyper_root::{hyper_roots, resolve_hyper_root, HyperRoot, HyperRootUnresolved};
 pub use schedulability_root::{
     resolve_schedulability_root, schedulability_roots, SchedulabilityRoot,
 };
+pub(crate) use state_graph_root::emitted_identity as emitted_state_graph_identity;
 pub use state_graph_root::{
     resolve_state_graph_root, state_graph_roots, StateGraphKind, StateGraphRoot,
 };
@@ -134,8 +141,8 @@ pub(crate) fn read_v2(
 /// Every ceiling of one `read_checked_package_v2` call (see the module
 /// doc's "Ceilings" section). Each field is used exactly as the caller
 /// supplies it: an implementation ceiling is not a domain bound (NFR-001).
-/// There is no depth ceiling (FR-264). Each field except [`Self::storage`] is
-/// named by its `i2.*` setting (FR-255). The type has no `Default`: the
+/// There is no depth ceiling (FR-264). Every field is named by its `i2.*`
+/// setting (FR-255). The type has no `Default`: the
 /// native-join storage ceiling is the caller's to state (FR-531, FR-358), so
 /// [`Self::bounded`] takes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,6 +167,10 @@ pub struct V2ReadLimits {
     /// bytes, not allocator bytes and not [`Self::artifact_bytes`]. It is
     /// required and raised by `i2.native_join_storage`.
     pub storage: u64,
+    /// Heap bytes requested by strict V2 reads (`i2.read_storage_bytes`).
+    /// Defaults to the published 16 MiB when an outer caller uses
+    /// [`Self::bounded`].
+    pub read_storage_bytes: u64,
 }
 
 /// The finite work and logical-storage ceilings of one pass of native
@@ -247,6 +258,7 @@ impl V2ReadLimits {
             diagnostics: ir.diagnostics,
             work: ir.work,
             storage,
+            read_storage_bytes: DEFAULT_I2_READ_STORAGE_BYTES,
         }
     }
 
@@ -267,17 +279,28 @@ impl V2ReadLimits {
         NativeJoinLimits::new(self.work, self.storage)
     }
 
-    /// The one finite native-join budget of a pass over a package read under
-    /// these limits; every join of the pass charges the same value.
+    /// The native-join and strict-read budget of a pass over a package read
+    /// under these limits; every join and read charge shares this value.
     #[must_use]
+    #[implements("FR-255-AC-51")]
     pub fn native_join_budget(&self) -> filament_contract_model::NativeJoinBudget {
-        self.native_join_limits().budget()
+        self.native_join_limits()
+            .budget()
+            .with_read_storage_limit(self.read_storage_bytes)
     }
 
     /// These limits with the native-join storage ceiling set to `bound`.
     #[must_use]
     pub const fn with_storage(mut self, bound: u64) -> Self {
         self.storage = bound;
+        self
+    }
+
+    /// These limits with `i2.read_storage_bytes` set to `bound`.
+    #[implements("FR-255-AC-51")]
+    #[must_use]
+    pub const fn with_read_storage_bytes(mut self, bound: u64) -> Self {
+        self.read_storage_bytes = bound;
         self
     }
 
@@ -712,6 +735,7 @@ impl SettingLimits for V2ReadLimits {
             (Setting::I2Diagnostics, self.diagnostics),
             (Setting::I2WorkUnits, self.work),
             (Setting::I2NativeJoinStorage, self.storage),
+            (Setting::I2ReadStorageBytes, self.read_storage_bytes),
         ]
     }
 
@@ -726,6 +750,7 @@ impl SettingLimits for V2ReadLimits {
             Setting::I2Diagnostics => self.diagnostics = bound,
             Setting::I2WorkUnits => self.work = bound,
             Setting::I2NativeJoinStorage => self.storage = bound,
+            Setting::I2ReadStorageBytes => self.read_storage_bytes = bound,
             _ => return false,
         }
         true

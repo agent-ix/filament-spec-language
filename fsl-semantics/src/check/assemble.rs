@@ -1285,6 +1285,8 @@ struct Names {
     types: BTreeMap<String, Vec<ValueType>>,
     /// The unit's declared units by name, for `Quantity<u>`.
     units: BTreeMap<String, filament_exact::UnitId>,
+    /// Duplicate source unit names and the span of each candidate declaration.
+    ambiguous_units: BTreeMap<String, Vec<Span>>,
 }
 
 impl Names {
@@ -1343,6 +1345,19 @@ impl TypeNames for UnitNames<'_> {
             Spelled::Model(_) => self.spellings.unit(self.unit, name),
             Spelled::Other => self.names.units.get(name).cloned(),
         }
+    }
+
+    #[implements("FR-091-AC-44")]
+    fn ambiguous_unit_name(&self, name: &str) -> Option<&[Span]> {
+        if let Some(spans) = self.names.ambiguous_units.get(name) {
+            return Some(spans);
+        }
+        if self.names.units.contains_key(name) {
+            return None;
+        }
+        self.spellings
+            .has_ambiguous_unit_member(self.unit, name)
+            .then_some(&[])
     }
 
     fn unit_packages(&self, name: &str) -> Vec<String> {
@@ -3460,6 +3475,7 @@ fn named_aliases(unit: &Unit, form: &TypeForm) -> Vec<usize> {
 }
 
 /// A resolution error as an assembler error.
+#[implements("FR-091-AC-44")]
 fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
     let cause = match error.fault {
         TypeFormFault::MissingName(name) => AssemblyCause::UnresolvedTypeName { name },
@@ -3469,6 +3485,11 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
         TypeFormFault::UnresolvedUnitName { name, packages } => {
             AssemblyCause::UnresolvedUnitName { name, packages }
         }
+        TypeFormFault::AmbiguousUnitName { name, candidates } => AssemblyCause::AmbiguousTypeName {
+            name,
+            candidates,
+            native: false,
+        },
         TypeFormFault::AmbiguousName(name) => AssemblyCause::AmbiguousTypeName {
             candidates: unit.candidates(&name),
             native: native_scalar_named(&name).is_some(),
@@ -3967,6 +3988,20 @@ pub fn model_operation_table<'v>(
 /// Assemble the data declarations of an already normalized selected model.
 /// The caller supplies the authenticated declaration span and retains its
 /// existing unit environment; this does not normalize the model again.
+fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeShape) -> bool {
+    let (CompositeShape::Union(held), CompositeShape::Union(declared)) = (held, declared) else {
+        return false;
+    };
+    held.len() == declared.len()
+        && held.iter().zip(declared).all(|(held, declared)| {
+            held.member().is_some()
+                && declared.member().is_none()
+                && held.identifier() == declared.identifier()
+                && held.positions() == declared.positions()
+        })
+}
+
+#[implements("FR-940-AC-29")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
@@ -4011,11 +4046,17 @@ pub(crate) fn dense_model_data_environment(
         .map(|declaration| (declaration.key(), declaration.clone()))
         .collect();
     for declaration in declared.composites {
-        if composites
-            .get(&declaration.key())
-            .is_some_and(|held| held.shape() != declaration.shape())
-        {
-            return Err(unread(declaration.name().to_owned()));
+        if let Some(held) = composites.get(&declaration.key()) {
+            if held.shape() != declaration.shape() {
+                if verified_union_matches_resolved(held.shape(), declaration.shape()) {
+                    // Dense-model assembly carries the same union topology
+                    // with resolved names. Retain the admitted package
+                    // declaration, whose verified members are required to
+                    // construct runtime union values.
+                    continue;
+                }
+                return Err(unread(declaration.name().to_owned()));
+            }
         }
         composites.insert(declaration.key(), declaration);
     }
@@ -4621,6 +4662,7 @@ impl PackageDeclarations {
         )
     }
 
+    #[implements("FR-091-AC-44")]
     #[implements("FR-104-AC-15")]
     #[implements("FR-276-AC-2")]
     fn assemble_with_execution_points_and_cancel_and_owners(
@@ -5326,6 +5368,14 @@ impl PackageDeclarations {
             filament_semantic_value::quantity::UnitTable::default()
         };
 
+        let mut ambiguous_units: BTreeMap<String, Vec<Span>> = BTreeMap::new();
+        for declared in &unit.units {
+            ambiguous_units
+                .entry(declared.name.name.clone())
+                .or_default()
+                .push(declared.name.span);
+        }
+        ambiguous_units.retain(|_, candidates| candidates.len() > 1);
         let mut names = Names {
             unit_table: std::cell::RefCell::new(runtime_units),
             units: quantities
@@ -5334,6 +5384,7 @@ impl PackageDeclarations {
                     super::check::declared_unit_ids(&assembled.graph, &package_unit_ids)
                 })
                 .unwrap_or_default(),
+            ambiguous_units,
             ..Names::default()
         };
 
@@ -5460,6 +5511,25 @@ impl PackageDeclarations {
                 );
             }
         }
+        let ambiguous_quantity_uses: Vec<(String, Vec<Span>)> = errors
+            .iter()
+            .filter_map(|error| match &error.cause {
+                AssemblyCause::AmbiguousTypeName {
+                    name,
+                    candidates,
+                    native: false,
+                } if names.ambiguous_units.get(name) == Some(candidates) => {
+                    Some((name.clone(), candidates.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        errors.retain(|error| match &error.cause {
+            AssemblyCause::DuplicateQuantityName { name, spans } => !ambiguous_quantity_uses
+                .iter()
+                .any(|(used_name, candidates)| name == used_name && spans == candidates),
+            _ => true,
+        });
         if !errors.is_empty() {
             return refuse(errors);
         }
@@ -5659,6 +5729,11 @@ impl PackageDeclarations {
             unit.objects
                 .iter()
                 .map(|object| (object.name.name.clone(), object.name.span)),
+        );
+        declared_type_spans.extend(
+            unit.aliases
+                .iter()
+                .map(|alias| (alias.name.name.clone(), alias.name.span)),
         );
         // FR-094: generated roots for selected model declarations are located
         // at the source `model` selection that admits their package.
@@ -6801,6 +6876,7 @@ fn state_graph_claims(
 /// declaration of the unit; a second declaration for one alias refuses at
 /// itself, naming every declaration of the alias. A `when` predicate's
 /// `self` is the one object type the model's populations range over.
+#[implements("FR-480-AC-22")]
 fn terminal_declarations(
     forms: Vec<TerminalDeclarationForm>,
     resolve: &Resolve<'_>,
@@ -6845,16 +6921,22 @@ fn terminal_declarations(
             ));
             continue;
         };
+        // Two units may bind one alias to two packages, so a second
+        // declaration is one for the same alias on the same package
+        // (FR-480-AC-22).
+        let same_model = |other: &TerminalDeclarationForm| {
+            other.model.name == form.model.name
+                && spellings
+                    .selection(source_owners.get(&other.name.name), &other.model.name)
+                    .map(|other| &other.identity)
+                    == package.map(|package| &package.identity)
+        };
         let spans: Vec<Span> = forms
             .iter()
-            .filter(|other| other.model.name == form.model.name)
+            .filter(|other| same_model(other))
             .map(|other| other.span)
             .collect();
-        if forms
-            .iter()
-            .take(index)
-            .any(|earlier| earlier.model.name == form.model.name)
-        {
+        if forms.iter().take(index).any(same_model) {
             errors.push(error(
                 AssemblyCause::AmbiguousTerminal {
                     model: alias.to_owned(),
@@ -7426,8 +7508,8 @@ fn aggregate_parts(
         .chain(std::iter::once((AggregatePart::Threshold, &atom.threshold)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod dimensionless_tests;

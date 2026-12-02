@@ -931,19 +931,23 @@ impl CheckedRefinement {
         Ok(())
     }
 
-    /// The refinement node's structural id (FSpec FR-322): the declaring
-    /// unit's package, which need not own the concrete subject, and the
-    /// declaration path, the refinement's name. A declaration has one node,
-    /// so its ordinal is zero.
+    /// The refinement node's structural id (FSpec FR-322, FR-375): the
+    /// declaring unit's package, which need not own the concrete subject,
+    /// and the derived path `["relation", "refinement", name]` over the
+    /// refinement's authored name. A declaration has one node, so its
+    /// ordinal is zero.
+    #[implements("FSpec-FR-322-AC-200")]
     fn v2_identity(
         &self,
         concrete_subject: &NodeKey,
     ) -> Result<NodeKey, RefinementV2EncodingError> {
-        crate::check::declared_node_key(
+        crate::check::derived_node_key(
             self.package_name
-                .clone()
-                .unwrap_or_else(|| concrete_subject.package().to_owned()),
-            vec![self.name.clone()],
+                .as_deref()
+                .unwrap_or_else(|| concrete_subject.package()),
+            super::NodeTag::Relation,
+            "refinement",
+            vec![filament_exact::PathSegment::Text(self.name.clone())],
             0,
         )
         .map_err(RefinementV2EncodingError::Identity)
@@ -1217,6 +1221,9 @@ fn leaf_checked_term(
                     ("float64_bits", json!(format!("{value:016x}")))
                 }
                 LiteralValue::Quantity(value) => ("quantity", json!(spelled(value))),
+                LiteralValue::ClockBound(value) => {
+                    ("quantity", json!(super::node_key::quantity_spelling(value)))
+                }
                 LiteralValue::Text(value) => ("text", json!(value)),
                 LiteralValue::String(value) => ("string", json!(value)),
                 LiteralValue::Reference(value) => ("reference", json!(value)),
@@ -4692,7 +4699,7 @@ pub(crate) fn not_emitted(name: String, span: Span) -> SemanticCheckRefusal {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{
         CollectionKind, CollectionType, Identifier, NodeKey, OriginalDeclarationKey, PathSegment,

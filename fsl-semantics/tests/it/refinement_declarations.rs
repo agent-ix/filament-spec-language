@@ -712,7 +712,8 @@ pub(crate) fn only_refinement(graph: &CheckedGraph) -> &CheckedRefinement {
 }
 
 /// The V2 node of `refinement`, after asserting its key: the package the unit
-/// is checked under, a path from the authored name and ordinal 0. The
+/// is checked under, the path `["relation", "refinement", name]` (FSpec
+/// FR-375) and ordinal 0. The
 /// refinement's requirement occurrence names the same key.
 pub(crate) fn keyed_refinement_node(
     refinement: &CheckedRefinement,
@@ -722,7 +723,14 @@ pub(crate) fn keyed_refinement_node(
         .v2_emission()
         .expect("the checked refinement has a V2 node");
     assert_eq!(node.identity.package(), "fsl-semantics-integration-tests");
-    assert_eq!(node.identity.path(), [PathSegment::Text(name.to_owned())]);
+    assert_eq!(
+        node.identity.path(),
+        [
+            PathSegment::Text("relation".to_owned()),
+            PathSegment::Text("refinement".to_owned()),
+            PathSegment::Text(name.to_owned()),
+        ]
+    );
     assert_eq!(node.identity.ordinal(), 0);
     let occurrence = refinement
         .requirement_occurrence()

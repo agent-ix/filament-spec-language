@@ -34,6 +34,7 @@ use crate::graph_world::{
 };
 use crate::state_graph::{no_samples, reachable, run, system, AB};
 
+mod false_claim;
 mod mutation;
 
 /// Check `certificate` for `claim`'s instance bound to `over` over `world`
@@ -68,7 +69,8 @@ fn check_cancelled(
     cancel: &Cancel,
 ) -> TemporalCertificateCheck {
     let request = StateGraphCertificateRequest {
-        subject: world.subject(keys, UNLIMITED),
+        subject: fsl_analyze::analyze::checked_model_subject(&world.subject(keys, UNLIMITED))
+            .expect("the subject names its package"),
         claim: world.claim(claim),
         over,
     };
@@ -947,7 +949,8 @@ fn the_checker_refuses_no_initial_state_before_no_instance() {
         &[],
     );
     let request = StateGraphCertificateRequest {
-        subject: empty.subject(AB, UNLIMITED),
+        subject: fsl_analyze::analyze::checked_model_subject(&empty.subject(AB, UNLIMITED))
+            .expect("the subject names its package"),
         claim: empty.claim("ReachesTwo"),
         over,
     };

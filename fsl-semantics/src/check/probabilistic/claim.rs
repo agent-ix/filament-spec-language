@@ -67,6 +67,7 @@ use super::super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, horizon, CheckedFormula, CheckedInterval,
     FormulaNode, HorizonFault, IntervalReading,
 };
+use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
 use super::model::{literal, site_location, Pass, Site};
 use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
 use crate::family::CheckContext;
@@ -77,6 +78,9 @@ use filament_checked::model::domain_package::DomainPackageRef;
 /// A slot no local carries: a predicate has no `self`.
 const NO_SLOT: usize = usize::MAX;
 
+#[cfg(test)]
+mod package_formula_tests;
+
 /// The model a claim is over: the `model` alias it names, and the domain
 /// package the alias selects (FR-125). The subject is part of every claim's
 /// normal form.
@@ -86,6 +90,31 @@ pub struct ModelSubjectRef {
     pub alias: String,
     /// The domain package the alias selects.
     pub package: DomainPackageRef,
+}
+
+impl ModelSubjectRef {
+    /// Whether the operation of `model` with the declaration key `key` is an
+    /// operation of this subject's model: the subject's alias on the subject's
+    /// package. Two units may bind one
+    /// alias to two packages (FR-480 "Selections and imports"), so the alias
+    /// alone does not name the model.
+    #[implements("FR-480-AC-20")]
+    pub fn owns_operation(&self, model: &str, key: &DeclarationKey) -> bool {
+        self.owns(model, &key.package)
+    }
+
+    /// Whether `workload` is declared on this subject's model.
+    #[implements("FR-480-AC-20")]
+    pub fn owns_workload(&self, workload: &super::model::Workload) -> bool {
+        self.owns(workload.model(), workload.package())
+    }
+
+    /// Whether the model `alias` on the package `package` is this subject's
+    /// model, for a record that carries the two as its own parts.
+    #[implements("FR-480-AC-20")]
+    pub fn owns(&self, alias: &str, package: &str) -> bool {
+        alias == self.alias && package == self.package.identity
+    }
 }
 
 /// The scheduler a claim is stated under (ADR-024 PM-8).
@@ -182,20 +211,29 @@ enum PredicateBody {
         claim: OccurrenceKey,
         node: NodeKey,
     },
-    /// A clock-reading predicate, read only through its clock parts. Only
-    /// test support builds one until a claim predicate that reads a clock
-    /// has a package form.
-    #[cfg(feature = "test-support")]
+    /// A clock-reading predicate, read only through its clock parts.
     Clocked,
 }
 
 impl CheckedPredicate {
+    /// Retain an already typed package predicate and its owning claim.
+    /// No source body or source normal form is reconstructed.
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    pub fn of_package(claim: OccurrenceKey, node: NodeKey, slots: usize) -> Self {
+        Self {
+            body: PredicateBody::Package { claim, node },
+            slots,
+            slot_names: Vec::new(),
+            normal_form: None,
+            clock: None,
+        }
+    }
+
     /// The source-checked Boolean body, absent for an admitted package predicate.
     pub fn body(&self) -> Option<CheckedNode<'_>> {
         match &self.body {
             PredicateBody::Source(body) => Some(body.root()),
             PredicateBody::Package { .. } => None,
-            #[cfg(feature = "test-support")]
             PredicateBody::Clocked => None,
         }
     }
@@ -205,7 +243,6 @@ impl CheckedPredicate {
         match &self.body {
             PredicateBody::Package { node, .. } => Some(node),
             PredicateBody::Source(_) => None,
-            #[cfg(feature = "test-support")]
             PredicateBody::Clocked => None,
         }
     }
@@ -215,7 +252,6 @@ impl CheckedPredicate {
         match &self.body {
             PredicateBody::Package { claim, .. } => Some(claim),
             PredicateBody::Source(_) => None,
-            #[cfg(feature = "test-support")]
             PredicateBody::Clocked => None,
         }
     }
@@ -225,7 +261,6 @@ impl CheckedPredicate {
         match &self.body {
             PredicateBody::Source(body) => Some(body.evaluator_view()),
             PredicateBody::Package { .. } => None,
-            #[cfg(feature = "test-support")]
             PredicateBody::Clocked => None,
         }
     }
@@ -237,9 +272,8 @@ impl CheckedPredicate {
     }
 
     /// The convex parts of a predicate that reads a clock; `None` for one
-    /// that reads the discrete state only. A package predicate reads no
-    /// clock: the package form of a claim predicate is a Boolean expression
-    /// node (FSpec FR-640, FR-475), which has no clock read.
+    /// that reads the discrete state only, and for a predicate admitted from
+    /// a package, which no route evaluates from its clock parts.
     pub fn clock_parts(&self) -> Option<&[ClaimClockPart]> {
         self.clock.as_deref()
     }
@@ -263,10 +297,9 @@ impl CheckedPredicate {
 }
 
 /// Test support for the sampled route's clock-reading readers (FSpec FR-420
-/// "Windows on an idle tail"), which no checked claim reaches until a claim
-/// predicate that reads a clock has a package form: copies of checked
-/// claims, and clock-reading predicates built from checked data predicates
-/// and FR-230 clock constraints. No production route builds one.
+/// "Windows on an idle tail"): copies of checked claims, and clock-reading
+/// predicates built from checked data predicates and FR-230 clock
+/// constraints. No production route builds one this way.
 #[cfg(feature = "test-support")]
 impl CheckedPredicate {
     /// A copy of a source-checked predicate; `None` for a package or a
@@ -386,10 +419,52 @@ impl StatePredicate for CheckedPredicate {
 pub struct CheckedTemporalFormula {
     formula: CheckedFormula,
     conditions: BTreeMap<usize, CheckedPredicate>,
-    normal_form: Vec<u8>,
+    normal_form: Option<Vec<u8>>,
 }
 
 impl CheckedTemporalFormula {
+    /// Rebuild the shared formula arena with its package-owned predicates.
+    /// The complete atom map belongs to `claim`; no source body is retained.
+    /// Returns the formula and its checked step horizon.
+    ///
+    /// # Errors
+    ///
+    /// The package arena/horizon refusal, or `Shape` for a missing, extra,
+    /// source-backed or foreign-claim predicate.
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    pub fn of_package_form(
+        claim: &OccurrenceKey,
+        nodes: &[super::super::temporal_clause::PackageFormulaNode],
+        conditions: BTreeMap<usize, CheckedPredicate>,
+    ) -> Result<(Self, u64), super::super::temporal_clause::PackageClauseRefusal> {
+        use super::super::temporal_clause::{package_horizon, PackageClauseRefusal};
+        let (formula, _) = CheckedFormula::of_package_nodes(nodes)?;
+        let atoms = formula
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| matches!(node, FormulaNode::Holds { .. }).then_some(index))
+            .collect::<Vec<_>>();
+        if atoms.len() != conditions.len()
+            || atoms.iter().any(|index| {
+                conditions
+                    .get(index)
+                    .is_none_or(|predicate| predicate.package_claim() != Some(claim))
+            })
+        {
+            return Err(PackageClauseRefusal::Shape);
+        }
+        let horizon = package_horizon(formula.nodes())?;
+        Ok((
+            Self {
+                formula,
+                conditions,
+                normal_form: None,
+            },
+            horizon,
+        ))
+    }
+
     /// The checked formula.
     pub fn formula(&self) -> &CheckedFormula {
         &self.formula
@@ -765,7 +840,7 @@ pub struct PackageProbabilityClaimForm {
     pub declaration_index: usize,
     /// The model alias and selected domain package.
     pub subject: ModelSubjectRef,
-    /// The selected infinite-trace temporal profile.
+    /// The selected temporal profile, retaining bounded event semantics.
     pub profile: DefinitionRef,
     /// The selected scheduler.
     pub scheduler: ProbScheduler,
@@ -788,6 +863,20 @@ pub struct PackageProbabilityClaimForm {
 /// both package and source analysis.
 #[derive(Debug)]
 pub enum PackageProbabilityClaimBody {
+    /// An admitted exact form whose predicates already name package nodes.
+    Projected {
+        /// The existing shared claim data, without a reconstructed source body.
+        form: Box<ProbForm>,
+    },
+    /// A bounded step formula whose atoms evaluate from admitted package nodes.
+    Formula {
+        /// The shared checked formula and its package predicate handles.
+        formula: CheckedTemporalFormula,
+        /// The independently read closed-interval horizon.
+        horizon: u64,
+        /// The exact probability comparison.
+        bound: Bound,
+    },
     /// `probability op θ [eventually holds(P)]`.
     Eventually {
         /// The admitted predicate node.
@@ -831,7 +920,7 @@ impl CheckedProbabilisticClaim {
     /// Read an admitted exact claim without constructing a source body or
     /// checked graph. The caller supplies facts from the strict package
     /// reader and retains this claim in its owning probabilistic model.
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
     pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,
@@ -848,17 +937,22 @@ impl CheckedProbabilisticClaim {
             time_unit,
             form,
         } = form;
-        let package_predicate = |node, slots| CheckedPredicate {
-            body: PredicateBody::Package {
-                claim: occurrence.clone(),
-                node,
-            },
-            slots,
-            slot_names: Vec::new(),
-            normal_form: None,
-            clock: None,
-        };
+        let package_predicate =
+            |node, slots| CheckedPredicate::of_package(occurrence.clone(), node, slots);
         let form = match form {
+            PackageProbabilityClaimBody::Projected { form } => *form,
+            PackageProbabilityClaimBody::Formula {
+                formula,
+                horizon,
+                bound,
+            } => ProbForm::Probability {
+                bound,
+                event: Event::Formula {
+                    formula,
+                    horizon,
+                    timed_horizon: None,
+                },
+            },
             PackageProbabilityClaimBody::Eventually {
                 predicate,
                 slots,
@@ -1205,6 +1299,23 @@ impl ClaimCx<'_> {
     }
 }
 
+/// The binders a claim predicate is typed over: the `over` parameter, then
+/// the `on each` binder.
+fn predicate_binders(claim: &ClaimCx<'_>) -> Vec<(String, ValueType)> {
+    let mut bound: Vec<(String, ValueType)> = claim
+        .over
+        .map(|over| (over.name.clone(), over.value_type.clone()))
+        .into_iter()
+        .collect();
+    if let Some(ClaimActivation::Each {
+        binder, value_type, ..
+    }) = claim.activation
+    {
+        bound.push((binder.clone(), (**value_type).clone()));
+    }
+    bound
+}
+
 /// `result`'s value, recording its refusal on `refusals`.
 fn keep<T>(
     refusals: &mut Vec<SemanticCheckRefusal>,
@@ -1427,14 +1538,73 @@ impl Pass<'_, '_> {
         })
     }
 
-    /// FSpec FR-420 "Windows on an idle tail": a claim predicate, `when`
-    /// guard or measure `A` that reads a clock can start its window at an
-    /// idle-tail stutter position. No checked claim carries such a predicate
-    /// yet (its package form is not specified), so the claim is refused
-    /// `unsupported_construct`/`not-yet-implemented` at the first such read.
-    /// A clock read in a measure's threshold is no predicate: it refuses
-    /// `invalid_timed_model`/`clock-read-outside-constraint` (FR-230).
+    /// The refusals of a clock read no claim position admits, checked before
+    /// the claim is typed: an `on each` guard that reads a clock (QSL-3703),
+    /// a predicate of a claim without an `over` binder, which has no object
+    /// whose clocks a `clock_predicate` constrains, and a clock read in a
+    /// measure's threshold, `invalid_timed_model`/
+    /// `clock-read-outside-constraint` (FR-230).
+    #[implements("FR-254-AC-13")]
+    #[implements("FR-254-AC-15")]
     fn clock_reading_predicate(&self, claim: &ClaimCx<'_>) -> Option<SemanticCheckRefusal> {
+        let thresholds = claim_thresholds(claim.form);
+        let guard = match &claim.form.activation {
+            ActivationForm::Each { when, .. } => when.as_ref(),
+            ActivationForm::Origin => None,
+        };
+        let predicate = claim
+            .expressions
+            .iter()
+            .filter(|expression| {
+                !thresholds
+                    .iter()
+                    .any(|threshold| std::ptr::eq(*threshold, **expression))
+            })
+            .filter(|expression| {
+                !matches!(
+                    claim.over.map(|over| &over.value_type),
+                    Some(ValueType::Reference(_))
+                ) || guard.is_some_and(|guard| std::ptr::eq(guard, **expression))
+            })
+            .find_map(|expression| self.unadmitted_clock_read(claim, expression));
+        // FR-230 "Clock constraints and guards": a threshold is a value the
+        // measure is compared with, never an atomic clock constraint, so a
+        // clock read there, through any binder a predicate reads one by, is
+        // a read outside a constraint.
+        predicate.or_else(|| {
+            thresholds.iter().find_map(|threshold| {
+                let span = self.clock_read(claim, threshold)?;
+                Some(SemanticCheckRefusal {
+                    location: claim.location(threshold).ok()?,
+                    cause: Box::new(CheckCause::Temporal(Box::new(
+                        TemporalCause::ClockReadOutsideConstraint { span },
+                    ))),
+                })
+            })
+        })
+    }
+
+    /// `unsupported_construct`/`not-yet-implemented` at the first clock read
+    /// of `expression`, at a position that admits none.
+    #[implements("FR-254-AC-15")]
+    fn unadmitted_clock_read(
+        &self,
+        claim: &ClaimCx<'_>,
+        expression: &ExpressionForm,
+    ) -> Option<SemanticCheckRefusal> {
+        let span = self.clock_read(claim, expression)?;
+        Some(SemanticCheckRefusal {
+            location: claim.location(expression).ok()?,
+            cause: Box::new(CheckCause::TimedNotChecked {
+                construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
+                span,
+            }),
+        })
+    }
+
+    /// The span of the first clock read of `expression`, through the claim's
+    /// `over` binder, its `on each` binder or a population binder.
+    fn clock_read(&self, claim: &ClaimCx<'_>, expression: &ExpressionForm) -> Option<Span> {
         let subject = claim.subject;
         let model = self.input.models.iter().find(|model| {
             model.alias() == Some(subject.alias.as_str())
@@ -1444,22 +1614,31 @@ impl Pass<'_, '_> {
             ValueType::Reference(object) => Some(object.clone()),
             _ => None,
         };
-        let binders: Vec<(String, EffectiveId)> = claim
+        let mut binders: Vec<(String, EffectiveId)> = claim
             .over
             .and_then(|over| Some((over.name.clone(), object_of(&over.value_type)?)))
             .into_iter()
             .collect();
-        // The `on each` binder is read by the guard alone.
-        let mut guard_binder = None;
-        let mut guard = None;
+        // The `on each` binder is read by the guard and by a threshold.
         if let ActivationForm::Each { parameter, when } = &claim.form.activation {
-            guard = when.as_ref();
-            guard_binder = super::super::type_form::resolve_form(
-                &self.input.scope.for_declaration(claim.claim()),
-                &parameter.value_type,
-            )
-            .ok()
-            .and_then(|value_type| Some((parameter.name.name.clone(), object_of(&value_type)?)));
+            let guards = when
+                .as_ref()
+                .is_some_and(|guard| std::ptr::eq(guard, expression));
+            let threshold = claim_thresholds(claim.form)
+                .iter()
+                .any(|threshold| std::ptr::eq(*threshold, expression));
+            if guards || threshold {
+                binders.extend(
+                    super::super::type_form::resolve_form(
+                        &self.input.scope.for_declaration(claim.claim()),
+                        &parameter.value_type,
+                    )
+                    .ok()
+                    .and_then(|value_type| {
+                        Some((parameter.name.name.clone(), object_of(&value_type)?))
+                    }),
+                );
+            }
         }
         // Without an `over` binder a claim reads objects only through a
         // population binder (`exists d in M::calls: d.x >= 2 ms`), which the
@@ -1467,74 +1646,21 @@ impl Pass<'_, '_> {
         let population = model
             .named_populations()
             .find_map(|population| population.members.first().cloned());
-        let thresholds = claim_thresholds(claim.form);
-        let predicate = claim
-            .expressions
+        let read = |binder: Option<&str>, object: &EffectiveId| {
+            super::super::timed_model::first_clock_read_of_binder(
+                expression,
+                binder,
+                model,
+                self.input.models,
+                self.input.clock_reading,
+                self.input.scope,
+                object,
+            )
+        };
+        binders
             .iter()
-            .filter(|expression| {
-                !thresholds
-                    .iter()
-                    .any(|threshold| std::ptr::eq(*threshold, **expression))
-            })
-            .find_map(|expression| {
-                let own = guard
-                    .is_some_and(|guard| std::ptr::eq(guard, *expression))
-                    .then_some(guard_binder.as_ref())
-                    .flatten();
-                let read = |binder: Option<&str>, object: &EffectiveId| {
-                    let span = super::super::timed_model::first_clock_read_of_binder(
-                        expression,
-                        binder,
-                        model,
-                        self.input.models,
-                        self.input.clock_reading,
-                        self.input.scope,
-                        object,
-                    )?;
-                    Some(SemanticCheckRefusal {
-                        location: claim.location(expression).ok()?,
-                        cause: Box::new(CheckCause::TimedNotChecked {
-                            construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
-                            span,
-                        }),
-                    })
-                };
-                binders
-                    .iter()
-                    .chain(own)
-                    .find_map(|(binder, object)| read(Some(binder), object))
-                    .or_else(|| read(None, population.as_ref()?))
-            });
-        // FR-230 "Clock constraints and guards": a threshold is a value the
-        // measure is compared with, never an atomic clock constraint, so a
-        // clock read there, through any binder a predicate reads one by, is
-        // a read outside a constraint.
-        predicate.or_else(|| {
-            thresholds.iter().find_map(|threshold| {
-                let read = |binder: Option<&str>, object: &EffectiveId| {
-                    super::super::timed_model::first_clock_read_of_binder(
-                        threshold,
-                        binder,
-                        model,
-                        self.input.models,
-                        self.input.clock_reading,
-                        self.input.scope,
-                        object,
-                    )
-                };
-                let span = binders
-                    .iter()
-                    .chain(guard_binder.as_ref())
-                    .find_map(|(binder, object)| read(Some(binder), object))
-                    .or_else(|| read(None, population.as_ref()?))?;
-                Some(SemanticCheckRefusal {
-                    location: claim.location(threshold).ok()?,
-                    cause: Box::new(CheckCause::Temporal(Box::new(
-                        TemporalCause::ClockReadOutsideConstraint { span },
-                    ))),
-                })
-            })
-        })
+            .find_map(|(binder, object)| read(Some(binder), object))
+            .or_else(|| read(None, population.as_ref()?))
     }
 
     /// Resolve and type an `on each` trigger and its optional Boolean guard.
@@ -1725,7 +1851,7 @@ impl Pass<'_, '_> {
                         span: name.span,
                     })
                 })?;
-                if workload.model() != subject.alias {
+                if !subject.owns_workload(workload) {
                     return Err(refusal(ProbabilisticCause::ForeignWorkload {
                         claim,
                         workload: name.name.clone(),
@@ -2269,6 +2395,13 @@ impl Pass<'_, '_> {
             let TemporalNodeForm::Holds { condition, .. } = node else {
                 continue;
             };
+            // A formula's atom is a term of the `temporal` node, which has no
+            // package form for a clock read (FSpec FR-640 admits a
+            // `clock_predicate` at its claim body positions alone).
+            if let Some(refused) = self.unadmitted_clock_read(claim, condition) {
+                refusals.push(refused);
+                continue;
+            }
             if let Some(predicate) = keep(refusals, self.predicate(claim, condition, cx, nodes)) {
                 conditions.insert(id.index(), predicate);
             }
@@ -2329,7 +2462,7 @@ impl Pass<'_, '_> {
             CheckedTemporalFormula {
                 formula: checked,
                 conditions,
-                normal_form: encode_event(formula, claim.binder()),
+                normal_form: Some(encode_event(formula, claim.binder())),
             },
             horizon,
             timed_horizon,
@@ -2614,7 +2747,10 @@ impl Pass<'_, '_> {
             .rewards
             .iter()
             .filter(|reward| {
-                reward.name() == name && reward.operation().model() == claim.subject.alias
+                reward.name() == name
+                    && claim
+                        .subject
+                        .owns_operation(reward.operation().model(), reward.operation().key())
             })
             .map(|reward| match reward.value_type() {
                 ValueType::Quantity(unit) => RewardValue::Quantity(unit.clone()),
@@ -2641,6 +2777,7 @@ impl Pass<'_, '_> {
     /// A state predicate, `holds(P)`'s `P`: a Boolean clause over the claim's
     /// `over` parameter, typed as an invariant body is, reading no `self`.
     #[implements("FR-204-AC-19")]
+    #[implements("FR-254-AC-14")]
     fn predicate(
         &mut self,
         claim: &ClaimCx<'_>,
@@ -2649,18 +2786,91 @@ impl Pass<'_, '_> {
         nodes: &mut u64,
     ) -> Result<CheckedPredicate, SemanticCheckRefusal> {
         let location = claim.location(expression)?;
-        let bound: Vec<(String, ValueType)> = claim
-            .over
-            .map(|over| (over.name.clone(), over.value_type.clone()))
-            .into_iter()
-            .collect();
-        let mut bound = bound;
-        if let Some(ClaimActivation::Each {
-            binder, value_type, ..
-        }) = claim.activation
-        {
-            bound.push((binder.clone(), (**value_type).clone()));
+        let bound = predicate_binders(claim);
+        if let Some(parts) = self.clock_parts(claim, expression, cx)? {
+            let mut checked = Vec::with_capacity(parts.len());
+            for part in parts {
+                let data = match &part.data {
+                    None => None,
+                    Some(data) => Some(Box::new(self.data_predicate(
+                        claim,
+                        data,
+                        location.clone(),
+                        cx,
+                        nodes,
+                    )?)),
+                };
+                checked.push(ClaimClockPart {
+                    data,
+                    clocks: part.clocks,
+                });
+            }
+            return Ok(CheckedPredicate {
+                body: PredicateBody::Clocked,
+                slots: bound.len(),
+                slot_names: bound.into_iter().map(|(name, _)| name).collect(),
+                normal_form: Some(encode_predicate(&expression.expression, claim.binder())),
+                clock: Some(checked),
+            });
         }
+        self.data_predicate(claim, expression, location, cx, nodes)
+    }
+
+    /// The disjunctive form of `expression` over the `over` object's clocks
+    /// when it reads a clock, `None` when it reads none.
+    #[implements("FR-254-AC-14")]
+    fn clock_parts(
+        &mut self,
+        claim: &ClaimCx<'_>,
+        expression: &ExpressionForm,
+        cx: &mut CheckContext<'_, Scope>,
+    ) -> Result<Option<Vec<ClaimPartDraft>>, SemanticCheckRefusal> {
+        let input = self.input;
+        let Some(over) = claim.over else {
+            return Ok(None);
+        };
+        let ValueType::Reference(context) = &over.value_type else {
+            return Ok(None);
+        };
+        let Some(model) = input.models.iter().find(|model| {
+            model.alias() == Some(claim.subject.alias.as_str())
+                && model.selection().identity == claim.subject.package.identity
+        }) else {
+            return Ok(None);
+        };
+        let request = ClaimClockInput {
+            form: expression,
+            binder: &over.name,
+            context,
+            alias: &claim.subject.alias,
+            model,
+            models: input.models,
+            clock_reading: input.clock_reading,
+            scope: input.scope,
+            units: input.time_units,
+            source: input.time_source(&claim.subject.alias, &claim.subject.package.identity),
+            rational_bits: input.limits.rational_bits(),
+            nodes: input.limits.nodes(),
+            locate: &|_| None,
+        };
+        let location = claim.location(expression)?;
+        claim_clock_parts(&request, cx.meter).map_err(|cause| SemanticCheckRefusal {
+            location,
+            cause: Box::new(cause),
+        })
+    }
+
+    /// The Boolean predicate `form` over the claim's binders, typed at
+    /// `location`.
+    fn data_predicate(
+        &mut self,
+        claim: &ClaimCx<'_>,
+        form: &ExpressionForm,
+        location: Location,
+        cx: &mut CheckContext<'_, Scope>,
+        nodes: &mut u64,
+    ) -> Result<CheckedPredicate, SemanticCheckRefusal> {
+        let bound = predicate_binders(claim);
         let input = self.input;
         let named = NamedScope::of(
             input.models,
@@ -2687,7 +2897,7 @@ impl Pass<'_, '_> {
             self_slot: NO_SLOT,
             result_slot: None,
         });
-        let body = typer.infer(&expression.expression, Some(&ValueType::Boolean), &location)?;
+        let body = typer.infer(&form.expression, Some(&ValueType::Boolean), &location)?;
         if body.root().value_type() != &ValueType::Boolean {
             return Err(SemanticCheckRefusal {
                 location,
@@ -2708,7 +2918,7 @@ impl Pass<'_, '_> {
             body: PredicateBody::Source(body),
             slots,
             slot_names,
-            normal_form: Some(encode_predicate(&expression.expression, claim.binder())),
+            normal_form: Some(encode_predicate(&form.expression, claim.binder())),
             clock: None,
         })
     }
@@ -2717,6 +2927,7 @@ impl Pass<'_, '_> {
     /// (FR-186 "Events and measures", "Thresholds and units"). A quantity in
     /// another unit of the reward's dimension converts exactly (FSpec
     /// FR-142); one of another dimension refuses.
+    #[implements("FR-480-AC-20")]
     fn threshold(
         &mut self,
         claim: &ClaimCx<'_>,
@@ -2757,7 +2968,7 @@ impl Pass<'_, '_> {
             },
         };
         let body = input
-            .typer(nodes, cx)
+            .typer(nodes, cx, input.seen_by(claim.index))
             .infer(&expression.expression, hint.as_ref(), &location)
             // A `rational(n, d)` has no type to take where the measure is
             // not a fraction: that is a threshold of the wrong type.
@@ -2964,7 +3175,7 @@ impl Pass<'_, '_> {
                 node_bytes(b"fairness", &fairness),
                 over,
                 activation,
-                self.form_bytes(&claim.subject.alias, form)?,
+                self.form_bytes(claim.subject, form)?,
                 confidence,
             ],
         )))
@@ -3052,13 +3263,14 @@ impl Pass<'_, '_> {
         Ok(node_bytes(b"reference", &[key.node.as_bytes().to_vec()]))
     }
 
-    fn reward_bytes(&self, subject: &str, name: &Identifier) -> Vec<u8> {
+    fn reward_bytes(&self, subject: &ModelSubjectRef, name: &Identifier) -> Vec<u8> {
         let mut operations: Vec<Vec<u8>> = self
             .model
             .rewards
             .iter()
             .filter(|reward| {
-                reward.name() == name.as_str() && reward.operation().model() == subject
+                reward.name() == name.as_str()
+                    && subject.owns_operation(reward.operation().model(), reward.operation().key())
             })
             .map(|reward| reward.operation().key().node.as_bytes().to_vec())
             .collect();
@@ -3072,7 +3284,7 @@ impl Pass<'_, '_> {
         )
     }
 
-    fn weight_bytes(&self, subject: &str, weight: Option<&Weighting>) -> Vec<u8> {
+    fn weight_bytes(&self, subject: &ModelSubjectRef, weight: Option<&Weighting>) -> Vec<u8> {
         match weight {
             None => node_bytes(b"unweighted", &[]),
             Some(Weighting::Delay) => node_bytes(b"delay", &[]),
@@ -3082,7 +3294,7 @@ impl Pass<'_, '_> {
 
     fn fraction_bytes(
         &self,
-        subject: &str,
+        subject: &ModelSubjectRef,
         fraction: &FractionMeasure,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         let window = fraction.timed_window.as_ref().map_or_else(
@@ -3101,7 +3313,7 @@ impl Pass<'_, '_> {
 
     fn measure_bytes(
         &self,
-        subject: &str,
+        subject: &ModelSubjectRef,
         measure: &BoundedMeasure,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         Ok(match measure {
@@ -3156,7 +3368,12 @@ impl Pass<'_, '_> {
         })
     }
 
-    fn form_bytes(&self, subject: &str, form: &ProbForm) -> Result<Vec<u8>, SemanticCheckRefusal> {
+    #[implements("FR-186-AC-4")]
+    fn form_bytes(
+        &self,
+        subject: &ModelSubjectRef,
+        form: &ProbForm,
+    ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         Ok(match form {
             ProbForm::Probability { bound, event } => {
                 let event = match event {
@@ -3164,7 +3381,12 @@ impl Pass<'_, '_> {
                         formula, horizon, ..
                     } => node_bytes(
                         b"formula",
-                        &[formula.normal_form.clone(), horizon.to_be_bytes().to_vec()],
+                        &[
+                            formula.normal_form.clone().ok_or_else(|| {
+                                broken("a-package-formula-has-no-source-normal-form")
+                            })?,
+                            horizon.to_be_bytes().to_vec(),
+                        ],
                     ),
                     Event::Compare { measure, bound } => node_bytes(
                         b"compare",
@@ -3302,7 +3524,7 @@ fn conversion_limit(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod conversion_budget_tests {
     use super::*;
     use filament_exact::{Cancel, CancelCause, ScalarLimits};

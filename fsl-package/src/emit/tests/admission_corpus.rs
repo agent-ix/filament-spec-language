@@ -841,10 +841,6 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
     const NO_TAG: &str = "lowering builds no node of this tag";
     &[
         (
-            K::Expression(ExpressionForm::ClockPredicate),
-            "FSL lowers no clock-predicate expression node",
-        ),
-        (
             K::ScalarType(ScalarTypeForm::ClockReference),
             "FSL lowers no clock-reference type node",
         ),
@@ -1243,6 +1239,12 @@ fn every_emitted_node_family_is_admitted() {
             .or_default()
             .push("admitted by the typed timed-model writer (TC-367)".to_owned());
     }
+    // The timed-model writer writes a clock-reading claim predicate's node;
+    // its emitted-package test reads the result through I2.
+    classified
+        .entry(CheckedNodeKind::Expression(ExpressionForm::ClockPredicate))
+        .or_default()
+        .push("admitted by the typed timed-model writer (TC-709)".to_owned());
     // FSL assembles dimension equivalences for unit conversion but lowers no
     // node for one.
     classified
@@ -2274,7 +2276,11 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         assert_eq!(key.package(), "test/root");
         assert_eq!(
             key.path(),
-            [filament_exact::PathSegment::Text("R".to_owned())]
+            [
+                filament_exact::PathSegment::Text("relation".to_owned()),
+                filament_exact::PathSegment::Text("refinement".to_owned()),
+                filament_exact::PathSegment::Text("R".to_owned()),
+            ]
         );
         assert_eq!(key.ordinal(), 0);
     }

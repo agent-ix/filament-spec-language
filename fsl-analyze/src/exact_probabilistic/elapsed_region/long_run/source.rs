@@ -1,0 +1,1721 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Producer expansion of original Every/free region-corner positions.
+//!
+//! The graph keeps actual source regions, observations and current draws.
+//! Its construction grants neither a numerical envelope nor a source lock.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use ix_trace_rs::implements;
+
+use filament_exact::{
+    Cancel, Integer, IntegerDecimalBudget, ObjectReference, Rational, Reservation, Value,
+};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::simulation::model::{
+    ClockValuation, ModelKeyError, ModelSimState, ModelSystem, PredicateReading, TimedState,
+    TimedStop, TimedSystem,
+};
+use fsl_replay::{
+    DigitalTail, GeneralLongRunControl, ProbabilityDocumentError, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityProductKey, Schedule,
+};
+use fsl_semantics::check::{
+    CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler,
+    Weighting,
+};
+
+use super::super::super::super::{
+    ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
+};
+use super::{grid::Grid, Geometry};
+
+#[path = "source/key.rs"]
+mod key;
+
+#[path = "source/law_cell.rs"]
+mod law_cell;
+
+#[path = "source/planner.rs"]
+mod planner;
+
+/// Original timed subject and its already-derived source grid.
+pub(crate) struct Subject<'b, 's, 'm> {
+    pub(crate) timed: &'b TimedSystem<'s, 'm>,
+    pub(crate) claim: &'b CheckedProbabilisticClaim,
+    pub(crate) instance: Option<ModelInstance>,
+    pub(crate) binding: Option<&'b ObjectReference>,
+    pub(crate) grid: &'b Grid,
+}
+
+/// A physical source frame and its complete declared General stage.
+pub(super) struct Position {
+    pub(super) model: Rc<ModelSimState>,
+    pub(super) geometry: Geometry,
+    pub(super) control: GeneralLongRunControl,
+    pub(super) tail: DigitalTail,
+    pub(super) selected: Option<ModelTransition>,
+    pub(super) pending: Option<(Vec<Value>, Vec<u8>)>,
+}
+
+/// The whole source graph, before accepting-component or numerical reduction.
+pub(crate) struct Source {
+    pub(crate) product: ProbProduct,
+    pub(super) positions: Vec<Position>,
+    /// One full scheduled identity per current physical enabledness label.
+    pub(super) enabled: Vec<Vec<ModelTransition>>,
+    /// Actual post/qualified-idle observations only, indexed by product edge.
+    pub(super) observations: BTreeSet<usize>,
+    /// Source dead ends, awaiting original physical continuation classification.
+    pub(crate) dead: Vec<ProbStateId>,
+}
+
+impl Source {
+    #[implements("FR-921-AC-33")]
+    pub(crate) fn model_at(&self, state: ProbStateId) -> Option<&ModelSimState> {
+        self.positions
+            .get(state.index())
+            .map(|position| position.model.as_ref())
+    }
+
+    #[implements("FR-196-AC-31", "FR-921-AC-33")]
+    pub(crate) fn schedule_for(
+        &self,
+        state: ProbStateId,
+        choice: &ProductAction,
+    ) -> Option<&Schedule> {
+        let mut selected = None;
+        for edge in self.product.edges.iter().filter(|edge| {
+            edge.from == state
+                && super::super::super::super::unbounded::same_action(&edge.choice, choice)
+                && edge.probability > zero()
+        }) {
+            let GeneralLongRunControl::Operation { identity, .. } =
+                &self.positions.get(edge.to.index())?.control
+            else {
+                return None;
+            };
+            if selected.is_some_and(|previous| previous != identity.as_ref()) {
+                return None;
+            }
+            selected = Some(identity.as_ref());
+        }
+        selected
+    }
+    /// Original enabledness is read before component restriction. An actual
+    /// post fires its full selected identity; draw and dispatch markers do not.
+    #[implements("FR-924-AC-10", "FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    pub(crate) fn accepting_components(
+        &self,
+        meter: &mut filament_exact::Meter,
+        cancel: &Cancel,
+    ) -> Result<Vec<Vec<usize>>, crate::exact_probabilistic::FairProductError> {
+        use crate::exact_probabilistic::fair::{
+            source_fair_components_with_meter, SourceFairObligation,
+        };
+        use crate::exact_probabilistic::unbounded::{charge_refinement_work, Graph};
+        let graph = Graph::new(&self.product)?;
+        let actual_observation = |edge: &ProbEdge| {
+            matches!(
+                self.positions[edge.from.index()].control,
+                GeneralLongRunControl::Operation { .. }
+            ) || matches!(edge.choice, ProductAction::IdleObserve)
+        };
+        for (index, edge) in self.product.edges.iter().enumerate() {
+            charge_refinement_work(meter, cancel)?;
+            if self.observations.contains(&index) != actual_observation(edge) {
+                return Err(crate::exact_probabilistic::FairProductError::InvalidForm);
+            }
+        }
+        let mut obligations = Vec::new();
+        for constraint in &self.product.fairness {
+            charge_refinement_work(meter, cancel)?;
+            let operation = self
+                .product
+                .fairness_operations
+                .iter()
+                .find(|mapping| &mapping.operation == constraint.operation())
+                .ok_or(crate::exact_probabilistic::FairProductError::MissingOperation)?;
+            let mut identities = BTreeSet::new();
+            let whole = constraint.granularity()
+                == filament_semantic_value::fairness::FairnessGranularity::Whole;
+            if !whole {
+                for enabled in &self.enabled {
+                    for identity in enabled {
+                        charge_refinement_work(meter, cancel)?;
+                        if identity.operation() == operation.text {
+                            identities.insert(identity);
+                        }
+                    }
+                }
+            }
+            let targets: Vec<Option<&ModelTransition>> = if whole {
+                vec![None]
+            } else {
+                identities.into_iter().map(Some).collect()
+            };
+            for target in targets {
+                let matches = |identity: &ModelTransition| {
+                    identity.operation() == operation.text
+                        && target.is_none_or(|target| target == identity)
+                };
+                let mut enabled = Vec::new();
+                let mut fired = Vec::new();
+                for state in self.product.ids() {
+                    charge_refinement_work(meter, cancel)?;
+                    let mut active = false;
+                    for identity in &self.enabled[state.index()] {
+                        charge_refinement_work(meter, cancel)?;
+                        active |= matches(identity);
+                    }
+                    enabled.push(Some(active));
+                    let selected = self.positions[state.index()]
+                        .selected
+                        .as_ref()
+                        .is_some_and(matches);
+                    let mut actions = Vec::new();
+                    for choice in &graph.choices[state.index()] {
+                        let mut observed = false;
+                        for edge in &choice.edges {
+                            charge_refinement_work(meter, cancel)?;
+                            observed |= actual_observation(edge);
+                        }
+                        actions.push(selected && observed);
+                    }
+                    fired.push(actions);
+                }
+                obligations.push(SourceFairObligation {
+                    kind: constraint.kind(),
+                    enabled,
+                    fired,
+                });
+            }
+        }
+        let components =
+            source_fair_components_with_meter(&self.product, &obligations, meter, cancel)?;
+        let mut accepting = Vec::new();
+        for component in components {
+            let members: BTreeSet<_> = component.iter().copied().collect();
+            let mut elapsed = false;
+            let mut observed = false;
+            for state in &component {
+                for choice in &graph.choices[*state] {
+                    let mut internal = true;
+                    for edge in &choice.edges {
+                        charge_refinement_work(meter, cancel)?;
+                        internal &= members.contains(&edge.to.index());
+                    }
+                    if !internal {
+                        continue;
+                    }
+                    for edge in &choice.edges {
+                        charge_refinement_work(meter, cancel)?;
+                        elapsed |= edge.elapsed > zero();
+                        observed |= actual_observation(edge);
+                    }
+                }
+            }
+            if elapsed && observed {
+                accepting.push(component);
+            }
+        }
+        Ok(accepting)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Error {
+    Document(ProbabilityDocumentError),
+    Timed(TimedStop),
+    Product(ProductRefusal),
+    Kernel(super::super::super::super::reset_long_run::BuildError),
+}
+
+impl From<super::super::super::super::reset_long_run::BuildError> for Error {
+    fn from(value: super::super::super::super::reset_long_run::BuildError) -> Self {
+        Self::Kernel(value)
+    }
+}
+
+impl From<ProbabilityDocumentError> for Error {
+    fn from(value: ProbabilityDocumentError) -> Self {
+        Self::Document(value)
+    }
+}
+impl From<TimedStop> for Error {
+    fn from(value: TimedStop) -> Self {
+        Self::Timed(value)
+    }
+}
+
+impl From<fsl_eval::simulation::ExpansionStop> for Error {
+    fn from(value: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Timed(TimedStop::Expansion(value))
+    }
+}
+
+struct Law {
+    identity: fsl_eval::simulation::model::ScheduledIdentity,
+    selected: ModelTransition,
+    schedule: Schedule,
+    draws: Vec<Draw>,
+}
+
+struct Draw {
+    transition: ModelTransition,
+    random: Vec<Value>,
+    probability: Rational,
+    posts: Vec<Position>,
+}
+
+struct Builder<'b, 's, 'm, 'a, K> {
+    system: &'s ModelSystem<'m>,
+    timed: &'b TimedSystem<'s, 'm>,
+    predicate: &'b CheckedPredicate,
+    binding: Option<&'b ObjectReference>,
+    instance: Option<ModelInstance>,
+    caps: &'b [u64],
+    scale: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &'b Cancel,
+    admission: ProbabilityKeyAdmission<'a>,
+    key: K,
+    source: Source,
+    known: BTreeMap<Vec<u8>, usize>,
+    pending: VecDeque<usize>,
+}
+
+impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+where
+    K: FnMut(
+        &Position,
+        &mut ProbabilityKeyAdmission<'a>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+{
+    #[implements("FR-203-AC-29", "FR-204-AC-45")]
+    fn work(&mut self, units: u64) -> Result<(), Error> {
+        self.admission
+            .work(units)
+            .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))
+    }
+
+    #[implements("FR-203-AC-29", "FR-204-AC-45")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), Error> {
+        self.admission
+            .reserve(bytes)
+            .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn ceiling(&self, limit: ProbabilityDocumentLimit, bound: usize, actual: usize) -> Error {
+        ProbabilityDocumentError::Limit {
+            limit,
+            bound: u64::try_from(bound).unwrap_or(u64::MAX),
+            actual: u64::try_from(actual).unwrap_or(u64::MAX),
+        }
+        .into()
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn intern(&mut self, position: Position) -> Result<usize, Error> {
+        self.work(1)?;
+        let key = (self.key)(&position, &mut self.admission)?;
+        if let Some(id) = self.known.get(key.as_bytes()) {
+            return Ok(*id);
+        }
+        let id = self.source.positions.len();
+        if id >= self.limits.states {
+            return Err(self.ceiling(
+                ProbabilityDocumentLimit::States,
+                self.limits.states,
+                id.saturating_add(1),
+            ));
+        }
+        self.reserve(
+            std::mem::size_of::<Position>()
+                + std::mem::size_of::<ProbKey>()
+                + key.as_bytes().len().saturating_mul(3),
+        )?;
+        let held = position.control.held();
+        self.known.insert(key.as_bytes().to_vec(), id);
+        self.source.product.states.push(ProbKey {
+            binding: self.instance.clone(),
+            model: key.as_bytes().to_vec(),
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: Some(key),
+            activation_binding: None,
+        });
+        self.source.product.labels.push(vec![held]);
+        self.source.positions.push(position);
+        self.source.enabled.push(Vec::new());
+        self.pending.push_back(id);
+        Ok(id)
+    }
+
+    #[implements("FR-196-AC-30", "FR-204-AC-45")]
+    fn edge(
+        &mut self,
+        target: Position,
+        actual: bool,
+        row: impl FnOnce(ProbStateId) -> ProbEdge,
+    ) -> Result<(), Error> {
+        let next = self.source.product.edges.len().saturating_add(1);
+        if next > self.limits.edges {
+            return Err(self.ceiling(ProbabilityDocumentLimit::Edges, self.limits.edges, next));
+        }
+        self.reserve(std::mem::size_of::<ProbEdge>())?;
+        let to = self.intern(target)?;
+        let index = self.source.product.edges.len();
+        if actual {
+            self.source.observations.insert(index);
+        }
+        self.source.product.edges.push(row(ProbStateId(to)));
+        Ok(())
+    }
+
+    #[implements("FR-203-AC-29", "FR-204-AC-45")]
+    fn key_at(&mut self, at: usize) -> Result<ProbabilityProductKey, Error> {
+        let length = self.source.product.states[at]
+            .certificate_state
+            .as_ref()
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
+            .as_bytes()
+            .len();
+        self.reserve(length)?;
+        self.work(u64::try_from(length).unwrap_or(u64::MAX))?;
+        Ok(self.source.product.states[at]
+            .certificate_state
+            .as_ref()
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
+            .clone())
+    }
+
+    #[implements("FR-196-AC-30", "FSpec-FR-725-AC-16")]
+    fn read(&mut self, state: &TimedState) -> Result<bool, Error> {
+        self.work(1)?;
+        let readings = self.timed.claim_readings_bound_with_cancel(
+            state,
+            &[(self.predicate, self.binding, Vec::new())],
+            self.cancel,
+        )?;
+        match readings.first() {
+            Some(reading) => match reading.at(state.clocks()) {
+                PredicateReading::True => Ok(true),
+                PredicateReading::False => Ok(false),
+                PredicateReading::Undefined { cause, .. } => {
+                    Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
+                }
+                PredicateReading::Refused(outcome) => {
+                    Err(Error::Product(ProductRefusal::PredicateRefused(outcome)))
+                }
+            },
+            None => Err(ProbabilityDocumentError::MalformedMember("predicate_states").into()),
+        }
+    }
+
+    #[implements("FR-196-AC-28", "FR-196-AC-30")]
+    fn post_action(
+        &mut self,
+        from: usize,
+        target: Position,
+        elapsed: Rational,
+        actual: bool,
+        identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
+    ) -> Result<(), Error> {
+        let key = (self.key)(&target, &mut self.admission)?;
+        let action = ProductAction::PostState(Box::new(ProbKey {
+            binding: self.instance.clone(),
+            model: key.as_bytes().to_vec(),
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: Some(key),
+            activation_binding: None,
+        }));
+        self.edge(target, actual, |to| ProbEdge {
+            from: ProbStateId(from),
+            to,
+            choice: action,
+            action: identity,
+            draw: None,
+            probability: one(),
+            elapsed,
+            rewards: Vec::new(),
+        })
+    }
+}
+
+fn one() -> Rational {
+    Rational::from_integer(Integer::from(1_u64))
+}
+fn zero() -> Rational {
+    Rational::from_integer(Integer::from(0_u64))
+}
+
+impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+where
+    K: FnMut(
+        &Position,
+        &mut ProbabilityKeyAdmission<'a>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+{
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    fn enabled(&mut self, at: usize, laws: &[Law]) -> Result<(), Error> {
+        for law in laws {
+            self.reserve(law.selected.retained_bytes())?;
+            self.source.enabled[at].push(law.selected.clone());
+        }
+        Ok(())
+    }
+
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    fn selected(&mut self, at: usize) -> Result<ModelTransition, Error> {
+        let size = self.source.positions[at]
+            .selected
+            .as_ref()
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
+            .retained_bytes();
+        self.reserve(size)?;
+        Ok(self.source.positions[at]
+            .selected
+            .as_ref()
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
+            .clone())
+    }
+
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    fn identity(
+        &mut self,
+        law: &Law,
+    ) -> Result<fsl_eval::simulation::model::ScheduledIdentity, Error> {
+        self.reserve(
+            std::mem::size_of::<fsl_eval::simulation::model::ScheduledIdentity>()
+                + law.selected.retained_bytes()
+                + law
+                    .identity
+                    .arguments
+                    .iter()
+                    .map(Value::retained_bytes)
+                    .sum::<usize>(),
+        )?;
+        Ok(law.identity.clone())
+    }
+
+    #[implements("FR-196-AC-30")]
+    fn expand_ready(&mut self, at: usize) -> Result<(), Error> {
+        let laws = self.laws(at)?;
+        self.enabled(at, &laws)?;
+        if self.source.positions[at].tail == DigitalTail::Running {
+            self.start_free(at, DigitalTail::Running, None)?;
+            if self.timed.is_quiescent(&self.source.positions[at].model)? {
+                let geometry = self.cloned_geometry(at)?;
+                let held = self.source.positions[at].control.held();
+                self.edge(
+                    Position {
+                        model: Rc::clone(&self.source.positions[at].model),
+                        geometry,
+                        control: GeneralLongRunControl::Ready { held },
+                        tail: DigitalTail::IdleReady,
+                        selected: None,
+                        pending: None,
+                    },
+                    false,
+                    |to| ProbEdge {
+                        from: ProbStateId(at),
+                        to,
+                        choice: ProductAction::EnterIdleTail,
+                        action: None,
+                        draw: None,
+                        probability: one(),
+                        elapsed: zero(),
+                        rewards: Vec::new(),
+                    },
+                )?;
+            }
+        } else {
+            self.start_free(at, DigitalTail::IdleReady, None)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-196-AC-29", "FR-196-AC-30")]
+    fn expand_free(&mut self, at: usize) -> Result<(), Error> {
+        let laws = self.laws(at)?;
+        self.enabled(at, &laws)?;
+        if self.source.positions[at].tail == DigitalTail::Running {
+            if self.timed.is_quiescent(&self.source.positions[at].model)? {
+                let geometry = self.cloned_geometry(at)?;
+                let ready = self.ready_reference(at)?;
+                let held = self.source.positions[at].control.held();
+                let target = Position {
+                    model: Rc::clone(&self.source.positions[at].model),
+                    geometry,
+                    control: GeneralLongRunControl::Free { held, ready },
+                    tail: DigitalTail::IdleDelayed,
+                    selected: None,
+                    pending: None,
+                };
+                self.edge(target, false, |to| ProbEdge {
+                    from: ProbStateId(at),
+                    to,
+                    choice: ProductAction::EnterIdleTail,
+                    action: None,
+                    draw: None,
+                    probability: one(),
+                    elapsed: zero(),
+                    rewards: Vec::new(),
+                })?;
+            }
+            for tie in self.complete_free_ties(at)? {
+                let geometry = self.cloned_geometry(at)?;
+                let ready = self.ready_reference(at)?;
+                let held = self.source.positions[at].control.held();
+                let target = Position {
+                    model: Rc::clone(&self.source.positions[at].model),
+                    geometry,
+                    control: GeneralLongRunControl::Fire {
+                        held,
+                        ready,
+                        given: Vec::new(),
+                        tie,
+                    },
+                    tail: DigitalTail::Running,
+                    selected: None,
+                    pending: None,
+                };
+                self.post_action(at, target, zero(), false, None)?;
+            }
+        } else if self.source.positions[at].tail == DigitalTail::IdleDelayed {
+            self.idle_observe(at)?;
+        }
+        self.free_waits(at)
+    }
+
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-43")]
+    fn expand_fire(&mut self, at: usize) -> Result<(), Error> {
+        let laws = self.laws(at)?;
+        self.enabled(at, &laws)?;
+        let (fire, remaining) = self.due(at)?;
+        for due in &remaining {
+            let Some(law) = laws.iter().find(|law| &law.schedule == due) else {
+                self.skip_due(at, &fire, &remaining, due)?;
+                continue;
+            };
+            for draw in &law.draws {
+                let geometry = self.cloned_geometry(at)?;
+                let physical_pre = self.key_at(at)?;
+                let identity = Schedule::read_canonical_with_budget(
+                    law.schedule.as_bytes(),
+                    IdentityLimits::default(),
+                    &mut self.admission,
+                    self.cancel,
+                )
+                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                let pending = self
+                    .system
+                    .pending_transition_key_bytes_with_budget(
+                        &law.selected,
+                        &draw.random,
+                        IdentityLimits::default(),
+                        &mut self.admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                self.reserve(
+                    law.selected.retained_bytes()
+                        + 2 * draw.random.iter().map(Value::retained_bytes).sum::<usize>(),
+                )?;
+                let target = Position {
+                    model: Rc::clone(&self.source.positions[at].model),
+                    geometry,
+                    control: GeneralLongRunControl::Operation {
+                        held: self.source.positions[at].control.held(),
+                        physical_pre,
+                        identity: Box::new(identity),
+                    },
+                    tail: DigitalTail::Running,
+                    selected: Some(law.selected.clone()),
+                    pending: Some((draw.random.clone(), pending)),
+                };
+                let choice = ProductAction::Identity(self.identity(law)?);
+                self.edge(target, false, |to| ProbEdge {
+                    from: ProbStateId(at),
+                    to,
+                    choice,
+                    action: None,
+                    draw: Some(draw.random.clone()),
+                    probability: draw.probability.clone(),
+                    elapsed: zero(),
+                    rewards: Vec::new(),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-43")]
+    fn expand_operation(&mut self, at: usize) -> Result<(), Error> {
+        let selected = self.selected(at)?;
+        let pending_length = self.source.positions[at]
+            .pending
+            .as_ref()
+            .ok_or(ProbabilityDocumentError::MalformedMember("pending"))?
+            .1
+            .len();
+        self.reserve(pending_length)?;
+        let expected = self.source.positions[at]
+            .pending
+            .as_ref()
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
+            .1
+            .clone();
+        let laws = self.laws(at)?;
+        self.enabled(at, &laws)?;
+        let mut law = laws
+            .into_iter()
+            .find(|law| law.selected == selected)
+            .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+        for draw in std::mem::take(&mut law.draws) {
+            let pending = self
+                .system
+                .pending_transition_key_bytes_with_budget(
+                    &selected,
+                    &draw.random,
+                    IdentityLimits::default(),
+                    &mut self.admission,
+                    self.cancel,
+                )
+                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+            if pending != expected {
+                continue;
+            }
+            let (fire, mut remaining) = self.due(at)?;
+            remaining.retain(|schedule| schedule != &law.schedule);
+            for mut post in draw.posts {
+                if remaining.is_empty() {
+                    self.finish_plan(&mut post)?;
+                } else {
+                    self.reserve(
+                        fire.as_bytes().len()
+                            + remaining
+                                .iter()
+                                .map(|schedule| {
+                                    std::mem::size_of::<Schedule>() + schedule.as_bytes().len()
+                                })
+                                .sum::<usize>(),
+                    )?;
+                    post.control = GeneralLongRunControl::Tied {
+                        held: post.control.held(),
+                        fire: fire.clone(),
+                        remaining: remaining.clone(),
+                    };
+                }
+                let identity = self.identity(&law)?;
+                self.post_action(at, post, zero(), true, Some(identity))?;
+            }
+            return Ok(());
+        }
+        Err(ProbabilityDocumentError::ObjectiveMismatch.into())
+    }
+}
+
+impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+where
+    K: FnMut(
+        &Position,
+        &mut ProbabilityKeyAdmission<'a>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+{
+    #[implements("FR-196-AC-25", "FR-204-AC-43")]
+    fn laws(&mut self, at: usize) -> Result<Vec<Law>, Error> {
+        let model = Rc::clone(&self.source.positions[at].model);
+        let geometry = self.cloned_geometry(at)?;
+        self.laws_in(&model, &geometry)
+    }
+
+    #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-43")]
+    fn laws_in(&mut self, model: &ModelSimState, geometry: &Geometry) -> Result<Vec<Law>, Error> {
+        use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
+        self.work(1)?;
+        let physical = self.representative_of(model, geometry)?;
+        let expansion = self.timed.guarded_expansion(physical.discrete())?;
+        if let Some(finding) = expansion.undefined {
+            return Err(Error::Timed(self.timed.undefined_stop(finding)));
+        }
+        if let Some(finding) = expansion.refused {
+            if let Some(cause) = self.cancel.tripped() {
+                return Err(ProbabilityDocumentError::Cancelled(cause).into());
+            }
+            let outcome = finding.refused_evaluation().ok_or_else(|| {
+                Error::Product(ProductRefusal::Internal(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "general-long-run",
+                        "refused-finding-has-evaluation",
+                    ),
+                ))
+            })?;
+            return Err(Error::Product(ProductRefusal::PredicateRefused(
+                outcome.clone(),
+            )));
+        }
+        let actions = self
+            .timed
+            .actions_with_budget(
+                physical.discrete(),
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.expansion_refusal(error)))?
+            .map_err(|error| Error::Product(ProductRefusal::UndecidedSuccessor(Box::new(error))))?;
+        let mut laws = Vec::new();
+        for action in actions {
+            let mut selected = BTreeSet::new();
+            for step in &expansion.steps {
+                self.work(1)?;
+                if !action.draws.iter().any(|draw| {
+                    draw.probability > zero() && data_prefix(step.transition(), &draw.transition)
+                }) {
+                    continue;
+                }
+                let identity = self
+                    .system
+                    .scheduled_transition(step.transition())
+                    .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+                self.reserve(identity.retained_bytes())?;
+                selected.insert(identity);
+            }
+            for selected in selected {
+                let bytes = self
+                    .system
+                    .pending_transition_key_bytes_with_budget(
+                        &selected,
+                        &[],
+                        IdentityLimits::default(),
+                        &mut self.admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                let schedule = Schedule::read_pending_with_budget(
+                    &bytes,
+                    IdentityLimits::default(),
+                    &mut self.admission,
+                    self.cancel,
+                )
+                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                let mut draws = Vec::new();
+                let mut any_post = false;
+                for draw in action.draws.iter().filter(|draw| draw.probability > zero()) {
+                    self.work(1)?;
+                    let full = selected_draw(self.system, &draw.transition, &selected)?;
+                    let mut posts = Vec::new();
+                    let mut distinct = BTreeSet::new();
+                    for step in expansion
+                        .steps
+                        .iter()
+                        .filter(|step| step.transition() == &full)
+                    {
+                        self.work(1)?;
+                        if !step.parts().iter().any(|part| {
+                            part.iter()
+                                .all(|constraint| constraint.holds(physical.clocks()))
+                        }) {
+                            continue;
+                        }
+                        let geometry = if geometry.region.caps().len() > geometry.live.len() {
+                            geometry.post_committed(
+                                self.timed,
+                                step,
+                                self.caps,
+                                self.scale,
+                                &mut self.admission,
+                            )?
+                        } else {
+                            geometry.post(
+                                self.timed,
+                                step,
+                                self.caps,
+                                self.scale,
+                                &mut self.admission,
+                            )?
+                        }
+                        .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
+                        let post = self.representative_of(step.post(), &geometry)?;
+                        if self.timed.broken_invariant(&post)?.is_some() {
+                            continue;
+                        }
+                        let held = self.read(&post)?;
+                        let position = Position {
+                            model: Rc::new(step.post().clone()),
+                            geometry,
+                            control: GeneralLongRunControl::Ready { held },
+                            tail: DigitalTail::Running,
+                            selected: None,
+                            pending: None,
+                        };
+                        let key = (self.key)(&position, &mut self.admission)?;
+                        self.reserve(key.as_bytes().len() + std::mem::size_of::<Position>())?;
+                        if distinct.insert(key.as_bytes().to_vec()) {
+                            posts.push(position);
+                        }
+                    }
+                    any_post |= !posts.is_empty();
+                    self.reserve(
+                        std::mem::size_of::<Draw>()
+                            + draw.random.iter().map(Value::retained_bytes).sum::<usize>(),
+                    )?;
+                    draws.push(Draw {
+                        transition: full,
+                        random: draw.random.clone(),
+                        probability: draw.probability.clone(),
+                        posts,
+                    });
+                }
+                if !any_post {
+                    continue;
+                }
+                if let Some(blocked) = draws.iter().find(|draw| draw.posts.is_empty()) {
+                    let raw = self
+                        .system
+                        .state_key_bytes_with_budget(
+                            physical.discrete(),
+                            IdentityLimits::default(),
+                            &mut self.admission,
+                            self.cancel,
+                        )
+                        .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                    let state = fsl_eval::simulation::StateKey::from_canonical_bytes(raw);
+                    return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
+                        fsl_eval::simulation::model::NotMarkov {
+                            state,
+                            transition: action.identity.clone(),
+                            drawn_transition: blocked.transition.clone(),
+                            random: blocked.random.clone(),
+                            post_states: 0,
+                            post_state_examples: Vec::new(),
+                        },
+                    ))));
+                }
+                self.reserve(std::mem::size_of::<Law>() + selected.retained_bytes())?;
+                laws.push(Law {
+                    identity: action.identity.clone(),
+                    selected,
+                    schedule,
+                    draws,
+                });
+            }
+        }
+        Ok(laws)
+    }
+}
+
+impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+where
+    K: FnMut(
+        &Position,
+        &mut ProbabilityKeyAdmission<'a>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+{
+    #[implements("FR-922-AC-14", "FR-204-AC-45")]
+    fn cloned_geometry(&mut self, at: usize) -> Result<Geometry, Error> {
+        let cells = self.source.positions[at].geometry.corner.len();
+        self.reserve(cells.saturating_mul(
+            std::mem::size_of::<super::super::super::super::region::Region>()
+                + 4 * std::mem::size_of::<usize>(),
+        ))?;
+        let old = &self.source.positions[at].geometry;
+        Ok(Geometry {
+            live: old.live.clone(),
+            region: old.region.clone(),
+            corner: old.corner.clone(),
+        })
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn ready_reference(&mut self, at: usize) -> Result<ProbabilityProductKey, Error> {
+        let key = match &self.source.positions[at].control {
+            GeneralLongRunControl::Free { ready, .. } => ready,
+            GeneralLongRunControl::Ready { .. } => self.source.product.states[at]
+                .certificate_state
+                .as_ref()
+                .expect("interned native key"),
+            GeneralLongRunControl::Given { .. }
+            | GeneralLongRunControl::Fire { .. }
+            | GeneralLongRunControl::Wait { .. }
+            | GeneralLongRunControl::Tied { .. }
+            | GeneralLongRunControl::Operation { .. } => {
+                return Err(ProbabilityDocumentError::MalformedMember("state").into());
+            }
+        };
+        let length = key.as_bytes().len();
+        self.reserve(length)?;
+        self.work(u64::try_from(length).unwrap_or(u64::MAX))?;
+        Ok(match &self.source.positions[at].control {
+            GeneralLongRunControl::Free { ready, .. } => ready.clone(),
+            GeneralLongRunControl::Ready { .. } => self.source.product.states[at]
+                .certificate_state
+                .as_ref()
+                .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
+                .clone(),
+            GeneralLongRunControl::Given { .. }
+            | GeneralLongRunControl::Fire { .. }
+            | GeneralLongRunControl::Wait { .. }
+            | GeneralLongRunControl::Tied { .. }
+            | GeneralLongRunControl::Operation { .. } => {
+                return Err(ProbabilityDocumentError::MalformedMember("state").into());
+            }
+        })
+    }
+
+    #[implements("FR-196-AC-30")]
+    fn start_free(
+        &mut self,
+        at: usize,
+        tail: DigitalTail,
+        action: Option<ProductAction>,
+    ) -> Result<(), Error> {
+        let mut geometry = self.cloned_geometry(at)?;
+        let mut caps = geometry.region.caps().to_vec();
+        let physical = geometry.live.len();
+        caps.push(1);
+        let mut origins = (0..physical).map(Some).collect::<Vec<_>>();
+        origins.push(None);
+        let (region, corner) = geometry
+            .region
+            .post_at_corner(&geometry.corner, &caps, &origins, &[(physical, 0)])
+            .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
+        geometry.region = region;
+        geometry.corner = corner;
+        let held = self.source.positions[at].control.held();
+        let ready = self.ready_reference(at)?;
+        let target = Position {
+            model: Rc::clone(&self.source.positions[at].model),
+            geometry,
+            control: GeneralLongRunControl::Free { held, ready },
+            tail,
+            selected: None,
+            pending: None,
+        };
+        match action {
+            Some(action) => self.edge(target, false, |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: action,
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed: zero(),
+                rewards: Vec::new(),
+            }),
+            None => self.post_action(at, target, zero(), false, None),
+        }
+    }
+
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
+    fn representative_of(
+        &mut self,
+        model: &ModelSimState,
+        geometry: &Geometry,
+    ) -> Result<TimedState, Error> {
+        let count = self.timed.places().len();
+        let ranks = u64::try_from(geometry.corner.len())
+            .ok()
+            .and_then(|value| value.checked_add(1))
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        if geometry
+            .region
+            .caps()
+            .iter()
+            .any(|cap| cap.checked_mul(ranks).is_none())
+        {
+            return Err(ProbabilityDocumentError::KeySizeOverflow.into());
+        }
+        self.reserve(count.saturating_mul(std::mem::size_of::<Rational>()))?;
+        let mut values = vec![zero(); count];
+        for (slot, (numerator, denominator)) in
+            geometry.live.iter().zip(geometry.region.representative())
+        {
+            let value = Rational::new(
+                Integer::from(numerator),
+                Integer::from_big(
+                    num_bigint::BigInt::from(denominator) * num_bigint::BigInt::from(self.scale),
+                ),
+            )
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("clocks"))?;
+            super::check_scalar(value.numerator().as_big().bits(), self.limits.scalar_bits)?;
+            super::check_scalar(value.denominator().as_big().bits(), self.limits.scalar_bits)?;
+            values[*slot] = value;
+        }
+        Ok(TimedState::new(model.clone(), ClockValuation::new(values)))
+    }
+
+    #[implements("FR-922-AC-13", "FR-196-AC-30")]
+    fn wait_target(
+        &mut self,
+        at: usize,
+        region: super::super::super::super::region::Region,
+        corner: Vec<u64>,
+        unit: bool,
+    ) -> Result<(), Error> {
+        let mut geometry = self.cloned_geometry(at)?;
+        geometry.region = region;
+        geometry.corner = corner;
+        let model = Rc::clone(&self.source.positions[at].model);
+        let physical = self.representative_of(&model, &geometry)?;
+        if self.timed.broken_invariant(&physical)?.is_some() {
+            return Ok(());
+        }
+        let held = self.source.positions[at].control.held();
+        let ready = self.ready_reference(at)?;
+        let old_tail = self.source.positions[at].tail;
+        let tail = if old_tail == DigitalTail::Running {
+            old_tail
+        } else {
+            DigitalTail::IdleDelayed
+        };
+        let target = Position {
+            model,
+            geometry,
+            control: GeneralLongRunControl::Free { held, ready },
+            tail,
+            selected: None,
+            pending: None,
+        };
+        if unit {
+            let elapsed = one()
+                .div(&Rational::from_integer(Integer::from(self.scale)))
+                .ok_or(ProbabilityDocumentError::MalformedMember("scale"))?;
+            self.edge(target, false, |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: if old_tail == DigitalTail::Running {
+                    ProductAction::UnitDelay
+                } else {
+                    ProductAction::IdleDelay
+                },
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed,
+                rewards: Vec::new(),
+            })
+        } else {
+            self.post_action(at, target, zero(), false, None)
+        }
+    }
+
+    #[implements("FR-922-AC-13", "FR-196-AC-30")]
+    fn free_waits(&mut self, at: usize) -> Result<(), Error> {
+        if self.timed.is_urgent(&self.source.positions[at].model)? {
+            return Ok(());
+        }
+        let geometry = &self.source.positions[at].geometry;
+        let zero_move = geometry.region.successor_at_corner(&geometry.corner);
+        let unit_move = geometry.region.unit_corner(&geometry.corner);
+        if let Some(region) = zero_move {
+            let corner = self.source.positions[at].geometry.corner.clone();
+            self.wait_target(at, region, corner, false)?;
+        }
+        if let Some(corner) = unit_move {
+            let region = self.source.positions[at].geometry.region.clone();
+            self.wait_target(at, region, corner, true)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-196-AC-30", "FSpec-FR-725-AC-16")]
+    fn idle_observe(&mut self, at: usize) -> Result<(), Error> {
+        let old = &self.source.positions[at].geometry;
+        if old.region.places().last() != Some(&fsl_replay::ClockPlace::Saturated) {
+            return Ok(());
+        }
+        let dimensions = old.live.len();
+        let caps = old.region.caps()[..dimensions].to_vec();
+        let origins = (0..dimensions).map(Some).collect::<Vec<_>>();
+        let (region, corner) = old
+            .region
+            .post_at_corner(&old.corner, &caps, &origins, &[])
+            .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
+        let geometry = Geometry {
+            live: old.live.clone(),
+            region,
+            corner,
+        };
+        let model = Rc::clone(&self.source.positions[at].model);
+        let physical = self.representative_of(&model, &geometry)?;
+        let held = self.read(&physical)?;
+        self.edge(
+            Position {
+                model,
+                geometry,
+                control: GeneralLongRunControl::Ready { held },
+                tail: DigitalTail::IdleReady,
+                selected: None,
+                pending: None,
+            },
+            true,
+            |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: ProductAction::IdleObserve,
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed: zero(),
+                rewards: Vec::new(),
+            },
+        )
+    }
+}
+
+/// Build the original Every/free stage relation. Other scheduler/delay classes
+/// have different planners and are not admitted through this constructor.
+/// `key` is the shared native wire owner's caller-funded projection only.
+#[implements("FR-196-AC-30", "FR-204-AC-45")]
+pub(super) fn every_free<'b, 's, 'm, 'a, K>(
+    subject: Subject<'b, 's, 'm>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &'b Cancel,
+    admission: ProbabilityKeyAdmission<'a>,
+    key: K,
+) -> Result<Source, Error>
+where
+    K: FnMut(
+        &Position,
+        &mut ProbabilityKeyAdmission<'a>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+{
+    let Subject {
+        timed,
+        claim,
+        instance,
+        binding,
+        grid,
+    } = subject;
+    let system = timed.system();
+    let Grid { caps, scale } = grid;
+    let scale = *scale;
+    let ProbForm::LongRunFraction {
+        predicate,
+        weight: Some(Weighting::Delay),
+        ..
+    } = &claim.form
+    else {
+        return Err(Error::Product(ProductRefusal::TimedFormShape {
+            span: claim.span,
+            claim: claim.occurrence().cloned(),
+            member: claim.timed_form_member_path(),
+        }));
+    };
+    if !matches!(claim.scheduler, ProbScheduler::Every)
+        || !matches!(claim.activation, ClaimActivation::Origin)
+        || !matches!(
+            timed.source().source,
+            fsl_semantics::source::TimeSourceKind::Dense
+        )
+        || system.input().probabilistic.delays().iter().any(|delay| {
+            claim
+                .subject
+                .owns_operation(delay.operation().model(), delay.operation().key())
+        })
+    {
+        return Err(Error::Product(ProductRefusal::TimedFormShape {
+            span: claim.span,
+            claim: claim.occurrence().cloned(),
+            member: claim.timed_form_member_path(),
+        }));
+    }
+    if scale == 0 || caps.len() != timed.places().len() {
+        return Err(ProbabilityDocumentError::MalformedMember("clocks").into());
+    }
+    let fairness_operations = claim
+        .fairness
+        .iter()
+        .map(|constraint| {
+            system
+                .operation_text(
+                    constraint.operation().declaring_type(),
+                    constraint.operation().name(),
+                )
+                .map(
+                    |text| super::super::super::super::FairnessOperationIdentity {
+                        operation: constraint.operation().clone(),
+                        text: text.to_owned(),
+                    },
+                )
+                .ok_or(ProbabilityDocumentError::ObjectiveMismatch)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let source = Source {
+        product: ProbProduct {
+            states: Vec::new(),
+            kind: ProductKind::Mdp,
+            edges: Vec::new(),
+            initial: Vec::new(),
+            decided: Vec::new(),
+            labels: Vec::new(),
+            fairness_operations,
+            fairness: claim.fairness.clone(),
+        },
+        positions: Vec::new(),
+        enabled: Vec::new(),
+        observations: BTreeSet::new(),
+        dead: Vec::new(),
+    };
+    let mut builder = Builder {
+        system,
+        timed,
+        predicate,
+        binding,
+        instance,
+        caps,
+        scale,
+        limits,
+        cancel,
+        admission,
+        key,
+        source,
+        known: BTreeMap::new(),
+        pending: VecDeque::new(),
+    };
+    for (ordinal, initial) in timed.initial().into_iter().enumerate() {
+        builder.work(1)?;
+        let live = timed
+            .places()
+            .iter()
+            .enumerate()
+            .filter_map(|(at, place)| timed.live(place, initial.discrete()).then_some(at))
+            .collect::<Vec<_>>();
+        if live.iter().any(|at| {
+            initial
+                .clocks()
+                .get(*at)
+                .is_none_or(|value| !value.is_zero())
+        }) {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
+        }
+        let live_caps = live.iter().map(|at| caps[*at]).collect::<Vec<_>>();
+        let places = vec![fsl_replay::ClockPlace::Integer(0); live.len()];
+        let region = super::super::super::super::region::Region::of(&live_caps, &places)
+            .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
+        let held = builder.read(&initial)?;
+        let geometry = Geometry {
+            corner: vec![0; live.len()],
+            live,
+            region,
+        };
+        let position = Position {
+            model: Rc::new(initial.discrete().clone()),
+            geometry,
+            control: GeneralLongRunControl::Ready { held },
+            tail: DigitalTail::Running,
+            selected: None,
+            pending: None,
+        };
+        let at = builder.intern(position)?;
+        builder.source.product.initial.push((
+            u32::try_from(ordinal).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
+            builder.instance.clone(),
+            ProbStateId(at),
+        ));
+    }
+    while let Some(at) = builder.pending.pop_front() {
+        builder.work(1)?;
+        let start = builder.source.product.edges.len();
+        match &builder.source.positions[at].control {
+            GeneralLongRunControl::Ready { .. } => builder.expand_ready(at)?,
+            GeneralLongRunControl::Free { .. } => builder.expand_free(at)?,
+            GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. } => {
+                builder.expand_fire(at)?
+            }
+            GeneralLongRunControl::Operation { .. } => builder.expand_operation(at)?,
+            GeneralLongRunControl::Given { .. } | GeneralLongRunControl::Wait { .. } => {
+                return Err(ProbabilityDocumentError::MalformedMember("state").into());
+            }
+        }
+        if builder.source.product.edges.len() == start {
+            builder.source.dead.push(ProbStateId(at));
+        }
+    }
+    Ok(builder.source)
+}
+
+/// Construct keys from the original source owners without JSON staging.
+#[implements("FR-196-AC-28", "FR-196-AC-30", "FR-204-AC-45")]
+pub(crate) fn every_free_native<'b, 's, 'm, 'a>(
+    subject: Subject<'b, 's, 'm>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &'b Cancel,
+    mut admission: ProbabilityKeyAdmission<'a>,
+) -> Result<Source, Error> {
+    let timed = subject.timed;
+    let grid = subject.grid;
+    let keys = key::NativeKeys::new(
+        timed,
+        &grid.caps,
+        grid.scale,
+        subject.binding,
+        IdentityLimits::default(),
+        &mut admission,
+        cancel,
+    )?;
+    every_free(subject, limits, cancel, admission, |position, budget| {
+        keys.key(timed, position, budget, cancel)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// Both source states and metadata use their original native owners;
+    /// a clock-reading no-op and idle observation update the held letter.
+    #[trace("FR-196-AC-30", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_producer_source_observes_noop_clock_changes_and_qualified_idle() {
+        let package = crate::timed_world::document(&["x"], &[("observe", &[])]);
+        let body = format!(
+            "{}\n\
+            pre Observe using v on M::Call::observe {{ self.x = 2 ms }}\n\
+            post Observed using v on M::Call::observe {{ true }}\n\
+            probabilistic Q using inf on M over (c: M::Call) under every scheduler on origin {{\
+            long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(
+            &package,
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &body,
+        );
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("original source admits");
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let instance = system
+            .claim_bindings(
+                &claim
+                    .over
+                    .as_ref()
+                    .expect("the original over binding")
+                    .value_type,
+            )
+            .expect("the original population admits")
+            .into_instances()
+            .pop()
+            .expect("one original bound object");
+        let initial = timed.initial().pop().expect("one initial state");
+        let original_raw = system
+            .state_key(initial.discrete(), IdentityLimits::default())
+            .unwrap()
+            .0;
+        let reference = world.reference("c");
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1 << 24,
+            storage_bytes: 1 << 30,
+            states: 4096,
+            edges: 65_536,
+            scalar_bits: 4096,
+            accounting: system.meter_limits(),
+        };
+        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let grid = super::super::grid::derive(
+            &timed,
+            claim,
+            &fsl_replay::ExactProbLimits::default(),
+            &cancel,
+            &mut admission,
+        )
+        .expect("all original model and P constraints determine the grid");
+        assert_eq!(grid.scale, 1);
+        assert_eq!(grid.caps, vec![3]);
+        let source = every_free_native(
+            Subject {
+                timed: &timed,
+                claim,
+                instance: Some(instance),
+                binding: Some(&reference),
+                grid: &grid,
+            },
+            limits,
+            &cancel,
+            admission,
+        )
+        .expect("the complete original source relation through native metadata owners");
+        for position in &source.positions {
+            assert_eq!(
+                system
+                    .state_key(&position.model, IdentityLimits::default())
+                    .unwrap()
+                    .0,
+                original_raw,
+                "the original empty frame preserves every data field"
+            );
+        }
+        assert!(!source.product.states.is_empty());
+        assert!(source
+            .product
+            .edges
+            .iter()
+            .enumerate()
+            .any(|(at, edge)| source.observations.contains(&at)
+                && matches!(
+                    source.positions[edge.from.index()].control,
+                    GeneralLongRunControl::Operation { held: true, .. }
+                )
+                && matches!(
+                    source.positions[edge.to.index()].control,
+                    GeneralLongRunControl::Ready { held: false }
+                )));
+        assert!(source
+            .product
+            .edges
+            .iter()
+            .enumerate()
+            .any(|(at, edge)| source.observations.contains(&at)
+                && matches!(edge.choice, ProductAction::IdleObserve)
+                && source.positions[edge.from.index()].control.held()
+                && !source.positions[edge.to.index()].control.held()));
+        for (at, edge) in source
+            .product
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| edge.elapsed > zero())
+        {
+            assert!(!source.observations.contains(&at));
+            assert_eq!(
+                source.positions[edge.from.index()].control.held(),
+                source.positions[edge.to.index()].control.held(),
+                "accounting waits never read P"
+            );
+        }
+        for (at, position) in source.positions.iter().enumerate() {
+            if matches!(position.control, GeneralLongRunControl::Free { .. })
+                && position.tail == DigitalTail::Running
+            {
+                assert!(
+                    source
+                        .product
+                        .outgoing(ProbStateId(at))
+                        .iter()
+                        .any(|edge| matches!(edge.choice, ProductAction::EnterIdleTail)),
+                    "every quiescent partial wait retains its original idle continuation"
+                );
+            }
+        }
+        let accepting = source
+            .accepting_components(&mut meter, &cancel)
+            .expect("complete physical-region observation covers");
+        assert!(!accepting.is_empty());
+        assert!(
+            accepting.iter().all(|component| component
+                .iter()
+                .all(|state| !source.positions[*state].control.held())),
+            "a true virtual wait has no recurrent actual observation returning to true"
+        );
+        let predicate = source
+            .product
+            .labels
+            .iter()
+            .map(|labels| labels[0])
+            .collect::<Vec<_>>();
+        let solution = crate::exact_probabilistic::unbounded::decide_general_delay_long_run_mdp(
+            &source.product,
+            &predicate,
+            &accepting,
+            crate::exact_probabilistic::unbounded::UnboundedObjective::Max,
+            &fsl_replay::ExactProbLimits::default(),
+            &cancel,
+            &mut meter,
+        )
+        .expect("original observation acceptance removes the nonobserving true gain");
+        for (_, _, initial) in &source.product.initial {
+            assert_eq!(
+                solution.values[initial.index()],
+                crate::exact_probabilistic::unbounded::ExtRational::Finite(zero())
+            );
+        }
+    }
+
+    fn planner_source(operations: &[(&str, &str)]) -> Source {
+        let names = operations
+            .iter()
+            .map(|(name, _)| (*name, &[][..]))
+            .collect::<Vec<_>>();
+        let package = crate::timed_world::document(&["x"], &names);
+        let mut body = crate::timed_world::DENSE.to_owned();
+        for (name, guard) in operations {
+            body.push_str(&format!("\npre P_{name} using v on M::Call::{name} {{ {guard} }}\npost Q_{name} using v on M::Call::{name} {{ true }}\n"));
+        }
+        body.push_str("probabilistic Q using inf on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1,2) }\n");
+        let world = crate::timed_world::world(
+            &package,
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &body,
+        );
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("native timed source");
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let reference = world.reference("c");
+        let instance = system
+            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .unwrap()
+            .into_instances()
+            .pop()
+            .unwrap();
+        let cancel = Cancel::new();
+        let accounting = system.meter_limits();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1 << 24,
+            storage_bytes: 1 << 30,
+            states: 4096,
+            edges: 65_536,
+            scalar_bits: 4096,
+            accounting,
+        };
+        let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let grid = super::super::grid::derive(
+            &timed,
+            claim,
+            &fsl_replay::ExactProbLimits::default(),
+            &cancel,
+            &mut admission,
+        )
+        .expect("native source grid");
+        every_free_native(
+            Subject {
+                timed: &timed,
+                claim,
+                instance: Some(instance),
+                binding: Some(&reference),
+                grid: &grid,
+            },
+            limits,
+            &cancel,
+            admission,
+        )
+        .expect("whole original free source")
+    }
+
+    #[trace("FR-196-AC-29")]
+    #[test]
+    fn general_free_planner_cannot_drop_a_loser_whose_window_expired() {
+        let source = planner_source(&[("early", "self.x = 1 ms"), ("later", "self.x = 2 ms")]);
+        let initial = source.product.initial[0].2;
+        let ready = source.product.states[initial.index()]
+            .certificate_state
+            .as_ref()
+            .unwrap();
+        let fires = source
+            .positions
+            .iter()
+            .filter(|position| {
+                matches!(&position.control,
+            GeneralLongRunControl::Fire { ready: original, .. } if original == ready)
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !fires.is_empty(),
+            "the earlier complete race remains available"
+        );
+        assert!(
+            fires
+                .iter()
+                .all(|position| position.geometry.region.places()[0]
+                    == fsl_replay::ClockPlace::Integer(1)),
+            "late cannot win an original race whose mandatory early proposal is at 1"
+        );
+    }
+
+    #[trace("FR-196-AC-25", "FR-196-AC-29")]
+    #[test]
+    fn general_free_planner_keeps_forced_ties_and_each_original_order() {
+        let source = planner_source(&[("a", "self.x = 1 ms"), ("b", "self.x = 1 ms")]);
+        let initial = source.product.initial[0].2;
+        let ready = source.product.states[initial.index()]
+            .certificate_state
+            .as_ref()
+            .unwrap();
+        let fires = source
+            .positions
+            .iter()
+            .enumerate()
+            .filter(|(_, position)| {
+                matches!(&position.control,
+            GeneralLongRunControl::Fire { ready: original, .. } if original == ready)
+            })
+            .collect::<Vec<_>>();
+        assert!(!fires.is_empty(), "the forced original tie is feasible");
+        for (at, position) in fires {
+            let GeneralLongRunControl::Fire { tie, .. } = &position.control else {
+                unreachable!()
+            };
+            assert_eq!(
+                tie.len(),
+                2,
+                "neither singleton is a full proposal assignment"
+            );
+            let choices = source
+                .product
+                .outgoing(ProbStateId(at))
+                .iter()
+                .filter(|edge| matches!(edge.choice, ProductAction::Identity(_)))
+                .count();
+            assert_eq!(
+                choices, 2,
+                "Every retains both choices of first tied identity"
+            );
+        }
+        let tied = source
+            .positions
+            .iter()
+            .enumerate()
+            .filter(|(_, position)| matches!(position.control, GeneralLongRunControl::Tied { .. }))
+            .collect::<Vec<_>>();
+        assert!(
+            !tied.is_empty(),
+            "the second still-enabled identity stays due after the first actual post"
+        );
+        for (at, position) in tied {
+            let GeneralLongRunControl::Tied { remaining, .. } = &position.control else {
+                unreachable!()
+            };
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(
+                position.geometry.region.caps().len(),
+                position.geometry.live.len() + 1,
+                "the same COMMIT survives the first physical operation"
+            );
+            assert!(
+                source
+                    .product
+                    .outgoing(ProbStateId(at))
+                    .iter()
+                    .all(|edge| edge.elapsed.is_zero()),
+                "committed tied resolution admits no physical waiting or redraw"
+            );
+        }
+    }
+}

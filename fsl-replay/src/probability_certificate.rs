@@ -46,6 +46,7 @@ pub(crate) fn claims_match_evaluator(
 }
 
 mod bounded;
+mod bounded_monitor;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;
@@ -58,6 +59,10 @@ mod state_predicate;
 pub(crate) use bounded::probabilistic_formula_monitor_context;
 mod source;
 mod subject;
+pub(crate) use document::instances::{
+    replay_on_each_witness, replay_on_each_witness_with_work_scope,
+};
+pub(crate) use document::ModelKeyScope;
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
@@ -66,6 +71,8 @@ pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
+mod monitor_member;
+pub use monitor_member::MonitorMember;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
@@ -87,6 +94,26 @@ impl ProbabilityProductKey {
     /// The canonical product-state encoding.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    pub(crate) fn same_model_state_with_limits(
+        &self,
+        other: &Self,
+        limits: ProbabilityDocumentIoLimits,
+        cancel: &Cancel,
+        storage: &mut u64,
+    ) -> Result<bool, ProbabilityDocumentError> {
+        document::same_model_state_key(self, other, limits, cancel, storage)
+    }
+
+    pub(crate) fn same_product_key_with_limits(
+        &self,
+        other: &Self,
+        limits: ProbabilityDocumentIoLimits,
+        cancel: &Cancel,
+        storage: &mut u64,
+    ) -> Result<bool, ProbabilityDocumentError> {
+        document::same_product_key(self, other, limits, cancel, storage)
     }
 
     /// The key of an untimed model state whose claim control is absent: an
@@ -126,6 +153,24 @@ impl ProbabilityProductKey {
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
         document::activated_product_key(self, instance, phase, limits, cancel)
+    }
+
+    /// Set the original instance and phase through the existing activation
+    /// encoder, admitting parsing, staging and output against the same caller.
+    ///
+    /// # Errors
+    /// Original cancellation, caller denial, identity ceiling and allocator
+    /// causes are retained in the shared model-key error vocabulary.
+    #[implements("FR-196-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn with_activation_with_budget(
+        &self,
+        instance: &ObjectReference,
+        phase: ActivationPhase,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        document::activated_product_key_with_budget(self, instance, phase, identity, budget, cancel)
     }
 
     /// Construct the unbounded FR-196 key with caller byte/storage admission.
@@ -285,7 +330,7 @@ pub struct DigitalProductKeyInput {
     /// TS-5 tail control for the state.
     pub tail: DigitalTail,
     /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<Value>,
+    pub monitor: Option<MonitorMember>,
     /// The checked claim's exact measure accumulator, if present.
     pub accumulator: Option<Value>,
     /// The actual pending draw control, if present.
@@ -405,17 +450,19 @@ pub fn digital_probability_product_key(
             tail.tag()
         ]
     ]);
-    let product = json!([
-        "filament.probability-product-key/v1",
-        binding,
-        null,
-        null,
+    let product = Value::Array(vec![
+        json!("filament.probability-product-key/v1"),
+        binding.unwrap_or(Value::Null),
+        Value::Null,
+        Value::Null,
         model,
-        monitor,
-        accumulator,
-        pending
+        monitor.map_or(Value::Null, MonitorMember::into_value),
+        accumulator.unwrap_or(Value::Null),
+        pending.unwrap_or(Value::Null),
     ]);
-    canonical_json(&product).map(ProbabilityProductKey)
+    let key = canonical_json(&product).map(ProbabilityProductKey);
+    quire_canonical::drop_value(product);
+    key
 }
 
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
@@ -1303,7 +1350,18 @@ fn claim_workload<'a>(
             .input()
             .probabilistic
             .workload(name)
-            .filter(|workload| workload.model() == claim.subject.alias)
+            .filter(|workload| {
+                let package = workload
+                    .model_key()
+                    .or_else(|| {
+                        workload
+                            .operations()
+                            .first()
+                            .map(|(operation, _)| operation.key())
+                    })
+                    .map(|key| key.package.as_str());
+                package.is_some_and(|package| claim.subject.owns(workload.model(), package))
+            })
             .map(Some)
             .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
     }
@@ -1407,7 +1465,7 @@ pub(crate) fn check_claim_exact_reachability(
 /// Returns `ClaimNotBound` for an unassembled claim, or the typed identity
 /// error when the occurrence ordinal cannot be represented.
 #[implements("FR-201-AC-87")]
-pub fn probabilistic_claim_identity(
+pub(crate) fn probabilistic_claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
@@ -2967,6 +3025,9 @@ fn rational(value: i64) -> Rational {
 }
 
 #[cfg(test)]
+mod deep_monitor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -3239,7 +3300,7 @@ mod tests {
                 elapsed: 0,
             }),
             tail: DigitalTail::Running,
-            monitor: Some(json!(["deadline", "eventually", "pending"])),
+            monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
             accumulator: None,
             pending: None,
             elapsed: None,
@@ -3268,7 +3329,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline: Some(DigitalDeadlineKey { limit: 2, elapsed }),
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["deadline", "eventually", "pending"])),
+                monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed: None,
@@ -3668,7 +3729,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["measure", null, "inactive"])),
+                monitor: Some(json!(["measure", null, "inactive"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,
@@ -3713,7 +3774,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["fraction", null, "collecting"])),
+                monitor: Some(json!(["fraction", null, "collecting"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,

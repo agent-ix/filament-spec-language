@@ -146,6 +146,7 @@ pub fn run_trace_subject_clause(
     sources.push(checked.source().clone());
     sources.extend(checked.libraries().iter().cloned());
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &request.packages,
         model_limits: request.limits.model,
         provisions: Provisions {
@@ -205,6 +206,7 @@ pub struct PackageTraceSubjectRequest<'a> {
 pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> ClauseRunReport {
     let empty = DocumentProvision::default();
     let run = CompiledRun {
+        consequent_limits: None,
         packages: request.packages,
         model_limits: request.model_limits,
         provisions: Provisions {
@@ -757,11 +759,14 @@ fn decisive_aggregate(
         .keys()
         .filter_map(|(_, position)| (*position >= start && *position <= end).then_some(*position))
         .collect();
-    first_decisive_aggregate(
-        positions
-            .into_iter()
-            .map(|position| descend_false_formula(node, formula_node, position, atom_values)),
-    )
+    first_decisive_aggregate(positions.into_iter().map(|position| {
+        descend_false_formula(
+            node.clause().formula().nodes(),
+            formula_node,
+            position,
+            atom_values,
+        )
+    }))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -811,47 +816,79 @@ fn combine_or(left: FormulaDecision, right: FormulaDecision) -> FormulaDecision 
 }
 
 fn descend_false_formula(
-    node: &TemporalClauseNode,
+    nodes: &[FormulaNode],
     formula_node: SourceFormulaNodeId,
     position: u64,
     atom_values: &BTreeMap<(usize, u64), Option<bool>>,
 ) -> FormulaDecision {
-    let Some(formula) = node.clause().formula().nodes().get(formula_node.index()) else {
-        return FormulaDecision::Unknown;
-    };
-    match formula {
-        FormulaNode::Aggregate { .. } | FormulaNode::Holds { .. } => {
-            match atom_values.get(&(formula_node.index(), position)) {
-                Some(Some(true)) => FormulaDecision::True,
-                Some(Some(false)) => FormulaDecision::False(
-                    matches!(formula, FormulaNode::Aggregate { .. })
-                        .then_some((formula_node.index(), position)),
-                ),
-                Some(None) | None => FormulaDecision::Unknown,
-            }
-        }
-        FormulaNode::And(left, right) => {
-            let left_decision = descend_false_formula(node, *left, position, atom_values);
-            if matches!(left_decision, FormulaDecision::False(_)) {
-                return left_decision;
-            }
-            combine_and(
-                left_decision,
-                descend_false_formula(node, *right, position, atom_values),
-            )
-        }
-        FormulaNode::Or(left, right) => {
-            let left_decision = descend_false_formula(node, *left, position, atom_values);
-            if matches!(left_decision, FormulaDecision::True) {
-                return FormulaDecision::True;
-            }
-            combine_or(
-                left_decision,
-                descend_false_formula(node, *right, position, atom_values),
-            )
-        }
-        _ => FormulaDecision::Unknown,
+    /// One step of the walk, on an explicit heap stack so a formula of any
+    /// depth runs on a small native stack.
+    enum Step {
+        Decide(SourceFormulaNodeId),
+        /// The left operand of an `and` is decided; enter the right one
+        /// unless the left is already false.
+        AndRight(SourceFormulaNodeId),
+        /// The left operand of an `or` is decided; enter the right one
+        /// unless the left is already true.
+        OrRight(SourceFormulaNodeId),
+        CombineAnd,
+        CombineOr,
     }
+    let mut steps = vec![Step::Decide(formula_node)];
+    let mut decisions: Vec<FormulaDecision> = Vec::new();
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Decide(id) => {
+                let Some(formula) = nodes.get(id.index()) else {
+                    decisions.push(FormulaDecision::Unknown);
+                    continue;
+                };
+                match formula {
+                    FormulaNode::Aggregate { .. } | FormulaNode::Holds { .. } => {
+                        decisions.push(match atom_values.get(&(id.index(), position)) {
+                            Some(Some(true)) => FormulaDecision::True,
+                            Some(Some(false)) => FormulaDecision::False(
+                                matches!(formula, FormulaNode::Aggregate { .. })
+                                    .then_some((id.index(), position)),
+                            ),
+                            Some(None) | None => FormulaDecision::Unknown,
+                        });
+                    }
+                    FormulaNode::And(left, right) => {
+                        steps.push(Step::AndRight(*right));
+                        steps.push(Step::Decide(*left));
+                    }
+                    FormulaNode::Or(left, right) => {
+                        steps.push(Step::OrRight(*right));
+                        steps.push(Step::Decide(*left));
+                    }
+                    _ => decisions.push(FormulaDecision::Unknown),
+                }
+            }
+            Step::AndRight(right) => {
+                if !matches!(decisions.last(), Some(FormulaDecision::False(_))) {
+                    steps.push(Step::CombineAnd);
+                    steps.push(Step::Decide(right));
+                }
+            }
+            Step::OrRight(right) => {
+                if !matches!(decisions.last(), Some(FormulaDecision::True)) {
+                    steps.push(Step::CombineOr);
+                    steps.push(Step::Decide(right));
+                }
+            }
+            Step::CombineAnd | Step::CombineOr => {
+                let right = decisions.pop().unwrap_or(FormulaDecision::Unknown);
+                let left = decisions.pop().unwrap_or(FormulaDecision::Unknown);
+                decisions.push(if matches!(step, Step::CombineAnd) {
+                    combine_and(left, right)
+                } else {
+                    combine_or(left, right)
+                });
+            }
+        }
+    }
+    decisions.pop().unwrap_or(FormulaDecision::Unknown)
 }
 
 #[cfg(test)]
@@ -1896,5 +1933,38 @@ mod tests {
         );
         assert_eq!(report.disposition.category().as_str(), "refusal");
         assert_eq!(report.usage.evaluation_admissions, 0);
+    }
+}
+
+#[cfg(test)]
+mod deep_formula_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `descend_false_formula` decides a 100,000-deep `and`
+    /// chain on a 512 KiB stack, and short-circuits an `or` chain.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn descend_false_formula_walks_a_deep_formula_on_a_small_stack() {
+        const LEVELS: usize = 100_000;
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                // Node 0 is a constant (unknown to the walk); node `n` is
+                // `and(n - 1, 0)`, so the walk goes LEVELS deep to the left.
+                let mut nodes = vec![FormulaNode::Constant(true)];
+                for at in 1..=LEVELS {
+                    nodes.push(FormulaNode::And(
+                        SourceFormulaNodeId::from_arena_index(at - 1),
+                        SourceFormulaNodeId::from_arena_index(0),
+                    ));
+                }
+                let root = SourceFormulaNodeId::from_arena_index(LEVELS);
+                let decision = descend_false_formula(&nodes, root, 0, &BTreeMap::new());
+                assert_eq!(decision, FormulaDecision::Unknown);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

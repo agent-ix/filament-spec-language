@@ -783,6 +783,24 @@ fn a_source_object_package_reads_back_only_the_selected_models_rows() {
     let (mixed, document) =
         correspondence_unit(false, &format!("model M = \"test/orders\";\n{WIDGET}"));
     source_object_node(&wire(&mixed), "Widget");
+    let mixed_wire = wire(&mixed);
+    let model_correspondence = nodes(&mixed_wire)
+        .iter()
+        .find(|node| node["semantic_form"] == "model_correspondence")
+        .expect("the selected model emits a correspondence node");
+    assert_eq!(model_correspondence["body"]["term"], "model_correspondence");
+    assert_eq!(
+        model_correspondence["body"]["literal_types"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(model_correspondence["body"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|member| member["type_ref"].is_u64() && member["value"].is_string()));
     assert_eq!(
         identity_nodes(&read_correspondence(&mixed, &document)),
         n01_identity_nodes()

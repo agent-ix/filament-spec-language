@@ -6,6 +6,7 @@ use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 use super::node_source::{Callee, NodeSource};
 use crate::simulation::model::BodyReads;
@@ -57,8 +58,18 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.location(self.index)
     }
 
+    #[implements("FR-531-AC-71")]
+    fn runtime_position(self) -> Option<usize> {
+        self.projection.runtime_position(self.index)
+    }
+
     fn occurrence(self) -> Option<OccurrenceKey> {
         self.projection.occurrence(self.index).cloned()
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn occurrence_ref(self) -> Option<&'arena OccurrenceKey> {
+        self.projection.occurrence(self.index)
     }
 
     fn children(self) -> Vec<Self> {
@@ -72,6 +83,21 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
                 index,
             })
             .collect()
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
+        for index in self
+            .projection
+            .children(self.index)
+            .expect("projection node index is valid")
+        {
+            child(Self {
+                projection: self.projection,
+                index: *index,
+            })?;
+        }
+        Ok(())
     }
 
     fn callee(
@@ -299,6 +325,7 @@ pub(crate) fn package_term_reads(
 /// # Errors
 ///
 /// As [`package_operation_footprint`].
+#[implements("FR-337-AC-14")]
 pub(crate) fn package_guard_reads(
     projection: &fsl_package::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -332,6 +359,25 @@ pub(crate) fn package_node_reads(
     Ok(BodyReads {
         reads: fsl_semantics::source::footprint::derive_node_reads_over(
             types, model, name, parameters, receivers, root,
+        )?,
+        literals: fsl_semantics::source::footprint::reference_literals_of(root),
+    })
+}
+
+/// FR-216-AC-6: model reads of an admitted protocol predicate, with every
+/// object binder ranging over its complete declaring universe.
+#[implements("FR-216-AC-6")]
+pub(crate) fn package_slot_reads(
+    projection: &fsl_package::ReaderProtocolProjection,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    model: &fsl_semantics::model::state::StateModel,
+    name: &str,
+    parameters: &[(String, ValueType)],
+) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
+    let root = ReaderNode::root(projection);
+    Ok(BodyReads {
+        reads: fsl_semantics::source::footprint::derive_slot_reads_over(
+            types, model, name, parameters, root,
         )?,
         literals: fsl_semantics::source::footprint::reference_literals_of(root),
     })

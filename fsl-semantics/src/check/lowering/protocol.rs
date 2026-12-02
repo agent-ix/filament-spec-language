@@ -2372,7 +2372,7 @@ fn checked_slot_names<'n>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod requirement_key_tests {
     use super::*;
 

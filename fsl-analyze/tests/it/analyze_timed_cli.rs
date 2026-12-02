@@ -360,8 +360,7 @@ fn a_state_graph_claim_over_a_timed_subject_proves_on_zones() {
         .expect("a concrete witness path");
     assert_eq!(steps.len(), 1, "{item}");
     assert_eq!(
-        steps[0]["transition"]["operation"],
-        r#"{"node":"ix://test/timed/Call/send","package":"test/timed"}"#,
+        steps[0]["transition"]["operation"], "ix://test/timed/Call/send",
         "{item}"
     );
     assert_eq!(
@@ -869,13 +868,13 @@ fn an_unread_member_settles_unsupported_not_requires_bound() {
 }
 
 /// The operation's name in `step`'s transition, whose `operation` is its
-/// declaration identity text (FR-120); `-` when it is not one.
+/// `node` URI (FR-120, FSpec FR-181); `-` when it is not one.
 fn operation_name(step: &Value) -> String {
     step["transition"]["operation"]
         .as_str()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|identity| Some(identity["node"].as_str()?.rsplit('/').next()?.to_owned()))
-        .unwrap_or_else(|| "-".to_owned())
+        .and_then(|uri| uri.strip_prefix("ix://"))
+        .and_then(|node| node.rsplit('/').next())
+        .map_or_else(|| "-".to_owned(), str::to_owned)
 }
 
 /// The first two steps of `item`'s counterexample: each delay's numerator and

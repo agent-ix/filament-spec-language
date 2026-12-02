@@ -913,8 +913,15 @@ pub fn replay_timed_refinement_trace(
     payload: &TemporalCounterexample,
     exploration: &Limits,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    let timed = TimedSystem::new(&systems.concrete, refinement.concrete_model())
+    let model = refinement
+        .required_concrete_timed_model(systems.concrete.input())
         .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
+    let timed = TimedSystem::in_package(
+        &systems.concrete,
+        model.model(),
+        model.model_node().package(),
+    )
+    .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     replay_refinement_trace_with_time_source(refinement, systems, payload, exploration, &timed)
 }
 
@@ -1043,16 +1050,15 @@ fn replay_abstract_timed_failure(
     positions: &[Position],
     concrete_timed: &TimedSystem<'_, '_>,
 ) -> Result<Option<(RefinementFailure, Vec<ModelState>)>, ReplayRefusal> {
-    if systems
-        .abstract_system
-        .input()
-        .timed_model(refinement.abstract_model())
-        .is_none()
-    {
+    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input()) else {
         return Ok(None);
-    }
-    let timed = TimedSystem::new(&systems.abstract_system, refinement.abstract_model())
-        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
+    };
+    let timed = TimedSystem::in_package(
+        &systems.abstract_system,
+        timed_model.model(),
+        timed_model.model_node().package(),
+    )
+    .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     let zero = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
     let mut clocks = ClockValuation::new(vec![zero; timed.places().len()]);
     let Some(first) = positions.first() else {
@@ -2202,16 +2208,15 @@ fn timed_loop_segments(
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
 ) -> Result<TimedLoop, ReplayRefusal> {
-    if systems
-        .abstract_system
-        .input()
-        .timed_model(refinement.abstract_model())
-        .is_none()
-    {
+    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input()) else {
         return Ok(TimedLoop::Untimed);
-    }
-    let timed = TimedSystem::new(&systems.abstract_system, refinement.abstract_model())
-        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
+    };
+    let timed = TimedSystem::in_package(
+        &systems.abstract_system,
+        timed_model.model(),
+        timed_model.model_node().package(),
+    )
+    .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     // A terminal stutter waits forever; a loop of steps waits each delay.
     let delays: Vec<Option<filament_exact::Rational>> = if lasso.terminal_stutter {
         vec![None; loop_taken.len()]
@@ -2813,8 +2818,7 @@ fn abstract_enabled(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/support/refinement_cas.rs"]
-mod cas_fixture;
+use crate::refinement_cas as cas_fixture;
 
 #[cfg(test)]
 mod tests {

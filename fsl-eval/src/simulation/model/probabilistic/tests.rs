@@ -115,6 +115,331 @@ fn probability_work_scope_accumulates_real_expansions_on_source_and_package_rout
     });
 }
 
+#[trace("FR-226-AC-13")]
+#[test]
+fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
+    use crate::simulation::model::ExpansionLimits;
+    use crate::simulation::ExpansionLimit;
+    use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, LimitKind};
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop};
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>| {
+        let start = initial(&system);
+        let identities = |actions: Vec<super::Action>| {
+            actions
+                .into_iter()
+                .flat_map(|action| action.draws.into_iter().map(|draw| draw.transition))
+                .collect::<Vec<_>>()
+        };
+        let admitted = system.actions(&start).unwrap().unwrap();
+        assert_eq!(
+            admitted.len(),
+            2,
+            "{route}: native admitted operation control"
+        );
+        let expected = identities(admitted);
+        let request = Cancel::new();
+        let _counting = request.count_charges();
+        let mut limits = system.meter_limits();
+        limits.work_units = 0;
+        let denied = DiagnosticBudget::new(0, limits, &request);
+        let expansion = ExpansionLimits {
+            max_candidates: 1_000_000,
+        };
+        let system = system.for_diagnostics(&denied, expansion);
+        let stop = system
+            .actions(&start)
+            .expect_err("the first owed work charge is denied");
+        assert_eq!(
+            stop.limit,
+            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+        );
+        assert_eq!(denied.usage().work_units, 0);
+        let Some(DiagnosticStop::Budget(BudgetStop::Accounting(native))) =
+            system.take_diagnostic_stop()
+        else {
+            panic!("the diagnostic preserves the original native work denial");
+        };
+        assert_eq!(native.limit_kind, LimitKind::WorkUnits);
+        assert_eq!(native.limit, 0);
+        assert_eq!(native.consumed, 0);
+        assert!(native.next_charge > Integer::from(0_u64));
+
+        limits.work_units = 1_000_000;
+        let granted = DiagnosticBudget::new(0, limits, &request);
+        let system = system.for_diagnostics(&granted, expansion);
+        assert_eq!(
+            identities(system.actions(&start).unwrap().unwrap()),
+            expected,
+            "{route}"
+        );
+        let first = granted.usage().work_units;
+        assert!(
+            first > 0,
+            "{route}: native work was charged to the diagnostic owner"
+        );
+        assert_eq!(
+            identities(system.actions(&start).unwrap().unwrap()),
+            expected,
+            "{route}"
+        );
+        assert!(
+            granted.usage().work_units > first,
+            "{route}: invocation does not reset work"
+        );
+        let before_shared = granted.usage().work_units;
+        system.share_evaluation_meter(limits);
+        let mut visitor = super::super::walk::CandidateCount::visiting(Some(&request), &system);
+        visitor
+            .charge()
+            .expect("a diagnostic visitor retains the request's work owner");
+        assert_eq!(granted.usage().work_units, before_shared + 1);
+        assert_eq!(
+            identities(
+                system
+                    .actions_with_cancel(&start, &request)
+                    .unwrap()
+                    .unwrap()
+            ),
+            expected,
+            "{route}: an ordinary caller token cannot replace diagnostic ownership"
+        );
+        assert_eq!(request.charges(), 0);
+        assert_eq!(request.tripped(), None);
+        granted.cancel(CancelCause::Deadline);
+        let _stop = system
+            .actions(&start)
+            .expect_err("native candidate work polls diagnostic cancel");
+        assert_eq!(granted.cancellation_cause(), Some(CancelCause::Deadline));
+        assert_eq!(
+            system.take_diagnostic_stop(),
+            Some(BudgetStop::Cancelled(CancelCause::Deadline).into())
+        );
+        assert_eq!(request.cause(), None);
+        assert_eq!(request.tripped(), None);
+        assert_eq!(request.charges(), 0);
+        request.cancel(CancelCause::Requested);
+        let mut meter = system.evaluation_meter().with_cancel(request.clone());
+        assert!(meter
+            .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
+            .is_err());
+        assert_eq!(
+            request.tripped(),
+            None,
+            "an expression meter retains diagnostic cancellation"
+        );
+        let mut visitor = super::super::walk::CandidateCount::visiting(Some(&request), &system);
+        visitor
+            .charge()
+            .expect_err("a native visitor uses diagnostic cancellation authority");
+        assert_eq!(
+            system.take_diagnostic_stop(),
+            Some(BudgetStop::Cancelled(CancelCause::Deadline).into()),
+            "the diagnostic owner's first cancellation remains authoritative"
+        );
+        assert_eq!(
+            request.tripped(),
+            None,
+            "the visitor never polls the verdict token"
+        );
+        assert_eq!(request.charges(), 0);
+    };
+    exercise("source", world.system());
+    through_probability_wire(&world, |input| {
+        exercise("package", world.admit_input(input, 1_000_000).unwrap());
+    });
+}
+
+#[trace("FR-226-AC-13", "FR-101-AC-1")]
+#[test]
+fn diagnostic_conversion_discards_optional_verdict_key_storage_on_both_routes() {
+    use crate::simulation::model::ExpansionLimits;
+    use filament_exact::Cancel;
+    use fsl_foundation::budget::DiagnosticBudget;
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>| {
+        let state = initial(&system);
+        let generated = system.successors(&state).expect("native expansion");
+        let (transition, _) = generated.successors.first().expect("a real transition");
+        let key = system
+            .shared_transition_key(transition)
+            .expect("native key");
+        let repeated = system.shared_transition_key(transition).expect("memo hit");
+        assert!(std::sync::Arc::ptr_eq(&key, &repeated), "{route}");
+        assert!(system.optional_source_key(&state).is_some(), "{route}");
+        {
+            let keys = system.transition_keys.lock().expect("cache lock");
+            assert!(!keys.entries.is_empty(), "{route}: warmed native cache");
+            assert!(keys.retained.is_some(), "{route}: original local meter");
+        }
+        let mut limits = system.meter_limits();
+        limits.result_units = 0;
+        let grant = DiagnosticBudget::new(0, limits, &Cancel::new());
+        let system = system.for_diagnostics(&grant, ExpansionLimits { max_candidates: 0 });
+        {
+            let keys = system.transition_keys.lock().expect("cache lock");
+            assert!(
+                keys.entries.is_empty(),
+                "{route}: old entries were released"
+            );
+            assert!(keys.retained.is_none(), "{route}: old meter was released");
+        }
+        assert!(
+            system.optional_source_key(&state).is_none(),
+            "{route}: an old state memo cannot bypass diagnostic ownership"
+        );
+        let before = grant.usage();
+        let first = system
+            .shared_transition_key(transition)
+            .expect("uncached key");
+        let again = system
+            .shared_transition_key(transition)
+            .expect("recomputed key");
+        assert_eq!(first, key, "{route}: exact native identity is unchanged");
+        assert_eq!(again, key, "{route}: repeat recomputes the same identity");
+        assert!(!std::sync::Arc::ptr_eq(&first, &again), "{route}");
+        assert!(!std::sync::Arc::ptr_eq(&first, &key), "{route}");
+        let keys = system.transition_keys.lock().expect("cache lock");
+        assert!(
+            keys.entries.is_empty(),
+            "{route}: no unfunded memo retention"
+        );
+        assert!(keys.retained.is_none(), "{route}: no replica local meter");
+        assert_eq!(
+            grant.usage(),
+            before,
+            "{route}: optional caching owes no charge"
+        );
+        assert_eq!(system.take_diagnostic_stop(), None, "{route}");
+    };
+    exercise("source", world.system());
+    through_probability_wire(&world, |input| {
+        exercise("package", world.admit_input(input, 1_000_000).unwrap());
+    });
+}
+
+#[trace("FR-226-AC-13")]
+#[test]
+fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_shared_work() {
+    use crate::simulation::model::ExpansionLimits;
+    use crate::simulation::ExpansionLimit;
+    use filament_exact::{Cancel, ValueType};
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>, candidates| {
+        let start = initial(&system);
+        let grant = DiagnosticBudget::new(0, system.meter_limits(), &Cancel::new());
+        let system = system.for_diagnostics(
+            &grant,
+            ExpansionLimits {
+                max_candidates: candidates,
+            },
+        );
+        let mut expansion = system.budget();
+        let result = system.values_of(&ValueType::Boolean, &start, &mut expansion);
+        // The native Boolean domain is exactly false/true: two charged values,
+        // independent of the budget's completion flag or implementation counts.
+        if candidates < 2 {
+            assert_eq!(
+                result.unwrap_err().limit,
+                Some(ExpansionLimit::MaxCandidates),
+                "{route}"
+            );
+            assert_eq!(
+                grant.usage().work_units,
+                candidates,
+                "{route}: a denied candidate charges no work"
+            );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        u128::from(candidates) + 1,
+                    ))
+                    .into()
+                )
+            );
+        } else {
+            assert!(super::same_values(
+                &result.unwrap().unwrap(),
+                &[Value::Boolean(false), Value::Boolean(true)]
+            ));
+            assert_eq!(expansion.used(), 2);
+            assert_eq!(grant.usage().work_units, 2);
+            assert_eq!(system.take_diagnostic_stop(), None);
+            assert_eq!(
+                system
+                    .values_of(&ValueType::Boolean, &start, &mut expansion)
+                    .unwrap_err()
+                    .limit,
+                Some(ExpansionLimit::MaxCandidates),
+                "{route}: another dependency does not get a fresh expansion counter"
+            );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        u128::from(candidates) + 1,
+                    ))
+                    .into()
+                )
+            );
+            let admitted_before = grant.usage().work_units;
+            let mut next_expansion = system.budget();
+            let values = system
+                .values_of(&ValueType::Boolean, &start, &mut next_expansion)
+                .unwrap()
+                .unwrap();
+            assert!(super::same_values(
+                &values,
+                &[Value::Boolean(false), Value::Boolean(true)]
+            ));
+            assert_eq!(
+                grant.usage().work_units,
+                admitted_before + 2,
+                "{route}: a new expansion shares cumulative work"
+            );
+            let mut bulk = system.budget();
+            bulk.charge().unwrap();
+            assert_eq!(
+                bulk.charge_many(5).unwrap_err().limit,
+                Some(ExpansionLimit::MaxCandidates)
+            );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        6,
+                    ))
+                    .into()
+                ),
+                "{route}: the native bulk charge is not guessed as bound plus one"
+            );
+        }
+    };
+    for candidates in [0, 1, 2, 3] {
+        exercise("source", world.system(), candidates);
+        through_probability_wire(&world, |input| {
+            exercise(
+                "package",
+                world.admit_input(input, 1_000_000).unwrap(),
+                candidates,
+            );
+        });
+    }
+}
+
 #[trace("FR-120-AC-35")]
 #[test]
 fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
@@ -2223,7 +2548,41 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     let expected = evaluator_model
         .workload("Steady")
         .expect("the evaluator workload");
-    assert_eq!(steady.operations(), expected.operations());
+    let mut package_operations: Vec<_> = steady
+        .operations()
+        .iter()
+        .map(|(operation, weight)| {
+            (
+                operation.key().clone(),
+                operation.declaring(),
+                operation.name().to_owned(),
+                weight.clone(),
+            )
+        })
+        .collect();
+    let mut source_operations: Vec<_> = expected
+        .operations()
+        .iter()
+        .map(|(operation, weight)| {
+            (
+                operation.key().clone(),
+                operation.declaring(),
+                operation.name().to_owned(),
+                weight.clone(),
+            )
+        })
+        .collect();
+    package_operations.sort_by(|left, right| left.0.cmp(&right.0));
+    source_operations.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(package_operations, source_operations);
+    assert!(steady
+        .operations()
+        .iter()
+        .all(|(operation, _weight)| operation.model() == "test/service"));
+    assert!(expected
+        .operations()
+        .iter()
+        .all(|(operation, _weight)| operation.model() == "M"));
 }
 
 /// `use_bare` over `world`'s package emitted and read back from the wire
@@ -2415,20 +2774,34 @@ fn both_routes_order_negative_rewards_by_operation_before_name() {
     assert_eq!(wire.1.get("operation"), Some(&model.ident("Account/cash")));
 }
 
-/// A reward whose `expression` names no function does not project: the
-/// package route refuses the node with the typed selection failure, which
-/// `PackageModelInput::of` gives as `PendingPackageForm::Reward`.
+/// A reward whose function key points at a type node does not project: the
+/// package route returns the typed selection failure for the absent function.
 #[test]
 fn a_reward_whose_function_is_missing_does_not_project() {
-    let world = World::with_s3_reward_signs_unchecked(&world::refund());
+    let world = World::with_s3_reward_signs_unchecked(&world::scored());
     with_bare(&world, |bare| {
-        let _input = crate::simulation::model::PackageModelInput::of(
-            bare,
-            world.packages(),
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        )
-        .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
-        let mut reward = world.package.graph().probabilistic_model().read_rewards()[0].clone();
+        let package_rewards = bare
+            .probabilistic()
+            .expect("the package reward nodes are readable");
+        let package_reward = package_rewards
+            .rewards
+            .first()
+            .expect("the package retains the reward");
+        let source_reward = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .rewards()
+            .first()
+            .expect("the source graph retains the reward");
+        let mut reward = fsl_semantics::source::ReadReward {
+            declared: 0,
+            name: package_reward.name.clone(),
+            operation: source_reward.operation().clone(),
+            parameters: source_reward.parameters().to_vec(),
+            value_type: package_reward.value_type.clone(),
+            function: package_reward.function.clone(),
+        };
         reward.function = reward.value_type.clone();
         assert!(matches!(
             crate::value::ProjectedReward::of(bare, &reward),

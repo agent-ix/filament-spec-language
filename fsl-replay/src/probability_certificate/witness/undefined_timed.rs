@@ -36,7 +36,26 @@ pub(super) fn replay(
             value: 0,
         });
     }
-    let timed = TimedSystem::new(system, &claim.subject.alias)
+    if super::super::document::is_window_claim(claim) {
+        // The window route keys its own monitor, accumulator and window clock:
+        // the checker's rebuilt graph, not the untimed measure replay, vouches
+        // for them.
+        return Ok(
+            match super::super::document::replay_window_undefined(
+                system, claim, witness, limits, cancel, work,
+            )? {
+                Some(mass) => {
+                    ProbabilityWitnessReplay::Reproduced(Box::new(ReproducedProbabilityWitness {
+                        evidence: evidence.clone(),
+                        mass: Some(mass),
+                        undefined: Some(Box::new(witness.clone())),
+                    }))
+                }
+                None => ProbabilityWitnessReplay::Parity,
+            },
+        );
+    }
+    let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ExactProbabilityGraphError::UnsupportedClaimForm)?;
     let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
     let mut storage = 0;
@@ -310,7 +329,7 @@ pub(super) fn replay(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: evidence.clone(),
-            mass,
+            mass: Some(mass),
             undefined: Some(Box::new(witness.clone())),
         },
     )))
@@ -784,7 +803,7 @@ fn key_matches_timed_state(
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let discrete: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;
-    let timed = TimedSystem::new(system, &claim.subject.alias)
+    let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let unit = serde_json::json!([
         "declared",
@@ -935,7 +954,7 @@ fn region_clocks_match(
         .get(4)
         .and_then(serde_json::Value::as_array)
         .ok_or(ProbabilityWitnessError::Refused)?;
-    let timed = TimedSystem::new(system, &claim.subject.alias)
+    let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     if timed.places().len() != entries.len()
         || timed.places().len() != state.clocks().values().len()

@@ -620,6 +620,75 @@ fn a_carried_quantity_is_not_an_arithmetic_operand() {
     );
 }
 
+/// A nested carried division names the whole failing expression, including
+/// when only one operand is carried, rather than the slash or enclosing `if`.
+#[trace("FR-497-AC-2", "TC-1287", "FSpec-FR-142-AC-27")]
+#[test]
+fn nested_carried_quantity_division_refusals_cover_the_expression() {
+    use filament_exact::ValueType;
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_forms::BinaryOperator;
+
+    for (left, right) in [
+        ("Quantity<m, Int[-2, 2]>", "Quantity<m, Int[-2, 2]>"),
+        ("Quantity<m, Int[-2, 2]>", "Integer"),
+        ("Integer", "Quantity<m, Int[-2, 2]>"),
+    ] {
+        let source = format!(
+            "dimension Length;\n\
+             unit m : Length = rational(1, 1);\n\
+             function nested using v(numerator: {left}, denominator: {right}): {left} pure {{\n\
+                 if true then numerator / denominator else numerator\n\
+             }}\n"
+        );
+        let mut regions = None;
+        let refusals = package_with_aliases(&source, |declarations| {
+            regions = Some(declarations.regions());
+        })
+        .expect_err("a carried operand refuses before a package or evaluator exists");
+        let [refusal] = refusals.as_slice() else {
+            panic!("one nested division refusal: {refusals:?}");
+        };
+        assert_eq!(
+            refusal.cause.catalog_code(),
+            Some(CatalogCode::new("ill_typed", "type-mismatch"))
+        );
+        let CheckCause::OperandTypeMismatch {
+            operator,
+            left_type,
+            right_type,
+        } = refusal.cause.as_ref()
+        else {
+            panic!("the division retains its operand types: {refusal:?}");
+        };
+        assert_eq!(*operator, BinaryOperator::Divide);
+        assert_eq!(
+            matches!(left_type.as_ref(), ValueType::CarriedQuantity(_)),
+            left.starts_with("Quantity")
+        );
+        assert_eq!(
+            matches!(right_type.as_ref(), ValueType::CarriedQuantity(_)),
+            right.starts_with("Quantity")
+        );
+        assert!(matches!(
+            &refusal.location.origin,
+            filament_semantic_value::location::ExpressionOwner::Body { function, index: 0 }
+                if function == "nested"
+        ));
+        assert_eq!(refusal.location.path(), &[1]);
+        let region = regions
+            .expect("the source has regions")
+            .refusal_region(refusal)
+            .expect("the nested refusal has a source region");
+        let full_source = format!(
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{source}"
+        );
+        let start = usize::try_from(region.start()).expect("the start fits the source");
+        let end = usize::try_from(region.end()).expect("the end fits the source");
+        assert_eq!(&full_source[start..end], "numerator / denominator");
+    }
+}
+
 /// FR-497-AC-6 (TC-1287): a carried quantity is not an element of a sum whose
 /// total is not that very carried type. A `sum` of carried elements into an
 /// `Integer` refuses during checking as a type mismatch, with no package to

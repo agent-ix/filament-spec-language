@@ -199,11 +199,7 @@ impl Chatter {
     /// The clause's fairness set over the subject (FR-212).
     fn fairness(&self) -> Vec<ProtocolFairness> {
         let evaluator_clause = self.clause().evaluator_view();
-        let targets: Vec<_> = evaluator_clause
-            .protocol_fairness()
-            .iter()
-            .cloned()
-            .collect();
+        let targets: Vec<_> = evaluator_clause.protocol_fairness().to_vec();
         sc_system(&self.subject())
             .fairness_set_with_targets(self.clause().fairness(), &targets)
             .expect("the fairness set builds")

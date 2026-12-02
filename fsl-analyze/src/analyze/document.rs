@@ -19,6 +19,8 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::model_subject::CapacityBinding;
+use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
@@ -252,7 +254,65 @@ pub struct ProtocolSelection {
     pub capacities: BTreeMap<String, String>,
 }
 
+/// The existing member diagnostic or a typed refusal of a capacity entry.
+pub(super) enum ProtocolBindingRefusal {
+    /// Preserve an established binding-member diagnostic.
+    Member(&'static str),
+    /// Preserve the original capacity entry and its typed cause.
+    Capacity(CapacityRefusal),
+}
+
+impl ProtocolBindingRefusal {
+    /// Keep binding admission outside exploration and name its capacity entry.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    pub(super) fn settled(self, index: RequestIndex, claim: &str) -> ResolvedItem {
+        let refusal = match self {
+            Self::Member(member) => return invalid_value(index, claim, member),
+            Self::Capacity(refusal) => refusal,
+        };
+        let mut detail = Map::new();
+        detail.insert("member".to_owned(), json!("capacities"));
+        let capacity = match &refusal {
+            CapacityRefusal::UnknownName { name }
+            | CapacityRefusal::InvalidValue { name, .. }
+            | CapacityRefusal::Duplicate { name }
+            | CapacityRefusal::Missing { name } => name,
+        };
+        detail.insert("capacity".to_owned(), json!(capacity));
+        if let CapacityRefusal::InvalidValue { value, .. } = &refusal {
+            detail.insert("value".to_owned(), json!(value));
+        }
+        ResolvedItem::Settled {
+            claim_name: Some(claim.to_owned()),
+            record: Box::new(
+                TerminalRecord::disposition_declined(
+                    index,
+                    fsl_replay::ProofRefusalCause::InvalidInput,
+                    fsl_replay::DeclineCode::Fsl(refusal.code()),
+                    CatalogCode::new(refusal.code().as_str(), refusal.cause()),
+                )
+                .with_diagnostic_detail(detail),
+            ),
+        }
+    }
+}
+
 impl ProtocolSelection {
+    /// Parse the protocol subject's capacity entries through their shared
+    /// canonical decimal validator, retaining the offending name and text.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    pub(super) fn capacity_bindings(&self) -> Result<Vec<CapacityBinding>, CapacityRefusal> {
+        self.capacities
+            .iter()
+            .map(|(name, text)| {
+                capacity_value(name, text).map(|value| CapacityBinding {
+                    name: name.clone(),
+                    value,
+                })
+            })
+            .collect()
+    }
+
     /// Checks that every supplied Quire identity is present and unambiguous.
     /// Classification semantics stay with PLAT-1864 and are not recomputed.
     #[implements("FR-1050-AC-9")]
@@ -326,15 +386,18 @@ impl ProtocolSelection {
         Ok(())
     }
 
-    /// The binding this selection states, over the request's `memory`; `None`
-    /// when a capacity is no decimal count.
-    #[implements("FR-1050-AC-8")]
+    /// The binding this selection states, over the request's `memory`.
+    ///
+    /// # Errors
+    /// Retains capacity-entry refusals and established member diagnostics.
+    #[implements("FR-1050-AC-8", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     pub(super) fn binding(
         &self,
         package: &CheckedPackage,
         memory: &[fsl_eval::simulation::protocol::MemorySelection],
-    ) -> Option<super::request::ProtocolBinding> {
-        self.validate_quire_assignments().ok()?;
+    ) -> Result<super::request::ProtocolBinding, ProtocolBindingRefusal> {
+        self.validate_quire_assignments()
+            .map_err(|_| ProtocolBindingRefusal::Member("capacities"))?;
         // The selections naming this protocol's `parallel`s; another protocol's
         // change nothing here (FR-1033 "Reading `memory`").
         let memory: Vec<_> = memory
@@ -344,15 +407,8 @@ impl ProtocolSelection {
             .collect();
         let memory = memory.as_slice();
         let capacities = self
-            .capacities
-            .iter()
-            .map(|(name, value)| {
-                Some(fsl_eval::model_subject::CapacityBinding {
-                    name: name.clone(),
-                    value: value.parse().ok()?,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
+            .capacity_bindings()
+            .map_err(ProtocolBindingRefusal::Capacity)?;
         let effective = package
             .graph()
             .protocol(&self.protocol)
@@ -367,7 +423,7 @@ impl ProtocolSelection {
                     .collect()
             })
             .unwrap_or_default();
-        Some(super::request::ProtocolBinding {
+        Ok(super::request::ProtocolBinding {
             protocol: self.protocol.clone(),
             over: self.over.as_ref().map(|over| {
                 (
@@ -947,21 +1003,21 @@ pub struct TemporalLimitsSelection {
 }
 
 impl TemporalLimitsSelection {
-    /// Whether a weak-memory bound (FR-225) is set, which only a run over a
-    /// protocol subject reads.
-    fn sets_memory_limits(&self) -> bool {
-        self.max_store_buffer.is_some() || self.max_messages.is_some()
+    /// Whether a protocol product bound (FR-225, FSpec FR-428) is set,
+    /// which only a run over a protocol subject reads.
+    #[implements("FR-1048-AC-5")]
+    fn sets_protocol_limits(&self) -> bool {
+        self.max_store_buffer.is_some()
+            || self.max_messages.is_some()
+            || self.max_live_instances.is_some()
     }
 
     /// Whether a limit no explicit-state EN-1 run reads is set.
+    #[implements("FR-1048-AC-5")]
     fn sets_other_engine_limits(&self) -> bool {
-        [
-            self.max_live_instances,
-            self.max_solver_steps,
-            self.max_solver_time,
-        ]
-        .iter()
-        .any(Option::is_some)
+        [self.max_solver_steps, self.max_solver_time]
+            .iter()
+            .any(Option::is_some)
     }
 }
 
@@ -1218,8 +1274,14 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
 impl ItemSelection {
     /// Whether the item carries a member whose in-process route `analyze`
     /// does not build yet, so the item settles `unsupported` on its own.
+    #[implements("FR-1048-AC-5")]
     fn unrouted(&self) -> bool {
         self.unrouted_routing_options(false, false)
+            || self.temporal.as_ref().is_some_and(|temporal| {
+                temporal
+                    .limits
+                    .is_some_and(|limits| limits.max_live_instances.is_some())
+            })
     }
 
     /// [`Self::unrouted`] for an item whose `options` are negotiated against
@@ -1242,8 +1304,14 @@ impl ItemSelection {
     /// state-graph claim reads (FR-628). Its backend options are negotiated
     /// against the candidates' published values, as for other temporal
     /// claims (FR-243).
+    #[implements("FR-1048-AC-5")]
     fn unrouted_beyond_sampling(&self) -> bool {
         self.unrouted_members(true)
+            || self.temporal.as_ref().is_some_and(|temporal| {
+                temporal
+                    .limits
+                    .is_some_and(|limits| limits.max_live_instances.is_some())
+            })
     }
 
     fn unrouted_members(&self, options_negotiated: bool) -> bool {
@@ -2296,6 +2364,7 @@ fn resolve_one(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]
+#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -2660,8 +2729,8 @@ fn resolve_one_at_occurrence(
         match (owner, own_subject.protocol.as_ref()) {
             (Some(owner), Some(selected)) if selected.protocol == owner.name => {
                 match selected.binding(package, &own_subject.memory) {
-                    Some(binding) => Some(binding),
-                    None => return invalid_value(index, name, "capacities"),
+                    Ok(binding) => Some(binding),
+                    Err(refusal) => return refusal.settled(index, name),
                 }
             }
             // FR-896-AC-10: the deadlock-freedom item declines without a subject.protocol.
@@ -2684,8 +2753,8 @@ fn resolve_one_at_occurrence(
     {
         match own_subject.protocol.as_ref() {
             Some(selected) => match selected.binding(package, &own_subject.memory) {
-                Some(binding) => Some(binding),
-                None => return invalid_value(index, name, "capacities"),
+                Ok(binding) => Some(binding),
+                Err(refusal) => return refusal.settled(index, name),
             },
             None => None,
         }
@@ -2825,7 +2894,7 @@ fn resolve_one_at_occurrence(
             || (!protocol_bound
                 && temporal
                     .limits
-                    .is_some_and(|limits| limits.sets_memory_limits()))
+                    .is_some_and(|limits| limits.sets_protocol_limits()))
             || !own_subject.same_model(subject)),
         subject: own_subject,
     }))
@@ -3224,6 +3293,7 @@ fn invalid_member_cause(
 /// FSL FR-1033 and FR-730: a protocol freedom or loop-proof item whose
 /// `claim` names the scoped control path is decided over that protocol.
 /// `None` when the selection names no eligible control.
+#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 fn resolve_protocol_freedom(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3294,8 +3364,9 @@ fn resolve_protocol_freedom(
     if selected.protocol != owner {
         return Some(unknown_claim(index, name));
     }
-    let Some(binding) = selected.binding(package, &own_subject.memory) else {
-        return Some(invalid_value(index, name, "capacities"));
+    let binding = match selected.binding(package, &own_subject.memory) {
+        Ok(binding) => binding,
+        Err(refusal) => return Some(refusal.settled(index, name)),
     };
     let Some(node) = checked.node() else {
         return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
@@ -3360,7 +3431,8 @@ fn resolve_protocol_freedom(
         claim_name: name.to_owned(),
         candidates,
         subject: own_subject.clone(),
-        unrouted: selection.unrouted() || !own_subject.same_model(subject),
+        unrouted: selection.unrouted_routing_options(false, false)
+            || !own_subject.same_model(subject),
     })))
 }
 
@@ -3537,6 +3609,7 @@ fn temporal_item(
 /// The temporal form an item's `selection` sets: its item kind and each
 /// limit it sets over the published default, with no fairness, which the
 /// claim's clause resolves.
+#[implements("FR-1048-AC-5")]
 fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
     let mut item = TemporalItem {
         item_kind: selection
@@ -3602,6 +3675,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         item.max_clocks = limits.max_clocks;
         item.max_store_buffer = limits.max_store_buffer.map(NonZeroU64::get);
         item.max_messages = limits.max_messages.map(NonZeroU64::get);
+        item.max_live_instances = limits.max_live_instances.map(NonZeroU64::get);
         set(limits.max_witness_set, &mut item.limits.max_witness_set);
         set(
             limits.max_relation_tuples,
@@ -4012,7 +4086,7 @@ fn protocol_derived_items(
     let Some(binding) = subject
         .protocol
         .as_ref()
-        .and_then(|selected| selected.binding(package, &subject.memory))
+        .and_then(|selected| selected.binding(package, &subject.memory).ok())
     else {
         return Vec::new();
     };
@@ -4388,6 +4462,9 @@ pub enum AnalyzeDocumentError {
     /// ran (FR-624).
     #[error(transparent)]
     Refused(#[from] super::AnalyzeRefusal),
+    /// The actual runtime's reference catalog or output policy refused.
+    #[error(transparent)]
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
@@ -4604,6 +4681,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         .engines
         .admit_source_items(package, &binding, selections, &items)
         .map_err(AnalyzeDocumentError::Refused)?;
+    refuse_clock_claim_items(package, &items)?;
     let source_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let Negotiation {
         components,
@@ -4696,8 +4774,22 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 .ok_or_else(|| AnalyzeDocumentError::Fault)
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
+    // The engines, later SMT replay and simulations share the original
+    // operation's normalization owners and native-join allowance.
+    let mut analysis = super::RunInput::source(package);
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| {
+            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
+        })?;
+    analysis.model = analysis.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+        super::reference_output::identity_limits(&limits),
+    );
+    let source_input = analysis.model.clone();
     let mut outcome = super::request::analyze_bound(
-        super::RunInput::source(package),
+        analysis,
         &binding,
         &provision,
         &negotiated,
@@ -4989,6 +5081,9 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 return Err(AnalyzeDocumentError::Refused(
                     super::AnalyzeRefusal::Binding(failure),
                 ));
+            }
+            Err(super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
+                return Err(AnalyzeDocumentError::ReferenceOutput(cause));
             }
             Err(super::simulation_item::SimulationFault::Fault) => {
                 return Err(AnalyzeDocumentError::Fault);
@@ -5411,6 +5506,7 @@ struct SettledParts {
 /// settled without running, each item's entry, the aggregate, the registry
 /// and the exit code. The source route and the package route (FR-850)
 /// write their documents through this one function.
+#[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -5423,13 +5519,25 @@ fn write_run(
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
+    let entered_stage = records
+        .iter()
+        .map(|record| {
+            super::item_stage(
+                record,
+                &outcome.counterexamples,
+                routes.get(&record.request_index()).copied(),
+            )
+        })
+        .max_by_key(|stage| super::stage_rank(*stage))
+        .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
+    let mut unavailable = BTreeSet::new();
     let mut gaps = Vec::new();
-    for (record, mut written) in records.iter().zip(written) {
+    for (record, mut written) in records.iter_mut().zip(written) {
         let index = record.request_index();
         if let Some(bytes) = record.exact_certificate_document() {
             if let Ok(document) = serde_json::from_slice::<Value>(bytes) {
@@ -5467,15 +5575,6 @@ fn write_run(
         };
         let required = echo.is_none_or(|echo| echo.required);
         let disposed = record.settled_by_disposition();
-        if required
-            && !matches!(
-                record.value(),
-                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
-            )
-        {
-            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
-                "result": written["result"].as_str().unwrap_or("invalid-request")}));
-        }
         let replay_was_published = outcome
             .protocol_conformance
             .get(&index)
@@ -5521,15 +5620,69 @@ fn write_run(
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
         );
-        hold_item(&mut item, &outcome.graphs, echo)?;
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            *record = unavailable_graph_record(index, &cause)?;
+            item = unavailable_graph_item(record, item["claim_name"].clone())?;
+            unavailable.insert(index);
+        }
+        if required
+            && !matches!(
+                record.value(),
+                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
+            )
+        {
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+        }
         items.push(item);
     }
-    for (written, _) in simulated {
+    let mut simulated_categories = Vec::with_capacity(simulated.len());
+    for (written, category) in simulated {
         let mut item = written.clone();
-        hold_item(&mut item, &outcome.graphs, None)?;
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, None) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            let index = item["request_index"]
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .map(RequestIndex::new)
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let record = unavailable_graph_record(index, &cause)?;
+            item = unavailable_graph_item(&record, item["claim_name"].clone())?;
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+            unavailable.insert(index);
+            records.push(record);
+        } else {
+            simulated_categories.push(*category);
+        }
         items.push(item);
     }
+    records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    let counterexamples: Vec<_> = outcome
+        .counterexamples
+        .into_iter()
+        .filter(|found| !unavailable.contains(&found.request_index))
+        .collect();
+    if !unavailable.is_empty() {
+        let routes = routes
+            .iter()
+            .filter(|(index, _)| !unavailable.contains(index))
+            .map(|(index, route)| (*index, *route))
+            .collect();
+        let base = super::analyze_document_routed(&records, &counterexamples, &routes)
+            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+        if document["category"] != "internal-failure" {
+            document["last_stage"] =
+                serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
+        }
+    }
     document["items"] = Value::Array(items.clone());
     document["aggregate"] = json!({
         "status": if gaps.is_empty() { "complete" } else { "incomplete" },
@@ -5552,17 +5705,74 @@ fn write_run(
         records
             .iter()
             .map(|record| record.value().category().exit_code())
-            .chain(simulated.iter().map(|(_, category)| category.exit_code())),
+            .chain(
+                simulated_categories
+                    .iter()
+                    .map(|category| category.exit_code()),
+            ),
     )
     .unwrap_or(0);
     Ok(SettledRun {
         records,
-        counterexamples: outcome.counterexamples,
+        counterexamples,
         items,
         registry,
         document,
         exit_code,
     })
+}
+
+/// Keep the emitter's typed stop on the item whose ids need its graph.
+#[implements("FR-621-AC-30", "FR-621-AC-32")]
+fn unavailable_graph_record(
+    index: RequestIndex,
+    cause: &super::GraphUnavailable,
+) -> Result<TerminalRecord, AnalyzeDocumentError> {
+    if matches!(cause, super::GraphUnavailable::EmitRefused(refusal) if refusal.cause().is_none()) {
+        return Err(HeldIdentityError::NoGraph(cause.clone()).into());
+    }
+    let reason = match cause {
+        super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
+        super::GraphUnavailable::NotEmitted => {
+            "the package has no complete emitted node graph".to_owned()
+        }
+        super::GraphUnavailable::Unreadable(reason) => reason.clone(),
+    };
+    Ok(TerminalRecord::disposition_unavailable_graph(
+        index,
+        cause.code(),
+        CatalogCode::new(
+            cause.code().as_str(),
+            cause.cause().unwrap_or("invalid-value"),
+        ),
+        Map::from_iter([("reason".to_owned(), json!(reason))]),
+    ))
+}
+
+/// A graph stop carries no request locus or evidence requiring that graph.
+#[implements("FR-621-AC-30")]
+fn unavailable_graph_item(
+    record: &TerminalRecord,
+    claim_name: Value,
+) -> Result<Value, AnalyzeDocumentError> {
+    let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    Ok(item_document(
+        document["items"][0].clone(),
+        ItemMembers {
+            claim_name: claim_name.as_str().map(str::to_owned),
+            request: None,
+            identity: None,
+            target: None,
+            detail: None,
+            scoped: false,
+            axes: OutcomeAxes::of_record(record.value(), true),
+            producer: None,
+            disposed: true,
+            smt_cross_check_disagreement: None,
+        },
+    ))
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries
@@ -5577,12 +5787,43 @@ const fn has_activation_scope(kind: Capability) -> bool {
     )
 }
 
+/// A result writes each item's claim key against the package's graph, and
+/// the package holds no node of a clock-reading claim's source key, so a run
+/// naming one is refused before any item runs
+/// ([`fsl_package::clock_claim_unnamed`]).
+#[implements("FR-254-AC-17")]
+fn refuse_clock_claim_items(
+    package: &CheckedPackage,
+    items: &[ResolvedItem],
+) -> Result<(), AnalyzeDocumentError> {
+    fn named(item: &ResolvedItem) -> Option<&str> {
+        match item {
+            ResolvedItem::Claim(claim) => Some(claim.claim_name.as_str()),
+            ResolvedItem::Settled { claim_name, .. } => claim_name.as_deref(),
+            ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => None,
+        }
+    }
+    let claims = package.graph().probabilistic_model();
+    if items.iter().filter_map(named).any(|name| {
+        claims
+            .claim(name)
+            .is_some_and(fsl_semantics::check::CheckedProbabilisticClaim::reads_clock)
+    }) {
+        return Err(held_identity::HeldIdentityError::NoGraph(
+            super::GraphUnavailable::EmitRefused(Box::new(fsl_package::clock_claim_unnamed())),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// FSpec FR-322, FR-412, FSL FR-621: write every node id of `item` in the
 /// document-held form of the package graph the item is analyzed over,
 /// through [`held_identity::hold`]. An item over a dependency of the request
 /// (a composition's component-guarantee premise) names that dependency in
 /// its `package` member and indexes the dependency's graph.
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31")]
 fn hold_item(
     item: &mut Value,
     graphs: &super::DocumentGraphs,
@@ -5592,6 +5833,10 @@ fn hold_item(
     if let (Some(identity), Value::Object(members)) = (dependency, &mut *item) {
         members.insert("package".to_owned(), identity.into());
     }
+    let model = echo
+        .and_then(|echo| echo.identity.as_ref())
+        .and_then(|identity| identity["model"].as_str());
+    held_identity::complete_identity_models(item, model);
     if !held_identity::needs_hold(item) {
         return Ok(());
     }
@@ -5604,6 +5849,9 @@ fn hold_item(
     }
     .as_ref()
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
+    if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
+        held_identity::ensure_available(item, unavailable)?;
+    }
     // FSpec FR-322 "Scope": a composition item over the request's own
     // package writes the ids of a component slot in the component's graph
     // (FR-621 "Node ids in an item").
@@ -5612,12 +5860,9 @@ fn hold_item(
         .map(|echo| held_identity::ComponentScope {
             components: &echo.components,
             graphs: &graphs.dependencies,
+            unavailable: Some(&graphs.unavailable_nodes),
         });
-    let model = echo
-        .and_then(|echo| echo.identity.as_ref())
-        .and_then(|identity| identity["model"].as_str())
-        .map(str::to_owned);
-    *item = held_identity::hold(item, graph, scope.as_ref(), model.as_deref())?;
+    *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
 }
 
@@ -6082,6 +6327,25 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         item.insert("counterpart".to_owned(), counterpart);
     }
     Value::Object(item)
+}
+
+#[cfg(test)]
+mod graph_failure_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-621-AC-32")]
+    #[test]
+    fn a_cause_less_emission_failure_keeps_its_original_typed_representation() {
+        let cause = super::super::GraphUnavailable::EmitRefused(Box::new(
+            fsl_package::EmitRefusal::SourceMapInvariant,
+        ));
+        let error = unavailable_graph_record(RequestIndex::new(0), &cause)
+            .expect_err("there is no published item catalog cause to invent");
+        assert!(
+            matches!(error, AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(original)) if original == cause)
+        );
+    }
 }
 
 #[cfg(test)]

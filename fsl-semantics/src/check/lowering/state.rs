@@ -17,7 +17,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
+use ix_trace_rs::implements;
 
 use super::{fault, Binder, Binders, Lowering};
 use crate::check::claims::BinderSite;
@@ -282,6 +284,7 @@ impl Lowering<'_> {
     /// Lower and key the state clause `clause`, recording its `claim`
     /// occurrence at its root and, for a `pre` or `post` clause, one
     /// `anchor` occurrence of the operation's anchor node.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn state_clause(
         &mut self,
         clause: &StateClauseInput<'_>,
@@ -322,8 +325,8 @@ impl Lowering<'_> {
             .map(|binder| super::require_admitted(binder.parameter.clone(), location))
             .collect::<Result<_, _>>()?;
         let mut binders = Binders::new(clause.body_slots, &scope);
-        let condition = self.expression(clause.body, &mut binders)?;
-        let condition = match condition {
+        let captured_condition = self.captured_expression(clause.body, &mut binders)?;
+        let condition = match captured_condition.term {
             LeafTerm::Reference { target } => target,
             LeafTerm::Literal { .. } | LeafTerm::DependencyReference { .. } => {
                 return Err(fault(
@@ -378,7 +381,13 @@ impl Lowering<'_> {
                 ],
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, location.clone());
+        let claim_record = self.selected_record(key.clone(), OccurrenceRole::Claim, location)?;
+        self.capture_owner(
+            claim_record,
+            vec![(UseSlot::StateCondition, captured_condition.edge)],
+            None,
+            location,
+        )?;
         let mut population_objects = Vec::with_capacity(clause.population_types.len());
         for object in clause.population_types {
             let object = self.object_node(object.clone(), location)?;
@@ -661,7 +670,7 @@ impl Lowering<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod execution_point_tests {
     use super::*;
     use filament_contract_model::{AnchorName, ExecutionPoint, ExecutionPointName};

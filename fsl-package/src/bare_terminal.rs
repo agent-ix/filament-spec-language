@@ -105,15 +105,11 @@ impl BarePackage<'_> {
             for object in objects {
                 let effective = object.key();
                 let package_name = effective.original().package();
-                let root = NodeKey::new(
-                    package_name,
-                    vec![
-                        filament_exact::PathSegment::Text("model".into()),
-                        filament_exact::PathSegment::Text("model_root".into()),
-                    ],
-                    0,
-                )
-                .map_err(|_| fault("terminal-model-type"))?;
+                let root = fsl_semantics::check::node_path::model_root_path()
+                    .and_then(|path| {
+                        fsl_semantics::check::node_path::node_key(package_name, path, 0)
+                    })
+                    .map_err(|_| fault("terminal-model-type"))?;
                 if root == model_key {
                     declared.push(effective);
                 }

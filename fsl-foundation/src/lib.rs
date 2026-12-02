@@ -25,6 +25,7 @@ pub mod bound;
 #[cfg(target_has_atomic = "64")]
 pub mod budget;
 pub mod canonical_json;
+pub mod consequent;
 pub mod diagnostic;
 pub mod identity_limits;
 pub mod intake_limits;
@@ -43,6 +44,7 @@ pub mod source_map;
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]
 pub mod tally;
+pub mod walk;
 pub mod wire_format;
 pub mod witness;
 
@@ -69,6 +71,7 @@ pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
 pub use setting::{
     AccountingSetting, CountKind, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
+    DEFAULT_I2_READ_STORAGE_BYTES,
 };
 pub use source::{
     LocatedSpan, Position, Source, SourceCoordinates, SourceIdentity, SourceLabel, SourcePoint,

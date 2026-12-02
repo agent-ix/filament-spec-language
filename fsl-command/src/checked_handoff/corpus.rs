@@ -9,6 +9,7 @@
 //! made here, only by the reader and [`super::Selection::check`].
 
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageEvidence};
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::selection::SelectionAxis;
@@ -155,18 +156,39 @@ fn clone(v: &Value) -> Value {
 }
 
 /// Rewrite every occurrence of the node id `from` as `to`.
+#[implements("FR-356-AC-10")]
 fn replace_id(v: &mut Value, from: &Value, to: &Value) {
-    if v == from {
-        *v = to.clone();
-        return;
+    struct Replace<'f> {
+        from: &'f Value,
+        to: &'f Value,
     }
-    match v {
-        Value::Array(items) => items.iter_mut().for_each(|item| replace_id(item, from, to)),
-        Value::Object(members) => members
-            .values_mut()
-            .for_each(|member| replace_id(member, from, to)),
-        _ => {}
+    impl<'a> filament_walk::Walk for Replace<'a> {
+        type Node = &'a mut Value;
+        type Frame = ();
+        type Stop = std::convert::Infallible;
+
+        fn enter(
+            &mut self,
+            v: &'a mut Value,
+            children: &mut filament_walk::Children<'_, &'a mut Value>,
+        ) -> std::ops::ControlFlow<Self::Stop> {
+            if v == self.from {
+                *v = self.to.clone();
+                return std::ops::ControlFlow::Continue(());
+            }
+            match v {
+                Value::Array(items) => children.extend(items.iter_mut()),
+                Value::Object(members) => children.extend(members.values_mut()),
+                _ => {}
+            }
+            std::ops::ControlFlow::Continue(())
+        }
+
+        fn exit(&mut self, (): ()) -> std::ops::ControlFlow<Self::Stop> {
+            std::ops::ControlFlow::Continue(())
+        }
     }
+    let std::ops::ControlFlow::Continue(()) = filament_walk::walk(&mut Replace { from, to }, v);
 }
 
 fn header_wire_version(v: &Value) -> Option<Made> {
@@ -1045,5 +1067,38 @@ mod tests {
             Err(Error::CaseMismatch { identity }) => assert_eq!(identity, "unchanged-case"),
             other => panic!("expected CaseMismatch, got {:?}", other.map(|_| ())),
         }
+    }
+
+    /// FR-356-AC-10: the node-id rewrite walks a 100,000-deep JSON value on
+    /// a 512 KiB stack and rewrites its one leaf id.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_deep_value_has_its_leaf_id_rewritten_on_a_small_stack() {
+        let leaf = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = json!({"id": "old", "kind": "leaf"});
+                for _ in 0..100_000 {
+                    value = Value::Array(vec![value]);
+                }
+                super::replace_id(&mut value, &json!("old"), &json!("new"));
+                let mut inner = &value;
+                while let Value::Array(items) = inner {
+                    inner = &items[0];
+                }
+                let leaf = inner.clone();
+                fsl_foundation::walk::drop_children(&mut value, |value, pending| match value {
+                    Value::Array(items) => pending.append(items),
+                    Value::Object(members) => {
+                        pending.extend(std::mem::take(members).into_iter().map(|(_, v)| v));
+                    }
+                    _ => {}
+                });
+                leaf
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(leaf, json!({"id": "new", "kind": "leaf"}));
     }
 }

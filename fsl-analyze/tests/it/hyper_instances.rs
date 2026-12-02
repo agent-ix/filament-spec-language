@@ -248,13 +248,15 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         let request = ProductClosureRequest {
             package: &package,
             clause: ProductClosureClause::Hyper(clause),
-            subjects: &subjects,
+            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
             meter: UNLIMITED,
         };
         let method = StateGraphMethod {
             limits: ModelCheckLimits::default(),
             max_depth: None,
             seed: run.seed,
+            state_constraint: false,
         };
         let settled = settle_existential(&request, decided, &method, &Cancel::new())
             .expect("the admitted instance settles");
@@ -926,7 +928,8 @@ fn accepted_members(
         &ProductClosureRequest {
             package,
             clause: ProductClosureClause::Hyper(clause),
-            subjects: &subjects,
+            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
             meter: UNLIMITED,
         },
         certificate,
@@ -1721,7 +1724,8 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     let request = ProductClosureRequest {
         package: &package,
         clause: ProductClosureClause::Hyper(clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let settle = |outcome: &HyperOutcome| {

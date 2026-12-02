@@ -3,8 +3,9 @@
 
 use super::graph::{RetainedTransitionSystem, StateRebuildError};
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, Footprint, OfferedReductions, TransitionSystem,
+    Expansion, ExpansionStop, Footprint, OfferedReductions, PackedPayload, TransitionSystem,
 };
+use ix_trace_rs::implements;
 use quire_canonical as canonical_api;
 use quire_canonical::{Encode, Sink, Writer};
 
@@ -420,19 +421,55 @@ where
     P: PropertyComponent<M>,
     P::State: Clone + std::fmt::Debug,
 {
-    type Reconstruction = ProductState<M::State, P::State>;
+    type Reconstruction = ProductReconstruction<M::State, P::State>;
 
+    #[implements("FR-101-AC-21")]
     fn reconstruction(
         &self,
         state: &Self::State,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        Ok(state.clone())
+        let model = self
+            .model
+            .packed_state(&state.model)
+            .map(StoredModelState::Packed)
+            .unwrap_or_else(|| StoredModelState::Original(state.model.clone()));
+        Ok(ProductReconstruction {
+            model,
+            property: state.property.clone(),
+        })
     }
 
+    #[implements("FR-101-AC-21")]
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
     ) -> Result<Self::State, StateRebuildError> {
-        Ok(reconstruction.clone())
+        let model = match &reconstruction.model {
+            StoredModelState::Packed(payload) => self
+                .model
+                .restore_packed_state(payload)
+                .ok_or_else(|| {
+                    StateRebuildError::Restore("packed state restore is unavailable".into())
+                })?
+                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause)))?,
+            StoredModelState::Original(state) => state.clone(),
+        };
+        Ok(ProductState {
+            model,
+            property: reconstruction.property.clone(),
+        })
     }
+}
+
+/// Retained model/product payload, using a model's packed form when available.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProductReconstruction<Model, Property> {
+    model: StoredModelState<Model>,
+    property: Property,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum StoredModelState<State> {
+    Packed(PackedPayload),
+    Original(State),
 }

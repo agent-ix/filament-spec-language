@@ -2247,7 +2247,11 @@ fn a_digital_probability_binding_names_the_admitted_member_type() {
         } else {
             &item["counterexample"]["binding"]
         };
-        assert_eq!(*binding, the_admitted_derived(), "{item}");
+        assert_eq!(
+            *binding,
+            crate::model_instances::with_identity(the_admitted_derived(), "63"),
+            "{item}"
+        );
     }
 }
 /// A timed RPC unit with one undefined source. `U-P` makes the claim target
@@ -2735,11 +2739,12 @@ fn fr852_gap_zone_records_name_the_selected_claim_occurrence() {
         );
         let item = run.item(0);
         fr852_gap_assert_undefined_record(&item, locus, 2, run.record(0));
-        assert_eq!(
-            item["counterexample"]["undefined"]["where"]["locus"],
-            *run.wire_locus(0),
-            "FR-364 names the selected claim's full occurrence: {item}"
-        );
+        // FSpec FR-393 and FR-364: the locus is the source locus of the
+        // expression with no value, of the terminal predicate or constraint,
+        // and not the claim's occurrence.
+        let written = &item["counterexample"]["undefined"]["where"]["locus"];
+        assert_ne!(written, run.wire_locus(0), "{item}");
+        assert_eq!(written["node"]["path"][0], "expression", "{item}");
     }
 }
 

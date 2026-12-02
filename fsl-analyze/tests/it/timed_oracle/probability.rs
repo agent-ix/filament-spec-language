@@ -120,6 +120,10 @@ struct Claim {
     sampled: Option<&'static str>,
     exact_expect: Expect,
     sampled_expect: Expect,
+    /// The value an EN-5 proof states where it differs from the compared
+    /// extreme: a quantile proof states the minimum of the transform
+    /// `P(M <= c) - q` (FR-877), not the probability itself.
+    exact_value: Option<Rational>,
     payoff: Payoff,
     bound: Bound,
     min: Rational,
@@ -132,6 +136,7 @@ fn claim(name: &'static str, payoff: Payoff, bound: Bound, min: Rational, max: R
         sampled: None,
         exact_expect: Expect::Hand,
         sampled_expect: Expect::Hand,
+        exact_value: None,
         payoff,
         bound,
         min,
@@ -150,6 +155,11 @@ impl Claim {
         self
     }
 
+    fn exact_states(mut self, value: Rational) -> Self {
+        self.exact_value = Some(value);
+        self
+    }
+
     fn sampled_expects(mut self, expect: Expect) -> Self {
         self.sampled_expect = expect;
         self
@@ -161,6 +171,9 @@ impl Claim {
         // its estimate, the value where every behaviour has one.
         let proof_value = |value: &Option<Rational>| match (route, value) {
             ("en-4", Some(value)) => self.min != self.max || value == &self.min,
+            ("en-5", Some(value)) if self.exact_value.is_some() => {
+                self.exact_value.as_ref() == Some(value)
+            }
             (_, Some(value)) => value == self.extreme(),
             (_, None) => false,
         };
@@ -355,23 +368,19 @@ fn empty_window(drawn: bool) -> Row {
         space.fixed = vec![("step", whole(3))];
     }
     let low = || AtMost(ratio(1, 100));
-    let single_window = if drawn {
-        Expect::Incomplete
-    } else {
-        Expect::Hand
-    };
     let mut claims = vec![
-        claim("E", Payoff::Holds("FE"), low(), zero(), zero()).exact_expects(single_window),
+        claim("E", Payoff::Holds("FE"), low(), zero(), zero()),
         claim(
             "A",
             Payoff::Holds("FA"),
             AtLeast(ratio(99, 100)),
             one(),
             one(),
-        )
-        .exact_expects(single_window),
-        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(Expect::Incomplete),
-        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(Expect::Incomplete),
+        ),
+        // The nested windows are decided over both free and given delays by
+        // the region route, as are the single-window claims above.
+        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(Expect::Hand),
+        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(Expect::Hand),
     ];
     if drawn {
         claims = claims
@@ -410,15 +419,14 @@ fn row_3324_nested_empty_window_guard_routes() {
     assert_routes(&empty_window(false).only(&["N"]));
 }
 
-#[trace("FSpec-FR-421-AC-8")]
+#[trace("FR-204-AC-47")]
 #[test]
 fn row_3324_empty_windows_drawn_routes() {
     assert_routes(&empty_window(true).only(&["E", "A"]));
 }
 
-#[trace("FSpec-FR-421-AC-8")]
+#[trace("FSpec-FR-421-AC-8", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: en-5 fails on nested windows over a drawn delay"]
 fn row_3324_nested_empty_windows_drawn_routes() {
     assert_routes(&empty_window(true).only(&["N", "L"]));
 }
@@ -520,11 +528,13 @@ fn row_3324_gap_hand() {
     assert_hand(&gap());
 }
 
+#[trace("FR-204-AC-26")]
 #[test]
 fn row_3324_gap_minimum_routes() {
     assert_routes(&gap().only(&["Min"]));
 }
 
+#[trace("FR-204-AC-26")]
 #[test]
 fn row_3324_gap_maximum_routes() {
     assert_routes(&gap().only(&["Max", "Half"]));
@@ -539,10 +549,13 @@ fn nested_inside_a_delay() -> Row {
         name: "3324-nested-in-delay",
         world: models::send_at(2, &text),
         space: Space::new(3, Lock::Frozen),
-        claims: vec![
-            claim("Nested", Payoff::Holds("F"), AtMost(half()), zero(), zero())
-                .exact_expects(Expect::Incomplete),
-        ],
+        claims: vec![claim(
+            "Nested",
+            Payoff::Holds("F"),
+            AtMost(half()),
+            zero(),
+            zero(),
+        )],
     }
 }
 
@@ -564,8 +577,8 @@ fn row_3324_nested_inside_a_delay_routes() {
 /// draw, so the walk's equal weighting of the two outcomes does not change
 /// them.
 ///
-/// A nested window is decided over the region MDP (FSL FR-204-AC-26), and may
-/// stop `incomplete` while that is not built; never `unsupported`.
+/// A nested window is decided over the region MDP (FSL FR-204-AC-26) by
+/// FR-196's window monitor.
 fn retx_offsets() -> Row {
     let form = "always[0 ms, 4 ms] always[2 ms, 2 ms] holds(false)";
     let mut space = Space::new(2, Lock::Frozen);
@@ -576,10 +589,7 @@ fn retx_offsets() -> Row {
         name: "3324-retx-offsets",
         world: models::retx(&(extrema_claims(form) + &formula("F", form))),
         space,
-        claims: extrema_rows(&Payoff::Holds("F"))
-            .into_iter()
-            .map(|claim| claim.exact_expects(Expect::Incomplete))
-            .collect(),
+        claims: extrema_rows(&Payoff::Holds("F")),
     }
 }
 
@@ -1046,10 +1056,13 @@ fn at_least_four(name: &'static str, send: u32, comparison: &str, bound: Bound) 
     row
 }
 
-/// `M` is 3 ms whenever `send` runs.
+/// `M` is 3 ms whenever `send` runs, so `P(M <= 3 ms) = 1`. EN-5 decides
+/// `quantile 0.5 of M <= 3 ms` as the minimum of `[M <= 3 ms] - 0.5` being
+/// at least 0 and states that minimum, `1 - 1/2 = 1/2` (FR-877: "certify that
+/// minimum"), where the sampled route states the probability 1.
 fn quantile_three() -> Row {
     let form = format!("quantile 0.5 of ({FOUR}) <= 3 ms");
-    elapsed(
+    let mut row = elapsed(
         "3463-quantile",
         3,
         3,
@@ -1057,7 +1070,9 @@ fn quantile_three() -> Row {
         Payoff::ElapsedAtMost("P1", "P2", 4, 3),
         AtLeast(half()),
         one(),
-    )
+    );
+    row.claims = row.claims.into_iter().map(|claim| claim.exact_states(half())).collect();
+    row
 }
 
 fn four_after_three() -> Row {
@@ -1132,10 +1147,7 @@ fn horizon_without_a_position() -> Row {
         claims: vec![
             row("Low", "LowS", AtLeast(half())),
             row("High", "HighS", AtMost(half())),
-        ]
-        .into_iter()
-        .map(|claim| claim.exact_expects(Expect::Incomplete))
-        .collect(),
+        ],
     }
 }
 
@@ -1144,7 +1156,7 @@ fn row_3448_empty_horizon_hand() {
     assert_hand(&horizon_without_a_position());
 }
 
-#[trace("FSpec-FR-421-AC-8")]
+#[trace("FR-204-AC-47")]
 #[test]
 fn row_3448_empty_horizon_routes() {
     assert_routes(&horizon_without_a_position());
@@ -1349,6 +1361,7 @@ fn sampled_lock() -> Row {
             sampled: Some("LockS"),
             exact_expect: Expect::Hand,
             sampled_expect: Expect::Hand,
+            exact_value: None,
             payoff: Payoff::Holds("F"),
             bound: AtMost(half()),
             min: one(),

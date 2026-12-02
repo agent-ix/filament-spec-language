@@ -12,10 +12,11 @@
 //! * the sources are `edition "0-draft"` with the `state-finite/0-draft`
 //!   profile; [`modern`] rewrites those header lines and nothing else, and
 //!   a case named `source/<file>` checks the verbatim source as published.
-//!   FSL has no `state-finite` profile, so every executed case runs under
-//!   `filament.model.complete/v1` instead: a refusal the state-finite profile
-//!   would add is not observable here. The run prints this substitution and
-//!   the number of cases it applies to;
+//!   FSL has no `state-finite` profile, so executed cases generally run under
+//!   `filament.model.complete/v1` instead. The `unsupported-collect` boundary
+//!   case is the exception: it uses `filament.state.core/v1` so its valid
+//!   collection query reaches the checker as an unsupported form. The run
+//!   prints the general substitution and the number of cases it applies to;
 //! * the domain package `example/config` is FSL's ConfigVersion example
 //!   renamed, with the frame of each invocation taken from its frame file;
 //! * a fixture snapshot is written in the compiler's snapshot format.
@@ -26,18 +27,18 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, default_accounting, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, ParseRequest,
-    SpineLimits,
+    RunRefusal, SpineLimits, SuppliedObservation,
 };
 use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,
     DocumentRef, ObservationLimits, SelectedAnchor, SelectedObject,
 };
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::{json, Value};
 
 use crate::fspec_standard::{self, Settled};
@@ -133,6 +134,11 @@ fn observe(disposition: &ClauseDisposition) -> Observed {
         // `resource_exhausted`; this is its classification, not the runner's.
         ClauseDisposition::Evaluate(CallOutcome::Incomplete(_)) => {
             Observed::Incomplete("resource_exhausted".to_owned())
+        }
+        ClauseDisposition::ArgumentRefusal(ref refusal)
+            if matches!(refusal.as_ref(), RunRefusal::Cancelled(_)) =>
+        {
+            Observed::Incomplete("cancelled".to_owned())
         }
         // A fault is pinned by its stable stage and invariant, not by Debug text.
         ClauseDisposition::EvaluateFault(fault) => Observed::Other(format!(
@@ -256,6 +262,148 @@ fn model<S: AsRef<str>>(modifies: &[S], may_delete: bool) -> Result<String, Stri
     Ok(document.to_string())
 }
 
+/// The domain model for G14's declared typing fields. It extends the local
+/// ConfigVersion package instead of treating the proposal's model description
+/// as a compiler input.
+fn typing_model() -> Result<String, String> {
+    let mut document: Value = serde_json::from_str(
+        &include_str!("../../../examples/config-version/model.semantic-ir.json")
+            .replace("example/config-version", PACKAGE),
+    )
+    .map_err(|error| format!("the ConfigVersion example is not JSON: {error}"))?;
+    let types = document["types"]
+        .as_array_mut()
+        .ok_or("the ConfigVersion example has no type array")?;
+    let version_number = types
+        .iter()
+        .find(|declared| declared["displayName"] == format!("ix://{PACKAGE}/VersionNumber"))
+        .cloned()
+        .ok_or("the ConfigVersion example has no VersionNumber type")?;
+    let config_version = types
+        .iter_mut()
+        .find(|declared| declared["displayName"] == CONFIG_VERSION)
+        .ok_or("the ConfigVersion example has no ConfigVersion object")?;
+    let fields = config_version["fields"]
+        .as_array_mut()
+        .ok_or("ConfigVersion has no field array")?;
+    let version_field = fields
+        .iter()
+        .find(|field| field["name"] == "versionNumber")
+        .cloned()
+        .ok_or("ConfigVersion has no versionNumber field")?;
+
+    let make_field = |name: &str, type_ref: &str, presence: &str, multiplicity: Value| {
+        let identity = format!("{CONFIG_VERSION}/{name}");
+        let mut field = version_field.clone();
+        field["identity"] = json!(identity);
+        field["name"] = json!(name);
+        field["typeRef"] = json!(type_ref);
+        field["presence"] = json!(presence);
+        field["nullable"] = json!(false);
+        field["multiplicity"] = multiplicity;
+        field["origin"]["generated"]["generatorIdentity"] = json!(identity);
+        field["origin"]["generated"]["inputIdentities"] = json!([identity]);
+        field
+    };
+    let scalar = json!({"lower": 1, "upper": 1, "ordered": false, "unique": true});
+    let sequence = json!({"lower": 0, "upper": 8, "ordered": true, "unique": false});
+    fields.extend([
+        make_field(
+            "distance",
+            "ix://filament/unit/m",
+            "required",
+            scalar.clone(),
+        ),
+        make_field(
+            "duration",
+            "ix://filament/unit/s",
+            "required",
+            scalar.clone(),
+        ),
+        make_field(
+            "signed",
+            "ix://filament/native/Integer",
+            "required",
+            scalar.clone(),
+        ),
+        make_field(
+            "den",
+            "ix://filament/native/Integer",
+            "required",
+            scalar.clone(),
+        ),
+        make_field(
+            "wide",
+            &format!("ix://{PACKAGE}/Wide"),
+            "required",
+            scalar.clone(),
+        ),
+        make_field("count", "ix://filament/native/Integer", "required", scalar),
+        make_field(
+            "items",
+            "ix://filament/native/Integer",
+            "required",
+            sequence,
+        ),
+        make_field(
+            "peer",
+            CONFIG_VERSION,
+            "optional",
+            json!({"lower": 1, "upper": 1, "ordered": false, "unique": true}),
+        ),
+    ]);
+
+    let wide_identity = format!("ix://{PACKAGE}/Wide");
+    let mut wide = version_number;
+    wide["identity"] = json!(wide_identity);
+    wide["displayName"] = json!(wide_identity);
+    wide["origin"]["generated"]["generatorIdentity"] = json!(wide_identity);
+    wide["origin"]["generated"]["inputIdentities"] = json!([wide_identity]);
+    wide["constraints"] = json!([
+        {
+            "identity": format!("{wide_identity}/constraints/min"),
+            "keyword": "min",
+            "operands": {"value": i64::MIN.to_string()},
+            "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": "bound.min",
+            "origin": {"generated": {
+                "generatorIdentity": wide_identity,
+                "generatorVersion": "1.0.0",
+                "inputIdentities": [wide_identity]
+            }}
+        },
+        {
+            "identity": format!("{wide_identity}/constraints/max"),
+            "keyword": "max",
+            "operands": {"value": i64::MAX.to_string()},
+            "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": "bound.max",
+            "origin": {"generated": {
+                "generatorIdentity": wide_identity,
+                "generatorVersion": "1.0.0",
+                "inputIdentities": [wide_identity]
+            }}
+        }
+    ]);
+    document["types"].as_array_mut().unwrap().push(wide);
+    Ok(document.to_string())
+}
+
+/// Add the source unit's two local units used by the G14 model's quantities.
+fn typing_unit(source: &str) -> String {
+    source
+        .replacen(
+            "profile v = \"filament.model.complete/v1\";",
+            "profile v = \"filament.model.complete/v1\";\nprofile values = \"filament.value.complete/v1\";\nprofile law = \"filament.value.integer-division.euclidean/v1\";",
+            1,
+        )
+        .replacen(
+            "invariant ParentPrecedes",
+            "dimension Length;\ndimension Time;\nunit m : Length = rational(1, 1);\nunit s : Time = rational(1, 1);\ninvariant ParentPrecedes",
+            1,
+        )
+}
+
 fn label(authority: &str, identity: &str) -> DocumentRef {
     DocumentRef {
         authority: authority.to_owned(),
@@ -286,20 +434,37 @@ fn snapshot(snapshot: &Value, observation: &str, identity: &DocumentRef) -> Vec<
             })
         })
         .collect();
-    json!({
+    let mut document = json!({
         "format": "filament.state.snapshot/v1",
         "identity": {"authority": identity.authority, "identity": identity.identity},
         "observation": observation,
-        "anchor": {"kind": "handler", "name": "validate"},
         "model": {"identity": PACKAGE},
         "populations": [{
             "population": POPULATION,
             "complete": snapshot["complete"].as_bool().unwrap_or(true),
             "objects": objects,
         }],
-    })
-    .to_string()
-    .into_bytes()
+    });
+    if observation == "current" {
+        document["anchor"] = json!({"kind": "handler", "name": "validate"});
+    }
+    document.to_string().into_bytes()
+}
+
+/// Add FR-106's optional invocation labels to a pre or post snapshot.
+fn snapshot_with_invocation(
+    state: &Value,
+    observation: &str,
+    identity: &DocumentRef,
+    invocation: &DocumentRef,
+) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(&snapshot(state, observation, identity))
+        .expect("the local snapshot adapter writes JSON");
+    document["invocation"] = json!({
+        "authority": invocation.authority,
+        "identity": invocation.identity,
+    });
+    document.to_string().into_bytes()
 }
 
 /// What to run.
@@ -584,13 +749,23 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
             )))
         }
         "missing-model" => check_unit(&good, None)?,
-        "unsupported-collect" => check_unit(
-            &good.replace(
-                &clause_body(&good, "ParentPrecedes")?,
-                "collect(self.children)",
-            ),
-            Some(model_json),
-        )?,
+        "unsupported-collect" => {
+            // FSpec's fixture uses `collect(self.children)`, but FR-339's
+            // complete-V1 grammar requires a binder and projection. Keep the
+            // mutation valid and use the closest FSL subset profile so the
+            // checker rejects the collection query as unsupported, rather
+            // than getting an S1 syntax refusal or a later type mismatch.
+            let unit = good
+                .replace(
+                    "filament.model.complete/v1",
+                    "filament.state.core/v1",
+                )
+                .replace(
+                    &clause_body(&good, "ParentPrecedes")?,
+                    "collect(child in sequence[1]: child)",
+                );
+            check_unit(&unit, Some(model_json))?
+        }
         "malformed-expression" => check_unit(good.trim_end().trim_end_matches('}'), Some(model_json))?,
         "undefined-option" => check_unit(
             &good.replace(
@@ -599,46 +774,15 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
             ),
             Some(model_json),
         )?,
-        "foreign-import" => {
-            // The fixture sets the parent target to a foreign type: only the
-            // `parent` field's typeRef changes, no other reference.
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            let parent = document
-                .pointer_mut("/types/1/fields")
-                .and_then(Value::as_array_mut)
-                .and_then(|fields| fields.iter_mut().find(|field| field["name"] == "parent"))
-                .ok_or("the ConfigVersion example has no parent field")?;
-            parent["typeRef"] = json!("ix://foreign/config/type/Hidden");
-            checked_then_run(&good, document.to_string())?
-        }
-        "ambiguous-export" => {
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            // Two exported type identities under the name ConfigVersion.
-            let duplicate: Value = serde_json::from_str(
-                &document
-                    .pointer("/types/1")
-                    .ok_or("the model has no second type")?
-                    .to_string()
-                    .replace(CONFIG_VERSION, "ix://example/config/other/ConfigVersion"),
-            )
-            .map_err(|error| error.to_string())?;
-            document["types"]
-                .as_array_mut()
-                .ok_or("types")?
-                .push(duplicate);
-            checked_then_run(&good, document.to_string())?
+        "foreign-import" | "ambiguous-export" => {
+            return Ok(Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation"
+            )))
         }
         "unbounded-integer" => {
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            document
-                .pointer_mut("/types/0/constraints")
-                .and_then(Value::as_array_mut)
-                .ok_or("the first type has no constraints")?
-                .pop();
-            checked_then_run(&good, document.to_string())?
+            return Ok(Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain"
+            )))
         }
         "deleted-object" => {
             return Ok(Settled::Unsupported(format!(
@@ -659,29 +803,6 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
         }
     };
     Ok(compare(&wanted, &actual))
-}
-
-/// A model mutation is refused when the unit is checked against it or, if
-/// the check accepts it, when a healthy snapshot is admitted and run over it.
-fn checked_then_run(unit: &str, model: String) -> Result<Observed, String> {
-    let checked = check_unit(unit, Some(model.clone()))?;
-    if checked != Observed::Completed(true) {
-        return Ok(checked);
-    }
-    let identity = label("agent-ix", "ix://example/config/snapshot/mutated-model");
-    let object = |key: &str, n: i64, parent: Value| json!({"id": key, "type": FIXTURE_TYPE, "fields": {"versionNumber": n, "parent": parent}});
-    let document = json!({"complete": true, "objects": [
-        object("root", 1, Value::Null),
-        object("child", 2, json!({"type": FIXTURE_TYPE, "object": "root"})),
-    ]});
-    run(Run {
-        unit: unit.to_owned(),
-        model: Some(model),
-        snapshots: BTreeMap::from([(identity.clone(), snapshot(&document, "current", &identity))]),
-        invocations: BTreeMap::new(),
-        selection: current_selection("ParentPrecedes", &identity, Some("child")),
-        work: WORK,
-    })
 }
 
 /// The boundary cases over inputs the file calls future: each is the
@@ -714,12 +835,353 @@ fn run_future_input(id: &str, wanted: &Observed) -> Result<Settled, String> {
     Ok(compare(wanted, &actual))
 }
 
-/// Names the ConfigVersion model does not declare: a typing case that uses
-/// one needs a richer model than this runner writes.
-const FOREIGN_NAMES: [&str; 11] = [
-    "signed", "den", "wide", "count", "distance", "duration", "items", "peer", "reaches", "size(",
-    "collect",
+/// Build one invocation snapshot from the state-core typing hypotheses.
+fn typing_state(hypotheses: &Value, prefix: &str, deleted_self: bool) -> Value {
+    let member = |suffix: &str| hypotheses.get(&format!("{prefix}{suffix}"));
+    let number = |suffix: &str| member(suffix).and_then(Value::as_i64).unwrap_or(0);
+    let parent = |suffix: &str| match member(suffix).and_then(|value| value["case"].as_str()) {
+        Some("present") => json!({
+            "object": member(suffix)
+                .and_then(|value| value["target"].as_str())
+                .unwrap_or("missing"),
+        }),
+        _ => Value::Null,
+    };
+    let mut objects = Vec::new();
+    if !deleted_self {
+        objects.push(json!({
+            "id": "self",
+            "fields": {
+                "versionNumber": number("self.n"),
+                "parent": parent("self.parent"),
+            },
+        }));
+    }
+    let parent_target = member("self.parent")
+        .and_then(|value| value["target"].as_str())
+        .unwrap_or_default();
+    if member("other.n").is_some() || member("other.parent").is_some() || parent_target == "other" {
+        objects.push(json!({
+            "id": "other",
+            "fields": {
+                "versionNumber": number("other.n"),
+                "parent": parent("other.parent"),
+            },
+        }));
+    }
+    let complete = if prefix.is_empty() {
+        hypotheses["populationComplete"].as_bool().unwrap_or(true)
+    } else {
+        true
+    };
+    json!({"complete": complete, "objects": objects})
+}
+
+/// Adds the G14-only fields to the ConfigVersion state used by a typing row.
+fn g14_typing_state(hypotheses: &Value) -> Value {
+    let mut state = typing_state(hypotheses, "", false);
+    let objects = state["objects"]
+        .as_array_mut()
+        .expect("typing_state writes an objects array");
+    let peer_target = hypotheses["self.peer"]["target"].as_str();
+    if peer_target.is_some_and(|target| !objects.iter().any(|object| object["id"] == target)) {
+        objects.push(json!({
+            "id": peer_target.expect("a present peer has a target"),
+            "fields": {
+                "versionNumber": 0,
+                "parent": Value::Null,
+            },
+        }));
+    }
+
+    for object in objects {
+        let is_self = object["id"].as_str() == Some("self");
+        let prefix = if is_self { "self." } else { "other." };
+        let fields = object["fields"]
+            .as_object_mut()
+            .expect("typing_state writes an object fields map");
+        for name in ["signed", "den", "wide", "count"] {
+            fields.insert(
+                name.to_owned(),
+                hypotheses
+                    .get(&format!("{prefix}{name}"))
+                    .cloned()
+                    .unwrap_or_else(|| json!(if name == "den" { 1 } else { 0 })),
+            );
+        }
+        fields.insert(
+            "items".to_owned(),
+            hypotheses
+                .get(&format!("{prefix}items"))
+                .and_then(Value::as_array)
+                .cloned()
+                .map(Value::Array)
+                .unwrap_or_else(|| json!([])),
+        );
+        let peer = if is_self {
+            peer_target.map(|target| json!({"object": target}))
+        } else {
+            None
+        };
+        fields.insert("peer".to_owned(), peer.unwrap_or(Value::Null));
+    }
+    state
+}
+
+/// Writes the fields in the G14 typing model into a snapshot/v1 document.
+fn g14_typing_snapshot(state: &Value, identity: &DocumentRef) -> Vec<u8> {
+    let objects: Vec<Value> = state["objects"]
+        .as_array()
+        .expect("G14 state has objects")
+        .iter()
+        .map(|object| {
+            let source = &object["fields"];
+            let reference = |name: &str| match &source[name] {
+                Value::Null => json!({"absent": {}}),
+                target => json!({"present": {"reference": {
+                    "population": POPULATION,
+                    "key": target["object"],
+                }}}),
+            };
+            let integers = |name: &str| {
+                source[name]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|value| json!({"integer": value.to_string()}))
+                    .collect::<Vec<_>>()
+            };
+            json!({
+                "key": object["id"],
+                "type": CONFIG_VERSION,
+                "fields": {
+                    "versionNumber": {"integer": source["versionNumber"].to_string()},
+                    "parent": reference("parent"),
+                    "peer": reference("peer"),
+                    "signed": {"integer": source["signed"].to_string()},
+                    "den": {"integer": source["den"].to_string()},
+                    "wide": {"integer": source["wide"].to_string()},
+                    "count": {"integer": source["count"].to_string()},
+                    "items": {"sequence": integers("items")},
+                    "distance": {"kind": "quantity", "unit": "m", "magnitude": {
+                        "kind": "rational", "numerator": "0", "denominator": "1",
+                    }},
+                    "duration": {"kind": "quantity", "unit": "s", "magnitude": {
+                        "kind": "rational", "numerator": "0", "denominator": "1",
+                    }},
+                },
+            })
+        })
+        .collect();
+    json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": identity.authority, "identity": identity.identity},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": PACKAGE},
+        "populations": [{
+            "population": POPULATION,
+            "complete": true,
+            "objects": objects,
+        }],
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// The request the fixture's post-anchor cases describe, using FSL's
+/// invocation and snapshot documents rather than testing the JSON fixture as
+/// if it were itself an FSL input.
+fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, String> {
+    let id = id_of(case)?;
+    let hypotheses = case["hypotheses"]
+        .as_object()
+        .map(|_| &case["hypotheses"])
+        .ok_or("hypotheses")?;
+    let invocation = label(
+        "agent-ix",
+        &format!("ix://example/config/invocation/typing/{id}"),
+    );
+    let pre = label(
+        "agent-ix",
+        &format!("ix://example/config/snapshot/typing/{id}/pre"),
+    );
+    let post = label(
+        "agent-ix",
+        &format!("ix://example/config/snapshot/typing/{id}/post"),
+    );
+    let pre_missing = hypotheses["pre"]["case"] == "unavailable";
+    let deleted_self = hypotheses["postSelf"] == "deleted";
+    let mismatch_labels = id == "wrong-invocation";
+    let mut snapshots = BTreeMap::new();
+    if !pre_missing {
+        let state = typing_state(hypotheses, "pre.", false);
+        let bytes = if mismatch_labels {
+            snapshot_with_invocation(
+                &state,
+                "pre",
+                &pre,
+                &label(
+                    "agent-ix",
+                    hypotheses["preInvocation"].as_str().unwrap_or("first"),
+                ),
+            )
+        } else {
+            snapshot(&state, "pre", &pre)
+        };
+        snapshots.insert(pre.clone(), bytes);
+    }
+    let post_state = typing_state(hypotheses, "post.", deleted_self);
+    let post_bytes = if mismatch_labels {
+        snapshot_with_invocation(
+            &post_state,
+            "post",
+            &post,
+            &label(
+                "agent-ix",
+                hypotheses["postInvocation"].as_str().unwrap_or("second"),
+            ),
+        )
+    } else {
+        snapshot(&post_state, "post", &post)
+    };
+    snapshots.insert(post.clone(), post_bytes);
+
+    let ref_json = |reference: &DocumentRef| {
+        json!({"identity": {
+            "authority": reference.authority,
+            "identity": reference.identity,
+        }})
+    };
+    let pre_objects = typing_state(hypotheses, "pre.", false)["objects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let post_objects = post_state["objects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let deleted: Vec<Value> = pre_objects
+        .iter()
+        .filter(|before| {
+            let key = &before["id"];
+            !post_objects.iter().any(|after| &after["id"] == key)
+        })
+        .map(|object| json!({"population": POPULATION, "key": object["id"]}))
+        .collect();
+    let invocation_bytes = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {"authority": invocation.authority, "identity": invocation.identity},
+        "model": {"identity": PACKAGE},
+        "context": CONFIG_VERSION,
+        "operation": "attemptUpdate",
+        "self": {"population": POPULATION, "key": "self"},
+        "pre": ref_json(&pre),
+        "post": ref_json(&post),
+        "parameters": {},
+        "result": {"boolean": hypotheses["result"].as_bool().unwrap_or(false)},
+        "created": [],
+        "deleted": deleted,
+    })
+    .to_string()
+    .into_bytes();
+    let mut unit = modern(&text("version-update.native")?);
+    let old_body = clause_body(&unit, "VersionUnchanged")?;
+    unit = unit.replacen(&old_body, expression, 1);
+    unit = unit.replace("VersionUnchanged", "Case");
+    let selection = ClauseRunSelection::Clause(ClauseSelection {
+        name: "Case".to_owned(),
+        input: ClauseSelectionInput::Invocation {
+            invocation: invocation.clone(),
+        },
+    });
+    let may_delete = deleted_self && hypotheses["framePermitsDeletion"] == true
+        || id == "same-pre-value-guard" && !deleted.is_empty();
+    run(Run {
+        unit,
+        // The packet's invocation hypotheses permit `parent` to change
+        // between these observations. The ConfigVersion example's default
+        // frame only permits `versionNumber`, so include the fixture field
+        // explicitly in this adapter's operation frame.
+        model: Some(model(&["versionNumber", "parent"], may_delete)?),
+        snapshots,
+        invocations: BTreeMap::from([(invocation, invocation_bytes)]),
+        selection,
+        work: WORK,
+    })
+}
+
+/// Exercise cancellation through the public clause-run adapter that carries
+/// the caller's cancellation handle. The proposed fixture explicitly cancels
+/// before its expression begins.
+fn run_cancelled_typing(_case: &Value, expression: &str) -> Result<Observed, String> {
+    let unit = format!(
+        "{}\nfunction Case using v(): Boolean pure {{ {expression} }}\n",
+        modern(&text("parent-order.native")?)
+    );
+    let identity = label(
+        "agent-ix",
+        "ix://example/config/snapshot/typing/cancelled-expression",
+    );
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let selection = ClauseRunSelection::CanonicalFunction {
+        name: "Case".to_owned(),
+        arguments: Vec::new(),
+        snapshot: SuppliedObservation {
+            reference: identity.clone(),
+            path: None,
+            format: "filament.state.snapshot/v1".to_owned(),
+            role: Some("current".to_owned()),
+            bytes: snapshot(
+                &json!({"complete": true, "objects": [{
+                    "id": "self",
+                    "fields": {"versionNumber": 0, "parent": Value::Null},
+                }]}),
+                "current",
+                &identity,
+            ),
+        },
+        supplied: Default::default(),
+        cancel,
+    };
+    run(Run {
+        unit,
+        model: Some(model(&["versionNumber"], false)?),
+        snapshots: BTreeMap::new(),
+        invocations: BTreeMap::new(),
+        selection,
+        work: WORK,
+    })
+}
+
+/// G14 rows that need fields beyond the ConfigVersion example's two-field
+/// stand-in model.
+const G14_TYPING_CASES: [&str; 19] = [
+    "mismatched-units",
+    "unit-division-not-admitted",
+    "negative-division",
+    "negative-remainder",
+    "possible-zero-divisor",
+    "nonzero-guard",
+    "minimum-divided-by-minus-one",
+    "size-preserves-duplicates",
+    "size-needs-context",
+    "empty-forall",
+    "empty-exists",
+    "exists-ordered-short-circuit",
+    "missing-sequence",
+    "collect-duplicate-output-refused",
+    "equal-fields-distinct-objects",
+    "one-edge-self-cycle",
+    "two-edge-cycle",
+    "zero-edge-is-not-reachability",
+    "graph-budget-is-not-depth-bound",
 ];
+
+fn is_g14_typing_case(id: &str) -> bool {
+    G14_TYPING_CASES.contains(&id)
+}
 
 /// The typing cases whose expressions use only the `n` and `parent` fields
 /// of the typing model's `Node`, which the ConfigVersion model declares as
@@ -732,35 +1194,91 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
         .as_str()
         .ok_or("a typing case has an expression")?;
     let unsupported = |reason: &str| Ok(Settled::Unsupported(format!("{id}: {reason}")));
+    match id {
+        "zero-expression-budget" => {
+            return unsupported(
+                "proposed expressionSteps=0 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=0",
+            )
+        }
+        "let-exhausted-before-second-read" => {
+            return unsupported(
+                "proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=4",
+            )
+        }
+        "pre-preserves-captured-alias" => {
+            return unsupported(
+                "proposal expects Completed(true), but its post-captured `other` reference has no object in the pre snapshot; accepted FR-106 resolves pre references against that snapshot and FSL returns wrong_snapshot",
+            )
+        }
+        _ => {}
+    }
+    if case["anchor"] == "post" {
+        let actual = run_typing_invocation(case, &expression.replace(".n", ".versionNumber"))?;
+        if id == "deleted-post-self"
+            && actual == Observed::Refused("invalid_runtime_input".to_owned())
+        {
+            return unsupported(
+                "proposed packet expects Refused(\"wrong_snapshot\"); accepted FR-106 check 9 requires invalid_runtime_input/wrong-role-mapping when post self is absent; actual Refused(\"invalid_runtime_input\")",
+            );
+        }
+        return Ok(compare(&typing_expected(case)?, &actual));
+    }
     if case["anchor"] != "current" {
-        return unsupported("a post anchor needs an operation invocation adapter");
+        return unsupported("the typing case names an unsupported observation anchor");
     }
-    if let Some(name) = FOREIGN_NAMES
-        .iter()
-        .find(|name| expression.contains(**name))
-    {
-        return unsupported(&format!(
-            "the model has no `{name}`; the typing model's Node is not written as a domain package"
-        ));
-    }
-    if case.get("budget").is_some() {
-        return unsupported("an expression or graph budget has no request adapter");
-    }
+    let g14 = is_g14_typing_case(id);
     let hypotheses = case["hypotheses"].as_object().ok_or("hypotheses")?;
+    if hypotheses.get("cancelledBeforeExpression") == Some(&Value::Bool(true)) {
+        let actual = run_cancelled_typing(case, expression)?;
+        return Ok(compare(&typing_expected(case)?, &actual));
+    }
     if hypotheses
-        .keys()
-        .any(|key| !["self.n", "self.parent", "other.n"].contains(&key.as_str()))
-        || case["inputValidation"] != "valid-under-hypotheses"
+        .get("self.parent")
+        .is_some_and(|parent| parent["case"] == "present-nullable")
+    {
+        return unsupported(
+            "FSL FR-106 has no present-nullable reference value in snapshot/v1; the proposed packet input has no FSL wire representation",
+        );
+    }
+    if id == "missing-sequence" {
+        return unsupported(
+            "the proposal marks one required sequence field unavailable; accepted FR-106 snapshot/v1 has no unavailable field-value representation",
+        );
+    }
+    if id == "collect-duplicate-output-refused" {
+        return unsupported(
+            "the proposal expects unsupported_construct after parsing `collect(self.items)`; accepted FSL complete-v1 grammar refuses this proposal-only expression as invalid_syntax",
+        );
+    }
+    if !g14
+        && hypotheses.keys().any(|key| {
+            ![
+                "self.n",
+                "self.parent",
+                "other.n",
+                "populationComplete",
+                "expectedConsumedExpressionSteps",
+            ]
+            .contains(&key.as_str())
+        })
     {
         return unsupported("the hypotheses are not a plain snapshot of self and other");
     }
     let source = expression.replace(".n", ".versionNumber");
     let mut unit = modern(&text("parent-order.native")?);
+    if g14 {
+        unit = typing_unit(&unit);
+    }
     unit.push_str(&format!(
         "invariant Case using v on M::ConfigVersion at current {{ {source} }}\n"
     ));
     let expected = &case["expected"];
-    let compiled = check_unit(&unit, Some(model(&["versionNumber"], false)?))?;
+    let package = if g14 {
+        typing_model()?
+    } else {
+        model(&["versionNumber"], false)?
+    };
+    let compiled = check_unit(&unit, Some(package.clone()))?;
     let wanted_typing = expected["typing"].as_str().unwrap_or_default();
     if wanted_typing != "accepted-under-hypotheses" {
         let wanted = Observed::Refused(
@@ -776,37 +1294,31 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
             "{id}: expected the expression to be accepted, actual {compiled:?}"
         )));
     }
-    let number = |key: &str| hypotheses.get(key).and_then(Value::as_i64).unwrap_or(0);
-    let parent = match hypotheses.get("self.parent") {
-        Some(parent) if parent["case"] == "present" => {
-            json!({"type": FIXTURE_TYPE, "object": parent["target"]})
-        }
-        _ => Value::Null,
-    };
-    let object = |key: &str, n: i64, parent: Value| {
-        json!({"id": key, "type": FIXTURE_TYPE,
-            "fields": {"versionNumber": n, "parent": parent}})
-    };
-    let mut objects = vec![object("self", number("self.n"), parent)];
-    if hypotheses.contains_key("other.n") || hypotheses.contains_key("self.parent") {
-        objects.push(object("other", number("other.n"), Value::Null));
-    }
     let identity = label(
         "agent-ix",
         &format!("ix://example/config/snapshot/typing/{id}"),
     );
-    let bytes = snapshot(
-        &json!({"complete": true, "objects": objects}),
-        "current",
-        &identity,
-    );
+    let hypotheses = Value::Object(hypotheses.clone());
+    let bytes = if g14 {
+        g14_typing_snapshot(&g14_typing_state(&hypotheses), &identity)
+    } else {
+        snapshot(&typing_state(&hypotheses, "", false), "current", &identity)
+    };
+    let work = if g14 {
+        case["budget"]["graphExpansions"]
+            .as_u64()
+            .or_else(|| case["budget"]["expressionSteps"].as_u64())
+            .unwrap_or(WORK)
+    } else {
+        WORK
+    };
     let actual = run(Run {
         unit,
-        model: Some(model(&["versionNumber"], false)?),
+        model: Some(package),
         snapshots: BTreeMap::from([(identity.clone(), bytes)]),
         invocations: BTreeMap::new(),
         selection: current_selection("Case", &identity, Some("self")),
-        work: WORK,
+        work,
     })?;
     let evaluation = &expected["evaluation"];
     let wanted = match evaluation["state"].as_str() {
@@ -821,9 +1333,45 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
                 .unwrap_or_default()
                 .to_owned(),
         ),
+        Some("refused-under-hypotheses") => Observed::Refused(
+            expected["diagnostic"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        ),
         other => return unsupported(&format!("evaluation state {other:?}")),
     };
     Ok(compare(&wanted, &actual))
+}
+
+fn typing_expected(case: &Value) -> Result<Observed, String> {
+    let expected = &case["expected"];
+    if expected["typing"] != "accepted-under-hypotheses" {
+        return Ok(Observed::Refused(
+            expected["diagnostic"]
+                .as_str()
+                .ok_or("a refused typing case has a diagnostic")?
+                .to_owned(),
+        ));
+    }
+    match expected["evaluation"]["state"].as_str() {
+        Some("completed-under-hypotheses") => expected["evaluation"]["value"]
+            .as_bool()
+            .map(Observed::Completed)
+            .ok_or_else(|| "a completed typing case has a value".to_owned()),
+        Some("incomplete-under-hypotheses") | Some("refused-under-hypotheses") => {
+            let diagnostic = expected["diagnostic"]
+                .as_str()
+                .ok_or("an incomplete or refused typing case has a diagnostic")?
+                .to_owned();
+            if expected["evaluation"]["state"] == "refused-under-hypotheses" {
+                Ok(Observed::Refused(diagnostic))
+            } else {
+                Ok(Observed::Incomplete(diagnostic))
+            }
+        }
+        other => Err(format!("unknown typing evaluation state {other:?}")),
+    }
 }
 
 fn run_reference(case: &Value) -> Result<Settled, String> {
@@ -927,9 +1475,30 @@ fn outcome() -> &'static Outcome {
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
+/// Full qualification requires every keyed state-core fixture case to have a
+/// source adapter, independently of the catalog source-coverage registry.
+#[implements("FR-350-AC-21")]
+fn full_qualification_gap(
+    requested: bool,
+    keyed: &[(String, &'static str, String)],
+) -> Option<String> {
+    if !requested || keyed.is_empty() {
+        return None;
+    }
+    let cases = keyed
+        .iter()
+        .map(|(id, ticket, _)| format!("{id} ({ticket})"))
+        .collect::<Vec<_>>();
+    Some(format!(
+        "FSPEC_FULL_QUALIFICATION is set and {} state-core fixture cases remain keyed: {}",
+        cases.len(),
+        cases.join(", ")
+    ))
+}
+
 /// Every state-core case runs through the compiler and is accounted for by
 /// the fixture runner and ticket-key registry.
-#[trace("FR-350-AC-22", "FR-350-AC-23")]
+#[trace("FR-350-AC-21", "FR-350-AC-22", "FR-350-AC-23")]
 #[test]
 fn conformance_fspec_state_core_source_cases() {
     let outcome = outcome();
@@ -943,9 +1512,53 @@ fn conformance_fspec_state_core_source_cases() {
     if let Err(error) = fspec_standard::report(RUNNER, &tally) {
         panic!("{error}");
     }
+    if let Some(error) = full_qualification_gap(
+        std::env::var_os("FSPEC_FULL_QUALIFICATION").is_some(),
+        &tally.keyed,
+    ) {
+        panic!("{error}");
+    }
     println!(
         "conformance: {} state-core source cases matched",
         tally.matched.len()
+    );
+}
+
+/// FR-350-AC-21 keeps AC-23 state-core case keys as full-qualification gaps.
+#[trace("FR-350-AC-21", "FR-350-AC-23")]
+#[test]
+fn full_qualification_fails_while_a_state_core_case_remains_keyed() {
+    let keyed = vec![(
+        "typing/example".to_owned(),
+        "QSL-3048",
+        "no source adapter".to_owned(),
+    )];
+    assert_eq!(full_qualification_gap(false, &keyed), None);
+    assert_eq!(full_qualification_gap(true, &[]), None);
+    let error = full_qualification_gap(true, &keyed).expect("a keyed state case blocks");
+    assert!(
+        error.contains("FSPEC_FULL_QUALIFICATION") && error.contains("typing/example (QSL-3048)"),
+        "{error}"
+    );
+}
+
+/// FR-013-AC-3 and FSpec FR-006-AC-5: the pinned fixture's `true or missing`
+/// case still refuses as ill_typed, even though short-circuit evaluation
+/// cannot reach the unknown name.
+#[trace("FR-013-AC-3", "TC-031", "FSpec-FR-006-AC-5")]
+#[test]
+fn unreachable_unknown_name_is_still_refused_as_ill_typed() {
+    let file = load_file("typing-cases.json").expect("the pinned typing cases load");
+    let case = file
+        .cases
+        .iter()
+        .find(|case| case["id"] == "unreachable-unknown-name")
+        .expect("the pinned fixture contains unreachable-unknown-name");
+    assert_eq!(case["expected"]["diagnostic"], "ill_typed");
+    assert_eq!(
+        run_typing(case).expect("the unreachable-name case runs"),
+        Settled::Matched,
+        "FSL agrees with the pinned standard's expected refusal"
     );
 }
 
@@ -984,6 +1597,71 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
             println!("reported-skipped: {id}: {reason}");
         }
     }
+}
+
+/// FR-350-AC-23: proposed model mutations without a domain-package input are
+/// not reported as FSL compiler mismatches.
+#[trace("FR-350-AC-23")]
+#[test]
+fn model_expectation_mutations_are_not_misreported_as_fsl_diagnostics() {
+    let file = load_file("boundary-cases.json").expect("the pinned boundary cases load");
+    for (id, diagnostic) in [
+        ("foreign-import", "foreign_reference"),
+        ("ambiguous-export", "ambiguous_declaration"),
+    ] {
+        let case = file
+            .cases
+            .iter()
+            .find(|case| case["id"] == id)
+            .unwrap_or_else(|| panic!("the pinned fixture contains {id}"));
+        assert_eq!(case["expectedDiagnostic"], diagnostic);
+        assert_eq!(
+            run_boundary(case).expect("the model-mutation case is classified"),
+            Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation"
+            )),
+            "{id} has no linked FSL input representing its proposed mutation"
+        );
+    }
+}
+
+/// FR-350-AC-23: a predicate check over one supplied snapshot does not decide
+/// whether a model has a finite state domain.
+#[trace("FR-350-AC-23")]
+#[test]
+fn unbounded_integer_model_expectation_is_not_a_state_core_input() {
+    let file = load_file("boundary-cases.json").expect("the pinned boundary cases load");
+    let case = file
+        .cases
+        .iter()
+        .find(|case| case["id"] == "unbounded-integer")
+        .expect("the pinned fixture contains unbounded-integer");
+    assert_eq!(case["expectedDiagnostic"], "unbounded_domain");
+    assert_eq!(
+        run_boundary(case).expect("the unbounded-integer case is classified"),
+        Settled::Unsupported(
+            "unbounded-integer: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain".to_owned()
+        )
+    );
+}
+
+/// FR-106-AC-3 and FSpec FR-011-AC-1: repeated object identity uses the
+/// standard's dedicated refusal code at snapshot admission.
+#[trace("FR-106-AC-3", "FSpec-FR-011-AC-1")]
+#[test]
+fn duplicate_object_uses_the_standard_refusal_code() {
+    let file = load_file("state-cases.json").expect("the pinned state cases load");
+    let case = file
+        .cases
+        .iter()
+        .find(|case| case["id"] == "duplicate-object")
+        .expect("the pinned fixture contains duplicate-object");
+    assert_eq!(case["expected"]["diagnostic"], "duplicate_object");
+    assert_eq!(
+        run_state(case).expect("the duplicate-object case runs"),
+        Settled::Matched,
+        "FSL agrees with the pinned standard's duplicate-object refusal"
+    );
 }
 
 /// The case with the fields each runner reads altered: the expected

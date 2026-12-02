@@ -96,9 +96,11 @@ impl Renumbering {
         &self,
         ids: &HashMap<NodeKey, CheckedNodeId>,
         data: &mut filament_contract_model::CheckedTermDataV2,
-    ) {
+        use_budget: &mut crate::emit::UseEmissionBudget<'_>,
+    ) -> Result<(), EmitRefusal> {
+        use_budget.inspect_use_rows(data)?;
         let by_id = self.by_id(ids);
-        relabel_term_data_inner(&by_id, &self.synthetics(ids), data);
+        relabel_term_data_inner(&by_id, &self.synthetics(ids), data)
     }
 
     /// Relabel the equality rows to the final owner-walk occurrence ordinals.
@@ -174,6 +176,7 @@ fn use_of(owner: &ExpressionOwner) -> Use {
 
 /// Renumber the expression occurrences of `nodes` and `source_map` by the
 /// package-wide owner walk.
+#[implements("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
 pub(in crate::emit) fn renumber(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -210,9 +213,8 @@ pub(in crate::emit) fn renumber(
     }
     // The visits each needed node receives, with both the package-root owner
     // and the function whose syntax the visit is inside.
-    let walked = frames::visits(nodes, source_map, &keep);
     let mut visited = HashMap::<usize, Vec<(Use, bool, usize)>>::new();
-    for visit in &walked {
+    frames::visits(nodes, source_map, &keep, |visit| {
         let function = function_index.get(&node_keys[visit.syntax_owner]).copied();
         let used = match function {
             Some(function) if visit.syntax_measure => Use::Measure(function),
@@ -224,13 +226,12 @@ pub(in crate::emit) fn renumber(
             visit.owner == visit.syntax_owner && visit.measure == visit.syntax_measure,
             visit.syntax_ordinal,
         ));
-    }
+    });
     for (&position, uses) in &visited {
         if uses.iter().any(|(_, root_owner, _)| !root_owner) {
             needed.insert(node_keys[position].clone());
         }
     }
-    drop(walked);
     let by_key: HashSet<&NodeKey> = node_keys
         .iter()
         .zip(&keep)
@@ -474,6 +475,7 @@ fn apply(
 /// of an owner takes the ordinal the owner's j-th visit takes in the new walk.
 /// The nodes and the source map are renumbered; the mapping by final node id is
 /// returned for the rows that name an occurrence.
+#[implements("FSpec-FR-825-AC-11")]
 pub(in crate::emit) fn rewalk(
     base_nodes: &[CheckedSemanticNodeV2],
     base_source_map: &[CheckedSourceMapEntry],
@@ -499,7 +501,7 @@ pub(in crate::emit) fn rewalk(
                   source_map: &[CheckedSourceMapEntry]|
      -> HashMap<usize, Vec<WalkVisit>> {
         let mut owners = HashMap::<usize, Vec<WalkVisit>>::new();
-        for visit in frames::visits(nodes, source_map, &keep) {
+        frames::visits(nodes, source_map, &keep, |visit| {
             owners.entry(visit.node).or_default().push(WalkVisit {
                 owner: visit.owner,
                 measure: visit.measure,
@@ -509,7 +511,7 @@ pub(in crate::emit) fn rewalk(
                     visit.syntax_ordinal,
                 ),
             });
-        }
+        });
         owners
     };
     let before = owners(base_nodes, base_source_map);
@@ -668,14 +670,26 @@ fn rewalk_slots(
     Some(slots)
 }
 
+/// Relabel retained rows under the same invocation producer allowance.
+#[implements("FR-531-AC-68")]
+pub(in crate::emit) fn relabel_term_data_with_budget(
+    by_id: &BTreeMap<CheckedNodeId, Mapping>,
+    synthetics: &Synthetics,
+    data: &mut filament_contract_model::CheckedTermDataV2,
+    use_budget: &mut crate::emit::UseEmissionBudget<'_>,
+) -> Result<(), EmitRefusal> {
+    use_budget.inspect_use_rows(data)?;
+    relabel_term_data(by_id, synthetics, data)
+}
+
 /// Move the checked-term rows that name a renumbered expression occurrence of
 /// the nodes `by_id` holds, and drop the rows of a dropped use.
 pub(in crate::emit) fn relabel_term_data(
     by_id: &BTreeMap<CheckedNodeId, Mapping>,
     synthetics: &Synthetics,
     data: &mut filament_contract_model::CheckedTermDataV2,
-) {
-    relabel_term_data_inner(by_id, synthetics, data);
+) -> Result<(), EmitRefusal> {
+    relabel_term_data_inner(by_id, synthetics, data)
 }
 
 /// The rows of a node a rekey gave synthetic occurrences, one copy per new
@@ -821,10 +835,10 @@ fn relabel_term_data_inner(
     by_id: &BTreeMap<CheckedNodeId, Mapping>,
     synthetics: &Synthetics,
     data: &mut filament_contract_model::CheckedTermDataV2,
-) {
+) -> Result<(), EmitRefusal> {
     if by_id.is_empty() {
         sort_body_rows(data);
-        return;
+        return Ok(());
     }
     // Some(true): the row moved, Some(false): unchanged, None: dropped.
     let relabel = |application: &CheckedNodeId, occurrence: &mut CheckedOccurrence| {
@@ -895,8 +909,18 @@ fn relabel_term_data_inner(
     }
     data.body_locations
         .retain_mut(|row| relabel(&row.application, &mut row.occurrence).is_some());
+    if let Some(rows) = &mut data.use_locations {
+        for row in rows {
+            // The selected original record moves exactly once. Its root/visit,
+            // region, semantic path and per-use ordinal are not rank-paired.
+            if relabel(&row.application, &mut row.occurrence).is_none() {
+                return Err(EmitRefusal::UseLocationInvariant { locus: None });
+            }
+        }
+    }
     deal_body_keys(data);
     sort_body_rows(data);
+    Ok(())
 }
 
 /// The rows of one function at one application pair with that function's
@@ -953,6 +977,7 @@ fn sort_body_rows(data: &mut filament_contract_model::CheckedTermDataV2) {
 #[cfg(test)]
 mod rewalk_tests {
     use super::{rewalk_slots, Slot};
+    use ix_trace_rs::trace;
 
     use super::{relabel_occurrences, relabel_term_data, synthetic_copies, Mapping, Synthetics};
     use filament_contract_model::{
@@ -1087,7 +1112,7 @@ mod rewalk_tests {
         };
         let mapping: Mapping = vec![(0, Some(1)), (1, Some(0))];
         let by_id: BTreeMap<_, _> = [(id("app"), mapping)].into_iter().collect();
-        relabel_term_data(&by_id, &Synthetics::new(), &mut data);
+        relabel_term_data(&by_id, &Synthetics::new(), &mut data).unwrap();
         assert_eq!(functions(&data), [("h".to_owned(), 0), ("g".to_owned(), 1)]);
     }
 
@@ -1104,7 +1129,7 @@ mod rewalk_tests {
             body_locations: vec![first, second],
             ..CheckedTermDataV2::default()
         };
-        relabel_term_data(&BTreeMap::new(), &Synthetics::new(), &mut data);
+        relabel_term_data(&BTreeMap::new(), &Synthetics::new(), &mut data).unwrap();
         let order: Vec<_> = data
             .body_locations
             .iter()
@@ -1129,7 +1154,7 @@ mod rewalk_tests {
         };
         let mapping: Mapping = vec![(0, Some(1)), (1, Some(0))];
         let by_id: BTreeMap<_, _> = [(id("app"), mapping)].into_iter().collect();
-        relabel_term_data(&by_id, &Synthetics::new(), &mut data);
+        relabel_term_data(&by_id, &Synthetics::new(), &mut data).unwrap();
         let rows: Vec<_> = data
             .body_locations
             .iter()
@@ -1177,5 +1202,71 @@ mod rewalk_tests {
         let lexical = [(0, false, 0), (1, false, 0), (2, false, 0)];
         let slots = rewalk_slots(2, &lexical, &[1, 2, 0]).unwrap();
         assert_eq!(pairs(&slots), [(false, 0, 0), (true, 0, 1), (true, 1, 2)]);
+    }
+    #[trace("FR-531-AC-65", "FR-531-AC-66")]
+    #[test]
+    fn consuming_rows_keep_selected_records_across_crossing_ordinals_and_refuse_deleted_ones() {
+        use filament_contract_model::{
+            CheckedSourceRef, CheckedSourceRegion, CheckedUseLocation, CheckedUseLocationRoot,
+            CheckedUseLocationSlot, CheckedUseSemanticLocation,
+        };
+        let rows = [0, 1]
+            .into_iter()
+            .map(|ordinal| CheckedUseSemanticLocation {
+                root: CheckedUseLocationRoot {
+                    declaration: id("claim"),
+                    occurrence: 0,
+                    slot: CheckedUseLocationSlot::Holds {
+                        formula_ordinal: ordinal,
+                    },
+                },
+                visit: 0,
+                application: id("app"),
+                occurrence: CheckedOccurrence {
+                    role: CheckedOccurrenceRole::Expression,
+                    ordinal,
+                },
+                term_ordinal: ordinal,
+                region: CheckedSourceRegion {
+                    source: CheckedSourceRef {
+                        authority: "test".into(),
+                        identity: "selected".into(),
+                    },
+                    start: 10 + ordinal,
+                    end: 11 + ordinal,
+                },
+                location: CheckedUseLocation {
+                    up: ordinal,
+                    down: Vec::new(),
+                },
+            })
+            .collect::<Vec<_>>();
+        let mut data = CheckedTermDataV2 {
+            use_locations: Some(rows.clone()),
+            ..CheckedTermDataV2::default()
+        };
+        let crossing = BTreeMap::from([(id("app"), vec![(0, Some(1)), (1, Some(0))])]);
+        relabel_term_data(&crossing, &Synthetics::new(), &mut data)
+            .expect("selected records survive renumbering");
+        let changed = data.use_locations.as_ref().unwrap();
+        assert_eq!(
+            changed
+                .iter()
+                .map(|row| row.occurrence.ordinal)
+                .collect::<Vec<_>>(),
+            [1, 0]
+        );
+        for (before, after) in rows.iter().zip(changed) {
+            assert_eq!(before.root, after.root);
+            assert_eq!(before.visit, after.visit);
+            assert_eq!(before.term_ordinal, after.term_ordinal);
+            assert_eq!(before.region, after.region);
+            assert_eq!(before.location, after.location);
+        }
+        let removed = BTreeMap::from([(id("app"), vec![(1, None)])]);
+        assert!(matches!(
+            relabel_term_data(&removed, &Synthetics::new(), &mut data),
+            Err(super::EmitRefusal::UseLocationInvariant { .. })
+        ));
     }
 }

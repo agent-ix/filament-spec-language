@@ -280,7 +280,7 @@ impl<'package> AdmittedEvaluationView<'package> {
 ///
 /// ```compile_fail,E0277
 /// use fsl_package::TermHandle;
-/// use fsl_semantics::check::CheckedBody;
+/// use fsl_semantics::CheckedBody;
 /// fn from_term(body: &CheckedBody) { let _: TermHandle<'_, '_> = body.into(); }
 /// ```
 ///
@@ -314,7 +314,7 @@ impl<'package> AdmittedEvaluationView<'package> {
 pub struct TermHandle<'view, 'package> {
     view: &'view AdmittedEvaluationView<'package>,
     node: NodeKey,
-    body: &'package fsl_semantics::check::CheckedBody,
+    body: &'package fsl_semantics::CheckedBody,
 }
 
 impl TermHandle<'_, '_> {
@@ -325,7 +325,7 @@ impl TermHandle<'_, '_> {
     }
 
     /// The checked expression selected by this handle.
-    pub fn checked_body(&self) -> &fsl_semantics::check::CheckedBody {
+    pub fn checked_body(&self) -> &fsl_semantics::CheckedBody {
         self.body
     }
 
@@ -396,7 +396,7 @@ impl SelectedProtocolTerm<'_, '_> {
         &self.sources
     }
     /// The checked body represented by the opaque selected handle.
-    pub fn checked_body(&self) -> &fsl_semantics::check::CheckedBody {
+    pub fn checked_body(&self) -> &fsl_semantics::CheckedBody {
         self.root.checked_body()
     }
     /// The checked frame length, including unread local slots.

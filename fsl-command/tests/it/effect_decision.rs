@@ -661,7 +661,7 @@ fn parameter_order_and_replicated_actor_retain_their_typed_identity() {
     let mut fixture = Fixture::with_input(&source, MODEL);
     fixture.valid();
     let mut actor = fixture.receipt.clone();
-    assert_eq!(actor["decision"]["actor"]["identity"], "counter");
+    assert_eq!(actor["decision"]["actor"]["identity"], "636f756e746572");
     actor["decision"]["actor"]["identity"] = json!("different-actor");
     fixture
         .case

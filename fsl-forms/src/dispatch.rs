@@ -24,6 +24,7 @@ use fsl_cst::{
 };
 use fsl_foundation::selection::SourceSelections;
 use fsl_foundation::{Code, Span};
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use super::abstraction_declaration;
@@ -595,6 +596,7 @@ pub fn build_unit(parsed: &ParsedSource) -> Result<ParsedUnit, FormsRefusal> {
 /// Build every clean declaration while retaining refusals of individual
 /// protocol declarations. A diagnostic/recovery outside one delimited
 /// protocol remains a unit-level S2 refusal.
+#[implements("FR-503-AC-4")]
 pub fn build_unit_with_protocol_results(
     parsed: &ParsedSource,
 ) -> Result<(ParsedUnit, Vec<ProtocolFormsRefusal>), FormsRefusal> {
@@ -615,7 +617,7 @@ pub fn build_unit_with_protocol_results(
         };
         let Some(protocol) = protocol_nodes.iter().find(|node| {
             let span = node.span();
-            span.start < diagnostic_span.start && diagnostic_span.start <= span.end
+            span.start <= diagnostic_span.start && diagnostic_span.start <= span.end
         }) else {
             return Err(FormsRefusal {
                 cause: FormsCause::DiagnosedSource(diagnostic.code),

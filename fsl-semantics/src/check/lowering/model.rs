@@ -25,6 +25,7 @@ use super::{
 };
 use crate::check::assemble::DimensionEquivalence;
 use crate::check::family::OccurrenceRole;
+use crate::check::node_path;
 
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, ModelOwner,
@@ -2890,13 +2891,9 @@ pub(crate) fn model_declaration_key(
     form: &str,
     node: &str,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    crate::check::declared_node_key(
-        identity.to_owned(),
-        vec![
-            model_tag_text(tag).to_owned(),
-            form.to_owned(),
-            node.to_owned(),
-        ],
+    node_path::node_key(
+        identity,
+        node_path::model_declaration_path(model_tag_text(tag), form, node)?,
         0,
     )
 }
@@ -2913,11 +2910,7 @@ pub(crate) fn model_declaration_key(
 pub fn model_root_key(
     selection: &DomainPackageRef,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    crate::check::declared_node_key(
-        selection.identity.clone(),
-        vec!["model".to_owned(), "model_root".to_owned()],
-        0,
-    )
+    node_path::node_key(&selection.identity, node_path::model_root_path()?, 0)
 }
 
 /// The content of a `relation`/`population` node (FSpec FR-322 "Population
@@ -3206,8 +3199,8 @@ impl<'a> Lowering<'a> {
                 &declaration.node,
             )
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
-            crate::check::declared_node_key(self.package_name.clone(), vec![name.to_owned()], 0)
-                .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?
+            node_path::source_object_node_key(&self.package_name, name)
+                .ok_or_else(|| fault(location, KeyFault::EmptyNode(declaration.clone())))?
         } else {
             model_declaration_key(&model.selection.identity, node_tag, form, &declaration.node)
                 .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?
@@ -4166,7 +4159,7 @@ fn mismatch(location: &Location) -> SemanticCheckRefusal {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 /// How a selected model union case carries its payload, before any node is

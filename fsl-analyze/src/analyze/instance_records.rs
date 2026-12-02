@@ -22,6 +22,7 @@ pub(super) fn undecided(
 ) -> EngineReport {
     let record = StateGraphRecord {
         value: TerminalValue::Inconclusive(cause),
+        state_constraint: method.state_constraint,
         label: ResultLabel::Inconclusive,
         basis: SettlementBasis::Unsettled,
         execution: Execution::Completed,
@@ -37,6 +38,9 @@ pub(super) fn undecided(
         undefined: None,
     };
     EngineReport::StateGraph(Box::new(GraphReport {
+        backend_instance: None,
+        backend_counterexample: None,
+        backend_evidence: None,
         record,
         instance: None,
         exploration: RunStats::default(),

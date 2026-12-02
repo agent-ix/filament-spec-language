@@ -121,6 +121,7 @@ pub(in crate::emit) mod source_objects;
 mod source_record_rows;
 mod source_tuple_rows;
 mod source_union_rows;
+mod stack_safe_walks;
 mod state_graph_claim;
 mod state_transition;
 mod step_relation;
@@ -1360,12 +1361,15 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
         })
         .collect();
     write_index_segments(
-        &StructuralIds::default(),
-        &mut nodes,
-        &mut [],
-        &mut [],
-        &mut [],
-        &ForeignNodes::default(),
+        IndexSegmentInput {
+            ids: &StructuralIds::default(),
+            nodes: &mut nodes,
+            source_map: &mut [],
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
         &mut NoopEmitProbe,
     )
     .expect("every operand is written");
@@ -2235,6 +2239,14 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::ForeignDimensionOperand { .. }) => {
                 panic!("the fixture set declares no cross-package dimension equivalence")
             }
+            Err(
+                EmitRefusal::UseLocationLimit { .. }
+                | EmitRefusal::UseLocationAllocation { .. }
+                | EmitRefusal::UseLocationEntryAllocation { .. }
+                | EmitRefusal::UseLocationKeyAllocation { .. }
+                | EmitRefusal::UseLocationSizeOverflow { .. }
+                | EmitRefusal::UseLocationInvariant { .. },
+            ) => panic!("the fixture's consuming-use producer must remain available"),
             Err(EmitRefusal::Cancelled { .. }) => panic!("no handle was cancelled"),
             Err(EmitRefusal::StaleProtocolReference { .. }) => {
                 panic!("the fixture set holds no protocol reference")

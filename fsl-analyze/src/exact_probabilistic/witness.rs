@@ -32,6 +32,7 @@ use std::rc::Rc;
 
 use filament_exact::{Identifier, Integer, Rational, Value};
 use fsl_eval::simulation::model::same_rewards;
+use ix_trace_rs::implements;
 
 use super::finite_horizon::rational_fits;
 use super::rows::{
@@ -192,7 +193,8 @@ pub fn induced_chain(product: &ProbProduct, policy: &[Option<usize>]) -> ProbPro
 }
 
 /// The distinct choices of `state` in edge order.
-fn choices_at(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
+#[implements("FR-201-AC-82", "FR-202-AC-3")]
+pub(crate) fn choices_at(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
     let mut choices: Vec<&ProductAction> = Vec::new();
     for edge in product.outgoing(state) {
         if !choices
@@ -1159,6 +1161,7 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
             | ProductAction::FreeDelays(_) => true,
             ProductAction::Identity(_)
             | ProductAction::PostState(_)
+            | ProductAction::Reset
             | ProductAction::TerminalStutter => false,
         },
     }
@@ -1180,6 +1183,7 @@ mod tests {
         ProbProduct {
             states: vec![ProbKey {
                 binding: None,
+                activation_binding: None,
                 model: vec![0],
                 monitor: None,
                 accumulator: None,

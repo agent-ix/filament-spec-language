@@ -13,6 +13,7 @@
 pub mod collections;
 pub mod composite;
 mod expression;
+pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::evaluate_clause_set;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
 pub use expression::{
@@ -79,6 +80,7 @@ pub use expression::collection_write::{Provenance, WrittenCollection};
 pub(crate) use expression::evaluate_activation_guard_at_absent_key_with_reference_bindings;
 pub(crate) use expression::evaluate_activation_guard_with_reference_bindings;
 pub(crate) use expression::evaluate_capture_with_reference_bindings;
+pub(crate) use expression::evaluate_generated_package_protocol_proof;
 pub(crate) use expression::evaluate_over_admitted_environment;
 pub(crate) use expression::evaluate_state_clause_with_types as evaluate_bare_state_clause_with_types;
 pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference_bindings;
@@ -101,9 +103,9 @@ pub use expression::{
     HoldsBinders, InvalidQualifiedName, InvocationBinding, ObservationIdentity, OperationCharge,
     OperationLedger, PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot,
     ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName, RuntimeValuePath,
-    Separation, SeparationStep, StopReport, SuppliedValue, TruncatedOperationLedger,
-    ValueInvariantEvaluation, ValueInvariantOutcome, ValueInvariantResult, ValuePathStep,
-    ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
+    Separation, SeparationStep, StopReport, SuppliedValue, TemporalUseFailure,
+    TruncatedOperationLedger, ValueInvariantEvaluation, ValueInvariantOutcome,
+    ValueInvariantResult, ValuePathStep, ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{
@@ -113,8 +115,12 @@ pub use expression::{
 pub(crate) use expression::{
     bare_post_targets, evaluate_bare_probability_predicate, evaluate_bare_state_graph_predicate,
     evaluate_bare_terminal_predicate, package_constraint_reads, package_guard_reads,
-    package_node_reads, package_operation_footprint, package_term_reads, source_post_targets,
-    ProjectedClause, StateGraphOver,
+    package_node_reads, package_operation_footprint, package_slot_reads, package_term_reads,
+    source_post_targets, ProjectedClause, StateGraphOver,
+};
+pub use expression::{
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
+    ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
 
 #[cfg(test)]
@@ -167,3 +173,7 @@ mod map_order_tests {
         assert!(map_entry(&held, &integer(11)).is_none());
     }
 }
+
+pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
+
+pub use expression::evaluate_holds_traced_at_claim;

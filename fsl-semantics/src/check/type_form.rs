@@ -50,6 +50,12 @@ pub(crate) trait TypeNames {
     /// "Quantity type reference"): only `Quantity<u>` looks here.
     fn unit_named(&self, name: &str) -> Option<UnitId>;
 
+    /// The source declarations that make a bare unit name ambiguous, if any.
+    /// The `Quantity<u>` caller reports this at the name use.
+    fn ambiguous_unit_name(&self, _name: &str) -> Option<&[Span]> {
+        None
+    }
+
     /// The identities of the selected packages that declare a unit of the
     /// bare name `name`, in selection order: what an unresolved unit name
     /// reports (FR-505-AC-12).
@@ -172,6 +178,13 @@ pub enum TypeFormFault {
         /// The identities of the declaring packages, in selection order.
         packages: Vec<String>,
     },
+    /// A bare `Quantity<u>` name has more than one unit declaration.
+    AmbiguousUnitName {
+        /// The name as written.
+        name: String,
+        /// The span of each candidate unit declaration's name.
+        candidates: Vec<Span>,
+    },
     /// The qualified name binds more than one type.
     AmbiguousName(String),
     /// A bound is missing, is not a number or a grammar spelling, or the
@@ -215,6 +228,7 @@ pub struct TypeFormError {
 
 impl TypeFormError {
     /// This error as a check refusal at `location`.
+    #[implements("FR-091-AC-44")]
     fn into_refusal(self, location: &Location) -> SemanticCheckRefusal {
         let cause = match self.fault {
             TypeFormFault::MissingName(name) => CheckCause::MissingName(name),
@@ -222,6 +236,10 @@ impl TypeFormError {
             TypeFormFault::UnresolvedUnitName { name, packages } => {
                 CheckCause::UnresolvedUnitName { name, packages }
             }
+            TypeFormFault::AmbiguousUnitName { name, .. } => CheckCause::AmbiguousName {
+                name,
+                loci: vec![location.clone()],
+            },
             TypeFormFault::AmbiguousName(name) => CheckCause::AmbiguousName {
                 name,
                 loci: vec![location.clone()],
@@ -633,6 +651,7 @@ pub(crate) fn is_clock_type_form(form: &TypeForm) -> bool {
 }
 
 /// Resolve each named factor, including factors raised to zero.
+#[implements("FR-091-AC-44")]
 pub(super) fn quantity_unit(
     names: &impl TypeNames,
     target: &TypeForm,
@@ -641,6 +660,17 @@ pub(super) fn quantity_unit(
         evaluate_quantity_unit, result_unit, QuantityOperation, QuantityRefusal, UnitOperation,
     };
     let resolve = |name: &NameForm| {
+        if !name.is_qualified() {
+            if let Some(candidates) = names.ambiguous_unit_name(&name.name) {
+                return Err(TypeFormError {
+                    fault: TypeFormFault::AmbiguousUnitName {
+                        name: name.name.clone(),
+                        candidates: candidates.to_vec(),
+                    },
+                    span: name.span,
+                });
+            }
+        }
         names.unit_named(&name.name).ok_or_else(|| {
             let cause = if name.is_qualified() {
                 TypeFormFault::MissingQualifiedName(name.clone())
@@ -982,7 +1012,7 @@ pub(crate) fn resolve_type_form(
     resolve_form(names, form).map_err(|error| error.into_refusal(location))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::check::check::Scope;

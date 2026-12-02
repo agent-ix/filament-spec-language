@@ -42,9 +42,9 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
-    ClaimForm, Confidence, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
-    StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal, TestProvenance,
-    TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
+    ClaimForm, Confidence, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading,
+    SampledWitness, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
+    TestProvenance, TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
 };
 use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -159,7 +159,70 @@ pub fn check_statistical(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_statistical_inner(request, cancel, None)
+    check_statistical_inner(request, cancel, None, None)
+}
+
+/// Backend output keeps the engine's native refusal distinct from a typed
+/// reference conversion refusal made against that engine's actual runtime.
+pub(crate) enum StatisticalOutputRefusal {
+    Statistical(StatisticalRefusal),
+    Reference(fsl_replay::ReferenceOutputError),
+    Wire(fsl_replay::CounterexampleWireError),
+}
+
+#[implements("FR-940-AC-61", "FR-741-AC-1")]
+pub(crate) fn check_statistical_with_references(
+    request: StatisticalRequest<'_>,
+    cancel: &Cancel,
+) -> Result<
+    (
+        StatisticalOutcome,
+        crate::analyze::reference_output::StatisticalOutput,
+    ),
+    StatisticalOutputRefusal,
+> {
+    use crate::analyze::reference_output::StatisticalOutput;
+    use fsl_replay::ReferenceOutputKind;
+    let mut converted = Ok(StatisticalOutput::default());
+    let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
+        let verdict = if let StatisticalOutcome::Completed(verdict) = &*outcome {
+            match fsl_replay::statistical_verdict_wire(verdict) {
+                Ok(wire) => Some(wire),
+                Err(cause) => {
+                    converted = Err(StatisticalOutputRefusal::Wire(cause));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        converted = crate::analyze::reference_output::with_system(system, cancel, |scope| {
+            let mut output = StatisticalOutput::default();
+            if let Some(verdict) = &verdict {
+                output.verdict =
+                    Some(scope.retain_output(verdict, ReferenceOutputKind::StatisticalVerdict)?);
+            }
+            if let StatisticalOutcome::Unsupported { cause, .. } = &*outcome {
+                use fsl_replay::statistical::StatisticalUnsupported;
+                output.transition = match cause {
+                    StatisticalUnsupported::NotMarkov(cause) => {
+                        Some(scope.retain_transition(&cause.drawn_transition)?)
+                    }
+                    StatisticalUnsupported::NotStochastic { identity, .. } => {
+                        Some(scope.retain_transition(identity)?)
+                    }
+                    StatisticalUnsupported::TotalAboveDrawRange { .. }
+                    | StatisticalUnsupported::NotStochasticIdleTail { .. } => None,
+                };
+            }
+            Ok(output)
+        })
+        .map(Option::unwrap_or_default)
+        .map_err(StatisticalOutputRefusal::Reference);
+    };
+    let outcome = check_statistical_inner(request, cancel, None, Some(&mut write))
+        .map_err(StatisticalOutputRefusal::Statistical)?;
+    converted.map(|output| (outcome, output))
 }
 
 /// The model-sample event visible to the test-only worker observer.
@@ -208,14 +271,17 @@ where
             },
         )
     });
-    check_statistical_inner(request, cancel, Some(adapter))
+    check_statistical_inner(request, cancel, Some(adapter), None)
 }
+
+type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome) + 'a;
 
 #[implements("FR-191-AC-8")]
 fn check_statistical_inner(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
     worker_observer: Option<WorkerSampleObserver>,
+    output: Option<&mut StatisticalOutputObserver<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let StatisticalRequest {
         subject,
@@ -395,11 +461,17 @@ fn check_statistical_inner(
                             {
                                 break;
                             }
-                            if !acknowledged.recv().unwrap_or(false) {
-                                break;
-                            }
+                            // The acknowledgement only releases the sample; a
+                            // stopped batch ends the batch, not the worker: the
+                            // pool serves the run's later batches (each binding
+                            // test), so a worker leaves only when the run
+                            // drops its sender or stops listening.
+                            let listening = acknowledged.recv().is_ok();
                             if let Some(system) = &system {
                                 system.set_probability_admission(None);
+                            }
+                            if !listening {
+                                break;
                             }
                         }
                     }));
@@ -432,6 +504,9 @@ fn check_statistical_inner(
             witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
         }
     }
+    if let Some(output) = output {
+        output(&system, &mut outcome);
+    }
     Ok(outcome)
 }
 
@@ -459,7 +534,7 @@ fn open<'s, 'a, 'c>(
         == Some(TemporalProfile::Timed)
     {
         Some(
-            TimedSystem::new(system, &claim.subject.alias)
+            TimedSystem::for_subject(system, &claim.subject)
                 .map_err(|_| fault("timed-claim-subject-is-admitted"))?,
         )
     } else {
@@ -505,6 +580,7 @@ fn open<'s, 'a, 'c>(
 /// metadata. Initial states and bindings are shared logical inputs; rebuilding
 /// them for each worker would charge the same setup work once per worker.
 #[implements("FR-191-AC-8")]
+#[allow(clippy::too_many_arguments)] // each argument is a distinct shared input; a struct would add churn
 fn open_worker<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     claim: &'c CheckedProbabilisticClaim,
@@ -514,7 +590,7 @@ fn open_worker<'s, 'a, 'c>(
     cancel: &'s Cancel,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
-    sample_truths: Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>,
+    sample_truths: SampleTruths,
 ) -> Result<Shared<'s, 'a, 'c>, StatisticalRefusal> {
     let ProbScheduler::Workload(name) = &claim.scheduler else {
         return Err(fault("a-statistical-claim-is-under-a-workload"));
@@ -662,6 +738,9 @@ fn orbit_representatives(
         .filter_map(|position| tests.get(position).cloned())
         .collect())
 }
+
+/// Cached predicate readings keyed by binding index and canonical state bytes.
+type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
 
 /// A test's `over` binding, and the reference its predicates read.
 type Binding = (Option<ModelInstance>, Option<ObjectReference>);
@@ -1130,7 +1209,7 @@ struct Shared<'s, 'a, 'c> {
     /// One sample cache for the run, shared by parallel model workers. The
     /// ordered work admission is acquired before this lock, so a later ticket
     /// cannot block the earlier ticket that may populate its cache entry.
-    sample_truths: Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>,
+    sample_truths: SampleTruths,
     cancel: &'s Cancel,
 }
 
@@ -1163,7 +1242,7 @@ struct WorkerResponse {
     index: usize,
     trace: u64,
     result: Result<Drawn, SampleHalt>,
-    acknowledge: std::sync::mpsc::Sender<bool>,
+    acknowledge: std::sync::mpsc::Sender<()>,
 }
 
 #[implements("FR-191-AC-8")]
@@ -1270,6 +1349,22 @@ struct Cursor {
 }
 
 impl Shared<'_, '_, '_> {
+    /// The claim's declared finite horizon for a censored measure.
+    #[implements("FSpec-FR-410-AC-7")]
+    pub(super) fn measure_horizon(&self, measure: &Measure<'_>) -> Option<MeasureHorizon> {
+        match &measure.timed_within {
+            Some(value) => self
+                .timed_system
+                .as_ref()
+                .filter(|timed| !timed.is_free_delay())
+                .map(|timed| MeasureHorizon::Time {
+                    value: value.clone(),
+                    unit: timed.source().unit.clone(),
+                }),
+            None => Some(MeasureHorizon::Steps(measure.within)),
+        }
+    }
+
     /// The binding index of `test`, and the test's start.
     fn start(&self, test: &TestSubject) -> Result<(usize, ModelSimState), SampleHalt> {
         let binding = self
@@ -1401,17 +1496,23 @@ fn compares(bound: &CheckedBound, value: &MeasureValue) -> bool {
     match (bound, value) {
         (CheckedBound::AtMost(c), MeasureValue::Value(value)) => value <= c,
         (CheckedBound::AtLeast(c), MeasureValue::Value(value)) => value >= c,
-        (CheckedBound::AtMost(_), MeasureValue::Censored) => false,
-        (CheckedBound::AtLeast(_), MeasureValue::Censored) => true,
+        (CheckedBound::AtMost(_), MeasureValue::Censored { .. }) => false,
+        (CheckedBound::AtLeast(_), MeasureValue::Censored { .. }) => true,
     }
 }
 
 /// The sample a bounded measure's reading counts: its value, censored where
 /// it was activated and never ended, or not activated.
-fn judged(judge: &MeasureJudge, value: Option<MeasureValue>, active: bool) -> Sample {
+#[implements("FSpec-FR-410-AC-7")]
+fn judged(
+    judge: &MeasureJudge,
+    value: Option<MeasureValue>,
+    active: bool,
+    horizon: Option<MeasureHorizon>,
+) -> Sample {
     let value = match (value, judge) {
         (Some(value), _) => value,
-        (None, _) if active => MeasureValue::Censored,
+        (None, _) if active => MeasureValue::Censored { horizon },
         // ADR-024 PF-4, ST-6: a quantile is conditioned on activation.
         (None, MeasureJudge::Quantile(_)) => return Sample::NotActivated,
         // PF-3's probability is over every behaviour, and FR-189 gives the
@@ -1666,10 +1767,15 @@ impl<'c> Shared<'_, '_, 'c> {
                 break;
             }
         }
-        let Reading::Measure { judge, .. } = &self.reading else {
+        let Reading::Measure { measure, judge } = &self.reading else {
             return Err(broken().into());
         };
-        Ok(Read::Sample(judged(judge, value, active)))
+        Ok(Read::Sample(judged(
+            judge,
+            value,
+            active,
+            self.measure_horizon(measure),
+        )))
     }
 
     /// A fraction of the positions `[0, h]` (ADR-024 PF-2): unweighted over
@@ -1887,39 +1993,39 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                             ticket.take();
                         }
                         let _ = receive(traces[local], Err(broken()));
-                        for worker in local + 1..sent_count {
-                            if let Ok(response) = pool.results[worker].recv() {
-                                let _ = response.acknowledge.send(false);
+                        for results in &pool.results[local + 1..sent_count] {
+                            if let Ok(response) = results.recv() {
+                                let _ = response.acknowledge.send(());
                             }
                         }
                         return;
                     }
                 };
                 if response.index != index || traces.get(index) != Some(&response.trace) {
-                    let _ = response.acknowledge.send(false);
+                    let _ = response.acknowledge.send(());
                     ordered.cancel();
                     for ticket in &mut tickets[local..] {
                         ticket.take();
                     }
                     let _ = receive(traces[local], Err(broken()));
-                    for worker in local + 1..sent_count {
-                        if let Ok(response) = pool.results[worker].recv() {
-                            let _ = response.acknowledge.send(false);
+                    for results in &pool.results[local + 1..sent_count] {
+                        if let Ok(response) = results.recv() {
+                            let _ = response.acknowledge.send(());
                         }
                     }
                     return;
                 }
                 let keep_going = receive(response.trace, response.result);
-                let acknowledged = response.acknowledge.send(keep_going).is_ok();
+                let acknowledged = response.acknowledge.send(()).is_ok();
                 tickets[local].take();
                 if !keep_going || !acknowledged {
                     ordered.cancel();
                     for ticket in &mut tickets[local + 1..] {
                         ticket.take();
                     }
-                    for worker in local + 1..sent_count {
-                        if let Ok(response) = pool.results[worker].recv() {
-                            let _ = response.acknowledge.send(false);
+                    for results in &pool.results[local + 1..sent_count] {
+                        if let Ok(response) = results.recv() {
+                            let _ = response.acknowledge.send(());
                         }
                     }
                     if keep_going && !acknowledged {

@@ -154,6 +154,15 @@ pub enum PackageReadRefusal {
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// Exact consuming-use projection failed; preserve the native replay result
+    /// or original refusal without publishing it as a completed verdict.
+    #[error("consuming-use source projection refused: {failure}")]
+    ConsumingUse {
+        /// The original typed projection failure.
+        failure: Box<fsl_package::occurrence_source::UseSourceRefusal>,
+        /// Replay's original result, retained for diagnosis.
+        original: Result<Box<crate::ModelTraceReplayResult>, Box<ReplayRefusal>>,
+    },
     /// FR-071: the request did not decode -- an unknown version, an input
     /// absent from the byte provision, or an encoding above the reader
     /// bound.
@@ -485,6 +494,16 @@ pub enum ReplayRefusal {
         /// The mismatching envelope member.
         member: &'static str,
     },
+    /// FSpec FR-393 "Validation": the model-graph evidence document is not one
+    /// for the recompiled subject. Replay did not run.
+    #[error(
+        "invalid_runtime_input/invalid-value: model-graph evidence member `{pointer}` is not one of the subject"
+    )]
+    ModelGraphEvidence {
+        /// The JSON pointer of the member within the document, empty for the
+        /// document itself.
+        pointer: String,
+    },
     /// FR-170: the explicit state-graph replay entry received another arm.
     #[error(
         "invalid_runtime_input/invalid-value at /replay/source: state-graph replay requires a ModelGraph source"
@@ -686,8 +705,12 @@ impl ReplayRefusal {
     /// The catalog code of this refusal: the request's, the recompile
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.
+    #[implements("FR-531-AC-69")]
     pub fn code(&self) -> Code {
         match self {
+            Self::ConsumingUse { failure, .. } => {
+                Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
+            }
             Self::Request(refusal) => refusal.code(),
             Self::Package(refusal) => refusal.code(),
             Self::PackageWithIdentity { refusal, .. } => refusal.code(),
@@ -717,6 +740,7 @@ impl ReplayRefusal {
             Self::MissingFairnessPremise { .. } => Code::UnsupportedProjection,
             Self::ObservedTemporalMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
+            Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalInput { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
             Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
@@ -790,8 +814,10 @@ impl ReplayRefusal {
 
     /// The catalog cause tag under [`Self::code`], where the refusing stage
     /// or request check names one.
+    #[implements("FR-531-AC-69")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
             Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. } => {
                 if refusal.code() == Code::MissingImport {
@@ -822,6 +848,7 @@ impl ReplayRefusal {
             Self::MissingFairnessPremise { .. } => Some("missing-fairness-premise"),
             Self::ObservedTemporalMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
+            Self::ModelGraphEvidence { .. } => Some("invalid-value"),
             Self::ObservedTemporalInput { .. } => Some("invalid-value"),
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,
             Self::ObservedTemporalRefusal(_) => Some("invalid-value"),
@@ -889,8 +916,10 @@ impl ReplayRefusal {
     /// counterexample member. The member names are the wire's, so this is a
     /// string edge.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-531-AC-69")]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
+            Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),
             Self::Recompile {
                 pointer: Some(pointer),
                 ..
@@ -945,6 +974,9 @@ impl ReplayRefusal {
                 }
                 _ => Cow::Borrowed("/replay/obligation_identity"),
             }),
+            Self::ModelGraphEvidence { pointer } => Some(Cow::Owned(format!(
+                "/replay/source/model_graph/evidence{pointer}"
+            ))),
             Self::ObservedTemporalInput { pointer, .. } => Some(Cow::Borrowed(pointer)),
             Self::PackageSources(_) => Some(Cow::Borrowed("/package/lock/sources")),
             Self::CatalogPackage(refusal) => refusal
@@ -1023,7 +1055,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -1079,7 +1113,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -2715,9 +2751,12 @@ fn external_package_bound(refusal: ReplayRefusal) -> ReplayRefusal {
 fn replay_input_limit(
     refusal: &CompileRefusal,
 ) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
     match refusal {
         CompileRefusal::Limit(limit) if limit.setting() == Setting::ReplayInputBytes => Some(limit),
-        CompileRefusal::Dependency { refusal, .. } => replay_input_limit(refusal),
         _ => None,
     }
 }
@@ -3559,7 +3598,7 @@ mod external_package_bound_tests {
         let nested = ReplayRefusal::Recompile {
             refusal: Box::new(CompileRefusal::Dependency {
                 path: vec![LibraryName::new("test/z").expect("a library name")],
-                refusal: Box::new(CompileRefusal::Limit(crossing())),
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(crossing())),
             }),
             pointer: None,
         };
@@ -3590,5 +3629,38 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_parameter_has_no_witness_form() {
         assert!(witness_type(0, &ValueType::ClockReference).is_err());
+    }
+}
+
+#[cfg(test)]
+mod deep_dependency_tests {
+    use super::replay_input_limit;
+    use crate::spine::CompileRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `replay_input_limit` sees through a 100,000-deep
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
+    #[test]
+    fn replay_input_limit_walks_a_deep_dependency_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut refusal =
+                    CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
+                for _ in 0..100_000 {
+                    refusal = CompileRefusal::Dependency {
+                        path: Vec::new(),
+                        refusal: crate::spine::NestedRefusal::new(refusal),
+                    };
+                }
+                assert!(replay_input_limit(&refusal).is_some());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

@@ -31,6 +31,34 @@ pub(crate) struct UnitDefinitions {
 }
 
 impl UnitDefinitions {
+    /// Normalize a probability bound through admitted nominal unit identities.
+    #[implements("FR-940-AC-39")]
+    pub(crate) fn probability_quantity_value(
+        &self,
+        magnitude: &Rational,
+        source: &NodeKey,
+        target: &NodeKey,
+    ) -> Option<Rational> {
+        use filament_semantic_value::quantity::QuantityUnit;
+        let source = self
+            .admitted
+            .get(filament_exact::UnitId::declared(source.clone()))?;
+        let target = self
+            .admitted
+            .get(filament_exact::UnitId::declared(target.clone()))?;
+        if !source.converts_to(target) {
+            return None;
+        }
+        let (QuantityUnit::Declared(source), QuantityUnit::Declared(target)) = (source, target)
+        else {
+            return None;
+        };
+        if source.is_affine() || target.is_affine() {
+            return None;
+        }
+        Some(magnitude.mul(&source.canonical().scale().div(target.canonical().scale())?))
+    }
+
     /// Read a source-owned base Time dimension and one direct non-affine unit.
     #[implements("FR-940-AC-39")]
     pub(crate) fn direct_time_nodes(
@@ -714,7 +742,7 @@ mod tests {
             path,
             ordinal: 0,
         };
-        let mut graph = root.resolved_graph().clone();
+        let mut graph = root.graph().to_owned_wire();
         let mut equivalence = graph.nodes[local_index].clone();
         equivalence.node_id = id.clone();
         equivalence.semantic_type = id.clone();

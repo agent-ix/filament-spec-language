@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyze API, CLI, and package integration tests.
 
+mod alias_identity;
 mod analysis_view;
 mod analyze;
 mod analyze_cli;
@@ -63,6 +64,7 @@ mod package_refinement_operation_contract;
 mod package_refusal_route;
 mod package_relation_operation_contract;
 mod package_simulation;
+mod package_dense_timed_clauses;
 mod package_step_relation_parity;
 mod plan;
 mod plan_search;
@@ -85,6 +87,11 @@ mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
 mod shared_wire_conformance;
+#[path = "../support/state_space_catalogue.rs"]
+mod state_space_catalogue;
+mod state_space_oracle;
+#[path = "../support/state_space_oracle.rs"]
+mod state_space_oracle_support;
 mod statistical_witness_replay;
 mod statistical_witness_support;
 mod timed_oracle;

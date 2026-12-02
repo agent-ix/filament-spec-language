@@ -2668,7 +2668,7 @@ fn validate_references(domain_package: &DomainPackage, index: &RecordIndex) -> V
     refusals
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 thread_local! {
     /// How many times [`build`] has run on this thread. Observation only: it
     /// changes no result. Unit tests read it through [`build_calls`] to
@@ -2683,14 +2683,14 @@ thread_local! {
 }
 
 /// How many times [`build`] has run on the current thread (test-only).
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 pub(crate) fn build_calls() -> usize {
     BUILD_CALLS.with(std::cell::Cell::get)
 }
 
 /// How many units of per-declaration work [`build`] has done on the
 /// current thread (test-only; see `WORK_STEPS`).
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 fn work_steps() -> u64 {
     WORK_STEPS.with(std::cell::Cell::get)
 }
@@ -2699,7 +2699,7 @@ fn work_steps() -> u64 {
 /// otherwise.
 #[inline]
 fn work_step() {
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     WORK_STEPS.with(|steps| steps.set(steps.get() + 1));
 }
 
@@ -2995,7 +2995,7 @@ fn build(
     domain_package: &DomainPackage,
     meter: &mut NormalizationMeter,
 ) -> Result<(ViewBody, RecordIndex), Denial> {
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     BUILD_CALLS.with(|calls| calls.set(calls.get() + 1));
     validate_selection(domain_package)?;
     // `normalize.record` charges once per IR node, in node order
@@ -4195,7 +4195,7 @@ fn into_outcome(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;

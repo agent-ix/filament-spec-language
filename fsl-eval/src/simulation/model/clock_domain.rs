@@ -277,66 +277,61 @@ impl ModelSystem<'_> {
 /// seeds are candidates even when they lie outside an exploration selector
 /// maximum; converting them back to the model identity form preserves their
 /// universe and canonical place id.
+///
+/// The values are visited in pre-order from an explicit heap stack, so a
+/// value of any nesting depth uses a fixed native stack.
 fn collect_clock_references(
     value: &Value,
     references: &mut Vec<ClockPlaceReference>,
     work: &mut u128,
     limit: u64,
 ) -> Result<(), ClockDomainRefusal> {
-    match value {
-        Value::ClockReference(reference) => {
-            charge_seed(work, limit)?;
-            references.push(reference.clone());
-        }
-        Value::Reference(reference) if is_clock_type(reference.object_type()) => {
-            charge_seed(work, limit)?;
-            references.push(
-                ClockPlaceReference::new(reference.universe().clone(), reference.object().as_str())
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        // Children are pushed in reverse, so the first child is visited next.
+        let first_child = pending.len();
+        match value {
+            Value::ClockReference(reference) => {
+                charge_seed(work, limit)?;
+                references.push(reference.clone());
+            }
+            Value::Reference(reference) if is_clock_type(reference.object_type()) => {
+                charge_seed(work, limit)?;
+                references.push(
+                    ClockPlaceReference::new(
+                        reference.universe().clone(),
+                        reference.object().as_str(),
+                    )
                     .map_err(|_| ClockDomainRefusal::InvalidAdmittedSeed)?,
-            );
-        }
-        Value::Option(option) => {
-            if let Some(payload) = option.payload() {
-                collect_clock_references(payload, references, work, limit)?;
+                );
             }
-        }
-        Value::Collection(collection) => {
-            for element in collection.elements() {
-                collect_clock_references(element, references, work, limit)?;
+            Value::Option(option) => pending.extend(option.payload()),
+            Value::Collection(collection) => pending.extend(collection.elements()),
+            Value::Composite(composite) => {
+                pending.extend(composite.slots().iter().filter_map(|slot| match slot {
+                    FieldValue::Present(value) => Some(value),
+                    FieldValue::Absent | FieldValue::Null => None,
+                }));
             }
+            Value::Union(union) => pending.extend(union.payload()),
+            Value::Map(map) => pending.extend(map.entries().iter().map(|(_, value)| value)),
+            Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::Rational(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Quantity(_)
+            | Value::Text(_)
+            | Value::String(_)
+            | Value::Bytes(_)
+            | Value::JsonObject(_)
+            | Value::Reference(_)
+            | Value::Uuid(_)
+            | Value::Timestamp(_)
+            | Value::Enum(_)
+            | Value::Population(_) => {}
         }
-        Value::Composite(composite) => {
-            for slot in composite.slots() {
-                if let FieldValue::Present(value) = slot {
-                    collect_clock_references(value, references, work, limit)?;
-                }
-            }
-        }
-        Value::Union(union) => {
-            for value in union.payload() {
-                collect_clock_references(value, references, work, limit)?;
-            }
-        }
-        Value::Map(map) => {
-            for (_, value) in map.entries() {
-                collect_clock_references(value, references, work, limit)?;
-            }
-        }
-        Value::Boolean(_)
-        | Value::Integer(_)
-        | Value::Rational(_)
-        | Value::Decimal(_)
-        | Value::Float(_)
-        | Value::Quantity(_)
-        | Value::Text(_)
-        | Value::String(_)
-        | Value::Bytes(_)
-        | Value::JsonObject(_)
-        | Value::Reference(_)
-        | Value::Uuid(_)
-        | Value::Timestamp(_)
-        | Value::Enum(_)
-        | Value::Population(_) => {}
+        pending[first_child..].reverse();
     }
     Ok(())
 }
@@ -481,5 +476,122 @@ mod tests {
             .expect("the map value seed fits the bound");
         assert_eq!(references.len(), 1);
         assert_eq!(references[0].text(), value.text());
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use filament_exact::{ClockPlaceReference, FieldValue, Value};
+    use ix_trace_rs::trace;
+
+    use super::super::frames::shapes::{self, on_small_stack, Rng};
+    use super::{charge_seed, collect_clock_references, is_clock_type, ClockDomainRefusal};
+
+    /// The recursive body [`collect_clock_references`] replaced.
+    fn recursive(
+        value: &Value,
+        references: &mut Vec<ClockPlaceReference>,
+        work: &mut u128,
+        limit: u64,
+    ) -> Result<(), ClockDomainRefusal> {
+        match value {
+            Value::ClockReference(reference) => {
+                charge_seed(work, limit)?;
+                references.push(reference.clone());
+            }
+            Value::Reference(reference) if is_clock_type(reference.object_type()) => {
+                charge_seed(work, limit)?;
+                references.push(
+                    ClockPlaceReference::new(
+                        reference.universe().clone(),
+                        reference.object().as_str(),
+                    )
+                    .map_err(|_| ClockDomainRefusal::InvalidAdmittedSeed)?,
+                );
+            }
+            Value::Option(option) => {
+                if let Some(payload) = option.payload() {
+                    recursive(payload, references, work, limit)?;
+                }
+            }
+            Value::Collection(collection) => {
+                for element in collection.elements() {
+                    recursive(element, references, work, limit)?;
+                }
+            }
+            Value::Composite(composite) => {
+                for slot in composite.slots() {
+                    if let FieldValue::Present(value) = slot {
+                        recursive(value, references, work, limit)?;
+                    }
+                }
+            }
+            Value::Union(union) => {
+                for value in union.payload() {
+                    recursive(value, references, work, limit)?;
+                }
+            }
+            Value::Map(map) => {
+                for (_, value) in map.entries() {
+                    recursive(value, references, work, limit)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn leaf(rng: &mut Rng) -> Value {
+        match rng.below(3) {
+            0 => Value::Boolean(false),
+            _ => crate::test_clock_reference::clock_reference_of(&format!("c{}", rng.below(20))),
+        }
+    }
+
+    /// The seeds gathered, their order, the work charged and the refusal at
+    /// the work bound equal the recursive body's on random nested values,
+    /// under bounds that stop part of them.
+    #[trace("FR-106-AC-80", "TC-902")]
+    #[test]
+    fn seed_traversal_matches_the_recursive_body() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut refused = 0;
+        for _ in 0..2000 {
+            let depth = 1 + rng.below(8);
+            let value = shapes::value(&mut rng, depth, &mut leaf);
+            let limit = u64::try_from(rng.below(12)).expect("small");
+            let (mut expected, mut actual) = (Vec::new(), Vec::new());
+            let (mut expected_work, mut actual_work) = (0, 0);
+            let expected_result = recursive(&value, &mut expected, &mut expected_work, limit);
+            assert_eq!(
+                collect_clock_references(&value, &mut actual, &mut actual_work, limit),
+                expected_result
+            );
+            assert_eq!(actual, expected);
+            assert_eq!(actual_work, expected_work);
+            refused += usize::from(expected_result.is_err());
+        }
+        assert!(refused > 100, "the bounds stop some walks: {refused}");
+    }
+
+    /// A seed under 100,000 options, and one under 100,000 sequences, is
+    /// gathered and charged once on a 512 KiB stack.
+    #[trace("FR-106-AC-80", "TC-902")]
+    #[test]
+    fn seed_traversal_takes_a_100000_deep_value_on_a_small_stack() {
+        on_small_stack(|| {
+            let seed = crate::test_clock_reference::clock_reference_of("deep");
+            for value in [
+                shapes::option_chain(100_000, seed.clone()),
+                shapes::sequence_chain(100_000, seed.clone()),
+            ] {
+                let mut references = Vec::new();
+                let mut work = 0;
+                collect_clock_references(&value, &mut references, &mut work, 1)
+                    .expect("one seed fits the bound");
+                assert_eq!(work, 1);
+                assert_eq!(references.len(), 1);
+            }
+        });
     }
 }

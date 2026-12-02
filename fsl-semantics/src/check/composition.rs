@@ -357,17 +357,12 @@ pub struct CheckedComposition {
 }
 
 /// The slot key of a `component-guarantee` slot (FSpec FR-491 "Derived item
-/// and slots"): the item of `G` over `C`'s subject, with the FR-176
-/// assumption set it is checked under.
+/// and slots"): the item of `G` over `C`'s subject, with the component
+/// guarantee slot indices that the FR-491 assumptions bind to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ComponentGuaranteeKey {
     /// The item's FR-492 slot key without the assumption set.
     pub key: SlotKey,
-    /// The peer guarantees `G` may assume: the `H` of each `rely` and
-    /// `depends` member `G` carries that a declared `guarantee` names, sorted
-    /// by node. An `H` no declared `guarantee` names has no index (FSpec
-    /// FR-491 "Assumption binding"), so it is no assumption.
-    pub assumptions: Vec<NodeKey>,
     /// The peer clauses behind `assumptions`, by full identity (component and
     /// clause), sorted: two components built from one package name one clause
     /// node yet are distinct peers (FSpec FR-491 "Assumption binding").
@@ -552,7 +547,7 @@ impl CheckedComposition {
     }
 
     /// The slot key of the `component-guarantee` slot of `reference`, with the
-    /// FR-176 assumption set its `rely` and `depends` members give it.
+    /// peer guarantees its `rely` and `depends` members give it.
     fn guarantee_key(&self, reference: &ClauseRef) -> Option<ComponentGuaranteeKey> {
         let facts = self.facts(reference)?;
         let component = self.component(&reference.component)?;
@@ -571,7 +566,6 @@ impl CheckedComposition {
             .filter(|premise| self.guarantees.iter().any(|g| g.reference == premise.on))
             .map(|premise| premise.on.clone())
             .collect();
-        let assumptions: BTreeSet<NodeKey> = peers.iter().map(|peer| peer.node.clone()).collect();
         Some(ComponentGuaranteeKey {
             key: SlotKey {
                 node: reference.node.clone(),
@@ -587,7 +581,6 @@ impl CheckedComposition {
                 correspondence: None,
                 extent: ExtentClass::Unbounded,
             },
-            assumptions: assumptions.into_iter().collect(),
             peers: peers.into_iter().collect(),
         })
     }
@@ -910,7 +903,7 @@ struct Component<'g> {
 /// `library`): its subject identity, its subject node and every operation of
 /// the object types it exports.
 fn component_facts(graph: &FslCheckedGraph, library: &str, alias: &str) -> Option<ComponentFacts> {
-    let names = graph.model_names.get(alias)?;
+    let names = graph.model_names.read(alias, None)?;
     let mut subject_node: Option<NodeKey> = None;
     let mut operations = BTreeSet::new();
     for key in names.exports() {
@@ -1443,7 +1436,7 @@ fn composition_components_core(
     Ok(components)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod bounded_components_tests {
     use super::*;
 
@@ -1932,7 +1925,7 @@ fn resolve_operation(
         let graph = component.graph;
         let Some(declaring) = graph
             .model_names
-            .get(component.alias.as_str())
+            .read(component.alias.as_str(), None)
             .zip(parts.get(1))
             .and_then(|(model, ty)| model.export(ty))
         else {
@@ -2086,7 +2079,8 @@ impl FslCheckedGraph {
                 .ok_or_else(|| missing(CompositionName::Import, &entry.package, entry.span))?;
             let (alias, facts) = graph
                 .model_names
-                .keys()
+                .aliases()
+                .map(|(alias, _)| alias)
                 .find_map(|alias| {
                     component_facts(graph, &entry.package, alias)
                         .filter(|facts| facts.subject_node == entry.subject)

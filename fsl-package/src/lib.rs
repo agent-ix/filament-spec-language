@@ -30,6 +30,13 @@ pub use source_enum_catalog::{
 mod reference_catalog;
 #[cfg(feature = "std")]
 pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
+#[cfg(feature = "std")]
+mod semantic_reference;
+#[cfg(feature = "std")]
+pub use semantic_reference::{
+    consume_semantic_reference, SemanticReferenceError, SemanticReferenceErrorCode,
+    SemanticReferenceSupport,
+};
 
 /// FR-286: the typed refusal pairs produced by package admission and emission.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
@@ -41,7 +48,13 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 #[cfg(feature = "std")]
 mod abstraction_bindings;
 #[cfg(feature = "std")]
+mod analysis_emission;
+#[cfg(feature = "std")]
 mod analysis_view;
+#[cfg(feature = "std")]
+pub use analysis_emission::{
+    AnalysisEmission, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
+};
 #[cfg(feature = "std")]
 mod composition_context;
 #[cfg(feature = "std")]
@@ -75,6 +88,8 @@ pub use model_relation_form::{
     PackageModelRelationForm,
 };
 #[cfg(feature = "std")]
+pub use occurrence_source::{UseSourceCoordinate, UseSourceRefusal};
+#[cfg(feature = "std")]
 mod bare;
 #[cfg(feature = "std")]
 mod clock_authority;
@@ -91,6 +106,8 @@ mod bare_synthesis;
 #[cfg(feature = "std")]
 mod bare_term;
 #[cfg(feature = "std")]
+pub use bare_term::BareUseProjectionRefusal;
+#[cfg(feature = "std")]
 mod bare_terminal;
 #[cfg(feature = "std")]
 mod bare_timed;
@@ -103,6 +120,8 @@ mod bare_world;
 #[cfg(feature = "std")]
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
 mod checked;
+#[cfg(all(test, feature = "std"))]
+mod heavy_test;
 #[cfg(feature = "std")]
 mod checked_v2;
 #[cfg(feature = "std")]
@@ -125,6 +144,8 @@ mod obligation_identity;
 mod probabilistic_read;
 #[cfg(feature = "std")]
 mod source_model_read;
+#[cfg(feature = "std")]
+mod term_scan;
 #[cfg(feature = "std")]
 pub use probabilistic_read::ProbabilisticReadFault;
 #[cfg(feature = "std")]
@@ -157,7 +178,10 @@ pub use bare::{
     IdentityMember, IdentityWitnessRefusal, ReadIdentityRows, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
-pub use bare_slot::{BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure};
+pub use bare_slot::{
+    BareProtocolProof, BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure,
+    ProtocolProofKind,
+};
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
 pub use bare_state_graph::BareStatePredicate;
@@ -200,7 +224,8 @@ pub use emit::write_operand_slots;
 #[cfg(feature = "std")]
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit_checked, emit_checked_with_cancel,
+    declaration_less_function_id, emit_checked, emit_checked_for_analysis,
+    emit_checked_for_analysis_with_cancel, emit_checked_with_cancel,
     emit_checked_with_protocol_results,
     emit_checked_with_protocol_results_and_temporal_selections_and_cancel,
     emit_checked_with_temporal_selections, emit_checked_with_temporal_selections_and_cancel,
@@ -226,7 +251,8 @@ pub use evaluation_view::{
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
-    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm, ValueForm,
+    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm,
+    CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
 pub use native_row::{NativeRowError, NativeRowErrorCode};
@@ -250,11 +276,11 @@ pub use reader_protocol_projection::{
 };
 #[cfg(feature = "std")]
 pub use verification_plan::{
-    emit_verification_plans, read_verification_plan, VerificationPlan, VerificationPlanClaim,
-    VerificationPlanDeclarationKey, VerificationPlanEdge, VerificationPlanIdentity,
-    VerificationPlanMethod, VerificationPlanNode, VerificationPlanNodeIdentity,
-    VerificationPlanPathSegment, VerificationPlanRefusal, VerificationPlanSource,
-    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    clock_claim_unnamed, emit_verification_plans, read_verification_plan, VerificationPlan,
+    VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
+    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
+    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanRefusal,
+    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 
 #[cfg(feature = "std")]
@@ -530,7 +556,7 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
-    admit_checked_package_with_catalog, checked_package_evidence,
+    admit_checked_package_with_catalog, checked_package_evidence, incomplete_limit,
     read_checked_package_with_extensions, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]

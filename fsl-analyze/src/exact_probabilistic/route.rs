@@ -106,7 +106,7 @@ pub(crate) fn region_product(
 
 /// Each condition a row of the table tests, as EN-5 reads it.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
-fn conditions(
+pub(crate) fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -160,6 +160,14 @@ pub(crate) fn every_delay_given(
     matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
 
+/// Whether no operation of the subject has a delay line (every delay is free).
+pub(crate) fn every_delay_free(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    matches!(delay_class(system, claim), Some(DelayClass::Free))
+}
+
 /// `given` when every operation of the subject has a `discrete` delay,
 /// `free` when none has a delay, `mixed` otherwise; `None` for a continuous
 /// delay.
@@ -167,7 +175,10 @@ fn delay_class(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> O
     let mut given = BTreeSet::new();
     for delay in system.input().probabilistic.delays() {
         let operation = delay.operation();
-        if operation.model() != claim.subject.alias.as_str() {
+        if !claim
+            .subject
+            .owns_operation(operation.model(), operation.key())
+        {
             continue;
         }
         if !matches!(delay.distribution(), DelayDistribution::Discrete(_)) {
@@ -222,7 +233,9 @@ fn claim_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
             } => (measure_form(measure, compared), false),
             Event::Formula { formula, .. } => match event_shape(formula) {
                 Some((form, always)) => (form, at_most(bound) != always),
-                None if nested_window(formula) => (ClaimForm::NestedWindow, false),
+                None if nested_window(formula) || window_combination(formula) => {
+                    (ClaimForm::NestedWindow, false)
+                }
                 None => (untimed_or_other(formula), false),
             },
         },
@@ -318,24 +331,79 @@ pub(super) fn requires_region(formula: &CheckedTemporalFormula) -> bool {
     has_timed_interval && event_shape(formula).is_none()
 }
 
-/// Whether the root is a timed `eventually` or `always` whose operand is its
-/// dual timed operator, the nested window the grid walk cannot read (QSL-3324).
-#[implements("FR-921-AC-5")]
+/// Whether the root is a timed `eventually` or `always` whose operand is a
+/// timed `eventually` or `always`, nested to any depth over one `holds` atom
+/// (FR-922: a nested timed window, read by FR-196's window monitor), such as
+/// `always[0, 0] eventually[2, 2] P` or `always[0, 4] always[2, 2] P`.
+#[implements("FR-921-AC-5", "FR-204-AC-21")]
 fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     let formula = formula.formula();
     let nodes = formula.nodes();
     let timed = |index: usize| match nodes.get(index) {
         Some(FormulaNode::Unary {
-            operator: operator @ (UnaryTemporal::Eventually | UnaryTemporal::Always),
-            interval: Some(CheckedInterval::Timed(_)),
+            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+            interval: Some(CheckedInterval::Timed(interval)),
             operand,
-        }) => Some((*operator, *operand)),
+        }) if interval.upper().is_some() => Some(operand.index()),
         _ => None,
     };
-    let Some((outer, operand)) = timed(formula.root().index()) else {
+    let Some(mut at) = timed(formula.root().index()) else {
         return false;
     };
-    timed(operand.index()).is_some_and(|(inner, _)| inner != outer)
+    let mut depth = 1_usize;
+    while let Some(operand) = timed(at) {
+        at = operand;
+        depth += 1;
+    }
+    depth >= 2 && matches!(nodes.get(at), Some(FormulaNode::Holds { .. }))
+}
+
+/// Whether the formula is a Boolean combination of bounded timed windows:
+/// every node under the root is a state predicate, a constant, `not`, `and`,
+/// `or`, `implies`, or a timed `eventually`, `always` or `until` with an
+/// upper end, and at least one node is such a window. That covers `and` and
+/// `or` of windows, `not` and `implies` over windows, and a window over a
+/// combination, all read by the same FR-196 window monitor as a nested window
+/// (FR-204-AC-21, FR-204-AC-58). A step-bounded, past, unbounded or `release`
+/// operand is no window, so the formula is not a combination. The walk keeps
+/// its stack on the heap, so a formula of any depth is read.
+#[implements("FR-204-AC-58")]
+fn window_combination(formula: &CheckedTemporalFormula) -> bool {
+    let formula = formula.formula();
+    let nodes = formula.nodes();
+    let bounded = |interval: &Option<CheckedInterval>| matches!(interval, Some(CheckedInterval::Timed(interval)) if interval.upper().is_some());
+    let mut pending = vec![formula.root().index()];
+    let mut windows = 0_usize;
+    while let Some(at) = pending.pop() {
+        match nodes.get(at) {
+            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => {}
+            Some(FormulaNode::Not(inner)) => pending.push(inner.index()),
+            Some(
+                FormulaNode::And(left, right)
+                | FormulaNode::Or(left, right)
+                | FormulaNode::Implies(left, right),
+            ) => pending.extend([left.index(), right.index()]),
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                interval,
+                operand,
+            }) if bounded(interval) => {
+                windows += 1;
+                pending.push(operand.index());
+            }
+            Some(FormulaNode::Binary {
+                operator: BinaryTemporal::Until,
+                interval,
+                left,
+                right,
+            }) if bounded(interval) => {
+                windows += 1;
+                pending.extend([left.index(), right.index()]);
+            }
+            _ => return false,
+        }
+    }
+    windows > 0
 }
 
 /// A formula that is no single event: a step-bounded one reads only the
@@ -432,11 +500,28 @@ enum TimeLockFact {
 
 /// Whether a time-lock is reachable over the subject's dense runs, by
 /// EN-6's time-lock-freedom search on zones (never by the digital product).
+#[implements("FR-1042-AC-11", "FR-921-AC-5")]
 fn time_lock(
     timed: &TimedSystem<'_, '_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> TimeLockFact {
+    if cancel.poll() {
+        if let Some(cause) = cancel.tripped() {
+            return TimeLockFact::Stopped(ProductStop::Cancelled(cause));
+        }
+    }
+    // With dense time and no invariant or urgency, every positive delay is
+    // enabled at every valuation; no auxiliary graph is needed for this fact.
+    if timed.timed_model().is_some_and(|model| {
+        matches!(
+            timed.source().source,
+            fsl_semantics::check::TimeSourceKind::Dense
+        ) && model.invariants().is_empty()
+            && model.urgency().is_empty()
+    }) {
+        return TimeLockFact::None;
+    }
     let max_states = u64::try_from(limits.model.limits.max_states).unwrap_or(u64::MAX);
     let max_transitions = u64::try_from(limits.model.limits.max_transitions).unwrap_or(u64::MAX);
     let outcome = check_timed_model(

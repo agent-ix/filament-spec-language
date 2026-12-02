@@ -2,10 +2,12 @@
 //! FR-198/FR-1042 interval iteration for finite expected-reward values.
 
 use filament_exact::{Cancel, Integer, Rational, Value};
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as BigInteger;
 
-use super::{Dyadic, ExactProbLimits, ProbProduct, ProductKind, UnboundedError};
+use super::unbounded::Graph;
+use super::{Dyadic, ExactProbLimits, ProbEdge, ProbProduct, UnboundedError, UnboundedObjective};
 
 /// Threshold-directed outcome for expected total reward.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -32,14 +34,13 @@ pub enum ExpectedRewardOutcome {
     },
 }
 
-/// Use monotone Bellman iteration to bound a single-action product's expected total reward.
-///
-/// MDP policy selection remains in the exact solver; this interval routine is
-/// also valid for a product whose states each have one semantic action.
+/// Use monotone Bellman iteration to bound an expected total reward.
+#[implements("FR-198-AC-10")]
 pub fn decide_expected_reward_threshold(
     product: &ProbProduct,
     target: &[bool],
     reward: &str,
+    objective: UnboundedObjective,
     threshold: &Rational,
     limits: &ExactProbLimits,
     cancel: &Cancel,
@@ -51,112 +52,59 @@ pub fn decide_expected_reward_threshold(
         return Err(UnboundedError::InvalidState);
     }
     let count = target.len();
-    let mut rows = vec![Vec::new(); count];
-    for edge in &product.edges {
-        let Some(row) = rows.get_mut(edge.from.index()) else {
-            return Err(UnboundedError::InvalidState);
-        };
-        if edge.to.index() >= count {
-            return Err(UnboundedError::InvalidState);
-        }
-        row.push(edge);
-    }
-    if product.kind == ProductKind::Mdp
-        && rows.iter().any(|edges| {
-            edges
-                .first()
-                .is_some_and(|first| edges.iter().any(|edge| edge.choice != first.choice))
-        })
-    {
-        return Err(UnboundedError::InvalidState);
-    }
-    if has_non_target_bottom_component(&rows, target) {
-        let exact = super::decide_expected_reward(
-            product,
-            target,
-            reward,
-            super::UnboundedObjective::Min,
-            limits,
-            cancel,
-        )?;
-        return Ok(ExpectedRewardOutcome::Exact(exact));
-    }
-    let mut can_reach = target.to_vec();
-    loop {
-        let old = can_reach.clone();
-        for state in 0..count {
-            if !can_reach[state]
-                && rows[state]
-                    .iter()
-                    .any(|edge| !edge.probability.is_zero() && old[edge.to.index()])
-            {
-                can_reach[state] = true;
-            }
-        }
-        if can_reach == old {
-            break;
-        }
-    }
-    if can_reach
+    let terminals = target
         .iter()
-        .enumerate()
-        .any(|(i, reaches)| !target[i] && !reaches)
-    {
-        let exact = super::decide_expected_reward(
-            product,
-            target,
-            reward,
-            super::UnboundedObjective::Min,
-            limits,
-            cancel,
-        )?;
-        return Ok(ExpectedRewardOutcome::Exact(exact));
-    }
+        .map(|target| target.then(|| Rational::from_integer(Integer::zero())))
+        .collect::<Vec<_>>();
+    let graph = Graph::with_terminals(product, &terminals)?;
+    let can_avoid = graph.can_avoid_target(target)?;
+    let almost_sure_reach = graph.almost_sure_reach(target)?;
+    let infinite = match objective {
+        UnboundedObjective::Max => can_avoid,
+        UnboundedObjective::Min => almost_sure_reach.iter().map(|reaches| !reaches).collect(),
+    };
+    let zero_reward_end = if objective == UnboundedObjective::Min {
+        zero_reward_end_states(&graph, target, &infinite, reward)?
+    } else {
+        vec![false; count]
+    };
     let initial = product
         .initial
         .first()
         .map(|(_, _, state)| state.index())
         .unwrap_or(0);
+    if initial >= count {
+        return Err(UnboundedError::InvalidState);
+    }
+    if infinite.iter().any(|is_infinite| *is_infinite) {
+        return Ok(ExpectedRewardOutcome::Exact(super::decide_expected_reward(
+            product, target, reward, objective, limits, cancel,
+        )?));
+    }
     let mut smallest_probability: Option<Rational> = None;
     let mut largest_reward = Rational::from_integer(Integer::from(0_i64));
-    for (index, edges) in rows.iter().enumerate() {
-        if target[index] {
+    for (index, choices) in graph.choices.iter().enumerate() {
+        if target[index] || infinite[index] || zero_reward_end[index] {
             continue;
         }
-        if edges.is_empty() {
+        if choices.is_empty() {
             return Err(UnboundedError::MissingAction);
         }
-        let mass = edges
-            .iter()
-            .fold(Rational::from_integer(Integer::from(0_i64)), |sum, edge| {
-                sum.add(&edge.probability)
-            });
-        if mass != Rational::from_integer(Integer::from(1_i64)) {
-            return Err(UnboundedError::InvalidProbability);
-        }
-        for edge in edges {
-            if edge.probability > Rational::from_integer(Integer::from(0_i64))
-                && smallest_probability
-                    .as_ref()
-                    .is_none_or(|current| edge.probability < *current)
-            {
-                smallest_probability = Some(edge.probability.clone());
+        for choice in choices {
+            for edge in &choice.edges {
+                if edge.probability > Rational::from_integer(Integer::zero())
+                    && smallest_probability
+                        .as_ref()
+                        .is_none_or(|current| edge.probability < *current)
+                {
+                    smallest_probability = Some(edge.probability.clone());
+                }
+                let edge_reward = reward_value(edge, reward)?;
+                if edge_reward < Rational::from_integer(Integer::zero()) {
+                    return Err(UnboundedError::MissingReward);
+                }
+                largest_reward = largest_reward.max(edge_reward);
             }
-            let edge_reward = edge
-                .rewards
-                .iter()
-                .find(|(name, _)| name.as_str() == reward)
-                .map(|(_, value)| match value {
-                    Value::Integer(value) => Ok(Rational::from_integer(value.clone())),
-                    Value::Quantity(value) => Ok(value.magnitude().clone()),
-                    _ => Err(UnboundedError::MissingReward),
-                })
-                .transpose()?
-                .unwrap_or_else(|| Rational::from_integer(Integer::from(0_i64)));
-            if edge_reward < Rational::from_integer(Integer::from(0_i64)) {
-                return Err(UnboundedError::MissingReward);
-            }
-            largest_reward = largest_reward.max(edge_reward);
         }
     }
     let Some(min_probability) = smallest_probability else {
@@ -178,7 +126,7 @@ pub fn decide_expected_reward_threshold(
         let mut lower = vec![zero.clone(); count];
         let mut upper = vec![upper_seed.clone(); count];
         for state in 0..count {
-            if target[state] {
+            if target[state] || infinite[state] || zero_reward_end[state] {
                 lower[state] = zero.clone();
                 upper[state] = zero.clone();
             }
@@ -187,41 +135,46 @@ pub fn decide_expected_reward_threshold(
             let mut next_lower = lower.clone();
             let mut next_upper = upper.clone();
             for state in 0..count {
-                if target[state] {
+                if target[state] || infinite[state] || zero_reward_end[state] {
                     continue;
                 }
-                let mut low = zero.clone();
-                let mut high = zero.clone();
-                for edge in &rows[state] {
-                    let reward_value = edge
-                        .rewards
-                        .iter()
-                        .find(|(name, _)| name.as_str() == reward)
-                        .map(|(_, value)| match value {
-                            Value::Integer(value) => Ok(Rational::from_integer(value.clone())),
-                            Value::Quantity(value) => Ok(value.magnitude().clone()),
-                            _ => Err(UnboundedError::MissingReward),
-                        })
-                        .transpose()?
-                        .unwrap_or_else(|| zero.clone());
-                    low = low.add(
-                        &edge
-                            .probability
-                            .mul(&reward_value.add(&lower[edge.to.index()])),
-                    );
-                    high = high.add(
-                        &edge
-                            .probability
-                            .mul(&reward_value.add(&upper[edge.to.index()])),
-                    );
+                let mut action_lowers = Vec::new();
+                let mut action_uppers = Vec::new();
+                for choice in &graph.choices[state] {
+                    if choice.edges.iter().any(|edge| infinite[edge.to.index()]) {
+                        continue;
+                    }
+                    let mut low = zero.clone();
+                    let mut high = zero.clone();
+                    for edge in &choice.edges {
+                        let reward_value = reward_value(edge, reward)?;
+                        low = low.add(
+                            &edge
+                                .probability
+                                .mul(&reward_value.add(&lower[edge.to.index()])),
+                        );
+                        high = high.add(
+                            &edge
+                                .probability
+                                .mul(&reward_value.add(&upper[edge.to.index()])),
+                        );
+                    }
+                    action_lowers.push(low);
+                    action_uppers.push(high);
                 }
+                if action_lowers.is_empty() {
+                    return Err(UnboundedError::InvalidState);
+                }
+                let low = select_action_value(&action_lowers, objective);
+                let high = select_action_value(&action_uppers, objective);
                 next_lower[state] = round(&low, precision, false);
                 next_upper[state] = round(&high, precision, true);
             }
             lower = next_lower;
             upper = next_upper;
             total_sweeps = total_sweeps.saturating_add(1);
-            if lower[initial] > *threshold || upper[initial] < *threshold {
+            let decided = lower[initial] > *threshold || upper[initial] < *threshold;
+            if decided {
                 return Ok(ExpectedRewardOutcome::Bounds {
                     lower: lower
                         .iter()
@@ -246,71 +199,70 @@ pub fn decide_expected_reward_threshold(
     }
 }
 
-fn has_non_target_bottom_component(rows: &[Vec<&super::ProbEdge>], target: &[bool]) -> bool {
-    let count = rows.len();
-    let mut forward = vec![Vec::new(); count];
-    let mut reverse = vec![Vec::new(); count];
-    for (source, edges) in rows.iter().enumerate() {
-        for edge in edges {
-            if edge.probability.is_zero() {
+fn reward_value(edge: &ProbEdge, reward: &str) -> Result<Rational, UnboundedError> {
+    edge.rewards
+        .iter()
+        .find(|(name, _)| name.as_str() == reward)
+        .map(|(_, value)| match value {
+            Value::Integer(value) => Ok(Rational::from_integer(value.clone())),
+            Value::Quantity(value) => Ok(value.magnitude().clone()),
+            _ => Err(UnboundedError::MissingReward),
+        })
+        .transpose()
+        .map(|value| value.unwrap_or_else(|| Rational::from_integer(Integer::zero())))
+}
+
+fn select_action_value(values: &[Rational], objective: UnboundedObjective) -> Rational {
+    match objective {
+        UnboundedObjective::Min => values.iter().min(),
+        UnboundedObjective::Max => values.iter().max(),
+    }
+    .cloned()
+    .unwrap_or_else(|| Rational::from_integer(Integer::zero()))
+}
+
+/// The least fixed point contains states with a zero-reward policy that can
+/// remain outside the target forever. It is worth zero for the minimum.
+fn zero_reward_end_states(
+    graph: &Graph<'_>,
+    target: &[bool],
+    infinite: &[bool],
+    reward: &str,
+) -> Result<Vec<bool>, UnboundedError> {
+    let mut states = target
+        .iter()
+        .zip(infinite)
+        .map(|(target, infinite)| !target && !infinite)
+        .collect::<Vec<_>>();
+    loop {
+        let mut changed = false;
+        for (index, choices) in graph.choices.iter().enumerate() {
+            if !states[index] {
                 continue;
             }
-            forward[source].push(edge.to.index());
-            reverse[edge.to.index()].push(source);
-        }
-    }
-    let mut seen = vec![false; count];
-    let mut order = Vec::with_capacity(count);
-    for root in 0..count {
-        if seen[root] {
-            continue;
-        }
-        seen[root] = true;
-        let mut stack = vec![(root, 0_usize)];
-        while let Some((state, next)) = stack.pop() {
-            if next < forward[state].len() {
-                stack.push((state, next + 1));
-                let successor = forward[state][next];
-                if !seen[successor] {
-                    seen[successor] = true;
-                    stack.push((successor, 0));
+            let mut can_stay_at_zero = false;
+            for choice in choices {
+                let mut all_zero = true;
+                for edge in &choice.edges {
+                    if !states[edge.to.index()] || !reward_value(edge, reward)?.is_zero() {
+                        all_zero = false;
+                        break;
+                    }
                 }
-            } else {
-                order.push(state);
-            }
-        }
-    }
-    seen.fill(false);
-    for root in order.into_iter().rev() {
-        if seen[root] {
-            continue;
-        }
-        seen[root] = true;
-        let mut component = vec![root];
-        let mut stack = vec![root];
-        while let Some(state) = stack.pop() {
-            for predecessor in &reverse[state] {
-                if !seen[*predecessor] {
-                    seen[*predecessor] = true;
-                    component.push(*predecessor);
-                    stack.push(*predecessor);
+                if all_zero {
+                    can_stay_at_zero = true;
+                    break;
                 }
             }
+            if !can_stay_at_zero {
+                states[index] = false;
+                changed = true;
+            }
         }
-        let members = component
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
-        let bottom = component.iter().all(|state| {
-            forward[*state]
-                .iter()
-                .all(|successor| members.contains(successor))
-        });
-        if bottom && component.iter().all(|state| !target[*state]) {
-            return true;
+        if !changed {
+            return Ok(states);
         }
     }
-    false
 }
 
 fn round(value: &Rational, precision: u32, upward: bool) -> Rational {
@@ -335,7 +287,8 @@ fn dyadic(value: &Rational, precision: u32, upward: bool) -> Dyadic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exact_probabilistic::{ProbEdge, ProbKey, ProbStateId, ProductAction};
+    use crate::exact_probabilistic::{ProbEdge, ProbKey, ProbStateId, ProductAction, ProductKind};
+    use ix_trace_rs::trace;
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
         Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
@@ -358,6 +311,7 @@ mod tests {
             states: (0..2)
                 .map(|state| ProbKey {
                     binding: None,
+                    activation_binding: None,
                     model: vec![state],
                     monitor: None,
                     accumulator: None,
@@ -388,6 +342,7 @@ mod tests {
             &product,
             &[false, true],
             "R",
+            UnboundedObjective::Min,
             &rational(3, 2),
             &limits,
             &Cancel::new(),
@@ -400,5 +355,92 @@ mod tests {
         assert!(lower[0].rational() <= rational(2, 1));
         assert!(upper[0].rational() >= rational(2, 1));
         assert!(precision_bits <= limits.max_precision_bits);
+    }
+
+    /// Trace: FR-198-AC-10.
+    #[trace("TC-633", "FR-198-AC-10")]
+    #[test]
+    fn expected_reward_threshold_bounds_both_objectives_of_a_multi_action_mdp() {
+        use crate::exact_probabilistic::{ProbStateId, ProductAction, ProductKind};
+
+        let states: Vec<_> = (0..2)
+            .map(|state| ProbKey {
+                binding: None,
+                activation_binding: None,
+                model: vec![state],
+                monitor: None,
+                accumulator: None,
+                pending: None,
+                certificate_state: None,
+            })
+            .collect();
+        let ids = [ProbStateId(0), ProbStateId(1)];
+        let action_states = states.clone();
+        let reward = filament_exact::Identifier::new("cost").unwrap();
+        let edge = |choice: usize, probability: (i64, i64), amount: i64| ProbEdge {
+            from: ids[0],
+            choice: ProductAction::PostState(Box::new(action_states[choice].clone())),
+            action: None,
+            draw: None,
+            to: ids[1],
+            probability: rational(probability.0, probability.1),
+            elapsed: rational(0, 1),
+            rewards: vec![(reward.clone(), Value::Integer(Integer::from(amount)))],
+        };
+        let product = ProbProduct {
+            states,
+            kind: ProductKind::Mdp,
+            edges: vec![
+                edge(0, (1, 10), 2),
+                edge(0, (9, 10), 1),
+                edge(1, (1, 5), 2),
+                edge(1, (4, 5), 1),
+            ],
+            initial: vec![(0, None, ids[0])],
+            decided: Vec::new(),
+            labels: Vec::new(),
+            fairness_operations: Vec::new(),
+            fairness: Vec::new(),
+        };
+        let limits = ExactProbLimits {
+            max_rational_bits: 3,
+            max_iterations: 100,
+            precision_bits: 4,
+            max_precision_bits: 4,
+            ..ExactProbLimits::default()
+        };
+
+        let minimum = decide_expected_reward_threshold(
+            &product,
+            &[false, true],
+            "cost",
+            UnboundedObjective::Min,
+            &rational(1, 1),
+            &limits,
+            &Cancel::new(),
+        )
+        .unwrap();
+        let ExpectedRewardOutcome::Bounds { lower, upper, .. } = minimum else {
+            panic!("the minimum must be separated above threshold 1");
+        };
+        assert!(rational(1, 1) <= lower[0].rational());
+        assert!(lower[0].rational() <= rational(11, 10));
+        assert!(rational(11, 10) <= upper[0].rational());
+
+        let maximum = decide_expected_reward_threshold(
+            &product,
+            &[false, true],
+            "cost",
+            UnboundedObjective::Max,
+            &rational(6, 5),
+            &limits,
+            &Cancel::new(),
+        )
+        .unwrap();
+        let ExpectedRewardOutcome::PrecisionBudget { lower, upper } = maximum else {
+            panic!("the maximum threshold is exact, so its interval cannot separate it");
+        };
+        assert!(lower.rational() <= rational(6, 5));
+        assert!(rational(6, 5) <= upper.rational());
     }
 }

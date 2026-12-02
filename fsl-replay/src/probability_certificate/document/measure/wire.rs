@@ -50,14 +50,15 @@ impl<Str: Emit, Rw: Emit, U: Emit, Rat: Emit> Emit for WireMeasure<Str, Rw, U, R
 /// `profile`, `payoff`, `measure`, `optimization`, `fairness`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct WireObjective<Str, M, F> {
+pub(super) struct WireObjective<Str, M, F, T> {
     pub(super) profile: Str,
     pub(super) payoff: Str,
     pub(super) measure: M,
     pub(super) optimization: Str,
     pub(super) fairness: F,
+    pub(super) timed: Option<T>,
 }
-impl<Str: Emit, M: Emit, F: Emit> Emit for WireObjective<Str, M, F> {
+impl<Str: Emit, M: Emit, F: Emit, T: Emit> Emit for WireObjective<Str, M, F, T> {
     fn emit<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         let Self {
             profile,
@@ -65,6 +66,7 @@ impl<Str: Emit, M: Emit, F: Emit> Emit for WireObjective<Str, M, F> {
             measure,
             optimization,
             fairness,
+            timed,
         } = self;
         writer.begin_object()?;
         member(writer, "profile", profile)?;
@@ -72,6 +74,29 @@ impl<Str: Emit, M: Emit, F: Emit> Emit for WireObjective<Str, M, F> {
         member(writer, "measure", measure)?;
         member(writer, "optimization", optimization)?;
         member(writer, "fairness", fairness)?;
+        if let Some(timed) = timed {
+            member(writer, "timed", timed)?;
+        }
+        writer.end_object()
+    }
+}
+
+/// The independently derived route, unit, and scale of a timed measure.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WireTimed<Str, U> {
+    pub(super) route: Str,
+    pub(super) unit: U,
+    pub(super) scale: u64,
+    pub(super) form: Str,
+}
+impl<Str: Emit, U: Emit> Emit for WireTimed<Str, U> {
+    fn emit<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        writer.begin_object()?;
+        member(writer, "route", &self.route)?;
+        member(writer, "unit", &self.unit)?;
+        member(writer, "scale", &self.scale)?;
+        member(writer, "form", &self.form)?;
         writer.end_object()
     }
 }
@@ -145,6 +170,7 @@ pub(super) type ReadObjective = WireObjective<
     String,
     WireMeasure<String, (Box<RawValue>, String), Box<RawValue>, WireRational>,
     Vec<Box<RawValue>>,
+    WireTimed<String, Box<RawValue>>,
 >;
 pub(super) type ReadBody = WireDocument<
     String,
@@ -293,6 +319,15 @@ impl Emit for Events<'_, '_> {
                     ProbabilityObjective::WorkloadMaximum => "workload-maximum",
                 },
                 fairness: Fairness(text, &objective.fairness),
+                timed: objective.timed.as_ref().map(|timed| WireTimed {
+                    route: match timed.route {
+                        TimedProbabilityRoute::Digital => "digital",
+                        TimedProbabilityRoute::Region => "region",
+                    },
+                    unit: Node(&timed.unit),
+                    scale: timed.scale,
+                    form: "time-window-measure",
+                }),
             },
             kind: if document.conditional.is_some() {
                 "conditional"

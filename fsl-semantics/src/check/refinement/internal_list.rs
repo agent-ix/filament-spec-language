@@ -912,7 +912,7 @@ impl ProtocolClasses {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use ix_trace_rs::trace;
 

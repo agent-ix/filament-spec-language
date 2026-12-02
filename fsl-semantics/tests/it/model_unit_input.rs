@@ -538,6 +538,47 @@ object Node { }
 
 #[trace("FR-710-AC-4", "TC-1943")]
 #[test]
+fn duplicate_process_steps_refuse_at_the_second_name() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/processes";
+process Flow {
+  step Start: begin;
+  step Start: begin;
+}
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "duplicate-process-step"),
+        "duplicate-step.fsl",
+        source.as_bytes(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .expect("the duplicate-step source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+
+    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
+        &parsed,
+        ModelNormalizationLimits::default(),
+    )
+    .expect_err(
+        "the compiler must refuse duplicate process step members before writing a document",
+    );
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one located refusal: {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.code,
+        fsl_forms::cst::CompleteCode::AmbiguousDeclaration
+    );
+    assert_eq!(diagnostic.cause().as_str(), "ambiguous-name");
+    let span = diagnostic.byte_span().expect("located refusal");
+    let second_name = source.rfind("Start").expect("second step name");
+    assert_eq!(span.start, second_name);
+    assert_eq!(span.end, second_name + "Start".len());
+}
+
+#[trace("FR-710-AC-4", "TC-1943")]
+#[test]
 fn an_operation_on_a_record_refuses_as_an_unsupported_construct() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = r#"language "ix:native" edition "1-draft";

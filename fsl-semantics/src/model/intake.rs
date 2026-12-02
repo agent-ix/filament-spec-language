@@ -342,7 +342,7 @@ pub mod native {
     /// this module's own test so the two cannot drift.
     pub const RESERVED_IDENTITY: &str = "filament/native";
 
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     mod tests {
         use super::*;
 
@@ -2415,6 +2415,35 @@ fn process_subtype_generalization_schema_diagnostic(
     })
 }
 
+/// FSpec FR-142-AC-20 and TC-187 U35: a selected package's second dimension
+/// row repeating an earlier identity is a conflicting binding at the later
+/// `Dimension.identity`. The semantic-IR reader reports it at
+/// `/ir/dimensions/<n>/identity`.
+#[implements("FSpec-FR-142-AC-20")]
+#[ix_trace_rs::string_edge]
+fn duplicate_dimension_identity_refusal<'a>(
+    document: &PackageDocument,
+    mut segments: impl Iterator<Item = &'a str>,
+) -> Option<ModelRefusal> {
+    let position = segments.next()?.parse::<usize>().ok()?;
+    if segments.next()? != "identity" || segments.next().is_some() {
+        return None;
+    }
+    let row = document.tree.get("dimensions")?.as_array()?.get(position)?;
+    let identity = row.get("identity")?.as_str()?;
+    let package = document.tree.get("package")?.get("identity")?.as_str()?;
+    Some(ModelRefusal {
+        code: Code::InvalidModelBinding,
+        cause: ModelRefusalCause::ConflictingBinding {
+            key: declaration_key(package, identity),
+            member: Some(MemberPath::new(MemberRoot::Dimension).name("identity")),
+        },
+        detail: format!(
+            "$.dimensions[{position}].identity: duplicate dimension identity {identity:?}"
+        ),
+    })
+}
+
 /// FR-208 and FR-154 own duplicate step, state, transition, clause, field,
 /// operation, parameter and variant case identities. The semantic-IR reader
 /// reports each as its package-wide `DUPLICATE_IDENTITY` schema diagnostic
@@ -2432,8 +2461,10 @@ fn duplicate_member_identity_refusal(
     }
     let pointer = located.pointer.strip_prefix("/ir")?;
     let mut segments = pointer.strip_prefix('/')?.split('/');
-    if segments.next()? != "types" {
-        return None;
+    match segments.next()? {
+        "types" => {}
+        "dimensions" => return duplicate_dimension_identity_refusal(document, segments),
+        _ => return None,
     }
     let type_position = segments.next()?.parse::<usize>().ok()?;
     // FR-208-AC-5: a state machine's duplicate state or transition identity
@@ -2589,6 +2620,7 @@ fn graph_reference_owner<'a>(document: &'a PackageDocument, pointer: &str) -> Op
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-056-AC-5")]
+#[implements("FR-103-AC-13")]
 fn missing_reader_reference(
     document: &PackageDocument,
     located: &agent_ix_semantic_ir::diag::Located,
@@ -2611,6 +2643,9 @@ fn missing_reader_reference(
     let process_step_reference = pointer.contains("/steps/")
         && matches!(transition_member, "consumes" | "emits")
         && located.code == agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF;
+    let operation_clause_reference = pointer.contains("/operations/")
+        && matches!(transition_member, "pre" | "post")
+        && located.code == agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF;
     // FR-208-AC-4, -7 and -8: an occurrence field, a `persists` entry or a
     // namespace member naming nothing is a missing name, carried at that
     // member's own pointer on the type.
@@ -2623,6 +2658,7 @@ fn missing_reader_reference(
     let graph_reference_kind = missing_graph_reference_kind(document, pointer);
     if !transition_reference
         && !process_step_reference
+        && !operation_clause_reference
         && !occurrence_reference
         && graph_reference_kind.is_none()
         && located.code != agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
@@ -2650,7 +2686,10 @@ fn missing_reader_reference(
     // of this selected package.
     if let Some(kind) = graph_reference_kind {
         package_graph_identity_segment(package, kind, reference)?;
-    } else if !transition_reference && transition_member != "occurrenceField" {
+    } else if !transition_reference
+        && !operation_clause_reference
+        && transition_member != "occurrenceField"
+    {
         type_identity_segment(package, reference)?;
     }
     if process_step_reference {
@@ -2689,7 +2728,7 @@ fn missing_reader_reference(
     let origin = owner.get("origin")?.clone();
     // TC-235 M05/M06: a transition's unresolved `from`, `to`, `trigger`,
     // `guard` or `emits` names the state machine, not the transition node.
-    let node = if transition_reference {
+    let node = if operation_clause_reference || transition_reference {
         let position = pointer
             .strip_prefix("/types/")?
             .split('/')
@@ -2709,11 +2748,12 @@ fn missing_reader_reference(
     let source_member = semantic_member_path(&located.pointer);
     // A guard names a clause by its authored id; the absent declaration is
     // that clause of the machine (TC-235 M05: `OrderLifecycle/Unknown`).
-    let reference = if transition_reference && transition_member == "guard" {
-        format!("{node}/{reference}")
-    } else {
-        reference.to_owned()
-    };
+    let reference =
+        if operation_clause_reference || (transition_reference && transition_member == "guard") {
+            format!("{node}/{reference}")
+        } else {
+            reference.to_owned()
+        };
     Some(ModelRefusal {
         code: Code::MissingDeclaration,
         cause: ModelRefusalCause::IntakeMissingDeclaration {
@@ -3730,10 +3770,30 @@ fn read_contract_clauses(
                 .flatten()
                 .find(|clause| clause.get("clauseId").and_then(Value::as_str) == Some(clause_id))
                 .ok_or_else(|| {
-                    ctx.malformed_in(
-                        &format!("{member}[{position}]"),
-                        format!("clause id {clause_id:?} names no clause of its owning type"),
-                    )
+                    let node = owner
+                        .value
+                        .get("identity")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let reference = format!("{node}/{clause_id}");
+                    let path = super::process::reader_pointer(&ctx.at, member, position);
+                    let member_path = MemberPath::from_document_location(&ctx.at)
+                        .child(member)
+                        .child(&position.to_string())
+                        .operation_contract();
+                    ModelRefusal {
+                        code: Code::MissingDeclaration,
+                        cause: ModelRefusalCause::IntakeMissingDeclaration {
+                            node: node.to_owned(),
+                            reference: reference.clone(),
+                            origin: ctx.value.get("origin").cloned().unwrap_or(Value::Null),
+                            path,
+                            member: member_path.clone(),
+                        },
+                        detail: format!(
+                            "{member_path}: {reference:?} names no clause of its owning type"
+                        ),
+                    }
                 })?;
             let (artifact, span) = node_span(clause);
             let identity = clause
@@ -7468,45 +7528,19 @@ pub(crate) fn refusal_node(refusal: &ModelRefusal) -> Option<&str> {
     }
 }
 
-/// The source declaration count FR-154 normalization charges, including
-/// nested members that a partial typed read may omit after an earlier refusal.
+/// The declaration records FR-506 normalization charges, including source
+/// records that a partial typed read may omit after an earlier refusal.
+#[implements("FR-506-AC-1")]
 fn source_record_count(document: &Value) -> usize {
     let types = document.get("types").and_then(Value::as_array);
     let populations = document.get("populations").and_then(Value::as_array);
     let mut count = types.map_or(0, Vec::len) + populations.map_or(0, Vec::len);
     for type_value in types.into_iter().flatten() {
-        for member in [
-            "fields",
-            "operations",
-            "relationships",
-            "clauses",
-            "variants",
-        ] {
+        for member in ["fields", "operations", "relationships", "clauses"] {
             count += type_value
                 .get(member)
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-        }
-        // FR-506: an operation's parameters, result and frame entries
-        // (`modifies`, `creates`, `deletes`) are records too.
-        for operation in type_value
-            .get("operations")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            count += operation
-                .get("params")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            count += usize::from(operation.get("returns").is_some());
-            for entry in ["modifies", "creates", "deletes"] {
-                count += operation
-                    .get("frame")
-                    .and_then(|frame| frame.get(entry))
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-            }
         }
     }
     count
@@ -7516,7 +7550,7 @@ fn source_record_count(document: &Value) -> usize {
 /// [`validate_with_semantic_ir`] has already accepted. Every shape the
 /// validator guarantees is still checked, so a dependency pin that stops
 /// guaranteeing one degrades to a refusal rather than a panic.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 fn read_nodes(
     package_identity: &str,
     document: &Value,
@@ -8159,10 +8193,33 @@ fn inherit_process_identity_fields(records: &mut [DomainPackageRecord]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-506-AC-1")]
+    #[test]
+    fn source_record_count_excludes_nested_operation_members_and_variant_cases() {
+        let document = serde_json::json!({
+            "types": [{
+                "fields": [{}],
+                "operations": [{
+                    "params": [{}],
+                    "returns": {},
+                    "frame": {
+                        "modifies": [{}],
+                        "creates": [{}],
+                        "deletes": [{}],
+                    },
+                }],
+                "variants": [{}, {}],
+            }],
+            "populations": [{}],
+        });
+
+        assert_eq!(source_record_count(&document), 4);
+    }
 
     fn normalization_diagnostic_document(meaning: &str, target: &str) -> PackageDocument {
         let tree = serde_json::json!({

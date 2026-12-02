@@ -27,6 +27,7 @@ use fsl_semantics::source::footprint::{
     FootprintRefusal, SymbolicFootprint, SymbolicLocation,
 };
 use fsl_semantics::source::CheckedNode;
+use ix_trace_rs::implements;
 
 use crate::model_subject::ModelInstance;
 
@@ -341,71 +342,78 @@ fn lower(
 
 /// The object type a reference or optional-reference parameter binds.
 fn declared_target(value_type: &ValueType) -> Option<EffectiveId> {
-    match value_type {
-        ValueType::Reference(target) => Some(target.clone()),
-        ValueType::Option(payload) => declared_target(payload),
-        _ => None,
+    let mut value_type = value_type;
+    loop {
+        match value_type {
+            ValueType::Reference(target) => return Some(target.clone()),
+            ValueType::Option(payload) => value_type = payload,
+            _ => return None,
+        }
     }
 }
 
 /// Whether a value of `value_type` can hold an object reference, through
 /// options, collections and the fields of records; a tuple, a union or a
-/// population value is taken to. `visiting` holds the records being
-/// followed, so a record that contains itself adds nothing on re-entry.
-fn holds_reference(
-    value_type: &ValueType,
-    types: &TypeEnvironment,
-    visiting: &mut Vec<NodeKey>,
-) -> bool {
-    match value_type {
-        ValueType::Reference(_) => true,
-        ValueType::Option(payload) => holds_reference(payload, types, visiting),
-        ValueType::Collection(collection) => holds_reference(collection.element(), types, visiting),
-        ValueType::Composite(declaration) => {
-            if visiting.contains(declaration) {
-                return false;
+/// population value is taken to. A record already followed adds nothing
+/// when it is reached again, so a record that contains itself ends the
+/// search.
+///
+/// The answer does not depend on the order types are read in, so they are
+/// read from a pending list and each record is followed once, whatever the
+/// nesting depth.
+fn holds_reference<'t>(value_type: &'t ValueType, types: &'t TypeEnvironment) -> bool {
+    let mut pending = vec![value_type];
+    let mut followed: Vec<&'t NodeKey> = Vec::new();
+    while let Some(value_type) = pending.pop() {
+        match value_type {
+            ValueType::Reference(_) | ValueType::Population(_) => return true,
+            ValueType::Option(payload) => pending.push(payload),
+            ValueType::Collection(collection) => pending.push(collection.element()),
+            ValueType::Map(map) => pending.push(map.values()),
+            ValueType::Composite(declaration) => {
+                if followed.contains(&declaration) {
+                    continue;
+                }
+                let Some(CompositeShape::Record(fields)) = types
+                    .composite(declaration.clone())
+                    .map(CompositeDeclaration::shape)
+                else {
+                    return true;
+                };
+                followed.push(declaration);
+                pending.extend(fields.iter().map(|field| field.value_type()));
             }
-            let Some(CompositeShape::Record(fields)) = types
-                .composite(declaration.clone())
-                .map(CompositeDeclaration::shape)
-            else {
-                return true;
-            };
-            visiting.push(declaration.clone());
-            let holds = fields
-                .iter()
-                .any(|field| holds_reference(field.value_type(), types, visiting));
-            visiting.pop();
-            holds
+            ValueType::Boolean
+            | ValueType::Int(_)
+            | ValueType::Integer
+            | ValueType::Rational(_)
+            | ValueType::Decimal(_)
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::Text(_)
+            | ValueType::String
+            | ValueType::Bytes
+            | ValueType::JsonObject
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::ClockReference
+            | ValueType::Enum(_) => {}
         }
-        ValueType::Population(_) => true,
-        ValueType::Map(map) => holds_reference(map.values(), types, visiting),
-        ValueType::Boolean
-        | ValueType::Int(_)
-        | ValueType::Integer
-        | ValueType::Rational(_)
-        | ValueType::Decimal(_)
-        | ValueType::Float(_)
-        | ValueType::Quantity(_)
-        | ValueType::BoundedQuantity(_)
-        | ValueType::CarriedQuantity(_)
-        | ValueType::Text(_)
-        | ValueType::String
-        | ValueType::Bytes
-        | ValueType::JsonObject
-        | ValueType::Uuid
-        | ValueType::Timestamp
-        | ValueType::ClockReference
-        | ValueType::Enum(_) => false,
     }
+    false
 }
 
 /// Whether `value_type` holds an object reference a footprint can bind.
 fn binds_object(value_type: &ValueType) -> bool {
-    match value_type {
-        ValueType::Reference(_) => true,
-        ValueType::Option(payload) => binds_object(payload),
-        _ => false,
+    let mut value_type = value_type;
+    loop {
+        match value_type {
+            ValueType::Reference(_) => return true,
+            ValueType::Option(payload) => value_type = payload,
+            _ => return false,
+        }
     }
 }
 
@@ -524,7 +532,7 @@ impl<'a> ModelSystem<'a> {
     /// state, so it reads the any-object membership of every population;
     /// any other type reads nothing.
     pub(crate) fn record_reads(&self, value_type: &ValueType) -> BTreeSet<Location> {
-        if !holds_reference(value_type, self.types, &mut Vec::new()) {
+        if !holds_reference(value_type, self.types) {
             return BTreeSet::new();
         }
         self.model
@@ -652,17 +660,46 @@ impl<'a> ModelSystem<'a> {
     ///
     /// [`FootprintError::Refused`] when the expression reads through a form
     /// FSpec FR-383 gives no footprint rule.
+    #[implements("FR-216-AC-6")]
     pub(crate) fn slot_reads(
         &self,
         name: &str,
         parameters: &[(String, ValueType)],
         body: &fsl_semantics::source::CheckedBody,
     ) -> Result<BTreeSet<Location>, FootprintError> {
-        let mut symbolic =
-            self.evaluator()
-                .slot_reads(&self.model, name, parameters, body.root())?;
-        self.add_reference_literal_memberships(body.root(), &mut symbolic);
-        Ok(symbolic
+        let symbolic = self
+            .evaluator()
+            .slot_reads(&self.model, name, parameters, body.root())?;
+        Ok(self.slot_read_locations(BodyReads {
+            reads: symbolic,
+            literals: reference_literals_of(body.root()),
+        }))
+    }
+
+    /// The native predicate counterpart of source slot reads. Selection and
+    /// derivation retain their typed package failures and all-universe scope.
+    #[implements("FR-216-AC-6", "FR-1048-AC-5")]
+    pub(crate) fn package_slot_reads(
+        &self,
+        name: &str,
+        slot: &crate::value::ProtocolSlot,
+    ) -> Result<BTreeSet<Location>, super::ProtocolNodeReadError> {
+        let reads = self
+            .evaluator()
+            .package_protocol_slot_reads(&self.model, name, slot)?;
+        Ok(self.slot_read_locations(reads))
+    }
+
+    #[implements("FR-216-AC-6")]
+    fn slot_read_locations(
+        &self,
+        BodyReads {
+            reads: mut symbolic,
+            literals,
+        }: BodyReads,
+    ) -> BTreeSet<Location> {
+        self.add_literal_memberships(&literals, &mut symbolic);
+        symbolic
             .iter()
             .filter_map(|location| lower(location, &|_| None))
             .flat_map(|location| match location {
@@ -678,7 +715,7 @@ impl<'a> ModelSystem<'a> {
                 },
                 other => vec![other],
             })
-            .collect())
+            .collect()
     }
 
     /// ADR-025 MA-1: the model locations the constraint `body` of a protocol
@@ -719,9 +756,12 @@ impl<'a> ModelSystem<'a> {
         over_key: &NodeKey,
         over: Option<&ObjectReference>,
     ) -> Result<Option<BTreeSet<Location>>, super::ProtocolNodeReadError> {
-        let reads =
-            self.evaluator()
-                .package_protocol_node_reads(&self.model, name, slot, over_key)?;
+        let reads = self.evaluator().package_protocol_node_reads(
+            &self.model,
+            name,
+            slot,
+            Some(over_key),
+        )?;
         Ok(self.node_read_locations(reads, over))
     }
 
@@ -874,6 +914,22 @@ impl<'a> ModelSystem<'a> {
         else {
             return Ok(BTreeSet::new());
         };
+        self.add_literal_memberships(&literals, &mut symbolic);
+        Ok(symbolic)
+    }
+
+    /// The symbolic reads of a package capture initializer and memberships
+    /// of reference literals it names, joined into activation visibility.
+    #[implements("FR-337-AC-14")]
+    pub fn capture_reads(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        let BodyReads {
+            reads: mut symbolic,
+            literals,
+        } = self.evaluator().capture_reads(&self.model, clause, index)?;
         self.add_literal_memberships(&literals, &mut symbolic);
         Ok(symbolic)
     }
@@ -1047,11 +1103,170 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_holds_no_object_reference() {
         let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-        assert!(!holds_reference(
-            &ValueType::ClockReference,
-            &types,
-            &mut Vec::new()
-        ));
+        assert!(!holds_reference(&ValueType::ClockReference, &types));
         assert!(!binds_object(&ValueType::ClockReference));
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use super::super::frames::shapes::{on_small_stack, Rng};
+    use super::{binds_object, declared_target, holds_reference};
+    use filament_exact::{CollectionKind, CollectionType, MapType, NodeKey, Presence, ValueType};
+    use filament_semantic_value::declaration::{
+        CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    };
+    use ix_trace_rs::trace;
+
+    const DEPTH: usize = 100_000;
+
+    /// The recursive body [`holds_reference`] replaced, with its stack of
+    /// records being followed.
+    fn recursive(
+        value_type: &ValueType,
+        types: &TypeEnvironment,
+        visiting: &mut Vec<NodeKey>,
+    ) -> bool {
+        match value_type {
+            ValueType::Reference(_) | ValueType::Population(_) => true,
+            ValueType::Option(payload) => recursive(payload, types, visiting),
+            ValueType::Collection(collection) => recursive(collection.element(), types, visiting),
+            ValueType::Composite(declaration) => {
+                if visiting.contains(declaration) {
+                    return false;
+                }
+                let Some(CompositeShape::Record(fields)) = types
+                    .composite(declaration.clone())
+                    .map(CompositeDeclaration::shape)
+                else {
+                    return true;
+                };
+                visiting.push(declaration.clone());
+                let holds = fields
+                    .iter()
+                    .any(|field| recursive(field.value_type(), types, visiting));
+                visiting.pop();
+                holds
+            }
+            ValueType::Map(map) => recursive(map.values(), types, visiting),
+            _ => false,
+        }
+    }
+
+    fn record(index: usize) -> NodeKey {
+        crate::test_ids::node_key(format!("record{index}"))
+    }
+
+    /// Four records whose fields name each other (cycles included), a
+    /// tuple, and the leaf types.
+    fn environment(rng: &mut Rng) -> TypeEnvironment {
+        let records = (0..4).map(|index| {
+            let fields = (0..rng.below(3))
+                .map(|field| {
+                    // The environment declares no object type, so the field
+                    // that holds is the tuple; a record names a record only
+                    // under an `Option`, which the recursion rule admits.
+                    let value_type = match rng.below(4) {
+                        0 => ValueType::Boolean,
+                        1 => ValueType::Composite(record(4)),
+                        _ => ValueType::option(ValueType::Composite(record(rng.below(5)))),
+                    };
+                    FieldDeclaration::new(format!("f{field}"), value_type, Presence::Required)
+                })
+                .collect();
+            CompositeDeclaration::new(
+                record(index),
+                format!("R{index}"),
+                CompositeShape::Record(fields),
+            )
+        });
+        let tuple = CompositeDeclaration::new(
+            record(4),
+            "T",
+            CompositeShape::Tuple(vec![ValueType::Boolean]),
+        );
+        TypeEnvironment::new(records.chain([tuple]), []).expect("the records admit")
+    }
+
+    fn random_type(rng: &mut Rng, depth: usize) -> ValueType {
+        let choice = if depth == 0 { 0 } else { rng.below(5) };
+        match choice {
+            1 => ValueType::option(random_type(rng, depth - 1)),
+            2 => ValueType::collection(CollectionType::new(
+                CollectionKind::Sequence,
+                random_type(rng, depth - 1),
+                None,
+            )),
+            3 => ValueType::map(
+                MapType::new(ValueType::Integer, random_type(rng, depth - 1), None)
+                    .expect("an integer key is a leaf"),
+            ),
+            _ => match rng.below(5) {
+                0 => ValueType::Boolean,
+                1 => ValueType::Reference(crate::test_ids::effective_id(b"Thing")),
+                _ => ValueType::Composite(record(rng.below(6))),
+            },
+        }
+    }
+
+    /// Whether a type holds a reference equals the recursive body's answer
+    /// on random types over records that contain each other, a tuple and an
+    /// undeclared record.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn holds_reference_matches_the_recursive_body() {
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        let (mut held, mut not_held) = (0, 0);
+        for _ in 0..2000 {
+            let types = environment(&mut rng);
+            let depth = 1 + rng.below(5);
+            let value_type = random_type(&mut rng, depth);
+            let expected = recursive(&value_type, &types, &mut Vec::new());
+            assert_eq!(holds_reference(&value_type, &types), expected);
+            if expected {
+                held += 1;
+            } else {
+                not_held += 1;
+            }
+        }
+        assert!(held > 100 && not_held > 100, "{held} held, {not_held} not");
+    }
+
+    /// A reference under 100,000 options binds and holds; a Boolean under
+    /// 100,000 options, collections and map values does not, on a 512 KiB
+    /// stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn type_walks_take_a_100000_deep_type_on_a_small_stack() {
+        on_small_stack(|| {
+            let target = crate::test_ids::effective_id(b"Thing");
+            let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+            let mut optional = ValueType::Reference(target.clone());
+            for _ in 0..DEPTH {
+                optional = ValueType::option(optional);
+            }
+            assert!(binds_object(&optional));
+            assert_eq!(declared_target(&optional), Some(target));
+            assert!(holds_reference(&optional, &types));
+
+            let mut nested = ValueType::Boolean;
+            for level in 0..DEPTH {
+                nested = match level % 3 {
+                    0 => ValueType::option(nested),
+                    1 => ValueType::collection(CollectionType::new(
+                        CollectionKind::Bag,
+                        nested,
+                        None,
+                    )),
+                    _ => ValueType::map(
+                        MapType::new(ValueType::Integer, nested, None)
+                            .expect("an integer key is a leaf"),
+                    ),
+                };
+            }
+            assert!(!binds_object(&nested));
+            assert_eq!(declared_target(&nested), None);
+            assert!(!holds_reference(&nested, &types));
+        });
     }
 }

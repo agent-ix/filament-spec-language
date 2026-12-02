@@ -1,0 +1,1079 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Original-source General envelopes, separate from reset reductions.
+
+use super::*;
+use filament_semantic_value::fairness::FairnessKind;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::{ModelSystem, TimedState, TimedSystem};
+
+fn every_claim(name: &str, predicate: &str, fairness: &str, comparison: &str) -> String {
+    format!(
+        "probabilistic {name} using inf on M over (c: M::Call) \
+         under every scheduler {fairness} on origin {{ \
+         long_run_fraction holds({predicate}) weighted by delay {comparison} }}\n"
+    )
+}
+
+fn persistent_offset() -> World {
+    let package = timed_world::document(
+        &["x", "y"],
+        &[
+            ("setup", &["phase", "x"]),
+            ("down", &["phase", "y"]),
+            ("up", &["phase", "x"]),
+        ],
+    );
+    let claims = every_claim("Lower", "c.phase = 1", "", ">= rational(1, 2)")
+        + &every_claim("Upper", "c.phase = 1", "", "<= rational(1, 2)");
+    let body = format!(
+        "{}\
+         pre Setup using v on M::Call::setup {{ self.phase = 0 and self.x > 0 ms and self.x < 1 ms }}\n\
+         post Started using v on M::Call::setup {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre Down using v on M::Call::down {{ self.phase = 1 and self.y = 1 ms }}\n\
+         post Downed using v on M::Call::down {{ self.phase = 2 and self.y = 0 ms }}\n\
+         pre Up using v on M::Call::up {{ self.phase = 2 and self.x = 1 ms }}\n\
+         post Upped using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}\n\
+         time invariant SetupTime when {{ self.phase = 0 }} {{ self.x < 1 ms }}\n\
+         time invariant TrueTime when {{ self.phase = 1 }} {{ self.y <= 1 ms }}\n\
+         time invariant FalseTime when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+fn fresh_grid(fresh: &str) -> World {
+    let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("grow", &["phase", "ts"]),
+            ("finish", &["phase", "x", "ts"]),
+        ],
+    ))
+    .expect("timer package");
+    package["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let claims = every_claim("Lower", "c.phase = 0", "", ">= rational(2, 3)")
+        + &every_claim("Upper", "c.phase = 0", "", "<= rational(2, 3)");
+    let body = format!(
+        "{}\
+         unit us : Time = rational(1, 1000000) * s;\n\
+         pre Grow using v on M::Call::grow {{ self.phase = 0 and self.x = 1 ms }}\n\
+         post Grown using v on M::Call::grow {{ self.phase = 1 and \
+         self.ts = sequence[M::Timer {{ x: {fresh}, n: 0 }}] }}\n\
+         post GrownData using v on M::Call::grow {{ self.phase = 1 and \
+         size(self.ts) = 1 and forall(e in self.ts: e.n = 0) }}\n\
+         pre Finish using v on M::Call::finish {{ self.phase = 1 and \
+         exists(e in self.ts: e.x = 5 ms) }}\n\
+         post Finished using v on M::Call::finish {{ self.phase = 0 and self.x = 0 ms and \
+         self.ts = sequence[] }}\n\
+         post FinishedData using v on M::Call::finish {{ self.phase = 0 and size(self.ts) = 0 }}\n\
+         time invariant TrueTime when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+         time invariant FalseTime when {{ self.phase = 1 }} {{ forall(e in self.ts: e.x <= 5 ms) }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world_holding(
+        &serde_json::to_vec(&package).expect("timer JSON"),
+        PROFILES,
+        &body,
+        &json!({"ts":{"sequence":[]}}),
+    )
+}
+
+fn fair_limit() -> World {
+    let package = timed_world::document(
+        &["x"],
+        &[
+            ("a", &["x"]),
+            ("b", &["phase", "x"]),
+            ("c", &["phase", "x"]),
+        ],
+    );
+    let claim = every_claim(
+        "Upper",
+        "c.phase = 0",
+        "fair strong Call::b",
+        "<= rational(1, 2)",
+    );
+    let body = format!(
+        "{}\
+         pre A using v on M::Call::a {{ self.phase = 0 and self.x = 1 ms }}\n\
+         post AReturned using v on M::Call::a {{ self.x = 0 ms }}\n\
+         pre B using v on M::Call::b {{ self.phase = 0 and self.x = 1 ms }}\n\
+         post BDeparted using v on M::Call::b {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre C using v on M::Call::c {{ self.phase = 1 and self.x = 1 ms }}\n\
+         post CReturned using v on M::Call::c {{ self.phase = 0 and self.x = 0 ms }}\n\
+         time invariant Boundary when {{ true }} {{ self.x <= 1 ms }}\n\
+         {claim}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+fn initial(timed: &TimedSystem<'_, '_>) -> TimedState {
+    let [initial] = &timed.initial()[..] else {
+        panic!("one original initial state");
+    };
+    assert!(initial.clocks().values().iter().all(Rational::is_zero));
+    initial.clone()
+}
+
+fn wait(timed: &TimedSystem<'_, '_>, state: &TimedState, duration: &Rational) -> TimedState {
+    timed
+        .delay(state, duration)
+        .expect("the source delay is decided")
+        .expect("the source invariants admit this delay")
+}
+
+fn take(timed: &TimedSystem<'_, '_>, state: &TimedState, operation: &str) -> TimedState {
+    let posts: Vec<_> = timed
+        .steps(state)
+        .expect("the source operations are decided")
+        .into_iter()
+        .filter(|(step, _)| step.operation().contains(&format!("Call/{operation}\"")))
+        .map(|(_, post)| post)
+        .collect();
+    let Some((first, others)) = posts.split_first() else {
+        panic!("the named original operation {operation} is enabled");
+    };
+    // Several qualified guard/clause rows can name the same physical post.
+    // Inspect every row; a different data state or clock effect still fails.
+    for post in others {
+        assert_same_discrete(timed.system(), first, post);
+        assert_eq!(
+            first.clocks(),
+            post.clocks(),
+            "one physical {operation} post across all rows: {posts:#?}"
+        );
+    }
+    first.clone()
+}
+
+fn live_clocks(
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
+) -> Vec<(String, Vec<usize>, Rational)> {
+    timed
+        .places()
+        .iter()
+        .zip(state.clocks().values())
+        .filter(|(place, _)| timed.live(place, state.discrete()))
+        .map(|(place, value)| {
+            (
+                timed
+                    .model()
+                    .clock(place.clock())
+                    .expect("source clock")
+                    .name()
+                    .to_owned(),
+                place.slots().to_vec(),
+                value.clone(),
+            )
+        })
+        .collect()
+}
+
+fn assert_same_discrete(system: &ModelSystem<'_>, left: &TimedState, right: &TimedState) {
+    let key = |state: &TimedState| {
+        system
+            .state_key(state.discrete(), IdentityLimits::default())
+            .expect("canonical original source state")
+            .0
+    };
+    assert_eq!(key(left), key(right));
+}
+
+/// Use exactly the analyzed request's document and scalar ceilings. The
+/// legacy tiny-codec fixture's independent default meter is not this source.
+pub(super) fn general_check(
+    world: &World,
+    name: &str,
+    proof: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let original = request(world, name);
+    let identity = claim_identity(original.claim).expect("original claim identity");
+    world.checker().check_document(
+        world.package.graph().probabilistic_model().claims(),
+        &identity,
+        &serde_json::to_vec(proof).expect("candidate bytes"),
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &original.limits,
+            original.subject.simulation.meter,
+        ),
+        &Cancel::new(),
+    )
+}
+
+fn general_accepted(world: &World, name: &str, proof: &Value) -> bool {
+    matches!(
+        general_check(world, name, proof),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+    )
+}
+
+fn general_proof(world: &World, name: &str, expected: &Rational) -> Value {
+    // S1-S3, the initial model and the independent checker subject must all
+    // admit before a missing numerical route can be the intended failure.
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the original timed source admits");
+    initial(&timed);
+    world.checker();
+    let record = settle(world, name);
+    assert_eq!(proved_value(&record), *expected);
+    let proof = document(&record);
+    assert_general_metadata(&proof);
+    assert!(
+        general_accepted(world, name, &proof),
+        "independent original-source replay"
+    );
+    proof
+}
+
+fn assert_general_metadata(proof: &Value) {
+    assert_eq!(proof["objective"]["timed"]["route"], "region");
+    assert_eq!(
+        proof["objective"]["timed"]["projection"],
+        "region-corner-envelope/v1"
+    );
+    assert_eq!(proof["realization"], json!({"kind":"corner-limit/v1"}));
+}
+
+fn general_refutation(world: &World, name: &str) -> Value {
+    general_refutation_with_initial_key(world, name).0
+}
+
+fn general_refutation_with_initial_key(
+    world: &World,
+    name: &str,
+) -> (Value, fsl_replay::ProbabilityProductKey) {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the original timed source admits");
+    initial(&timed);
+    world.checker();
+    let record = settle(world, name);
+    assert!(
+        is_refuted(&record),
+        "the interior bound is refuted: {record:#?}"
+    );
+    let replayed = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("independently replayed original-source refutation");
+    assert_eq!(replayed.mass(), Some(&ratio(1, 1)));
+    let evidence = replayed.found.evidence();
+    let independently_replayed = world.checker().replay_witness(
+        &evidence.item,
+        evidence,
+        &ExactProbLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            independently_replayed,
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "a concrete witness crosses the original interior bound: {independently_replayed:?}"
+    );
+    let proof: Value = serde_json::from_slice(
+        evidence
+            .subsystem
+            .as_ref()
+            .expect("replayed subsystem")
+            .as_bytes(),
+    )
+    .expect("the retained subsystem document");
+    assert_general_metadata(&proof);
+    // A numerically valid envelope refutes the original interior threshold.
+    // ThresholdMissed is distinct from an Accepted proof of that false claim.
+    assert!(
+        matches!(
+            general_check(world, name, &proof),
+            Ok(ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::ThresholdMissed,
+                    ..
+                }
+            ))
+        ),
+        "the honest envelope must pass independent reconstruction and numerical checks"
+    );
+    (proof, evidence.initial_key.clone())
+}
+
+fn numerically_checked(world: &World, name: &str, proof: &Value) -> bool {
+    matches!(
+        general_check(world, name, proof),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+            | Ok(ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::ThresholdMissed,
+                    ..
+                }
+            ))
+    )
+}
+
+fn rejects_changed_bound(world: &World, name: &str, proof: &Value) {
+    let mut altered = proof.clone();
+    let value = &mut altered["values"][0]["value"];
+    *value = if *value == json!({"numerator":"0","denominator":"1"}) {
+        json!({"numerator":"1","denominator":"1"})
+    } else {
+        json!({"numerator":"0","denominator":"1"})
+    };
+    assert!(
+        !numerically_checked(world, name, &altered),
+        "an altered abstract bound must fail replay"
+    );
+}
+
+/// Setup leaves x=0,y=delta. Each later cycle spends 1-delta true and
+/// delta false; its actual clock vector returns exactly, preserving delta.
+#[trace("FSpec-FR-725-AC-17", "FR-204-AC-49")]
+#[test]
+fn persistent_offset_source_keeps_distinct_concrete_continuation_gains() {
+    let world = persistent_offset();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the two-clock source admits");
+    let origin = initial(&timed);
+    assert!(timed.steps(&origin).expect("origin steps").is_empty());
+    assert!(timed
+        .delay(&origin, &ratio(1, 1))
+        .expect("strict setup bound")
+        .is_none());
+    for (delta, true_duration) in [(ratio(1, 4), ratio(3, 4)), (ratio(3, 4), ratio(1, 4))] {
+        let started = take(&timed, &wait(&timed, &origin, &delta), "setup");
+        assert_eq!(
+            live_clocks(&timed, &started),
+            vec![
+                ("x".to_owned(), vec![], ratio(0, 1)),
+                ("y".to_owned(), vec![], delta.clone()),
+            ]
+        );
+        assert!(timed
+            .steps(&started)
+            .expect("before true boundary")
+            .is_empty());
+        let boundary = wait(&timed, &started, &true_duration);
+        assert!(timed
+            .delay(&boundary, &ratio(1, 10))
+            .expect("true invariant")
+            .is_none());
+        let down = take(&timed, &boundary, "down");
+        let boundary = wait(&timed, &down, &delta);
+        assert!(timed
+            .delay(&boundary, &ratio(1, 10))
+            .expect("false invariant")
+            .is_none());
+        let up = take(&timed, &boundary, "up");
+        assert_eq!(live_clocks(&timed, &up), live_clocks(&timed, &started));
+        assert_same_discrete(&system, &up, &started);
+    }
+}
+
+/// The setup prefix is finite. Taking delta arbitrarily near either open
+/// endpoint gives original initial infimum 0/supremum 1, without choosing it.
+/// The native claim has a legal interior bound; replay proves a crossing
+/// witness, not finite attainment or universal acceptance of either endpoint.
+#[trace("FSpec-FR-725-AC-17", "FR-204-AC-49")]
+#[test]
+fn persistent_offset_general_refutes_both_interior_half_bounds() {
+    let world = persistent_offset();
+    for name in ["Lower", "Upper"] {
+        let proof = general_refutation(&world, name);
+        rejects_changed_bound(&world, name, &proof);
+        let mut omitted = proof.clone();
+        omitted["values"]
+            .as_array_mut()
+            .expect("complete bound rows")
+            .remove(0);
+        assert!(
+            !numerically_checked(&world, name, &omitted),
+            "the original setup row remains covered"
+        );
+    }
+}
+
+/// This executes the constructor; its 9/2 ms age is live for the false
+/// half millisecond, while the observed phase clock survives Grow at 1 ms.
+#[trace("FSpec-FR-725-AC-19", "FR-204-AC-50")]
+#[test]
+fn fresh_grid_source_executes_one_then_half_millisecond_cycle() {
+    let world = fresh_grid("4500 us");
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the collection-clock source admits");
+    let origin = initial(&timed);
+    assert_eq!(
+        live_clocks(&timed, &origin),
+        vec![("x".to_owned(), vec![], ratio(0, 1))]
+    );
+    assert!(timed.steps(&origin).expect("before Grow").is_empty());
+    let boundary = wait(&timed, &origin, &ratio(1, 1));
+    assert!(timed
+        .delay(&boundary, &ratio(1, 10))
+        .expect("true invariant")
+        .is_none());
+    let grown = take(&timed, &boundary, "grow");
+    let mut clocks = live_clocks(&timed, &grown);
+    clocks.sort();
+    assert_eq!(
+        clocks,
+        vec![
+            ("ts.[slot].x".to_owned(), vec![0], ratio(9, 2)),
+            ("x".to_owned(), vec![], ratio(1, 1)),
+        ]
+    );
+    assert!(timed.steps(&grown).expect("before Finish").is_empty());
+    let boundary = wait(&timed, &grown, &ratio(1, 2));
+    assert!(timed
+        .delay(&boundary, &ratio(1, 10))
+        .expect("false invariant")
+        .is_none());
+    let finished = take(&timed, &boundary, "finish");
+    assert_eq!(live_clocks(&timed, &finished), live_clocks(&timed, &origin));
+    assert_same_discrete(&system, &finished, &origin);
+}
+
+/// The repeating cycle has true duration 1 and total duration 3/2 ms,
+/// hence ratio 2/3. The executed Fresh age contributes denominator 2.
+#[trace("FSpec-FR-725-AC-19", "FR-204-AC-50")]
+#[test]
+fn fresh_grid_general_certifies_two_thirds_on_full_lcd_two() {
+    let world = fresh_grid("4500 us");
+    for name in ["Lower", "Upper"] {
+        let proof = general_proof(&world, name, &ratio(2, 3));
+        assert_eq!(proof["objective"]["timed"]["scale"], "2");
+        rejects_changed_bound(&world, name, &proof);
+        let mut altered = proof.clone();
+        altered["objective"]["timed"]["scale"] = json!("1");
+        assert!(!general_accepted(&world, name, &altered));
+        assert!(
+            !general_accepted(&fresh_grid("4000 us"), name, &proof),
+            "Fresh constants are original-source evidence"
+        );
+    }
+}
+
+#[trace("FSpec-FR-725-AC-21", "FR-204-AC-51")]
+#[test]
+fn fair_limit_source_keeps_b_c_excursions_and_the_strong_b_obligation() {
+    let world = fair_limit();
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Upper")
+        .expect("checked claim");
+    assert_eq!(claim.fairness.len(), 1);
+    assert_eq!(claim.fairness[0].kind(), FairnessKind::Strong);
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the fair timed source admits");
+    let origin = initial(&timed);
+    assert!(timed.steps(&origin).expect("before A/B").is_empty());
+    let boundary = wait(&timed, &origin, &ratio(1, 1));
+    assert_eq!(timed.steps(&boundary).expect("A and B").len(), 2);
+    assert!(timed
+        .delay(&boundary, &ratio(1, 10))
+        .expect("true invariant")
+        .is_none());
+    let a = take(&timed, &boundary, "a");
+    assert_same_discrete(&system, &a, &origin);
+    assert_eq!(live_clocks(&timed, &a), live_clocks(&timed, &origin));
+    let b = take(&timed, &boundary, "b");
+    assert!(timed.steps(&b).expect("before C").is_empty());
+    let boundary = wait(&timed, &b, &ratio(1, 1));
+    assert_eq!(timed.steps(&boundary).expect("only C").len(), 1);
+    assert!(timed
+        .delay(&boundary, &ratio(1, 10))
+        .expect("false invariant")
+        .is_none());
+    let c = take(&timed, &boundary, "c");
+    assert_same_discrete(&system, &c, &origin);
+    assert_eq!(live_clocks(&timed, &c), live_clocks(&timed, &origin));
+}
+
+/// A fixed B probability delta has one unit of true residence per visit
+/// to s and delta units false, so 1/(1+delta)<1. Sparse B/C excursions
+/// approach 1 while visiting B infinitely often; A alone is an unfair core.
+/// Replay checks a finite fair crossing of 1/2; it cannot establish exact
+/// universal endpoint acceptance through the proof-only engine value field.
+#[trace("FSpec-FR-725-AC-21", "FR-204-AC-51")]
+#[test]
+fn fair_limit_general_refutes_the_interior_half_bound_with_fair_replay() {
+    let world = fair_limit();
+    let proof = general_refutation(&world, "Upper");
+    rejects_changed_bound(&world, "Upper", &proof);
+    let mut altered = proof.clone();
+    altered["objective"]["fairness"] = json!([]);
+    assert!(
+        !numerically_checked(&world, "Upper", &altered),
+        "the fair claim cannot use an unfair objective"
+    );
+}
+
+fn observation_core_prototype() -> World {
+    let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("grow", &["phase", "ts"]),
+            ("finish", &["phase", "x", "ts"]),
+        ],
+    ))
+    .expect("bounded Timer package");
+    package["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let claim = every_claim(
+        "Upper",
+        "c.phase = 0 and c.x <= 1 ms",
+        "",
+        "<= rational(1, 2)",
+    );
+    let body = format!(
+        "{}\
+         pre Grow using v on M::Call::grow {{ self.phase = 0 and self.x > 0 ms }}\n\
+         post Grown using v on M::Call::grow {{ self.phase = 1 and \
+         self.ts = sequence[M::Timer {{ x: 0 ms, n: 0 }}] }}\n\
+         post GrownData using v on M::Call::grow {{ self.phase = 1 and \
+         size(self.ts) = 1 and forall(e in self.ts: e.n = 0) }}\n\
+         pre Finish using v on M::Call::finish {{ self.phase = 1 and \
+         forall(e in self.ts: e.x >= 1 ms) }}\n\
+         post Finished using v on M::Call::finish {{ self.phase = 0 and self.x = 0 ms and \
+         self.ts = sequence[] }}\n\
+         post FinishedData using v on M::Call::finish {{ self.phase = 0 and size(self.ts) = 0 }}\n\
+         time invariant TimerDeadline when {{ true }} {{ forall(e in self.ts: e.x <= 1 ms) }}\n\
+         {claim}",
+        timed_world::DENSE,
+    );
+    timed_world::world_holding(
+        &serde_json::to_vec(&package).expect("Timer package JSON"),
+        PROFILES,
+        &body,
+        &json!({"ts":{"sequence":[]}}),
+    )
+}
+
+/// Source mechanics only: actual letters T/F/T have durations N/1 at
+/// stamps 0,N,N+1. No observation occurs during the finite wait to Grow,
+/// so the true letter at 0 is held even after Call.x crosses its P bound.
+/// These two finite controls do not establish a General limiting envelope.
+#[trace("FR-924-AC-10", "FSpec-FR-725-AC-16")]
+#[test]
+fn observation_core_source_preserves_held_letters_through_finite_timer_return_cycles() {
+    use fsl_eval::simulation::model::PredicateReading;
+    use fsl_semantics::check::ProbForm;
+
+    let world = observation_core_prototype();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the Timer-return timed source admits");
+    world.checker();
+    let origin = initial(&timed);
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Upper")
+        .expect("checked interior claim");
+    let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        panic!("the original delay-fraction predicate");
+    };
+    assert!(predicate.clock_parts().is_some());
+    let binding = world.reference("c");
+    let read = |state: &TimedState| {
+        timed
+            .claim_readings(state, &[(predicate, Some(&binding))])
+            .expect("the original object's shared timed reading")
+            .pop()
+            .expect("one predicate")
+    };
+    assert_eq!(read(&origin).at(origin.clocks()), PredicateReading::True);
+    assert!(timed
+        .invariants(origin.discrete())
+        .expect("empty collection bounds")
+        .is_empty());
+    assert!(timed
+        .is_quiescent(origin.discrete())
+        .expect("empty bounds are quiescent"));
+    assert!(timed
+        .steps(&origin)
+        .expect("Grow requires positive time")
+        .is_empty());
+    assert_eq!(
+        live_clocks(&timed, &origin),
+        vec![("x".to_owned(), vec![], ratio(0, 1))]
+    );
+
+    for (n, expected) in [(2, ratio(2, 3)), (4, ratio(4, 5))] {
+        let before_grow = wait(&timed, &origin, &ratio(n, 1));
+        assert!(timed
+            .steps(&before_grow)
+            .expect("only Grow")
+            .iter()
+            .all(|(step, _)| step.operation().contains("Call/grow\"")));
+        assert!(timed
+            .is_quiescent(before_grow.discrete())
+            .expect("free Grow does not prevent idle"));
+        let grown = take(&timed, &before_grow, "grow");
+        let mut clocks = live_clocks(&timed, &grown);
+        clocks.sort();
+        assert_eq!(
+            clocks,
+            vec![
+                ("ts.[slot].x".to_owned(), vec![0], ratio(0, 1)),
+                ("x".to_owned(), vec![], ratio(n, 1)),
+            ]
+        );
+        assert_eq!(read(&grown).at(grown.clocks()), PredicateReading::False);
+        assert_eq!(
+            timed
+                .invariants(grown.discrete())
+                .expect("live Timer upper bound")
+                .len(),
+            1
+        );
+        assert!(!timed
+            .is_quiescent(grown.discrete())
+            .expect("live Timer bounds delay"));
+        assert!(timed
+            .steps(&grown)
+            .expect("Finish is not initially enabled")
+            .is_empty());
+        let half = wait(&timed, &grown, &ratio(1, 2));
+        assert!(timed
+            .steps(&half)
+            .expect("Finish is disabled before one millisecond")
+            .is_empty());
+        let boundary = wait(&timed, &grown, &ratio(1, 1));
+        let mut boundary_clocks = live_clocks(&timed, &boundary);
+        boundary_clocks.sort();
+        assert_eq!(
+            boundary_clocks,
+            vec![
+                ("ts.[slot].x".to_owned(), vec![0], ratio(1, 1)),
+                ("x".to_owned(), vec![], ratio(n + 1, 1)),
+            ]
+        );
+        assert!(timed
+            .delay(&boundary, &ratio(1, 10))
+            .expect("Timer upper invariant")
+            .is_none());
+        assert!(timed
+            .steps(&boundary)
+            .expect("only Finish at the boundary")
+            .iter()
+            .all(|(step, _)| step.operation().contains("Call/finish\"")));
+        let finished = take(&timed, &boundary, "finish");
+        assert_eq!(
+            read(&finished).at(finished.clocks()),
+            PredicateReading::True
+        );
+        assert_eq!(live_clocks(&timed, &finished), live_clocks(&timed, &origin));
+        assert_same_discrete(&system, &finished, &origin);
+
+        // Call.x measures elapsed time from the initial reset through the
+        // return boundary; Grow's frame does not reset this observed age.
+        let carried = &clocks[1].2;
+        let total = &boundary_clocks[1].2;
+        assert_eq!(carried.denominator(), ratio(1, 1).denominator());
+        assert_eq!(total.denominator(), ratio(1, 1).denominator());
+        let residence = Rational::new(carried.numerator().clone(), total.numerator().clone())
+            .expect("the observed total duration is positive");
+        assert_eq!(
+            residence, expected,
+            "finite original-position residence, N={n}"
+        );
+    }
+}
+
+fn clock_predicate_idle() -> World {
+    let document = timed_world::document(&["x"], &[("send", &["late", "x"])]);
+    let predicate = "not c.late and c.x <= 2 ms";
+    let claims = every_claim("Lower", predicate, "", ">= rational(1, 2)")
+        + &every_claim("Upper", predicate, "", "<= rational(1, 2)");
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ not self.late and self.x > 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = true and self.x = 0 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&document, PROFILES, &body)
+}
+
+/// An idle observation advances the original clock before reading P, even
+/// when send is enabled. Physical waiting alone does not emit a position.
+#[trace("FSpec-FR-725-AC-16")]
+#[test]
+fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operation() {
+    use fsl_eval::simulation::model::PredicateReading;
+    use fsl_semantics::check::ProbForm;
+
+    let world = clock_predicate_idle();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the own-object clock-P source admits");
+    let origin = initial(&timed);
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Upper")
+        .expect("checked claim");
+    let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        panic!("the original delay-fraction claim");
+    };
+    assert!(predicate.clock_parts().is_some());
+    let binding = world.reference("c");
+    let read = |state: &TimedState| {
+        timed
+            .claim_readings(state, &[(predicate, Some(&binding))])
+            .expect("the shared original-object timed reading")
+            .pop()
+            .expect("one predicate")
+    };
+    let reading = read(&origin);
+    assert_eq!(reading.at(origin.clocks()), PredicateReading::True);
+    assert_eq!(reading.constant_after(origin.clocks(), None), None);
+    let holds = reading
+        .holds_after(origin.clocks())
+        .expect("defined clock-P");
+    let [interval] = holds.intervals() else {
+        panic!("one bounded true interval");
+    };
+    assert_eq!(interval.lower(), (&ratio(0, 1), false));
+    assert_eq!(interval.upper(), Some((&ratio(2, 1), true)));
+
+    let enabled = wait(&timed, &origin, &ratio(3, 2));
+    assert!(timed
+        .is_quiescent(enabled.discrete())
+        .expect("qualified idle source"));
+    assert_eq!(timed.steps(&enabled).expect("send is enabled").len(), 1);
+    let at_two = wait(&timed, &origin, &ratio(2, 1));
+    assert_eq!(read(&at_two).at(at_two.clocks()), PredicateReading::True);
+    let at_three = wait(&timed, &origin, &ratio(3, 1));
+    assert_eq!(
+        read(&at_three).at(at_three.clocks()),
+        PredicateReading::False
+    );
+    assert_eq!(
+        read(&at_three).constant_after(at_three.clocks(), None),
+        Some(false)
+    );
+    let sent = take(&timed, &enabled, "send");
+    assert_eq!(read(&sent).at(sent.clocks()), PredicateReading::False);
+    assert_eq!(read(&sent).constant_after(sent.clocks(), None), Some(false));
+}
+
+/// Every admitted run either sends once or has divergent qualified idle
+/// observations. The initially true held interval is finite on each run,
+/// however long its first wait, so both original initial envelopes are 0.
+#[trace(
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-14",
+    "FSpec-FR-725-AC-22",
+    "FR-924-AC-10"
+)]
+#[test]
+fn clock_predicate_general_rejects_a_positive_gain_from_unobserved_waiting() {
+    let world = clock_predicate_idle();
+    let proof = general_proof(&world, "Upper", &ratio(0, 1));
+    rejects_changed_bound(&world, "Upper", &proof);
+    let lower = general_refutation(&world, "Lower");
+    let original = request(&world, "Lower");
+    let typed = fsl_replay::read_general_long_run_probability_certificate(
+        &serde_json::to_vec(&lower).expect("General document"),
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &original.limits,
+            original.subject.simulation.meter,
+        ),
+        &Cancel::new(),
+    )
+    .expect("shared General certificate owner");
+    assert!(!typed.certificate.values.is_empty());
+    assert!(typed
+        .certificate
+        .values
+        .iter()
+        .all(|row| row.value == ratio(0, 1)));
+
+    let mut altered = proof.clone();
+    let row = altered["values"]
+        .as_array_mut()
+        .expect("complete values")
+        .iter_mut()
+        .find(|row| {
+            let raw = URL_SAFE_NO_PAD
+                .decode(row["state"].as_str().expect("key"))
+                .expect("base64url key");
+            let key: Value = serde_json::from_slice(&raw).expect("complete key");
+            key[5] == json!(["delay-long-run", "region-ready", true])
+        })
+        .expect("an original true-P actual position remains represented");
+    let raw = URL_SAFE_NO_PAD
+        .decode(row["state"].as_str().expect("key"))
+        .expect("base64url key");
+    let mut key: Value = serde_json::from_slice(&raw).expect("complete key");
+    key[5] = fsl_replay::GeneralLongRunControl::Ready { held: false }
+        .to_json()
+        .expect("the shared closed monitor owner");
+    row["state"] =
+        json!(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&key).expect("altered complete key")));
+    assert!(
+        !numerically_checked(&world, "Upper", &altered),
+        "source reconstruction must reject an altered actual-position P bit"
+    );
+}
+
+/// The legal interior claim is false because its original initial maximum
+/// envelope is 1. The retained General rows certify that envelope through
+/// an independently observing covered component; they do not claim that
+/// the finite N=2 or N=4 source controls attain 1.
+#[trace("FSpec-FR-725-AC-22")]
+#[test]
+fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover() {
+    use fsl_replay::{
+        read_general_long_run_probability_certificate,
+        write_general_long_run_probability_certificate, GeneralLongRunControl, LongRunOptimization,
+        ProbabilityLimitReading,
+    };
+
+    let world = observation_core_prototype();
+    let (proof, initial_key) = general_refutation_with_initial_key(&world, "Upper");
+    let original = request(&world, "Upper");
+    let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &original.limits,
+        original.subject.simulation.meter,
+    );
+    let honest = read_general_long_run_probability_certificate(
+        &serde_json::to_vec(&proof).expect("retained General envelope document"),
+        document_limits,
+        &Cancel::new(),
+    )
+    .expect("the shared General evidence owner");
+    assert_eq!(
+        honest.certificate.optimization,
+        LongRunOptimization::Maximum
+    );
+    assert_eq!(honest.reading, ProbabilityLimitReading::Limsup);
+    assert!(honest.conditional.is_none(), "the original on-origin model");
+    let original_initial = honest
+        .certificate
+        .values
+        .iter()
+        .find(|row| row.state == initial_key)
+        .expect("the independently replayed original initial key is covered");
+    assert_eq!(original_initial.value, ratio(1, 1));
+    assert!(
+        honest
+            .certificate
+            .components
+            .iter()
+            .any(|component| component.value == ratio(1, 1) && component.gain == ratio(1, 1)),
+        "the unit envelope has a transported gain-optimal component"
+    );
+
+    let wire = |document: &fsl_replay::GeneralLongRunDocument| -> Value {
+        serde_json::from_slice(
+            &write_general_long_run_probability_certificate(
+                document,
+                document_limits,
+                &Cancel::new(),
+            )
+            .expect("the altered document retains the declared General wire shape"),
+        )
+        .expect("General JSON")
+    };
+    let mut altered = honest.clone();
+    altered
+        .certificate
+        .values
+        .iter_mut()
+        .find(|row| row.state == initial_key)
+        .expect("the original initial bound row")
+        .value = ratio(0, 1);
+    assert!(
+        !numerically_checked(&world, "Upper", &wire(&altered)),
+        "an altered original initial envelope fails independent reconstruction"
+    );
+
+    let finish_at = honest
+        .certificate
+        .values
+        .iter()
+        .position(|row| {
+            match GeneralLongRunControl::from_key(&row.state, document_limits)
+                .expect("the typed General source stage")
+            {
+                GeneralLongRunControl::Operation { identity, .. } => identity
+                    .transition_identity(quire_canonical::Limits::new(document_limits.bytes))
+                    .expect("the existing source scheduled identity")
+                    .operation()
+                    .contains("Call/finish\""),
+                _ => false,
+            }
+        })
+        .expect("the complete current Finish law remains covered beside the waiting core");
+    let mut omitted_return = honest;
+    omitted_return.certificate.values.remove(finish_at);
+    assert!(
+        !numerically_checked(&world, "Upper", &wire(&omitted_return)),
+        "the gain core cannot erase an original return-operation law row"
+    );
+}
+
+fn given_minimum_physical_fairness() -> World {
+    let package = timed_world::document(&["x"], &[("A", &["x"]), ("B", &[])]);
+    let body = format!(
+        "{}\
+         pre AEnabled using v on M::Call::A {{ true }}\n\
+         post AReset using v on M::Call::A {{ self.x = 0 ms }}\n\
+         pre BEnabled using v on M::Call::B {{ true }}\n\
+         post BQueried using v on M::Call::B {{ true }}\n\
+         delay M::Call::A ~ discrete {{ 1 ms: 1 }};\n\
+         delay M::Call::B ~ discrete {{ 2 ms: 1 }};\n\
+         probabilistic Fair using inf on M over (c: M::Call) \
+         under every scheduler fair strong Call::B on origin {{ \
+         long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1, 2) }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+/// Authenticate the candidate's source law and the physical fairness
+/// reader only. A finite prefix and its physical A-loop reading do not
+/// establish an EN-5 fair-domain verdict or an empty-domain payoff.
+#[trace("FSpec-FR-725-AC-16")]
+#[test]
+fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
+    use filament_checked::model::probabilistic::DelayDistribution;
+    use filament_semantic_value::fairness::FairnessGranularity;
+    use fsl_eval::simulation::model::TimedBehaviour;
+
+    let world = given_minimum_physical_fairness();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the Every/Given source admits");
+    world.checker();
+    let origin = initial(&timed);
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Fair")
+        .expect("the original strong-fair claim checks");
+    assert!(matches!(
+        &claim.scheduler,
+        fsl_semantics::check::ProbScheduler::Every
+    ));
+    assert_eq!(claim.fairness.len(), 1);
+    assert_eq!(claim.fairness[0].kind(), FairnessKind::Strong);
+    assert_eq!(claim.fairness[0].granularity(), FairnessGranularity::Whole);
+    assert_eq!(claim.fairness[0].operation().name(), "B");
+    assert!(timed
+        .invariants(origin.discrete())
+        .expect("no invariant")
+        .is_empty());
+    assert!(!timed.is_urgent(origin.discrete()).expect("no urgency"));
+
+    let mut behaviour = TimedBehaviour::new(origin.clone());
+    for cycle in 1..=3 {
+        let state = behaviour.last().state();
+        let mut given = std::collections::BTreeMap::new();
+        let mut a_transition = None;
+        let mut seen_b = false;
+        for window in timed
+            .scheduled_windows(state)
+            .expect("all original Given windows")
+        {
+            assert!(window.transition.transition().arguments().is_empty());
+            let (name, expected) = if window.transition.operation().contains("Call/A\"") {
+                let transition = window.transition.transition().clone();
+                if let Some(previous) = &a_transition {
+                    assert_eq!(
+                        previous, &transition,
+                        "duplicate rows retain the same A identity"
+                    );
+                }
+                a_transition = Some(transition);
+                ("A", ratio(1, 1))
+            } else {
+                assert!(
+                    window.transition.operation().contains("Call/B\""),
+                    "no foreign racer"
+                );
+                seen_b = true;
+                let enabled = timed
+                    .enabled_delays(state, &window.transition)
+                    .expect("B's original physical enabledness");
+                assert_eq!(enabled.len(), 1);
+                assert_eq!(enabled[0].lower(), (&ratio(0, 1), true));
+                assert_eq!(enabled[0].upper(), None, "B's physical guard never closes");
+                ("B", ratio(2, 1))
+            };
+            let Some(DelayDistribution::Discrete(support)) = &window.distribution else {
+                panic!("both original identities have a Given law");
+            };
+            assert_eq!(support, &vec![(expected.clone(), ratio(1, 1))]);
+            assert!(window
+                .intervals
+                .iter()
+                .any(|interval| interval.contains(&expected)));
+            if let Some(previous) = given.insert(name, expected.clone()) {
+                assert_eq!(
+                    previous, expected,
+                    "duplicate rows preserve the original law"
+                );
+            }
+        }
+        assert!(seen_b, "the current source still retains B");
+        assert_eq!(given.len(), 2);
+        assert!(
+            given["A"] < given["B"],
+            "the exact singleton Given vector has unique minimum A"
+        );
+        let b_target = take(&timed, state, "B");
+        assert_same_discrete(&system, &b_target, state);
+        assert_eq!(
+            b_target.clocks(),
+            state.clocks(),
+            "every B query post is unchanged"
+        );
+
+        let delayed = wait(&timed, state, &ratio(1, 1));
+        let expected_post = take(&timed, &delayed, "A");
+        assert_same_discrete(&system, &expected_post, &origin);
+        assert_eq!(
+            expected_post.clocks(),
+            origin.clocks(),
+            "A resets the sole source age"
+        );
+        behaviour
+            .advance(
+                &timed,
+                &ratio(1, 1),
+                &a_transition.expect("the original A identity is present"),
+            )
+            .expect("the exact one-millisecond A source step");
+        assert_same_discrete(&system, behaviour.last().state(), &expected_post);
+        assert_eq!(behaviour.last().state().clocks(), expected_post.clocks());
+        assert_eq!(behaviour.last().stamp(), &ratio(cycle, 1));
+    }
+    assert_eq!(behaviour.positions().len(), 4);
+    let enabled = timed
+        .loop_enabled(&behaviour, 0, &ratio(0, 1))
+        .expect("the native physical loop-enabled reader");
+    assert_eq!(enabled.len(), 3);
+    assert!(enabled.iter().all(|window| window
+        .iter()
+        .any(|step| step.operation().contains("Call/B\""))));
+    assert!(
+        !timed
+            .strongly_fair(&behaviour, 0, &ratio(0, 1), |step| step
+                .operation()
+                .contains("Call/B\""))
+            .expect("the original strong physical-fairness reader"),
+        "the physical A-only loop does not take its repeatedly enabled B"
+    );
+}

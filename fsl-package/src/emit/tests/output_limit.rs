@@ -183,11 +183,24 @@ fn a_link_refuses_a_dependency_whose_emission_exceeds_the_ceiling() {
 
 /// FR-255-AC-20: the setting names exactly the output-byte field, accepts
 /// zero and `u64::MAX`, and no other setting changes it.
-#[trace("TC-721", "FR-255-AC-20")]
+#[trace("TC-721", "FR-255-AC-20", "FR-255-AC-50")]
 #[test]
 fn emit_output_bytes_sets_only_the_output_byte_bound() {
     let mut limits = EmitLimits::new(7);
-    assert_eq!(limits.bounds(), vec![(Setting::EmitOutputBytes, 7)]);
+    assert_eq!(
+        limits.bounds(),
+        vec![
+            (Setting::EmitOutputBytes, 7),
+            (
+                Setting::EmitUseLocationWorkUnits,
+                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS
+            ),
+            (
+                Setting::EmitUseLocationStorage,
+                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE
+            ),
+        ]
+    );
     for bound in [0, u64::MAX] {
         assert!(limits.set_bound(Setting::EmitOutputBytes, bound));
         assert_eq!(limits.output_bytes, bound);
@@ -197,6 +210,24 @@ fn emit_output_bytes_sets_only_the_output_byte_bound() {
     assert_eq!(Setting::EmitOutputBytes.name(), "emit.output_bytes");
     assert_eq!(Setting::EmitOutputBytes.kind(), LimitKind::InputBytes);
     assert_eq!(EmitLimits::new(1).with_output_bytes(9).output_bytes, 9);
+    for setting in [
+        Setting::EmitUseLocationWorkUnits,
+        Setting::EmitUseLocationStorage,
+    ] {
+        let before = limits;
+        assert!(limits.set_bound(setting, 0));
+        assert_eq!(limits.output_bytes, before.output_bytes);
+        if setting == Setting::EmitUseLocationWorkUnits {
+            assert_eq!(limits.use_location_work_units, 0);
+            assert_eq!(limits.use_location_storage, before.use_location_storage);
+        } else {
+            assert_eq!(limits.use_location_storage, 0);
+            assert_eq!(
+                limits.use_location_work_units,
+                before.use_location_work_units
+            );
+        }
+    }
 }
 
 /// QSL-1985: canonical emission cost for a body that holds no term row scales
@@ -294,9 +325,10 @@ fn a_package_with_body_location_rows_is_emitted_at_its_exact_length() {
 
 /// QSL-2849: the source map is written verbatim, so a bound below its bytes
 /// refuses before any typed row is built. Allocations are counted, not time: a
-/// refusal the source map causes (bound N/10) allocates under two thirds of what a
-/// refusal at the final encode (bound `N - 1`) does; the first unpaid byte is
-/// exactly `bound + 1` in both.
+/// refusal the source map causes (bound N/10) allocates within 1% of a refusal
+/// at bound 1, so nothing after the source-map charge ran, and the work it skips
+/// (the gap to a refusal at the final encode, bound `N - 1`) is more than a
+/// quarter of its own cost; the first unpaid byte is exactly `bound + 1` in all.
 #[trace("TC-738", "FR-264-AC-9")]
 #[test]
 fn a_bound_below_the_source_map_refuses_before_the_typed_rows_are_built() {
@@ -321,10 +353,20 @@ fn a_bound_below_the_source_map_refuses_before_the_typed_rows_are_built() {
     // Initialize the measurement machinery before observing the emitter.
     let _ = allocation_counter::measure(|| {});
 
+    let first = allocations(1);
     let early = allocations(bytes / 10);
     let late = allocations(bytes - 1);
+    // A bound of one byte refuses at the first charge, so it is the whole cost
+    // of building the source map. A refusal at N/10 must cost the same: nothing
+    // after the source-map charge ran.
     assert!(
-        early.saturating_mul(3) < late.saturating_mul(2),
+        early.abs_diff(first).saturating_mul(100) < first,
+        "a refusal at the source map stops at its charge: {early} against {first}"
+    );
+    // The work an early refusal skips (typed rows and the final encode) is a
+    // fixed fraction of the emission, not a rounding error.
+    assert!(
+        late.saturating_sub(early).saturating_mul(4) > early,
         "an early refusal skips the typed rows: {early} against {late}"
     );
 }

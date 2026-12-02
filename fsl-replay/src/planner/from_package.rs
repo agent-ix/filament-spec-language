@@ -28,6 +28,7 @@ use fsl_semantics::check::{
     Correspondence as SemCorrespondence, ExtentClass as SemExtent, GuaranteeSlot, ItemPlacement,
     SlotBacking as SemBacking, SlotKey as SemSlotKey, SlotRole as SemRole, Supplies,
 };
+use ix_trace_rs::implements;
 
 use super::declaration::{
     ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole,
@@ -83,10 +84,10 @@ pub enum DeclarationRefusal {
 
 /// The canonical text of the `subject` member a premise's request item
 /// carries for the subject `identity` (the S3 slot key's subject text),
-/// checked under the peer guarantees `assumptions` (a component-guarantee
-/// slot's FR-176 assumption set, part of its slot key). A subject with no
+/// checked under the peer guarantee slot indices `assumptions` (part of a
+/// component-guarantee slot's identity). A subject with no
 /// assumptions carries no `assumptions` member.
-pub fn subject_text(identity: &str, assumptions: &[NodeKey]) -> Result<String, KeyWireError> {
+pub fn subject_text(identity: &str, assumptions: &[u64]) -> Result<String, KeyWireError> {
     super::key_build::subject_text(identity, assumptions)
 }
 
@@ -162,16 +163,20 @@ pub fn composition_premises(
     let regions = Regions {
         source: graph.source(),
     };
+    let slots = composition.slots();
     let context = CompositionContext {
         composition,
         regions: &regions,
+        slots: &slots,
     };
-    composition
-        .slots()
-        .into_iter()
+    slots
+        .iter()
         .map(|slot| {
-            let derived = context.slot(&slot)?;
-            Ok(CompositionPremise { slot, derived })
+            let derived = context.slot(slot)?;
+            Ok(CompositionPremise {
+                slot: slot.clone(),
+                derived,
+            })
         })
         .collect()
 }
@@ -190,6 +195,25 @@ impl Regions<'_> {
         SourceRegion::new(self.source.clone(), start, end)
             .map_err(|_| DeclarationRefusal::SourceRegion)
     }
+}
+
+fn assumption_slot_indices(
+    peers: &[ClauseRef],
+    slots: &[CompositionSlot],
+) -> Result<Vec<u64>, DeclarationRefusal> {
+    let mut assumptions = Vec::with_capacity(peers.len());
+    for peer in peers {
+        let slot = slots
+            .iter()
+            .find(|slot| {
+                slot.role == SemRole::ComponentGuarantee && slot.guarantee.as_ref() == Some(peer)
+            })
+            .ok_or(DeclarationRefusal::NoDeclaration)?;
+        assumptions
+            .push(u64::try_from(slot.index).map_err(|_| DeclarationRefusal::Key(KeyWireError))?);
+    }
+    assumptions.sort_unstable();
+    Ok(assumptions)
 }
 
 fn slot_role(role: SemRole) -> Option<SlotRole> {
@@ -235,7 +259,7 @@ pub(super) struct ItemKeyInput<'a> {
     pub claim: OccurrenceKey,
     pub kind: ClaimKind,
     pub subject_identity: &'a str,
-    pub assumptions: &'a [NodeKey],
+    pub assumptions: &'a [u64],
     pub fairness: Vec<FairnessKey>,
     pub stutter_closure: bool,
     pub correspondence: Option<Correspondence>,
@@ -252,7 +276,7 @@ fn constraint_member(constraint: &FairnessConstraint) -> Result<String, KeyWireE
 }
 
 /// The item key of an S3 item-backed slot key, checked under `assumptions`.
-fn item_key(key: &SemSlotKey, assumptions: &[NodeKey]) -> Result<ItemKey, DeclarationRefusal> {
+fn item_key(key: &SemSlotKey, assumptions: &[u64]) -> Result<ItemKey, DeclarationRefusal> {
     let kind = match key.kind {
         Capability::OperationContract => ClaimKind::OperationContract,
         Capability::TemporalSatisfaction => ClaimKind::TemporalSatisfaction,
@@ -539,6 +563,7 @@ fn composition_declaration(
     let context = CompositionContext {
         composition,
         regions,
+        slots: &item.premises,
     };
     let slots = item
         .premises
@@ -563,6 +588,7 @@ fn composition_declaration(
 struct CompositionContext<'a> {
     composition: &'a CheckedComposition,
     regions: &'a Regions<'a>,
+    slots: &'a [CompositionSlot],
 }
 
 impl CompositionContext<'_> {
@@ -577,8 +603,10 @@ impl CompositionContext<'_> {
         Ok(subject_text(&component.subject.to_string(), &[])?)
     }
 
+    #[implements("FSpec-FR-491-AC-9")]
     fn guarantee_item(&self, key: &ComponentGuaranteeKey) -> Result<ItemKey, DeclarationRefusal> {
-        item_key(&key.key, &key.assumptions)
+        let assumptions = assumption_slot_indices(&key.peers, self.slots)?;
+        item_key(&key.key, &assumptions)
     }
 
     fn slot(&self, slot: &CompositionSlot) -> Result<DerivedSlot, DeclarationRefusal> {
@@ -631,5 +659,147 @@ impl CompositionContext<'_> {
             _ => return Err(DeclarationRefusal::NotAPremiseKind),
         }
         Ok(derived)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
+    use super::*;
+    use serde_json::Value;
+
+    #[ix_trace_rs::trace("FSpec-FR-491-AC-9")]
+    #[test]
+    fn planner_slot_subjects_encode_derived_assumption_indices() {
+        let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
+        let composition = fixture
+            .source
+            .graph()
+            .compositions()
+            .iter()
+            .find(|composition| composition.name() == "Sys")
+            .expect("the source fixture has its composition");
+        let declaration = PlannerDeclaration::from_package(&fixture.source, composition.node())
+            .expect("the source composition derives its planner declaration");
+        let subjects = declaration
+            .slots
+            .iter()
+            .filter(|slot| slot.role == SlotRole::ComponentGuarantee)
+            .filter_map(|slot| match &slot.key {
+                SlotKey::Item(item) => item.temporal.as_ref().map(|temporal| {
+                    serde_json::from_str::<Value>(&temporal.subject).expect("canonical subject")
+                }),
+                SlotKey::Local(_) => None,
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            subjects.len(),
+            4,
+            "all four authored component guarantees are item-backed"
+        );
+        let source_slots = composition.slots();
+        let expected_assumptions = source_slots
+            .iter()
+            .filter_map(|slot| {
+                let Some(CompositionSlotKey::ComponentGuarantee(key)) = slot.key.as_ref() else {
+                    return None;
+                };
+                (slot.role == SemRole::ComponentGuarantee).then(|| {
+                    let mut indices = key
+                        .peers
+                        .iter()
+                        .map(|peer| {
+                            let peer_slot = source_slots
+                                .iter()
+                                .find(|candidate| {
+                                    candidate.role == SemRole::ComponentGuarantee
+                                        && candidate.guarantee.as_ref() == Some(peer)
+                                })
+                                .expect("each full peer identity has a derived slot");
+                            u64::try_from(peer_slot.index).expect("slot index fits u64")
+                        })
+                        .collect::<Vec<_>>();
+                    indices.sort_unstable();
+                    indices
+                })
+            })
+            .collect::<Vec<_>>();
+        let actual_assumptions = subjects
+            .iter()
+            .map(|subject| {
+                subject
+                    .get("assumptions")
+                    .and_then(Value::as_array)
+                    .map(|indices| {
+                        indices
+                            .iter()
+                            .map(|index| index.as_u64().expect("assumption index is an integer"))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual_assumptions, expected_assumptions);
+        assert!(actual_assumptions
+            .iter()
+            .any(|assumptions| !assumptions.is_empty()));
+        assert!(actual_assumptions
+            .iter()
+            .any(|assumptions| assumptions.is_empty()));
+        assert!(actual_assumptions
+            .iter()
+            .all(|assumptions| assumptions.windows(2).all(|pair| pair[0] < pair[1])));
+    }
+
+    #[ix_trace_rs::trace("FSpec-FR-491-AC-9")]
+    #[test]
+    fn assumption_slots_keep_distinct_peers_with_the_same_node_key() {
+        let node = NodeKey::new(
+            "shared",
+            vec![filament_exact::PathSegment::Text("peer".into())],
+            0,
+        )
+        .expect("node");
+        let peer_a = ClauseRef {
+            component: "A".to_owned(),
+            name: "G".to_owned(),
+            node: node.clone(),
+        };
+        let peer_b = ClauseRef {
+            component: "B".to_owned(),
+            name: "G".to_owned(),
+            node,
+        };
+        let slots = [
+            CompositionSlot {
+                index: 5,
+                role: SemRole::ComponentGuarantee,
+                backing: SemBacking::Item,
+                key: None,
+                guarantee: Some(peer_a.clone()),
+                on: None,
+                constraint: None,
+                environment: None,
+                source: Span { start: 0, end: 0 },
+            },
+            CompositionSlot {
+                index: 2,
+                role: SemRole::ComponentGuarantee,
+                backing: SemBacking::Item,
+                key: None,
+                guarantee: Some(peer_b.clone()),
+                on: None,
+                constraint: None,
+                environment: None,
+                source: Span { start: 0, end: 0 },
+            },
+        ];
+
+        assert_eq!(
+            assumption_slot_indices(&[peer_a, peer_b], &slots).expect("derived indices"),
+            [2, 5],
+            "full component identity distinguishes peers even when their clause node is equal"
+        );
     }
 }

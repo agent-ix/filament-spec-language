@@ -18,7 +18,9 @@ use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::{
     analyze_items, AlterEvidence, AnalyzeLimits, DeadlineSupply, Engines, PackageStateGraphSubject,
 };
-use fsl_analyze::model_check::{check_and_settle_state_graph, StateGraphItem, StateGraphRequest};
+use fsl_analyze::model_check::{
+    check_and_settle_state_graph, check_state_graph, StateGraphItem, StateGraphRequest,
+};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -26,14 +28,14 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    settle_state_graph, AppliedReduction, CertificateLocus, CertificateRule, Certification,
-    ClauseIdentity, ClauseRootRefusal, DisagreementCause, Execution, GraphEvidence,
-    GraphReplayResult, GraphReplaySettlement, GraphWitness, HyperIdentity, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath, OpenCause, ProofBasis,
-    ReachedLimit, ResultLabel, RunEnd, SettlementBasis, StateGraphCertificate, StateGraphIdentity,
-    StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm,
-    StateGraphRecord, TerminalValue, Truth, Verdict, WitnessPath, WitnessSource,
-    DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    combine_instance_records, settle_state_graph, AppliedReduction, CertificateLocus,
+    CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
+    Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
+    HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
+    ModelPath, OpenCause, ProofBasis, ReachedLimit, ResultLabel, RunEnd, SettlementBasis,
+    StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, Truth, Verdict,
+    WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -56,6 +58,7 @@ fn method(limits: ModelCheckLimits) -> StateGraphMethod {
         limits,
         max_depth: None,
         seed: DEFAULT_WITNESS_SEED,
+        state_constraint: false,
     }
 }
 
@@ -194,6 +197,7 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         deadlock_freedom: false,
         max_depth: None,
         limits: no_samples(),
+        workers: 1,
         seed: None,
         retained: None,
     };
@@ -222,6 +226,132 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         .all(|record| record.method == EXPLICIT_STATE));
 }
 
+/// FR-621-AC-25(k): the request's state constraint is carried into its proof
+/// records, and the selector chooses q's constrained record over p's.
+#[trace("TC-3219", "FR-621-AC-25")]
+#[test]
+fn the_state_graph_request_constraint_reaches_instance_record_selection() {
+    let claims = format!(
+        "constraint AllStates using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}\n\
+         always possible AlwaysReachesTwo using v over (c: Config::ConfigVersion) {{ c.versionNumber = 2 }}\n"
+    );
+    let world = config_world(&claims, &[(0, 0)]);
+    let settle = |state_constraint: bool| {
+        let mut request = world.request(AB, vec![world.item("AlwaysReachesTwo")], no_samples());
+        if state_constraint {
+            request.reductions.constraint = Some("AllStates".to_owned());
+        }
+        check_and_settle_state_graph(request, &Cancel::new(), |_| {
+            Ok(GraphReplayResult {
+                settlement: GraphReplaySettlement::Reproduced,
+                evaluated_predicates: Vec::new(),
+                closure_nodes: None,
+                first_target: None,
+                unique_path: false,
+            })
+        })
+        .expect("the requested state-graph run settles")
+        .records[0][0]
+            .clone()
+    };
+    let p = settle(false);
+    let q = settle(true);
+
+    assert_eq!(
+        p.value,
+        TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Certified,
+        }
+    );
+    assert_eq!(
+        q.value,
+        TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Uncertified,
+        }
+    );
+    assert!(!p.state_constraint, "p's request has no state constraint");
+    assert!(q.state_constraint, "q's request selects AllStates");
+    assert_eq!(
+        combine_instance_records(&[p, q]),
+        1,
+        "FR-621-AC-25(k) selects q's state-constrained record"
+    );
+}
+
+/// FR-167-AC-8: worker count preserves results, including the state-limit
+/// frontier where only the first two successors fit.
+#[trace("TC-592", "FR-167-AC-8")]
+#[test]
+fn state_graph_worker_counts_preserve_ordered_results() {
+    let keys = ["a", "b", "c", "d"];
+    let world = config_world_over("", REACHES_TWO, &keys, &[vec![0, 0, 0, 0]]);
+    let request = || StateGraphRequest {
+        subject: world.subject(&keys, UNLIMITED),
+        temporal_clock_selections: Vec::new(),
+        items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
+        reductions: Default::default(),
+        deadlock_freedom: false,
+        max_depth: None,
+        limits: no_samples(),
+        workers: 1,
+        seed: None,
+        retained: None,
+    };
+    let sequential = check_state_graph(request(), &Cancel::new()).expect("one worker runs");
+    for workers in [2, 4, 64] {
+        let mut parallel = request();
+        parallel.workers = workers;
+        let parallel = check_state_graph(parallel, &Cancel::new()).expect("workers run");
+        assert_eq!(parallel, sequential, "{workers} workers");
+    }
+    let limited_request = |workers| {
+        let mut limits = no_samples();
+        limits.limits.max_states = 3;
+        let mut request = request();
+        request.limits = limits;
+        request.workers = workers;
+        request
+    };
+    let limited = check_state_graph(limited_request(1), &Cancel::new())
+        .expect("the one-worker state budget stops normally");
+    assert_eq!(limited.graph.nodes.len(), 3);
+    assert_eq!(limited.graph.edges.len(), 2);
+    assert_eq!(
+        limited.graph.end,
+        RunEnd::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::MaxStates,
+                value: 3,
+            }),
+        }
+    );
+    let not_expanded: Vec<_> = limited
+        .graph
+        .open
+        .iter()
+        .filter(|(_, cause)| **cause == OpenCause::NotExpanded)
+        .map(|(node, _)| node.index())
+        .collect();
+    assert_eq!(not_expanded, vec![0, 1, 2]);
+    for workers in [2, 4, 64] {
+        let parallel = check_state_graph(limited_request(workers), &Cancel::new())
+            .expect("the parallel state budget stops normally");
+        assert_eq!(
+            parallel, limited,
+            "{workers} workers preserve the stop frontier"
+        );
+    }
+    let mut zero = request();
+    zero.workers = 0;
+    assert!(matches!(
+        check_state_graph(zero, &Cancel::new()),
+        Err(fsl_analyze::model_check::ModelCheckRefusal::Workers)
+    ));
+}
+
 #[test]
 #[trace("FR-259", "FR-1046-AC-7")]
 fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
@@ -234,6 +364,7 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
         deadlock_freedom: false,
         max_depth: None,
         limits: no_samples(),
+        workers: 1,
         seed: None,
         retained: None,
     };
@@ -407,15 +538,15 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     )
     .expect("the temporal clause resolves");
     assert_eq!(
-        ClauseIdentity::resolve_in(package, read.admitted(), temporal),
+        ClauseIdentity::resolve_in(package, &read, temporal),
         Ok(clause_read_back.clone())
     );
     assert_eq!(
-        StateGraphIdentity::resolve_in(read.admitted(), claim),
+        StateGraphIdentity::resolve_in(&read, claim),
         StateGraphIdentity::resolve(package, world.packages(), claim, &selections, &cancel, emit,)
     );
     assert_eq!(
-        HyperIdentity::resolve_in(package, read.admitted(), hyper),
+        HyperIdentity::resolve_in(package, &read, hyper),
         HyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
     );
 
@@ -1352,6 +1483,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
     let horizon = Settling {
         method: StateGraphMethod {
             max_depth: Some(3),
+            state_constraint: false,
             ..method(no_samples())
         },
         ..Settling::of(no_samples())
@@ -2317,7 +2449,6 @@ fn graph_evidence_over_an_object_reference_validates() {
         StateGraphPropertyForm::Possible,
         Some("c"),
         Some(bound),
-        &[],
         claim,
     )
     .expect("the evidence spells");
@@ -2325,7 +2456,6 @@ fn graph_evidence_over_an_object_reference_validates() {
         &evidence,
         StateGraphPropertyForm::Possible,
         &[("c", bound), ("d", bound)],
-        &[],
         claim,
     )
     .expect("the evidence spells");

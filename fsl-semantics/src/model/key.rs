@@ -195,7 +195,7 @@ pub fn declaring_node_key(key: &DeclarationKey, package_name: &str) -> Option<No
 #[must_use]
 pub(crate) fn source_object_node_key(key: &DeclarationKey, package_name: &str) -> Option<NodeKey> {
     let name = super::intake::type_identity_segment(&key.package, &key.node)?;
-    crate::check::declared_node_key(package_name.to_owned(), vec![name.to_owned()], 0).ok()
+    crate::check::node_path::source_object_node_key(package_name, name)
 }
 
 /// The structural node identity of the population `key` declares.

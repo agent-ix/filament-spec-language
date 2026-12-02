@@ -1006,7 +1006,7 @@ fn tc235_m13_record_invariant_binds_all_reachable_value_sources() {
     });
 
     let package = read_k2(&document).expect("M13 K2 source reads");
-    let view = record_charges(&package, 27);
+    let view = record_charges(&package, 26);
     let money_type = view.type_identities()[&key("Money")].clone();
     let invariant = clause_for(&package, "Money/NonNegative");
     assert_eq!(invariant.owner, key("Money"));
@@ -1086,7 +1086,7 @@ fn tc235_m13_record_invariant_binds_all_reachable_value_sources() {
         order["fields"].as_array_mut().unwrap().push(discount);
     });
     let pre_package = read_k2(&pre_document).expect("M13 pre-read clause is retained as source");
-    record_charges(&pre_package, 27);
+    record_charges(&pre_package, 26);
     assert_eq!(
         clause_for(&pre_package, "Money/NonNegative").text,
         "pre(self.amount_minor) >= 0",

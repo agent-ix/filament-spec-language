@@ -33,7 +33,8 @@ fn a_holding_invariant_is_proved_and_certified_on_en_1() {
 
 /// FR-951-AC-2: the violated invariant is refuted by a finite prefix ending
 /// at `value = 3`, with an empty loop, and the replay reproduces it.
-#[trace("TC-2661", "FR-951-AC-2")]
+#[trace("TC-2661", "FR-951-AC-2", "FR-940-AC-61")]
+#[trace("FSpec-FR-181-AC-21")]
 #[test]
 fn a_violated_invariant_is_refuted_by_a_replayed_finite_prefix() {
     let ws = Workspace::new("invariant-refuted");
@@ -53,6 +54,12 @@ fn a_violated_invariant_is_refuted_by_a_replayed_finite_prefix() {
         .as_array()
         .and_then(|prefix| prefix.last())
         .expect("a non-empty prefix");
+    assert_eq!(
+        last["transition"]["receiver"]["object_type"],
+        json!({"owner_effective_type": null, "original": {
+            "package": "test/counter", "node": "ix://test/counter/Counter"}}),
+        "{last}"
+    );
     assert!(
         decoded_state(&last["post_state"])
             .to_string()

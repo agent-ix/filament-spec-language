@@ -613,9 +613,9 @@ pub fn analyze(
 /// [`analyze`] over `analysis`, where an item of `components` is analyzed
 /// over its own checked package (FR-1044: a clause of a component of a
 /// composition) instead of the run's.
-#[implements("FR-281-AC-9", "FR-281-AC-20")]
+#[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31")]
 pub(crate) fn analyze_bound<'a>(
-    analysis: super::RunInput<'a>,
+    mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -631,8 +631,22 @@ pub(crate) fn analyze_bound<'a>(
         cancel,
         certification,
     } = execution;
-    let (package, input) = (analysis.package, &analysis.model);
     use fsl_foundation::diagnostic::{StageFailure, Staged};
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+    let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
+        Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
+        None => (
+            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+            super::reference_output::identity_limits(limits),
+        ),
+    };
+    analysis.model = analysis
+        .model
+        .with_reference_budget(reference_budget.clone(), reference_identity);
+    let (package, input) = (analysis.package, &analysis.model);
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
     // refusal (a domain package the binding leaves out, among them) is this
@@ -641,13 +655,14 @@ pub(crate) fn analyze_bound<'a>(
     // settle as they do without one.
     let mut own_refusal = None;
     let selections = super::clause_item::clock_selections(package, provision);
-    let read = match crate::provider::read_package_with_temporal_selections(
+    let (read, retained) = crate::provider::read_package_with_graph(
         package,
         binding.packages,
         limits.emit,
         limits.read,
         &selections,
-    ) {
+    );
+    let read = match read {
         Ok(read) => Some(read),
         Err(crate::provider::NotAdmitted::Refused(refusal)) => {
             return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
@@ -683,9 +698,23 @@ pub(crate) fn analyze_bound<'a>(
     let shared = read
         .as_ref()
         .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
-    let own = match &read {
-        Some(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
-        None => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
+    let mut unavailable_nodes = BTreeMap::new();
+    let own = match (&read, retained) {
+        (Some(read), _) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
+        (None, Some(retained)) => {
+            let (graph, unavailable) = retained.into_parts();
+            unavailable_nodes.insert(
+                None,
+                unavailable
+                    .into_iter()
+                    .map(|(node, cause)| {
+                        (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))
+                    })
+                    .collect(),
+            );
+            Ok(graph)
+        }
+        (None, None) => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
     };
     let mut dependency_graphs = BTreeMap::new();
     for dependency in package.dependencies().values().chain(components.values()) {
@@ -693,12 +722,14 @@ pub(crate) fn analyze_bound<'a>(
         if dependency_graphs.contains_key(&name) {
             continue;
         }
-        let graph = match crate::provider::read_package(
+        let (read, retained) = crate::provider::read_package_with_graph(
             dependency,
             binding.packages,
             limits.emit,
             limits.read,
-        ) {
+            &[],
+        );
+        let graph = match read {
             Ok(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
@@ -710,30 +741,40 @@ pub(crate) fn analyze_bound<'a>(
                     super::AnalyzeRefusal::HostAllocationFailed(failure),
                 ));
             }
-            Err(crate::provider::NotAdmitted::Other(refusal)) => {
-                Err(super::GraphUnavailable::of_not_admitted(refusal))
-            }
+            Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
+                Some(retained) => {
+                    let (graph, unavailable) = retained.into_parts();
+                    unavailable_nodes.insert(
+                        Some(name.clone()),
+                        unavailable
+                            .into_iter()
+                            .map(|(node, cause)| {
+                                (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))
+                            })
+                            .collect(),
+                    );
+                    Ok(graph)
+                }
+                None => Err(super::GraphUnavailable::of_not_admitted(refusal)),
+            },
         };
         dependency_graphs.insert(name, graph);
     }
-    // A package that does not emit has no graph and writes no held id, so its
-    // own graph is checked when an item needs it. A component an item is
-    // analyzed over always writes held ids, so one without a graph ends the
-    // run before any engine runs.
-    for component in components.values() {
-        if let Some(Err(cause)) = dependency_graphs.get(component.graph().package_name()) {
-            return Err(StageFailure::Refused(super::AnalyzeRefusal::Emission(
-                cause.clone(),
-            )));
-        }
-    }
+    // Graph availability is checked only when an item's result needs its
+    // indices; a missing graph of a component does not stop a sibling item.
     // The run's own items borrow that one read for their root lookups
     // (FR-940 "A refused read of the compiled package").
     let mut own_run: super::RunInput<'_> = analysis;
     own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
-        .map(|(index, package)| (*index, super::RunInput::source(package)))
+        .map(|(index, package)| {
+            let mut input = super::RunInput::source(package);
+            input.model = input
+                .model
+                .with_reference_budget(reference_budget.clone(), reference_identity);
+            (*index, input)
+        })
         .collect();
     let items = requested
         .iter()
@@ -778,6 +819,7 @@ pub(crate) fn analyze_bound<'a>(
         graphs: super::DocumentGraphs {
             own,
             dependencies: dependency_graphs,
+            unavailable_nodes,
         },
     }))
 }
@@ -834,6 +876,11 @@ pub(crate) fn dependency_packages(
 
 /// `package`'s dependencies after their own, each once, with the bytes `root`
 /// linked each at.
+///
+/// A depth-first walk on an explicit stack: each open package keeps the
+/// dependencies it has still to visit and the identity it was reached by,
+/// and a package's bytes are pushed when its last dependency is done, so a
+/// dependency chain of any length uses constant native stack.
 #[implements("FR-640-AC-17")]
 fn add_dependencies(
     root: &fsl_package::CheckedPackage,
@@ -842,11 +889,17 @@ fn add_dependencies(
     seen: &mut std::collections::BTreeSet<String>,
     closure: &mut Vec<fsl_replay::HybridProcessDependency>,
 ) -> Option<()> {
-    for (identity, dependency) in package.dependencies() {
-        if !seen.insert(identity.to_string()) {
+    let mut open = vec![(package.dependencies().iter(), None)];
+    while let Some((dependencies, _)) = open.last_mut() {
+        if let Some((identity, dependency)) = dependencies.next() {
+            if seen.insert(identity.to_string()) {
+                open.push((dependency.dependencies().iter(), Some(identity)));
+            }
             continue;
         }
-        add_dependencies(root, dependency, emit, seen, closure)?;
+        let Some((_, Some(identity))) = open.pop() else {
+            continue;
+        };
         let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
         closure.push(fsl_replay::HybridProcessDependency {
             identity: identity.to_string(),
@@ -1312,6 +1365,7 @@ fn work<'a>(
                 analysis,
                 binding,
                 *limits,
+                provision,
                 &item.claim,
                 item.request_index,
                 form,
@@ -1831,7 +1885,7 @@ fn work<'a>(
         (expected, &negotiated.disposition)
     {
         if candidate.id().as_str() != expected {
-            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _| {
+            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _| {
                 super::EngineReport::Refused(super::Refusal::Unsupported(
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 ))
@@ -1898,7 +1952,7 @@ pub(super) fn contract_checker_bound<'a>(
         return built;
     }
     if matches!(item.extent, ExtentClassification::Unbounded { .. }) {
-        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _| {
+        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _| {
             super::EngineReport::Refused(super::Refusal::RequiresBound)
         })));
     }
@@ -2184,7 +2238,7 @@ mod tests {
                         .get(candidate.id())
                         .expect("the contract checker is registered");
                     assert!(matches!(
-                        refuse(&filament_exact::Cancel::new(), engine),
+                        refuse(&filament_exact::Cancel::new(), engine, Some(&claim)),
                         super::super::EngineReport::Refused(super::super::Refusal::RequiresBound)
                     ));
                 } else {
@@ -2331,5 +2385,215 @@ mod caller_limit_tests {
         assert!(!engines.is_empty());
         assert!(!EngineBounds::default().set(Setting::SmtMaxSolverSteps, 1));
         assert!(!EngineBounds::default().set(Setting::SmtMaxSolverTime, 1));
+    }
+}
+
+/// The dependency-closure walk against the recursive body it replaces, and
+/// on a chain longer than that body survives on a small stack.
+#[cfg(test)]
+mod dependency_walk_tests {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_foundation::SourceIdentity;
+    use fsl_package::{CheckedPackage, EmitLimits, Import};
+    use fsl_semantics::check::PackageDeclarations;
+    use fsl_semantics::library::LibraryName;
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::intake::{admit_unit, package_input};
+    use ix_trace_rs::trace;
+
+    use super::add_dependencies;
+
+    /// The recursive body [`add_dependencies`] replaces, kept as its oracle.
+    fn add_dependencies_recursive(
+        root: &CheckedPackage,
+        package: &CheckedPackage,
+        emit: EmitLimits,
+        seen: &mut BTreeSet<String>,
+        closure: &mut Vec<fsl_replay::HybridProcessDependency>,
+    ) -> Option<()> {
+        for (identity, dependency) in package.dependencies() {
+            if !seen.insert(identity.to_string()) {
+                continue;
+            }
+            add_dependencies_recursive(root, dependency, emit, seen, closure)?;
+            let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+            closure.push(fsl_replay::HybridProcessDependency {
+                identity: identity.to_string(),
+                package: emission.package().bytes().to_vec(),
+            });
+        }
+        Some(())
+    }
+
+    /// The closure as `(identity, bytes)` pairs, or `None`.
+    type Closure = Option<Vec<(String, Vec<u8>)>>;
+
+    fn walked(root: &CheckedPackage, emit: EmitLimits) -> Closure {
+        let mut closure = Vec::new();
+        add_dependencies(root, root, emit, &mut BTreeSet::new(), &mut closure)?;
+        Some(pairs(closure))
+    }
+
+    fn recursive(root: &CheckedPackage, emit: EmitLimits) -> Closure {
+        let mut closure = Vec::new();
+        add_dependencies_recursive(root, root, emit, &mut BTreeSet::new(), &mut closure)?;
+        Some(pairs(closure))
+    }
+
+    fn pairs(closure: Vec<fsl_replay::HybridProcessDependency>) -> Vec<(String, Vec<u8>)> {
+        closure
+            .into_iter()
+            .map(|dependency| (dependency.identity, dependency.package))
+            .collect()
+    }
+
+    const LINK: u64 = 1 << 32;
+
+    /// The package `name`, a one-function library, linked with `imports`.
+    fn library(name: &str, imports: &[(String, Arc<CheckedPackage>)]) -> Arc<CheckedPackage> {
+        let text = "language \"ix:native\" edition \"1-draft\";\n\
+                    profile v = \"filament.value.complete/v1\";\n\
+                    function noop using v(): Boolean pure { true }\n";
+        let context = fsl_cst::ParserContext::new();
+        let parsed = fsl_cst::parse(
+            &context,
+            SourceIdentity::new("test", name),
+            "library.native",
+            text.as_bytes(),
+            fsl_cst::Limits::default(),
+        )
+        .expect("S1 reads the library");
+        let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the library");
+        let models = admit_unit(
+            &unit.selections().models,
+            &package_input(Vec::<&[u8]>::new()).expect("no model packages admit"),
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the library selects no model");
+        let graph = PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            name.to_owned(),
+            unit,
+            models,
+            Vec::new(),
+        )
+        .expect("the library assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .expect("the library checks");
+        let imports = imports
+            .iter()
+            .map(|(identity, package)| Import {
+                identity: LibraryName::new(identity.as_str()).expect("a library identity"),
+                package: Arc::clone(package),
+            })
+            .collect();
+        Arc::new(
+            CheckedPackage::link_with(graph, imports, EmitLimits::new(LINK))
+                .expect("the library links"),
+        )
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    /// FR-640-AC-17: on random import graphs, diamonds and shared imports
+    /// among them, the walk emits each dependency once, after its own
+    /// dependencies, with the same bytes and in the same order as the
+    /// recursive body; under an emission limit too small for any dependency
+    /// both give no closure.
+    #[trace("FR-640-AC-17", "TC-902")]
+    #[test]
+    fn the_closure_walk_matches_the_recursive_body() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut shared = 0;
+        for round in 0..12 {
+            let mut packages: Vec<(String, Arc<CheckedPackage>)> = Vec::new();
+            for index in 0..1 + rng.below(6) {
+                let imports: Vec<_> = packages
+                    .iter()
+                    .filter(|_| rng.below(2) == 0)
+                    .cloned()
+                    .collect();
+                let name = format!("test/r{round}p{index}");
+                let package = library(&name, &imports);
+                packages.push((name, package));
+            }
+            let root = library(&format!("test/r{round}root"), &packages);
+            let expected = recursive(&root, EmitLimits::new(LINK));
+            assert_eq!(walked(&root, EmitLimits::new(LINK)), expected);
+            let listed = expected.as_ref().map_or(0, Vec::len);
+            assert_eq!(listed, packages.len(), "each dependency once");
+            shared += usize::from(
+                packages
+                    .iter()
+                    .any(|(_, package)| !package.dependencies().is_empty()),
+            );
+            assert_eq!(
+                walked(&root, EmitLimits::new(1)),
+                recursive(&root, EmitLimits::new(1))
+            );
+        }
+        assert!(shared > 3, "the graphs share imports: {shared}");
+
+        // A diamond: the shared import is emitted once, before both
+        // importers, and the importers in identity order.
+        let bottom = library("test/d", &[]);
+        let left = library("test/b", &[("test/d".to_owned(), Arc::clone(&bottom))]);
+        let right = library("test/c", &[("test/d".to_owned(), Arc::clone(&bottom))]);
+        let top = library(
+            "test/a",
+            &[("test/b".to_owned(), left), ("test/c".to_owned(), right)],
+        );
+        let order: Vec<String> = walked(&top, EmitLimits::new(LINK))
+            .expect("the diamond emits")
+            .into_iter()
+            .map(|(identity, _)| identity)
+            .collect();
+        assert_eq!(order, ["test/d", "test/b", "test/c"]);
+    }
+
+    /// How long the dependency chain of the deep test is. Every link of a
+    /// chain checks its own source and emits a closure that names every
+    /// package below it, so building the chain is quadratic in its length;
+    /// 1,500 links is past what the recursive body survives on 512 KiB.
+    const CHAIN: usize = 1_500;
+
+    /// FR-640-AC-17: a 1,500-link dependency chain's closure is built on a
+    /// 512 KiB stack, innermost dependency first.
+    #[trace("FR-640-AC-17", "TC-902")]
+    #[test]
+    fn a_long_dependency_chain_closes_on_a_small_stack() {
+        let mut chain: Vec<(String, Arc<CheckedPackage>)> = Vec::new();
+        for link in 0..CHAIN {
+            let name = format!("test/chain{link}");
+            let package = library(&name, &chain[chain.len().saturating_sub(1)..]);
+            chain.push((name, package));
+        }
+        let (_, top) = chain.pop().expect("the chain has links");
+        let closure = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || walked(&top, EmitLimits::new(LINK)))
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack")
+            .expect("the chain emits");
+        assert_eq!(closure.len(), CHAIN - 1);
+        assert_eq!(closure[0].0, "test/chain0");
+        assert_eq!(closure[CHAIN - 2].0, format!("test/chain{}", CHAIN - 2));
     }
 }

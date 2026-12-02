@@ -707,26 +707,140 @@ pub(super) fn precondition_cases(
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
         let args = arguments_of(application, &domains, &digits)?;
-        budget.charge()?;
-        let transition = transition_of(row, application, &args, walk.system.typing())?;
-        let verdict = conjunction(walk, &[clause], |info| {
-            pre_observations(walk, info, row, &args)
-        })?;
-        let (satisfied, undecided) = match verdict {
-            Conjunction::True => (true, None),
-            Conjunction::False(_) => (false, None),
-            Conjunction::Undecided(mut undecided) => {
-                (false, undecided.pop().map(|(_, outcome)| outcome))
-            }
-        };
-        cases.push(PreconditionCase {
-            transition,
-            arguments: args.into_iter().map(|(_, value)| value).collect(),
-            satisfied,
-            undecided,
-        });
+        cases.push(precondition_case(
+            walk,
+            row,
+            application,
+            clause,
+            args,
+            budget,
+        )?);
     }
     Ok(cases)
+}
+
+/// [`precondition_cases`] at the one recorded argument vector `values` alone
+/// (FSpec FR-485 "Replay"): none when `values` is not a vector of the
+/// parameter domains.
+///
+/// # Errors
+///
+/// An [`ExpansionStop`] when an evaluation stops.
+#[implements("FSpec-FR-485-AC-18")]
+pub(super) fn precondition_case_bound(
+    walk: &Walk<'_, '_>,
+    row: &Row,
+    application: &Application,
+    clause: &ClauseInfo,
+    values: &[Value],
+    budget: &mut CandidateCount,
+) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+    let Some(args) = bound_arguments(walk, application, values)? else {
+        return Ok(Vec::new());
+    };
+    Ok(vec![precondition_case(
+        walk,
+        row,
+        application,
+        clause,
+        args,
+        budget,
+    )?])
+}
+
+/// The precondition `clause` of `application` at `row` and the argument
+/// vector `args`, counted against `budget`.
+fn precondition_case(
+    walk: &Walk<'_, '_>,
+    row: &Row,
+    application: &Application,
+    clause: &ClauseInfo,
+    args: Vec<(String, Value)>,
+    budget: &mut CandidateCount,
+) -> Result<PreconditionCase, ExpansionStop> {
+    budget.charge()?;
+    let transition = transition_of(row, application, &args, walk.system.typing())?;
+    let verdict = conjunction(walk, &[clause], |info| {
+        pre_observations(walk, info, row, &args)
+    })?;
+    let (satisfied, undecided) = match verdict {
+        Conjunction::True => (true, None),
+        Conjunction::False(_) => (false, None),
+        Conjunction::Undecided(mut undecided) => {
+            (false, undecided.pop().map(|(_, outcome)| outcome))
+        }
+    };
+    Ok(PreconditionCase {
+        transition,
+        arguments: args.into_iter().map(|(_, value)| value).collect(),
+        satisfied,
+        undecided,
+    })
+}
+
+/// FSpec FR-485 "Replay": the recorded argument vector `values` of
+/// `application`, beside its parameter names, when it has one value per
+/// parameter and each lies in its parameter's domain (premise 2); `None`
+/// otherwise.
+///
+/// # Errors
+///
+/// An [`ExpansionStop`] when a parameter domain cannot be built.
+fn bound_arguments(
+    walk: &Walk<'_, '_>,
+    application: &Application,
+    values: &[Value],
+) -> Result<Option<Vec<(String, Value)>>, ExpansionStop> {
+    let parameters = application.declaration.parameters();
+    if parameters.len() != values.len() {
+        return Ok(None);
+    }
+    let domains = argument_domains(walk, application)?;
+    Ok(parameters
+        .iter()
+        .zip(&domains)
+        .zip(values)
+        .map(|(((name, _), domain), value)| {
+            domain
+                .index_of(value)
+                .map(|_| (name.clone(), value.clone()))
+        })
+        .collect())
+}
+
+/// [`apply`] at the one recorded argument vector `values` alone (FSpec
+/// FR-485 "Replay"): the recorded application, and every outcome of it; no
+/// outcome when `values` is not a vector of the parameter domains.
+///
+/// # Errors
+///
+/// An [`ExpansionStop`] when the candidate bound runs out or an evaluation
+/// stops.
+#[implements("FSpec-FR-485-AC-18")]
+pub(super) fn apply_bound(
+    walk: &Walk<'_, '_>,
+    row: &Row,
+    application: &Application,
+    clauses: &Selected<'_>,
+    values: &[Value],
+    budget: &mut CandidateCount,
+    outputs: Outputs<'_>,
+) -> Result<(), ExpansionStop> {
+    let Some(args) = bound_arguments(walk, application, values)? else {
+        return Ok(());
+    };
+    apply_argument(
+        walk,
+        ApplicationContext {
+            row,
+            application,
+            clauses,
+        },
+        args,
+        &ArgumentFrames::default(),
+        budget,
+        outputs,
+    )
 }
 
 /// Where [`apply`] records what one application found: its contract
@@ -2586,48 +2700,47 @@ fn is_closed(
     }))
 }
 
-/// Every object reference `value` holds.
+/// Every object reference `value` holds, in pre-order.
+///
+/// The values are visited from an explicit heap stack, so a value of any
+/// nesting depth uses a fixed native stack.
 pub(super) fn collect_references<'v>(
     value: &'v Value,
     out: &mut Vec<&'v ObjectReference>,
 ) -> Result<(), ExpansionStop> {
-    match value {
-        Value::Reference(reference) => out.push(reference),
-        Value::Option(option) => {
-            if let Some(payload) = option.payload() {
-                collect_references(payload, out)?;
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        // Children are pushed in reverse, so the first child is visited next.
+        let first_child = pending.len();
+        match value {
+            Value::Reference(reference) => out.push(reference),
+            Value::Option(option) => pending.extend(option.payload()),
+            Value::Collection(collection) => pending.extend(collection.elements()),
+            Value::Map(map) => {
+                let Some(entries) = crate::value::ordered_map_entries(map) else {
+                    return Err(stop(BROKEN));
+                };
+                pending.extend(entries.into_iter().map(|(_, value)| value));
             }
+            Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::Rational(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Quantity(_)
+            | Value::Text(_)
+            | Value::String(_)
+            | Value::Bytes(_)
+            | Value::JsonObject(_)
+            | Value::Uuid(_)
+            | Value::Timestamp(_)
+            | Value::Enum(_)
+            | Value::ClockReference(_)
+            | Value::Population(_)
+            | Value::Composite(_)
+            | Value::Union(_) => {}
         }
-        Value::Collection(collection) => {
-            for element in collection.elements() {
-                collect_references(element, out)?;
-            }
-        }
-        Value::Map(map) => {
-            let Some(entries) = crate::value::ordered_map_entries(map) else {
-                return Err(stop(BROKEN));
-            };
-            for (_, value) in entries {
-                collect_references(value, out)?;
-            }
-        }
-        Value::Boolean(_)
-        | Value::Integer(_)
-        | Value::Rational(_)
-        | Value::Decimal(_)
-        | Value::Float(_)
-        | Value::Quantity(_)
-        | Value::Text(_)
-        | Value::String(_)
-        | Value::Bytes(_)
-        | Value::JsonObject(_)
-        | Value::Uuid(_)
-        | Value::Timestamp(_)
-        | Value::Enum(_)
-        | Value::ClockReference(_)
-        | Value::Population(_)
-        | Value::Composite(_)
-        | Value::Union(_) => {}
+        pending[first_child..].reverse();
     }
     Ok(())
 }
@@ -2675,5 +2788,219 @@ mod clock_reference_tests {
         let mut out = Vec::new();
         collect_references(&value, &mut out).expect("a leaf value");
         assert!(out.is_empty());
+    }
+}
+
+/// Nested values for the tests that compare the model's value walks with
+/// the recursive bodies they replaced, and for their deep cases.
+#[cfg(test)]
+pub(super) mod shapes {
+    use filament_exact::{
+        from_admitted, from_admitted_map, from_admitted_slots, CollectionKind, CollectionType,
+        FieldValue, Integer, MapType, ObjectId, ObjectReference, OptionValue, Value, ValueType,
+    };
+
+    /// A deterministic xorshift generator.
+    pub(in crate::simulation::model) struct Rng(pub(in crate::simulation::model) u64);
+
+    impl Rng {
+        /// A number below `bound`.
+        pub(in crate::simulation::model) fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits"))
+                .expect("below a usize bound")
+        }
+    }
+
+    /// A reference to the object `key` in the fixture universe `universe`.
+    pub(in crate::simulation::model) fn reference(universe: &[u8], key: &str) -> ObjectReference {
+        ObjectReference::new(
+            crate::test_ids::universe_id(universe),
+            crate::test_ids::effective_id(b"Thing"),
+            ObjectId::new(key).expect("an object key"),
+        )
+    }
+
+    /// A random value at most `depth` containers deep: options, sequences,
+    /// sets, bags, maps and records, with leaves drawn by `leaf`.
+    pub(in crate::simulation::model) fn value(
+        rng: &mut Rng,
+        depth: usize,
+        leaf: &mut dyn FnMut(&mut Rng) -> Value,
+    ) -> Value {
+        let choice = if depth == 0 { 0 } else { rng.below(6) };
+        match choice {
+            1 => {
+                let payload = if rng.below(4) == 0 {
+                    None
+                } else {
+                    Some(value(rng, depth - 1, leaf))
+                };
+                OptionValue::from_admitted(ValueType::Boolean, payload)
+            }
+            2 => {
+                let kind = [
+                    CollectionKind::Sequence,
+                    CollectionKind::Set,
+                    CollectionKind::Bag,
+                ][rng.below(3)];
+                let count = rng.below(4);
+                let elements = (0..count).map(|_| value(rng, depth - 1, leaf)).collect();
+                from_admitted(
+                    CollectionType::new(kind, ValueType::Boolean, None),
+                    elements,
+                )
+            }
+            3 => {
+                let count = rng.below(4);
+                // Keys in descending order, so a walk that sorts them visits
+                // the values in another order than one that does not.
+                let entries = (0..count)
+                    .rev()
+                    .map(|key| {
+                        (
+                            Value::Integer(Integer::from(i64::try_from(key).expect("small"))),
+                            value(rng, depth - 1, leaf),
+                        )
+                    })
+                    .collect();
+                from_admitted_map(
+                    MapType::new(ValueType::Integer, ValueType::Boolean, None)
+                        .expect("an integer key is a leaf"),
+                    entries,
+                )
+                .expect("distinct integer keys")
+            }
+            4 => {
+                let count = rng.below(4);
+                let slots: Vec<FieldValue> = (0..count)
+                    .map(|_| match rng.below(4) {
+                        0 => FieldValue::Absent,
+                        1 => FieldValue::Null,
+                        _ => FieldValue::Present(value(rng, depth - 1, leaf)),
+                    })
+                    .collect();
+                from_admitted_slots(crate::test_ids::node_key(b"record"), slots.into())
+            }
+            _ => leaf(rng),
+        }
+    }
+
+    /// `leaf` under `depth` options.
+    pub(in crate::simulation::model) fn option_chain(depth: usize, leaf: Value) -> Value {
+        let mut value = leaf;
+        for _ in 0..depth {
+            value = OptionValue::from_admitted(ValueType::Boolean, Some(value));
+        }
+        value
+    }
+
+    /// `leaf` under `depth` one-element sequences.
+    pub(in crate::simulation::model) fn sequence_chain(depth: usize, leaf: Value) -> Value {
+        let mut value = leaf;
+        for _ in 0..depth {
+            value = from_admitted(
+                CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
+                vec![value],
+            );
+        }
+        value
+    }
+
+    /// Runs `run` on a thread with a 512 KiB stack and returns its value.
+    pub(in crate::simulation::model) fn on_small_stack<T: Send + 'static>(
+        run: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(run)
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack")
+    }
+}
+
+#[cfg(test)]
+mod collect_references_tests {
+    use super::shapes::{self, on_small_stack, Rng};
+    use super::{collect_references, stop, ExpansionStop, BROKEN};
+    use filament_exact::{ObjectReference, Value};
+    use ix_trace_rs::trace;
+
+    /// The recursive body [`collect_references`] replaced.
+    fn recursive<'v>(
+        value: &'v Value,
+        out: &mut Vec<&'v ObjectReference>,
+    ) -> Result<(), ExpansionStop> {
+        match value {
+            Value::Reference(reference) => out.push(reference),
+            Value::Option(option) => {
+                if let Some(payload) = option.payload() {
+                    recursive(payload, out)?;
+                }
+            }
+            Value::Collection(collection) => {
+                for element in collection.elements() {
+                    recursive(element, out)?;
+                }
+            }
+            Value::Map(map) => {
+                let Some(entries) = crate::value::ordered_map_entries(map) else {
+                    return Err(stop(BROKEN));
+                };
+                for (_, value) in entries {
+                    recursive(value, out)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn leaf(rng: &mut Rng) -> Value {
+        match rng.below(3) {
+            0 => Value::Boolean(true),
+            _ => Value::Reference(shapes::reference(b"u", &format!("k{}", rng.below(50)))),
+        }
+    }
+
+    /// The references gathered, in order, equal the recursive body's on
+    /// random nested values (options, collections, maps sorted by key, and
+    /// records, which are not followed).
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn collect_references_matches_the_recursive_body() {
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let mut found = 0;
+        for _ in 0..2000 {
+            let depth = 1 + rng.below(8);
+            let value = shapes::value(&mut rng, depth, &mut leaf);
+            let (mut expected, mut actual) = (Vec::new(), Vec::new());
+            let expected_result = recursive(&value, &mut expected);
+            assert_eq!(collect_references(&value, &mut actual), expected_result);
+            assert_eq!(actual, expected);
+            found += actual.len();
+        }
+        assert!(found > 1000, "the generator produces references: {found}");
+    }
+
+    /// A reference under 100,000 options and one under 100,000 sequences are
+    /// found on a 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn collect_references_takes_a_100000_deep_value_on_a_small_stack() {
+        on_small_stack(|| {
+            let target = shapes::reference(b"u", "deep");
+            for value in [
+                shapes::option_chain(100_000, Value::Reference(target.clone())),
+                shapes::sequence_chain(100_000, Value::Reference(target.clone())),
+            ] {
+                let mut out = Vec::new();
+                collect_references(&value, &mut out).expect("no map to order");
+                assert_eq!(out, [&target]);
+            }
+        });
     }
 }

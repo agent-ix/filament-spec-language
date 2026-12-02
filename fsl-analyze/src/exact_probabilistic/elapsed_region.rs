@@ -11,11 +11,15 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
 use super::{
-    configured, fault, one, zero, Builder, DState, DelayMove, ExactProbLimits, Form, Halt,
-    MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal, Tail,
+    configured, fault, lattice_undefined, one, zero, Builder, DState, DelayMove, ExactProbLimits,
+    Form, Halt, MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction,
+    ProductRefusal, Tail,
 };
 
 type SourceKey = Vec<u8>;
+
+#[path = "elapsed_region/long_run.rs"]
+pub(crate) mod long_run;
 
 #[path = "elapsed_region/solve.rs"]
 mod solve;
@@ -53,7 +57,15 @@ pub(crate) fn build<'s, 'a>(
     cancel: &'s Cancel,
     region: bool,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic()
+    match configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic() {
+        Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
+            match lattice_undefined(system, claim, limits, cancel, Some(region))? {
+                Some(undefined) => Ok((undefined, None)),
+                None => Err(shape),
+            }
+        }
+        other => other,
+    }
 }
 
 #[implements("FR-877-AC-9", "FR-877-AC-12", "FR-877-AC-17")]
@@ -289,7 +301,7 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
-        let timed = TimedSystem::new(builder.system, &builder.claim.subject.alias)
+        let timed = TimedSystem::for_subject(builder.system, &builder.claim.subject)
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
         // Continuation is genuinely dense even for a digitally admitted
         // objective. Its private progress clock needs the joint rank cells,
@@ -299,18 +311,24 @@ impl SourceGraph {
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
-        let caps = super::caps_of(&timed, &scale)?;
+        let form = Form::Labels(Vec::new());
+        let caps = super::caps_of(&timed, &form, &scale)?;
         let mut source = Builder {
             claim: builder.claim,
             system: builder.system,
             timed,
             workload: builder.workload,
-            form: Form::Labels(Vec::new()),
+            form,
             scale,
             base_scale,
             subdivisions,
             caps,
-            bindings: vec![(None, None)],
+            bindings: vec![super::ProductBinding {
+                instance: None,
+                reference: None,
+                each: None,
+                activation_binding: None,
+            }],
             plain_tail: false,
             maximise: false,
             max_states: builder.max_states,
@@ -328,8 +346,16 @@ impl SourceGraph {
             time_locked: Vec::new(),
             window_reward: None,
             step_weights: None,
+            window_formula: None,
+            max_clocks: builder.max_clocks,
+            partial: false,
+            omitted: Vec::new(),
+            observed_goals: Vec::new(),
+            start_states: None,
+            activation_frontier: false,
             symbolic_elapsed: true,
             lattice_elapsed: builder.lattice_elapsed,
+            lattice_probe: false,
             source_mode: true,
             source_graph: None,
             working_bytes: builder.working_bytes.clone(),

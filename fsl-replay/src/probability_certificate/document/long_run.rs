@@ -6,6 +6,9 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Sink, Writer};
 use std::cell::RefCell;
 
+mod general;
+pub(super) use general::{approximation_rate_bound, positive_core_elapsed};
+
 /// Actual long-run checking phase entered under the caller's control.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,14 +80,21 @@ pub enum LongRunOptimization {
     Minimum,
     /// `under every scheduler` with a `<=` bound.
     Maximum,
+    /// A General delay-weighted workload with residual minimum choices.
+    WorkloadMinimum,
+    /// A General delay-weighted workload with residual maximum choices.
+    WorkloadMaximum,
 }
 
 impl LongRunOptimization {
-    fn as_str(self) -> &'static str {
+    #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Workload => "workload",
             Self::Minimum => "minimum",
             Self::Maximum => "maximum",
+            Self::WorkloadMinimum => "workload-minimum",
+            Self::WorkloadMaximum => "workload-maximum",
         }
     }
 
@@ -149,31 +159,18 @@ struct Objective {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Component {
-    value: WireRational,
-    gain: WireRational,
-    bias: Vec<WireValue>,
+pub(super) struct Component {
+    pub(super) value: WireRational,
+    pub(super) gain: WireRational,
+    pub(super) bias: Vec<WireValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    policy: Option<Vec<WirePolicy>>,
+    pub(super) policy: Option<Vec<WirePolicy>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WirePolicy {
-    state: String,
-    choice: Box<serde_json::value::RawValue>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireRandomizedPolicy {
-    #[serde(rename = "type")]
-    kind: String,
-    choices: Vec<WireRandomizedChoice>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireRandomizedChoice {
-    choice: Box<serde_json::value::RawValue>,
-    probability: WireRational,
+pub(super) struct WirePolicy {
+    pub(super) state: String,
+    pub(super) choice: Box<serde_json::value::RawValue>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -469,41 +466,26 @@ fn read_rows(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn parse_long_run_policy_choice(
     bytes: &str,
     cx: &mut Context<'_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
-    let parsed: Result<WireRandomizedPolicy, _> = serde_json::from_str(bytes);
-    if let Ok(randomized) = parsed {
-        if randomized.kind != "randomized" || randomized.choices.len() < 2 {
-            return Err(ProbabilityDocumentError::MalformedMember("policy"));
-        }
-        let mut total = rational(0);
-        let mut choices = Vec::with_capacity(randomized.choices.len());
-        for choice in randomized.choices {
-            cx.work(1)?;
-            let action = crate::ProductAction::parse(choice.choice.get().as_bytes())
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-            let probability = ratio(
-                choice.probability,
-                cx.limits.scalar_bits,
-                &mut cx.meter,
-                cx.cancel,
-            )?;
-            if probability <= rational(0) || choices.iter().any(|(seen, _)| seen == &action) {
-                return Err(ProbabilityDocumentError::MalformedMember("policy"));
+    Ok(
+        match super::super::ProbabilisticSchedulerChoice::from_bytes(
+            bytes.as_bytes(),
+            cx.limits,
+            cx.cancel,
+            (&mut cx.meter, &mut cx.storage),
+        )? {
+            super::super::ProbabilisticSchedulerChoice::Deterministic(action) => {
+                LongRunPolicyChoice::Deterministic(action)
             }
-            total = total.add(&probability);
-            choices.push((action, probability));
-        }
-        if total != rational(1) {
-            return Err(ProbabilityDocumentError::MalformedMember("policy"));
-        }
-        return Ok(LongRunPolicyChoice::Randomized(choices));
-    }
-    crate::ProductAction::parse(bytes.as_bytes())
-        .map(LongRunPolicyChoice::Deterministic)
-        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
+            super::super::ProbabilisticSchedulerChoice::Randomized(distribution) => {
+                LongRunPolicyChoice::Randomized(distribution)
+            }
+        },
+    )
 }
 
 struct Events<'a> {
@@ -515,67 +497,25 @@ struct Events<'a> {
 }
 
 /// Every policy choice of `document` as a canonical document, ready to embed.
+#[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn policy_choices(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
 ) -> Result<Vec<Vec<quire_canonical::Document>>, ProbabilityDocumentError> {
     let mut all = Vec::new();
     for component in &document.components {
         let mut rows = Vec::new();
         for row in component.policy.iter().flatten() {
-            let bytes = match &row.choice {
-                LongRunPolicyChoice::Deterministic(choice) => choice
-                    .to_bytes()
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
+            let choice = match &row.choice {
+                LongRunPolicyChoice::Deterministic(action) => {
+                    super::super::ProbabilisticSchedulerChoice::Deterministic(action.clone())
+                }
                 LongRunPolicyChoice::Randomized(distribution) => {
-                    #[derive(Serialize)]
-                    struct Randomized<'a> {
-                        #[serde(rename = "type")]
-                        kind: &'static str,
-                        choices: Vec<Alternative<'a>>,
-                    }
-                    #[derive(Serialize)]
-                    struct Alternative<'a> {
-                        choice: &'a serde_json::value::RawValue,
-                        probability: WireRational,
-                    }
-                    let mut choices = Vec::with_capacity(distribution.len());
-                    for (choice, probability) in distribution {
-                        let bytes = choice
-                            .to_bytes()
-                            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-                        let raw = serde_json::value::RawValue::from_string(
-                            String::from_utf8(bytes)
-                                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
-                        )
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-                        choices.push((
-                            raw,
-                            WireRational {
-                                numerator: probability.numerator().to_string(),
-                                denominator: probability.denominator().to_string(),
-                            },
-                        ));
-                    }
-                    let alternatives = choices
-                        .iter()
-                        .map(|(choice, probability)| Alternative {
-                            choice,
-                            probability: WireRational {
-                                numerator: probability.numerator.clone(),
-                                denominator: probability.denominator.clone(),
-                            },
-                        })
-                        .collect();
-                    super::canonical(
-                        &Randomized {
-                            kind: "randomized",
-                            choices: alternatives,
-                        },
-                        limits.bytes,
-                    )?
+                    super::super::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
                 }
             };
+            let bytes = choice.to_bytes(limits, cancel)?;
             rows.push(
                 quire_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
@@ -701,17 +641,24 @@ impl Encode for Events<'_> {
 }
 
 /// Write only the canonical, structurally admitted long-run representation.
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 pub fn write_long_run_probability_certificate(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if matches!(
+        document.optimization,
+        LongRunOptimization::WorkloadMinimum | LongRunOptimization::WorkloadMaximum
+    ) {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     poll(cancel)?;
     let events = Events {
         document,
         weight: None,
         text: writer::Text::new(limits, cancel),
-        choices: policy_choices(document, limits)?,
+        choices: policy_choices(document, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
@@ -724,17 +671,24 @@ pub fn write_long_run_probability_certificate(
 }
 
 /// Write a canonical weighted long-run document; construction grants no verdict.
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 pub fn write_weighted_long_run_probability_certificate(
     document: &WeightedLongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if matches!(
+        document.certificate.optimization,
+        LongRunOptimization::WorkloadMinimum | LongRunOptimization::WorkloadMaximum
+    ) {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     poll(cancel)?;
     let events = Events {
         document: &document.certificate,
         weight: Some(&document.weight),
         text: writer::Text::new(limits, cancel),
-        choices: policy_choices(&document.certificate, limits)?,
+        choices: policy_choices(&document.certificate, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
@@ -907,7 +861,7 @@ fn subject(
                 | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
         )
     ) || !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -1212,10 +1166,11 @@ fn subject(
         &mut |error| issue = Some(error),
     );
     if let Some(error) = stopped.borrow_mut().take() {
-        return Err(error);
+        return Err(error.retain_reference_output(system, cancel));
     }
     if let Some(issue) = issue {
-        return Err(ProbabilityDocumentError::Build(Box::new(issue)));
+        return Err(ProbabilityDocumentError::Build(Box::new(issue))
+            .retain_reference_output(system, cancel));
     }
     let mut graph = graph.map_err(|error| match error {
         ExactProbabilityGraphError::LimitReached => exceeded(
@@ -2084,11 +2039,32 @@ fn check_graph(
 /// drop every action that leaves its state's component, drop states left with
 /// no action, and repeat until nothing changes. Components are ordered by
 /// their least state.
+#[implements("FR-199-AC-6", "FR-921-AC-33")]
 fn maximal_end_components(
     actions: &[Vec<Vec<usize>>],
     cx: &mut Context<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
+    reconstructed_end_components(actions, &mut || cx.work(1))
+}
+
+/// Existing checker MEC refinement over a separately reconstructed timed
+/// graph, charged to the caller's original work scope.
+#[implements("FR-199-AC-6", "FR-921-AC-33")]
+pub(super) fn reconstructed_end_components(
+    actions: &[Vec<Vec<usize>>],
+    work: &mut impl FnMut() -> Result<(), ProbabilityDocumentError>,
+) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let count = actions.len();
+    for state in actions {
+        for action in state {
+            for successor in action {
+                work()?;
+                if *successor >= count {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+            }
+        }
+    }
     let mut alive_state = vec![true; count];
     let mut alive_action = actions
         .iter()
@@ -2100,7 +2076,7 @@ fn maximal_end_components(
         loop {
             let mut again = false;
             for state in 0..count {
-                cx.work(1)?;
+                work()?;
                 if !alive_state[state] {
                     continue;
                 }
@@ -2133,20 +2109,20 @@ fn maximal_end_components(
                     continue;
                 }
                 for &next in successors {
-                    cx.work(1)?;
+                    work()?;
                     edges[state].push(next);
                     reverse[next].push(state);
                 }
             }
         }
         let (component_of, components, _) =
-            super::super::bottom_components(&edges, &reverse, &mut |_| cx.work(1))?;
+            super::super::bottom_components(&edges, &reverse, &mut |_| work())?;
         for state in 0..count {
             if !alive_state[state] {
                 continue;
             }
             for (index, successors) in actions[state].iter().enumerate() {
-                cx.work(1)?;
+                work()?;
                 if alive_action[state][index]
                     && successors
                         .iter()

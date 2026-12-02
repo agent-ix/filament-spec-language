@@ -67,12 +67,14 @@ pub fn measure_objective(
 ) -> Result<MeasureSelection, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     poll(cancel)?;
-    if TemporalProfile::from_identity(claim.profile.identity())
-        != Some(TemporalProfile::EventPositionFalseExtension)
-        || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
-            Err(TimedSubjectRefusal::NoTimedModel { .. })
-        )
+    let timed_profile =
+        TemporalProfile::from_identity(claim.profile.identity()) == Some(TemporalProfile::Timed);
+    let event_position_profile = TemporalProfile::from_identity(claim.profile.identity())
+        == Some(TemporalProfile::EventPositionFalseExtension);
+    let timed_subject = TimedSystem::for_subject(system, &claim.subject);
+    if !(timed_profile && timed_subject.is_ok())
+        && !(event_position_profile
+            && matches!(timed_subject, Err(TimedSubjectRefusal::NoTimedModel { .. })))
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -116,7 +118,7 @@ pub fn measure_objective(
     let threshold = compared.map(|on| match on {
         Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
     });
-    let (kind, window, reward_name) = match measure {
+    let (kind, mut window, reward_name) = match measure {
         Measured::Bounded(BoundedMeasure::Steps { within, .. }) => ("steps", *within, None),
         Measured::Bounded(BoundedMeasure::Accumulate { reward, within, .. }) => {
             ("accumulate", *within, Some(reward))
@@ -129,6 +131,15 @@ pub fn measure_objective(
             }
         }
         Measured::Bounded(_) => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let timed = if timed_profile {
+        let (objective, horizon) =
+            crate::exact_probabilistic::timed_measure_objective(system, claim)
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        window = horizon;
+        Some(objective)
+    } else {
+        None
     };
     let reward = match reward_name {
         Some(name) => Some(reward_objective(
@@ -195,6 +206,7 @@ pub fn measure_objective(
                 .cloned(),
             optimization,
             fairness,
+            timed,
         },
     })
 }
@@ -205,6 +217,7 @@ enum Measured<'a> {
 }
 
 /// FR-196's `[model_node, identifier]` and unit of the claim's reward.
+#[implements("FR-940-AC-39")]
 fn reward_objective(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -213,20 +226,7 @@ fn reward_objective(
     cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<ProbabilityRewardObjective, ProbabilityDocumentError> {
-    let unit = super::reward_admission::reward_unit(system, claim, name, limits, cancel, storage)?;
-    let model = system
-        .source_package()
-        .ok_or(ProbabilityDocumentError::Unsupported)?
-        .graph()
-        .model_roots()
-        .find(|(selection, _)| **selection == claim.subject.package)
-        .map(|(_, node)| node)
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
-    Ok(ProbabilityRewardObjective {
-        model,
-        name: name.clone(),
-        unit,
-    })
+    super::reward_admission::reward_objective(system, claim, name, limits, cancel, storage)
 }
 
 /// FR-196's complete measure product key of a model state: the canonical
