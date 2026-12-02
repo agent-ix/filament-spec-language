@@ -211,7 +211,7 @@ fn reset(
     let mut waiting = vec![false; process.states.len()];
     for (state, source) in original.iter().copied().enumerate() {
         tick(candidate)?;
-        if part.source.active(state(product, source)?) {
+        if part.source.active(self::state(product, source)?) {
             let at = part.mapped[source].ok_or(ProbabilityDocumentError::Malformed)?;
             let ExtRational::Finite(value) = &post.values[at] else {
                 return Err(ProbabilityDocumentError::Malformed.into());
