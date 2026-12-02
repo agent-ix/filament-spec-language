@@ -1799,6 +1799,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
+                        ClauseOutcome::FamilyIncomplete(cause) => Err(Stop::Cause(
+                            PlanStopCause::FamilySemanticIncomplete(cause.clone()),
+                        )),
                         ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)
                         | ClauseOutcome::NotBoolean
