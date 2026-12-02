@@ -557,13 +557,8 @@ impl<'a> SourcePlan<'a> {
                 .fold(Rational::from_integer(Integer::zero()), |sum, step| {
                     let duration = match &time_source.source {
                         fsl_semantics::source::TimeSourceKind::Dense => step.delay().clone(),
-                        fsl_semantics::source::TimeSourceKind::Tick { operation, period } => {
-                            let tick = operation.rsplit("::").next().unwrap_or(operation);
-                            if self.operation_name(step) == Some(tick) {
-                                period.clone()
-                            } else {
-                                Rational::from_integer(Integer::zero())
-                            }
+                        fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+                            self.timed.as_ref()?.tick_of(step.invocation().operation())
                         }
                     };
                     sum.add(&duration)
@@ -1496,13 +1491,14 @@ impl PlanRules for SourcePlan<'_> {
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
         };
         let timed = match &source.source {
-            fsl_semantics::source::TimeSourceKind::Tick { operation, period } => {
-                let tick = operation.rsplit("::").next().unwrap_or(operation);
-                let elapsed = if self.operation_name(step) == Some(tick) {
-                    period.clone()
-                } else {
-                    Rational::from_integer(Integer::zero())
+            fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+                let Some(timed) = self.timed.as_ref() else {
+                    self.fault.get_or_insert_with(|| {
+                        "a timed plan has no resolved timed source".to_owned()
+                    });
+                    return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
                 };
+                let elapsed = timed.tick_of(step.invocation().operation());
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
             }
             fsl_semantics::source::TimeSourceKind::Dense => {
