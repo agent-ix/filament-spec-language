@@ -679,3 +679,70 @@ fn sort_rows(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{Cancel, PathSegment};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-531-AC-65", "FR-531-AC-68")]
+    fn only_explicit_omissions_exclude_original_roots_and_written_aliases_win() {
+        let cancel = Cancel::new();
+        let mut budget = crate::emit::UseEmissionBudget::new(crate::EmitLimits::fixture(), &cancel);
+        let keys = [
+            ("pkg", "kept"),
+            ("pkg", "gone"),
+            ("foreign", "gone"),
+            ("pkg", "other"),
+        ]
+        .map(|(package, alias)| {
+            NodeKey::new(package, vec![PathSegment::Text(alias.into())], 0).unwrap()
+        });
+        let mut order = SourceUseKeyOrder::new();
+        let classes = keys
+            .iter()
+            .map(|key| {
+                order
+                    .class(key, &mut budget, SourceUseLocus::Root(0))
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let locus = SourceUseLocus::Root(0);
+        let mut index = Vec::new();
+        insert_canonical(&mut index, classes[0], 7, &mut budget, locus).unwrap();
+        insert_omitted(&mut index, classes[0], &mut budget, locus).unwrap();
+        insert_omitted(&mut index, classes[1], &mut budget, locus).unwrap();
+        assert_eq!(
+            published_position(&index, classes[0], &mut budget, locus).unwrap(),
+            Some(7)
+        );
+        assert_eq!(
+            published_position(&index, classes[1], &mut budget, locus).unwrap(),
+            None
+        );
+        assert!(
+            matches!(
+                canonical_position(&index, classes[1], &mut budget, locus),
+                Err(EmitRefusal::UseLocationInvariant { .. })
+            ),
+            "applications require Written"
+        );
+        for class in &classes[2..] {
+            assert!(
+                matches!(
+                    published_position(&index, *class, &mut budget, locus),
+                    Err(EmitRefusal::UseLocationInvariant { .. })
+                ),
+                "package and alias identities remain exact"
+            );
+        }
+        insert_canonical(&mut index, classes[1], 11, &mut budget, locus).unwrap();
+        insert_omitted(&mut index, classes[1], &mut budget, locus).unwrap();
+        assert_eq!(
+            published_position(&index, classes[1], &mut budget, locus).unwrap(),
+            Some(11)
+        );
+    }
+}

@@ -35,8 +35,11 @@ pre Qs using P on Order::measure { self.total >= 0 }
 invariant Sized using P on Order at current { self.measure(0) >= 0 }
 ";
 
+const SOURCE_POPULATION_CLAUSE: &str =
+    "invariant V4 using P on Order at current { forall(o in orders : deref(o).total >= 0) }\n";
+
 /// S, S-R and S-P emit the source-owned object declarations.
-#[trace("FR-569-AC-6", "TC-1408")]
+#[trace("FR-569-AC-6", "FR-569-AC-11", "FR-531-AC-65", "TC-1408")]
 #[test]
 fn fixtures_s_s_r_and_s_p_emit_source_objects() {
     let variants = [
@@ -45,11 +48,7 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
             "S-R",
             "pre Qs2 using P on Sub::measure { self.total >= 1 }\n".to_owned(),
         ),
-        (
-            "S-P",
-            "invariant V4 using P on Order at current { forall(o in orders : deref(o).total >= 0) }\n"
-                .to_owned(),
-        ),
+        ("S-P", SOURCE_POPULATION_CLAUSE.to_owned()),
     ];
     for (name, extra) in variants {
         let text = format!("{HEADER}{S}{extra}");
@@ -73,6 +72,70 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
         source_object_node(&wire, "Order");
         source_object_node(&wire, "Sub");
         source_object_node(&wire, "Shape");
+        if name == "S-P" {
+            let population = nodes(&wire)
+                .iter()
+                .find(|node| {
+                    node["node_tag"] == "relation"
+                        && node["semantic_form"] == "population"
+                        && node["declaration"]["qualified_name"] == json!(["orders"])
+                })
+                .expect("the original source population is published");
+            assert_eq!(population["owner"]["kind"], "source");
+            assert_eq!(
+                population["occurrences"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|origin| origin["role"] == "declaration")
+                    .count(),
+                1
+            );
+            let clause = package
+                .graph()
+                .state_clauses()
+                .iter()
+                .find(|clause| clause.name() == "V4")
+                .expect("the original V4 clause");
+            let original = serde_json::to_value(node_id(clause.identity())).unwrap();
+            assert!(
+                nodes(&wire).iter().any(|node| node["node_id"] == original),
+                "V4 is Written"
+            );
+            let claim = wire["claim_names"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| {
+                    row["declaration"] == original
+                        && row["name"] == "V4"
+                        && row["occurrence"]["role"] == "claim"
+                })
+                .expect("the original V4 own claim row");
+            assert!(
+                wire["checked_term_data"]["use_locations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| {
+                        row["root"]["declaration"] == original
+                            && row["root"]["occurrence"] == claim["occurrence"]["ordinal"]
+                            && row["root"]["slot"]["kind"] == "state_condition"
+                    }),
+                "V4 has its complete consuming channel"
+            );
+            assert!(
+                matches!(
+                    CheckedPackageV2::read(
+                        emission.package().bytes(),
+                        CheckedPackageReadLimits::bounded(),
+                        emission.evidence()
+                    ),
+                    CheckedPackageV2ReadResult::Admitted(_)
+                ),
+                "strict admission checks complete provenance"
+            );
+        }
     }
 }
 
@@ -2977,4 +3040,147 @@ fn fixture_s_regions_and_rows_follow_the_owner_walk_numbering() {
         outside > 0,
         "fixture S has body-location rows of an effective precondition"
     );
+}
+
+#[trace("FR-569-AC-11", "FR-531-AC-65", "FSpec-FR-322-AC-52")]
+#[test]
+fn source_population_declaration_retains_its_defining_unit_and_original_name_once() {
+    let primary = format!("{HEADER}function unrelated(): Integer pure {{ 1 }}\n");
+    let later = format!(
+        "{HEADER}// café 🦀 before the original population\n{S}{SOURCE_POPULATION_CLAUSE}{}",
+        SOURCE_POPULATION_CLAUSE.replacen("V4", "V5", 1)
+    );
+    let expected_start = later.find("population orders").unwrap() + "population ".len();
+    let mut first_bytes = None;
+    for reversed in [false, true] {
+        let mut units = [
+            ("a-primary", primary.as_str()),
+            ("z-population", later.as_str()),
+        ]
+        .into_iter()
+        .map(|(identity, text)| {
+            let parsed = fsl_cst::parse(
+                &fsl_cst::ParserContext::new(),
+                fsl_foundation::SourceIdentity::new("agent-ix", identity),
+                "population.native",
+                text.as_bytes(),
+                fsl_cst::Limits::default(),
+            )
+            .expect("original unit parses");
+            assert!(parsed.diagnostics().is_empty());
+            (
+                parsed.source().reference().clone(),
+                fsl_forms::build_unit(&parsed).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+        if reversed {
+            units.reverse();
+        }
+        let inputs =
+            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let selections = units
+            .iter()
+            .map(|(_, unit)| unit.selections().models.as_slice())
+            .collect::<Vec<_>>();
+        let selected = fsl_semantics::model::intake::admit_units_with_cancel(
+            &selections,
+            &inputs,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap();
+        let mut declarations = PackageDeclarations::assemble_units(
+            "pkg".into(),
+            units,
+            selected,
+            Vec::new(),
+            fsl_semantics::check::AssemblyLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap();
+        let pending = declarations.link_dispatch(Default::default()).unwrap();
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
+        let package = CheckedPackage::link(graph);
+        let emission = emit_checked(&package).expect("both original population reads emit");
+        assert!(matches!(
+            CheckedPackageV2::read(
+                emission.package().bytes(),
+                CheckedPackageReadLimits::bounded(),
+                emission.evidence()
+            ),
+            CheckedPackageV2ReadResult::Admitted(_)
+        ));
+        let wire = wire(&emission);
+        let population = nodes(&wire)
+            .iter()
+            .find(|node| {
+                node["node_tag"] == "relation"
+                    && node["semantic_form"] == "population"
+                    && node["declaration"]["qualified_name"] == json!(["orders"])
+            })
+            .expect("the genuine source population");
+        assert_eq!(population["owner"]["identity"], "z-population");
+        assert_eq!(
+            population["occurrences"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|origin| origin["role"] == "declaration")
+                .count(),
+            1
+        );
+        let region = &wire["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["node_id"] == population["node_id"]
+                    && row["role"] == "declaration"
+                    && row["ordinal"] == 0
+            })
+            .unwrap()["regions"];
+        assert_eq!(region.as_array().unwrap().len(), 1);
+        assert_eq!(region[0]["source"]["identity"], "z-population");
+        assert_eq!(region[0]["start"], expected_start);
+        assert_eq!(region[0]["end"], expected_start + "orders".len());
+        assert_eq!(
+            &later.as_bytes()[expected_start..expected_start + "orders".len()],
+            b"orders"
+        );
+        let mut without_declaration =
+            serde_json::from_slice::<Value>(emission.package().bytes()).unwrap();
+        let raw_population = without_declaration["semantic_graph"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|node| node["node_tag"] == "relation" && node["semantic_form"] == "population")
+            .unwrap();
+        raw_population
+            .as_object_mut()
+            .unwrap()
+            .remove("declaration");
+        let bytes = quire_canonical::to_vec(&without_declaration, ceiling().canonical()).unwrap();
+        assert!(
+            matches!(
+                CheckedPackageV2::read(
+                    &bytes,
+                    CheckedPackageReadLimits::bounded(),
+                    emission.evidence()
+                ),
+                CheckedPackageV2ReadResult::Refused(_)
+            ),
+            "a real declaration occurrence requires its declaration"
+        );
+        if let Some(expected) = &first_bytes {
+            assert_eq!(emission.package().bytes(), expected);
+        }
+        first_bytes = Some(emission.package().bytes().to_vec());
+    }
 }
