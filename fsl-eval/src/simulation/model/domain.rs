@@ -26,6 +26,8 @@ use arrangements_impl::arrangements;
 use arrangements_impl::arrangements_multiply_step;
 #[path = "domain/gcd_step.rs"]
 mod gcd_step_impl;
+use gcd_step_impl::greatest_common_divisor;
+#[cfg(any(test, kani))]
 use gcd_step_impl::greatest_common_divisor_step;
 
 /// Selector maxima authenticated by a timed subject's live-clock bound.
@@ -2448,18 +2450,6 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
         }
         _ => u128::MAX,
     }
-}
-
-#[inline(always)]
-#[implements("FR-120-AC-26", "FR-120-AC-28")]
-fn greatest_common_divisor(mut left: u128, mut right: u128) -> u128 {
-    #[cfg_attr(kani, kani::loop_invariant(left > 0 || right > 0))]
-    #[cfg_attr(kani, kani::loop_decreases(right))]
-    while right != 0 {
-        assert!(right > 0);
-        (left, right) = greatest_common_divisor_step(left, right);
-    }
-    left
 }
 
 #[cfg(kani)]
