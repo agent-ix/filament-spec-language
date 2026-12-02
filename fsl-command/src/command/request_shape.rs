@@ -920,4 +920,46 @@ mod tests {
         let wrong = serde_json::from_str::<Probe>(r#"{"needed":"x"}"#).unwrap_err();
         assert!(!is_missing_member(&wrong));
     }
+
+    /// The public evidence example must bind against the package re-derived
+    /// from the source and model it names before reaching FR-1022's pending
+    /// capability result.
+    #[test]
+    #[ix_trace_rs::trace("FR-1047-AC-7")]
+    fn evidence_example_binds_to_its_rederived_counter_package() {
+        use crate::command::{ExportSelection, RequestOverrides, RunLimits};
+
+        const PROGRAM: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile m = "filament.model.complete/v1";
+model Queue = "test/counter";
+pre SpaceAvailable using v on Queue::Counter::inc { self.value < 2 }
+post AppendOne using v on Queue::Counter::inc {
+  pre(self.value) < 2 and self.value = pre(self.value) + 1
+}
+invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
+"#;
+        let text =
+            super::super::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("unit.native"), PROGRAM).unwrap();
+        std::fs::write(
+            directory.path().join("counter.json"),
+            include_bytes!("../../../tests/fixtures/cli-contract/counter.semantic-ir.json"),
+        )
+        .unwrap();
+        let path = directory.path().join("request.json");
+        std::fs::write(&path, text).unwrap();
+
+        let result = super::super::export_with_limits_and_overrides(
+            &path,
+            ExportSelection::Evidence,
+            RunLimits::default(),
+            &RequestOverrides::default(),
+        )
+        .unwrap();
+        let document = serde_json::to_value(result.outcome.unwrap()).unwrap();
+        assert_eq!(result.exit_code, 21, "{document}");
+        assert_eq!(document["diagnostics"][0]["cause"], "unimplemented-meaning");
+    }
 }
