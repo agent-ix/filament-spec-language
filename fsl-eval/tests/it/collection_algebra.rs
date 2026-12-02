@@ -653,7 +653,6 @@ fn formed_occurrences_outside_the_element_type_refuse_at_their_index() {
 mod checked {
     use super::*;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use filament_semantic_value::incomplete::IncompleteCoded;
     use filament_semantic_value::object_closure::ObjectClosure;
     use filament_semantic_value::semantic_node::SemanticGraphCause;
     use fsl_eval::value::CheckedPackageEvaluation;
