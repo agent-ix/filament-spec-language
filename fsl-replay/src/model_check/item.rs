@@ -71,12 +71,12 @@ pub enum ModelCheckItem<'a> {
 /// invariant is named by its claim occurrence alone; the checker reads the
 /// clause, builds its letters and reads the invariant's name from the
 /// checked package with its own code.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CheckItem {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CheckItemData<C, N, O> {
     /// An authored temporal clause, by its `claim` occurrence.
     Clause {
         /// The clause node's `claim` occurrence.
-        claim: filament_semantic_value::provenance::OccurrenceKey,
+        claim: C,
     },
     /// FR-124's derived deadlock-freedom item.
     DeadlockFreedom,
@@ -86,9 +86,9 @@ pub enum CheckItem {
     /// occurrence.
     Invariant {
         /// The `invariant` state clause's `state_clause` node.
-        node: filament_exact::NodeKey,
+        node: N,
         /// The declaration's `claim` occurrence of the node.
-        claim: filament_exact::Origin,
+        claim: O,
     },
     /// FR-730's invariant obligation for one checked protocol repeat.
     LoopInvariant {
@@ -100,6 +100,53 @@ pub enum CheckItem {
         /// The checked repeat node.
         repeat: ProtocolNodeId,
     },
+}
+
+/// A model certificate request's borrowed item identity.
+pub type CheckItem<'a> = CheckItemData<
+    &'a filament_semantic_value::provenance::OccurrenceKey,
+    &'a filament_exact::NodeKey,
+    &'a filament_exact::Origin,
+>;
+
+/// A protocol certificate request's owned item identity.
+pub type OwnedCheckItem = CheckItemData<
+    filament_semantic_value::provenance::OccurrenceKey,
+    filament_exact::NodeKey,
+    filament_exact::Origin,
+>;
+
+impl CheckItem<'_> {
+    /// Retain the same identity without borrowing its caller's claim storage.
+    pub fn into_owned(self) -> OwnedCheckItem {
+        match self {
+            Self::Clause { claim } => OwnedCheckItem::Clause {
+                claim: claim.clone(),
+            },
+            Self::Invariant { node, claim } => OwnedCheckItem::Invariant {
+                node: node.clone(),
+                claim: claim.clone(),
+            },
+            Self::DeadlockFreedom => OwnedCheckItem::DeadlockFreedom,
+            Self::RaceFreedom => OwnedCheckItem::RaceFreedom,
+            Self::LoopInvariant { repeat } => OwnedCheckItem::LoopInvariant { repeat },
+            Self::LoopTermination { repeat } => OwnedCheckItem::LoopTermination { repeat },
+        }
+    }
+}
+
+impl OwnedCheckItem {
+    /// Borrow the identity's stored members.
+    pub fn as_ref(&self) -> CheckItem<'_> {
+        match self {
+            Self::Clause { claim } => CheckItem::Clause { claim },
+            Self::Invariant { node, claim } => CheckItem::Invariant { node, claim },
+            Self::DeadlockFreedom => CheckItem::DeadlockFreedom,
+            Self::RaceFreedom => CheckItem::RaceFreedom,
+            Self::LoopInvariant { repeat } => CheckItem::LoopInvariant { repeat: *repeat },
+            Self::LoopTermination { repeat } => CheckItem::LoopTermination { repeat: *repeat },
+        }
+    }
 }
 
 /// The `invariant` state clause an invariant item decides (FR-951): its

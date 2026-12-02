@@ -288,7 +288,7 @@ impl<'a> ClauseSubject<'a> {
                             temporal_clock_selections: &subject.selections,
                             subject: certificate_subject,
                             item: fsl_replay::CheckItem::Clause {
-                                claim: (&certificate_claim).clone(),
+                                claim: &certificate_claim,
                             },
                             smt_encoding: subject
                                 .temporal
@@ -1043,7 +1043,7 @@ impl<'a> PackageClauseSubject<'a> {
                             temporal_clock_selections: &[],
                             subject: certificate_subject,
                             item: fsl_replay::CheckItem::Clause {
-                                claim: (&subject.occurrence).clone(),
+                                claim: &subject.occurrence,
                             },
                             smt_encoding: subject
                                 .temporal

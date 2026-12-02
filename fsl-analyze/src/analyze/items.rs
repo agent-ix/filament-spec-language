@@ -931,7 +931,7 @@ pub fn derived_protocol_item<'a, S>(
         | (ObligationKind::RaceFreedom { models }, ItemKind::RaceFreedom) => models,
         (ObligationKind::ProtocolLoopInvariant { models, repeat }, ItemKind::LoopInvariant) => {
             if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, fsl_replay::CheckItem::LoopInvariant { repeat: found } if found == *repeat)
+                || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopInvariant { repeat: found } if found == *repeat)
             {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
@@ -939,7 +939,7 @@ pub fn derived_protocol_item<'a, S>(
         }
         (ObligationKind::ProtocolLoopTermination { models, repeat }, ItemKind::LoopTermination) => {
             if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, fsl_replay::CheckItem::LoopTermination { repeat: found } if found == *repeat)
+                || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopTermination { repeat: found } if found == *repeat)
             {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
@@ -962,15 +962,16 @@ pub fn derived_protocol_item<'a, S>(
         (
             fsl_replay::CheckItem::DeadlockFreedom,
             ItemKind::DeadlockFreedom
-        ) | (fsl_replay::CheckItem::RaceFreedom, ItemKind::RaceFreedom)
-            | (
-                fsl_replay::CheckItem::LoopInvariant { .. },
-                ItemKind::LoopInvariant
-            )
-            | (
-                fsl_replay::CheckItem::LoopTermination { .. },
-                ItemKind::LoopTermination
-            )
+        ) | (
+            fsl_replay::OwnedCheckItem::RaceFreedom,
+            ItemKind::RaceFreedom
+        ) | (
+            fsl_replay::CheckItem::LoopInvariant { .. },
+            ItemKind::LoopInvariant
+        ) | (
+            fsl_replay::CheckItem::LoopTermination { .. },
+            ItemKind::LoopTermination
+        )
     );
     if !decides(&item.request.item)
         || !certificate_decides

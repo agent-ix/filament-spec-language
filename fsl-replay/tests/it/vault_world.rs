@@ -902,7 +902,7 @@ mod tp4 {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
             item: fsl_replay::CheckItem::Clause {
-                claim: (world.temporal_claim()).clone(),
+                claim: world.temporal_claim(),
             },
             smt_encoding: Default::default(),
         }
@@ -2155,7 +2155,7 @@ mod tp4 {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
             item: fsl_replay::CheckItem::Clause {
-                claim: (world.temporal_claim()).clone(),
+                claim: world.temporal_claim(),
             },
             smt_encoding: Default::default(),
         };
@@ -2233,7 +2233,7 @@ mod tp4 {
                 temporal_clock_selections: &[],
                 subject: self.world.checked_subject(),
                 item: fsl_replay::CheckItem::Clause {
-                    claim: (self.world.temporal_claim()).clone(),
+                    claim: self.world.temporal_claim(),
                 },
                 smt_encoding: Default::default(),
             }
@@ -2547,7 +2547,7 @@ mod en1_closure_certificate {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
             item: fsl_replay::CheckItem::Clause {
-                claim: (world.temporal_claim()).clone(),
+                claim: world.temporal_claim(),
             },
             smt_encoding: Default::default(),
         }

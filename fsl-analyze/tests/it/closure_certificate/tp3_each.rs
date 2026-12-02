@@ -546,9 +546,7 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
     let foreign = fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
     let request = each.request_with(
         &world,
-        fsl_replay::CheckItem::Clause {
-            claim: (&foreign).clone(),
-        },
+        fsl_replay::CheckItem::Clause { claim: &foreign },
         UNLIMITED,
     );
     match check_closure(

@@ -51,10 +51,10 @@ impl<'i> SmtQuerySubject<ModelCheckItem<'i>> for ModelSubject<'_> {
     }
 }
 
-impl SmtQuerySubject<CheckItem> for CheckedSubject<'_> {
+impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
     fn encode_query(
         &self,
-        item: CheckItem,
+        item: CheckItem<'i>,
         kind: SmtQueryKind,
         limits: &SmtEncodingLimits,
     ) -> Result<Vec<u8>, SmtEncodingRefusal> {

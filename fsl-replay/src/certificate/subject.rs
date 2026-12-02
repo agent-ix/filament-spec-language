@@ -254,7 +254,7 @@ pub(crate) fn own_clause<'p>(
 /// As [`own_clause`].
 pub(crate) fn own_item_clause<'p>(
     package: &SubjectPackage<'p>,
-    item: &CheckItem,
+    item: &CheckItem<'_>,
 ) -> Result<Option<OwnClause<'p>>, ItemRefusal> {
     match item {
         CheckItem::Clause { claim } => own_clause(package, claim).map(Some),
@@ -305,7 +305,7 @@ pub(crate) fn own_invariant<'i>(
 /// As [`own_invariant`], or a fault when a clause item comes without its
 /// clause.
 pub(crate) fn own_item<'s>(
-    item: &CheckItem,
+    item: &CheckItem<'_>,
     clause: Option<(&'s CheckedTemporalClause, &'s dyn ModelLetters)>,
     input: &'s ModelCheckInput<'_>,
 ) -> Result<ModelCheckItem<'s>, ItemRefusal> {
@@ -522,12 +522,7 @@ mod tests {
             ))
         ));
         assert!(matches!(
-            own_item_clause(
-                &handle,
-                &CheckItem::Clause {
-                    claim: (&claim).clone()
-                }
-            ),
+            own_item_clause(&handle, &CheckItem::Clause { claim: &claim }),
             Err(ItemRefusal::ClauseRoot(
                 ClauseRootRefusal::Undeclared { .. }
             ))

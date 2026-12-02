@@ -5654,9 +5654,7 @@ fn closure_path_reemits_in(library: &str) {
             proof_bounds: Vec::new(),
         },
         temporal_clock_selections: selections,
-        item: CheckItem::Clause {
-            claim: (&claim).clone(),
-        },
+        item: CheckItem::Clause { claim: &claim },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
     };
     let certificate = ClosureCertificate { states: Vec::new() };

@@ -209,7 +209,7 @@ pub struct CertificateRequest<'a> {
     pub temporal_clock_selections: &'a [TemporalClockSelection],
     /// The item, by its claim occurrence: the checker reads the clause or
     /// the invariant's name and builds the letters itself.
-    pub item: CheckItem,
+    pub item: CheckItem<'a>,
     /// The encoding limits used by the backend for this item's queries
     /// (FR-315); certificate checks rebuild queries under these same limits.
     pub smt_encoding: SmtEncodingLimits,
@@ -438,7 +438,7 @@ pub struct ProtocolCertificateRequest<'a> {
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
     pub temporal_clock_selections: &'a [TemporalClockSelection],
     /// The item.
-    pub item: CheckItem,
+    pub item: crate::model_check::item::OwnedCheckItem,
     /// The `max_store_buffer` the run used; `None` for the default 4
     /// (FR-225).
     pub max_store_buffer: Option<u64>,
@@ -536,10 +536,15 @@ fn check_protocol(
         request.max_messages,
     ) {
         SubjectMemory::Sc => {
-            let system = new_protocol_system(model, subject, Sc, loop_proof_target(&request.item))
-                .map_err(ClosureRefusal::Protocol)?
-                .with_max_live_instances(live_instances)
-                .with_cycle_keys(BTreeSet::new());
+            let system = new_protocol_system(
+                model,
+                subject,
+                Sc,
+                loop_proof_target(&request.item.as_ref()),
+            )
+            .map_err(ClosureRefusal::Protocol)?
+            .with_max_live_instances(live_instances)
+            .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
                 system.model(),
@@ -559,10 +564,15 @@ fn check_protocol(
                 member: MemoryBoundMember::MaxStoreBuffer,
                 value: tso.max_store_buffer(),
             };
-            let system = new_protocol_system(model, subject, tso, loop_proof_target(&request.item))
-                .map_err(ClosureRefusal::Protocol)?
-                .with_max_live_instances(live_instances)
-                .with_cycle_keys(BTreeSet::new());
+            let system = new_protocol_system(
+                model,
+                subject,
+                tso,
+                loop_proof_target(&request.item.as_ref()),
+            )
+            .map_err(ClosureRefusal::Protocol)?
+            .with_max_live_instances(live_instances)
+            .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
                 system.model(),
@@ -582,10 +592,15 @@ fn check_protocol(
                 member: MemoryBoundMember::MaxMessages,
                 value: ra.max_messages(),
             };
-            let system = new_protocol_system(model, subject, ra, loop_proof_target(&request.item))
-                .map_err(ClosureRefusal::Protocol)?
-                .with_max_live_instances(live_instances)
-                .with_cycle_keys(BTreeSet::new());
+            let system = new_protocol_system(
+                model,
+                subject,
+                ra,
+                loop_proof_target(&request.item.as_ref()),
+            )
+            .map_err(ClosureRefusal::Protocol)?
+            .with_max_live_instances(live_instances)
+            .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
                 system.model(),
@@ -628,7 +643,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
     }
 }
 
-fn loop_proof_target(item: &CheckItem) -> Option<ProtocolLoopProofTarget> {
+fn loop_proof_target(item: &CheckItem<'_>) -> Option<ProtocolLoopProofTarget> {
     match item {
         CheckItem::LoopInvariant { repeat } => Some(ProtocolLoopProofTarget {
             repeat: *repeat,
@@ -655,14 +670,14 @@ fn check_protocol_system<S: SubjectSystem>(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let clause = own_item_clause(&request.subject.model.package, &request.item)?;
+    let clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
     let letters = clause
         .as_ref()
         .map(|clause| clause.letters(model))
         .transpose()
         .map_err(|_| fault("the-checked-clause-has-letters"))?;
     let item = own_item(
-        &request.item,
+        &request.item.as_ref(),
         clause
             .as_ref()
             .zip(letters.as_ref())

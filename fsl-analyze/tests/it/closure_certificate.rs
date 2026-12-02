@@ -175,7 +175,7 @@ impl World {
     fn request_for<'w>(
         &'w self,
         package: &'w CheckedPackage,
-        item: CheckItem,
+        item: CheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
         CertificateRequest {
@@ -319,7 +319,7 @@ impl Invariant {
         world.request_for(
             &self.package,
             CheckItem::Clause {
-                claim: (self.identity.occurrence()).clone(),
+                claim: self.identity.occurrence(),
             },
             meter,
         )
@@ -329,7 +329,7 @@ impl Invariant {
     pub(crate) fn request_with<'w>(
         &'w self,
         world: &'w World,
-        item: CheckItem,
+        item: CheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
         world.request_for(&self.package, item, meter)
@@ -767,7 +767,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     let foreign_occurrence =
         fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
     let foreign_claim = CheckItem::Clause {
-        claim: (&foreign_occurrence).clone(),
+        claim: &foreign_occurrence,
     };
     let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let unresolved = ClauseRootRefusal::Undeclared {

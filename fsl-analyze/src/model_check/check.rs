@@ -250,16 +250,14 @@ impl<'a> ModelCheckRequest<'a> {
     pub fn check_item<'i>(
         item: &ModelCheckItem<'i>,
         claim: Option<&'i OccurrenceKey>,
-    ) -> Option<fsl_replay::CheckItem> {
+    ) -> Option<fsl_replay::CheckItem<'i>> {
         Some(match *item {
-            ModelCheckItem::Clause { .. } => fsl_replay::CheckItem::Clause {
-                claim: (claim?).clone(),
-            },
+            ModelCheckItem::Clause { .. } => fsl_replay::CheckItem::Clause { claim: claim? },
             ModelCheckItem::DeadlockFreedom => fsl_replay::CheckItem::DeadlockFreedom,
             ModelCheckItem::RaceFreedom => fsl_replay::CheckItem::RaceFreedom,
             ModelCheckItem::Invariant { clause } => fsl_replay::CheckItem::Invariant {
-                node: clause.node.clone(),
-                claim: clause.claim.clone(),
+                node: clause.node,
+                claim: clause.claim,
             },
             ModelCheckItem::LoopInvariant { repeat } => {
                 fsl_replay::CheckItem::LoopInvariant { repeat }
@@ -1338,7 +1336,7 @@ pub fn protocol_certificate_request<'a>(
         }
         _ => None,
     };
-    let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?;
+    let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
     Some(fsl_replay::ProtocolCertificateRequest {
         subject: fsl_replay::ProtocolCheckSubject {
             model: crate::analyze::checked_model_subject(&subject.model)?,

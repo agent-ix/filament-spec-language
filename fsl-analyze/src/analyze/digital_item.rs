@@ -130,9 +130,7 @@ pub(super) fn digital_clause_item<'a>(
                 let certificate = CertificateRequest {
                     temporal_clock_selections: &[],
                     subject,
-                    item: fsl_replay::CheckItem::Clause {
-                        claim: (&claim).clone(),
-                    },
+                    item: fsl_replay::CheckItem::Clause { claim: &claim },
                     smt_encoding: form.smt_encoding.unwrap_or_default(),
                 };
                 let record = settle_model_check(
