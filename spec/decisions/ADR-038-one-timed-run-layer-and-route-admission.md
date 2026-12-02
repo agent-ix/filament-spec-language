@@ -144,11 +144,12 @@ theorem: FSpec FR-421 puts every mixed claim on regions, including an
 infinite expected elapsed value. A mixed infinity requires the independent
 region construction; while unavailable it stops typed `Incomplete`, never
 a verdict borrowed from a digital workload exemption. Legitimately admitted
-Free/Given digital infinity cases retain their existing route. Other
-free-delay races whose finite value
-depends on the chosen delay require the priced region construction MP below;
-until it is built they stop typed `Incomplete`. FSpec FR-421 admits no
-blanket `unsupported` exception for a finite mixed-discrete subject.
+Free/Given digital infinity cases retain their existing route. Mixed races
+whose finite expected elapsed value depends on the chosen delay require an
+independently established region
+abstraction; this construction does not provide it, so they stop typed
+`Incomplete`. FSpec FR-421 admits no blanket `unsupported` exception for a
+finite mixed-discrete subject.
 FR-203-AC-17 remains a digital-state refusal; it does not establish a mixed
 route or excuse a required region verdict. For every-scheduler claims, each
 scheduler chooses free delays and EN-5 computes the minimum and maximum.
@@ -403,67 +404,17 @@ introduced. An omitted action summarizes zero only for an independently
 established inactive divergent stay. Nonmixed LC4 exit recipes retain their
 existing interpretation.
 
-**MP (priced mixed rows).** Proposed conditional argument, not a checked
-theorem. M alone establishes no expected-time reward. The priced route
-requires all premises below; until they are established the affected form
-stops typed Incomplete, without a representative/grid value.
-
-1. The live clocks have rate 1, reset effects and all delay supports have
-   rational constants in one plain LCD, constraints are diagonal-free, the
-   initial scaled valuation is integral, and the finite reachable source
-   control/clock universe is established. No authored fairness is covered
-   by this argument. Given draws are fresh as in M. Their conditioned
-   probabilities and the complete future operation-outcome laws are
-   constant within each selected strict joint class. Corner selection
-   follows the given draw but precedes those future outcomes.
-2. For every source semantic region and boundary corner, every nonempty
-   winning joint-class cell is checked **before** taking its closure.
-   Its affine reset images retain the actual region and strict/tie label.
-   The independent enumerators establish all compatible extreme points and
-   unbounded rays of this feasible common-delay cell; they do not replace
-   its law by an endpoint singleton's law. FR-922's common-delay test and
-   reset/carry images are necessary parts of this premise. Merely listing
-   corners of a target region does not establish cell coverage.
-3. A row alternative is (g,a,c), with selected corner c of the winning
-   model-plus-w region. Its reward is c.w/plain_scale. Every complete
-   alternative has mass P(g), and the full operator is
-   `sum_g P(g) opt_(a,c) [reward(c)+E[V(post)]]`. The existing private
-   row evaluator normalizes each choice once; distinct corners are choices,
-   not repeated full-mass outcomes. Transient w has source value 0 and is
-   removed before the actual operation's post boundary key.
-
-On one fixed labeled cell, interpolate a continuation potential affinely on
-each target region closure and apply the actual affine reset maps. Its
-one-step priced Bellman expression is affine in the feasible source/time
-coordinates: probabilities are constant and elapsed reward is linear.
-Consequently a required Bellman inequality holds throughout that cell if it
-holds at every feasible extreme point and on every recession ray. This
-proves a certificate bound under premise 2; strict faces are approached from
-the original cell and never acquire another cell's tie/outcome law.
-
-For equality with the dense infimum/supremum, a second premise is required:
-every selected proper finite corner policy must lift to legal rational
-interior policies with the same complete kernels and arbitrarily small
-expected cost error. For an absorbing finite policy after source pruning,
-the normalized chain has finite expected visits N. Compatible interior
-approximants with per-visit error at most epsilon/N then give total error
-at most epsilon. Exact ties use equal interior times; strict orders use
-strictly ordered times. Resets map the approached corner by the real effect,
-not by resetting the semantic region to the boundary singleton. This lift
-must be established for the composed cells, not inferred from one edge or
-from passing hand vectors. An excluded endpoint is an unattained bound and
-not a concrete witness.
-
-The finite-visit argument says nothing about an unpruned nonprogressive
-component, an improper policy, target nonreachability or an unbounded delay
-ray. Those are classified on the complete original source by FR-198's
-admissibility, infinity and normalized-exit rules before applying it.
-Saturation cannot turn a legal unbounded wait into a finite cap reward.
-If either full cell/ray coverage or the proper-policy lift is not
-established for the actual construction, the priced route remains unbuilt
-for that shape. No checked general priced-race theorem is claimed here.
-FR-922-AC-15/16 and FR-196-AC-32 are falsifiers for the basic open-cell,
-endpoint-law and row-mass obligations, not substitutes for those premises.
+**MP (mixed expected-elapsed boundary).** Outside this construction.
+M and MQ preserve the unpriced race kernel and quantile terminal transform;
+a joint class alone does not price an open interval's elapsed time. The
+current mixed MeanTime route remains unbuilt and stops typed
+`Incomplete`, including a delay-independent infinity for which no separate
+region argument has been established. It does not borrow a digital value.
+The existing timed-consolidation ownership retains the expected-time
+abstraction, its boundary/ray coverage and concrete policy-lifting proof,
+and the independent checker as follow-up work. This mixed-race extension
+adds no priced row wire member, priced acceptance vector or checked pricing
+theorem.
 
 ### Later-activation elapsed quantiles
 

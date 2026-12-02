@@ -85,33 +85,6 @@ unsound, and the checker rejects a certificate that states it.
   states paired with corners, each delay edge carrying the exact elapsed time
   between corners, whose minimum and maximum are the dense infimum and
   supremum.
-- For a mixed race, the state SHALL retain its semantic region and source
-  corner separately. After the given draw, each free joint class SHALL have
-  FR-196's distinct selected-corner row alternatives. A selected corner
-  SHALL be a vertex of the closure of the winning region augmented with
-  the private race timer `w`, in plain LCD units. All nonsaturated model
-  coordinates SHALL advance from the source corner by the same nonnegative
-  amount, and that amount SHALL equal `w`'s coordinate, its source value 0.
-  Newly saturated coordinates constrain the minimum delay as the existing
-  corner primitive does. The elapsed reward SHALL be that amount divided
-  by the plain LCD scale; an interior representative SHALL NOT price it.
-  Applying the actual operation effects to the model coordinates and
-  removing `w` SHALL give the post corner; each side derives this image
-  independently, including FR-922-AC-14's reset/carry precedence.
-- The semantic region, free-identity order and exact-tie law SHALL remain
-  the chosen class's even where its corner lies on another region's
-  boundary. A closure corner SHALL NOT enable an excluded strict-guard
-  operation or replace a strict winner with an endpoint tie. The choice of
-  corner SHALL precede all random outcomes of the chosen operation and
-  SHALL preserve their complete support and probabilities.
-- Priced class enumeration SHALL justify ADR-038 MP's closure premises
-  before issuing numeric evidence. Nonprogressive components, target
-  nonreachability and unbounded positive-time waiting SHALL be classified
-  on the original source continuation, not on an absorbed objective. An
-  unbounded legal delay ray SHALL NOT be truncated to the race timer's cap
-  and reported as a finite supremum. If a required priced premise or ray
-  treatment is unavailable, the item SHALL stop typed `Incomplete` without
-  a numeric certificate. Actual resource limits retain their named stop.
 - Interim, until the symbolic region MDP of ADR-038 RL-3 replaces it
   (QSL-3495): a claim whose reason for the region route is a strict constraint
   (`Region(Strict)` in the route admission table) SHALL be decided by the
@@ -240,9 +213,6 @@ a qualified old-coordinate source or reset cannot be invented as zero.
 | FR-922-AC-12 | In FR-204-AC-41, A delays tending to 1 from above and B=1 realize the long-run lower value 1/2 under the reset-epsilon recipe; A=3,B=1 realize maximum 3/4 under fixed/v1. The accepted bound is not classified unattained solely because a stationary A=1 is excluded. | Test |
 | FR-922-AC-13 | In the region 0<x<y<1, the unit primitive maps corner (0,0) to (1,1), rejects (0,1) as a unit source, and preserves the actual region label. The zero primitive from (1,1) reaches only 0<x<1,y=1, never x=y=1. For a mixed saturated/open region only the open coordinate advances; saturated-only and empty-live regions retain unit self-loops. Invalid corners, mismatched dimensions and arithmetic overflow cannot create a primitive. Producer and independent checker satisfy the hand-computed cases. | Test |
 | FR-922-AC-14 | A simultaneous swap of two open coordinates preserves their opposite order and swaps their corner coordinates; deleting a fraction class renumbers the survivor to class1. A reset overrides a carry and a freshly live reset coordinate has fraction0. Copying a saturated source to a smaller-cap destination uses that destination's cap-1 corner; copying it to a larger-cap destination, an uninitialized live coordinate, an invalid source corner or a mismatched map refuses. Producer and independent checker derive these post images separately. | Test |
-| FR-922-AC-15 | A mixed dense subject starts at x=0 with `A` given delay 1 or 3 ms with probability 1/2 each, free `B` guarded by 1<x<3 and a source invariant x<=3; either operation reaches the goal and `A` remains enabled at both support points. Under every scheduler and under an equal positive workload, expected elapsed is (1+t)/2 for B's selected t in (1,3): infimum 1 ms and supremum 2 ms, both unattained. The priced region documents certify these bounds independently. At most 2, less than 2, at least 1 and greater than 1 hold; at least 2, greater than 2, at most 1 and less than 1 fail. A legal t=2 policy has mean 3/2 and yields an independently replayed induced chain refuting at most 5/4 and at least 7/4. | Test |
-| FR-922-AC-16 | For a given racer at 2 ms and a free racer whose selected class lies strictly before 2 ms, approaching the closure at 2 retains the free-only winning kernel, even when the exact endpoint enables a different given/free tie law. A priced document substituting that endpoint's probabilities, changing the chosen corner's cost or using different corners for two future operation outcomes is rejected. Actual strict-guard interior runs replay; an excluded boundary point cannot serve as their concrete witness. | Test |
-| FR-922-AC-17 | A mixed priced class with an unbounded legal waiting ray is not assigned a finite maximum by clipping its timer. Source nonprogressive components do not establish admissible infinite waiting or finite Bellman values; target nonreachability and legal arbitrarily long waits retain FR-198's independently checked infinity behavior. Tight actual row/corner storage/state/work limits and cancellation stop with their named outcome and no numeric evidence. | Test |
 
 ## Dependencies
 
