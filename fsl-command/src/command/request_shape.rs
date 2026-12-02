@@ -436,6 +436,7 @@ fn token(name: &str) -> String {
     name.replace('~', "~0").replace('/', "~1")
 }
 
+#[implements("FR-1047-AC-7")]
 fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
     let base = format!("{base}/{}", token(field.name));
     match field.shape {
@@ -827,6 +828,7 @@ fn indent(depth: usize) -> String {
     "  ".repeat(depth)
 }
 
+#[implements("FR-1047-AC-7")]
 fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
     out.push_str("{\n");
     let fields: Vec<&Field> = entries
