@@ -388,7 +388,8 @@ fn prepare_replay_probe_artifact(count: usize, path: &std::path::Path) -> ExitCo
         }
     };
     let unit = package::source(count);
-    let request = match package::replay_request(&fixture, &unit) {
+    let invocation = package::invocation_reference();
+    let request = match package::replay_request(&fixture, &unit, &invocation) {
         Ok(request) => request,
         Err(error) => {
             eprintln!("replay request refused: {error}");

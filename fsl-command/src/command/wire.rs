@@ -788,10 +788,6 @@ impl InvocationSelection {
             revision: self.revision.clone(),
         }
     }
-
-    pub fn into_document_ref(self) -> fsl_foundation::witness::InvocationDocumentRef {
-        self.document_ref()
-    }
 }
 
 impl AnalyzeRequest {
@@ -802,14 +798,18 @@ impl AnalyzeRequest {
         let Some(value) = self.invocation.as_ref() else {
             return Ok(None);
         };
-        let selected = InvocationSelection::deserialize(value.clone())
-            .map_err(|error| super::invalid("invocation", error.to_string()))?;
+        let selected = InvocationSelection::deserialize(value.clone()).map_err(|error| {
+            super::RunCause::AnalyzeRequest {
+                member: "invocation".to_owned(),
+                reason: error.to_string(),
+            }
+        })?;
         let reference = selected.document_ref();
         if !reference.is_named() {
-            return Err(super::invalid(
-                "invocation",
-                "invocation DocumentRef labels must be nonempty",
-            ));
+            return Err(super::RunCause::AnalyzeRequest {
+                member: "invocation".to_owned(),
+                reason: "invocation DocumentRef labels must be nonempty".to_owned(),
+            });
         }
         Ok(Some(reference))
     }

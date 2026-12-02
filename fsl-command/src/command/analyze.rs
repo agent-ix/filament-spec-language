@@ -11,7 +11,7 @@ use std::path::Path;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::{
     resolve_items, settle_package_run, settle_run, AnalyzeDocumentError, AnalyzeRun, ItemSelection,
-    Negotiate, PackageRun, PackageRunError, SettledRun, SubjectSelection,
+    Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::ProviderOptions;

@@ -671,6 +671,8 @@ mod tests {
             &BTreeMap::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),

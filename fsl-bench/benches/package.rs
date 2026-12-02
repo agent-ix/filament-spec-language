@@ -73,7 +73,9 @@ fn package_axes(criterion: &mut Criterion) {
         }
         let fixture = package::fixture(count).expect("timed replay fixture compiles");
         let source = package::source(count);
-        let request = package::replay_request(&fixture, &source).expect("replay request builds");
+        let invocation = package::invocation_reference();
+        let request =
+            package::replay_request(&fixture, &source, &invocation).expect("replay request builds");
         let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
         let mut replay_group = criterion.benchmark_group("replay/request");
         replay_group.sample_size(10);

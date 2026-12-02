@@ -141,7 +141,12 @@ pub fn deadlock_model_item<'a>(
         proof_bounds: form.proof_bounds.clone(),
     };
     let target = derived_target()?;
-    let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
+    let (binding, form, claim, invocation) = (
+        binding.clone(),
+        form.clone(),
+        claim.clone(),
+        analysis.invocation.clone(),
+    );
     let replay_binding = binding.clone();
     let request = ModelCheckRequest {
         workers: 1,
@@ -172,7 +177,7 @@ pub fn deadlock_model_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: None,
                     stutter_closure: false,
-                    invocation: analysis.invocation.as_ref(),
+                    invocation: invocation.as_ref(),
                 },
                 &claim,
                 &target,

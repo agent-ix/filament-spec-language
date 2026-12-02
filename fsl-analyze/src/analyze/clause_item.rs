@@ -695,10 +695,16 @@ pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         dependencies,
         replay_target: shape.target.clone(),
         source: ReplaySource::Witness(transcript()?),
-        invocation: matches!(shape.members.member(), fsl_replay::TargetMember::Function)
+        invocation: shape
+            .members
+            .function
+            .is_some()
             .then(|| invocation.cloned())
             .flatten(),
-        source_invocation: matches!(shape.members.member(), fsl_replay::TargetMember::Function)
+        source_invocation: shape
+            .members
+            .function
+            .is_some()
             .then(|| invocation.cloned())
             .flatten(),
         obligation_identity: ObligationIdentity::new(shape.node.clone(), None, 0),
@@ -827,10 +833,14 @@ pub(crate) fn replay_protocol_over(
         dependencies: super::request::dependency_wires(inputs.package),
         replay_target: target,
         source: ReplaySource::Witness(transcript()?),
-        invocation: matches!(members.member(), fsl_replay::TargetMember::Function)
+        invocation: members
+            .function
+            .is_some()
             .then(|| inputs.invocation.cloned())
             .flatten(),
-        source_invocation: matches!(members.member(), fsl_replay::TargetMember::Function)
+        source_invocation: members
+            .function
+            .is_some()
             .then(|| inputs.invocation.cloned())
             .flatten(),
         obligation_identity: ObligationIdentity::new(identity.clone(), None, 0),
@@ -890,6 +900,7 @@ pub struct PackageClauseSubject<'a> {
     temporal: Option<super::TemporalItem>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
+    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> PackageClauseSubject<'a> {
@@ -913,6 +924,31 @@ impl<'a> PackageClauseSubject<'a> {
         limits: AnalyzeLimits,
         claim: &OccurrenceKey,
         run: ClauseLimits,
+    ) -> Result<Self, ClauseItemRefusal> {
+        Self::new_with_invocation(
+            package,
+            package_bytes,
+            supply,
+            binding,
+            limits,
+            claim,
+            run,
+            None,
+        )
+    }
+
+    /// The package clause subject with the run's caller-selected invocation
+    /// identity for a function-target protocol replay.
+    #[implements("FR-620-AC-17")]
+    pub fn new_with_invocation(
+        package: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+        package_bytes: &'a [u8],
+        supply: fsl_replay::HandoffSupply<'a>,
+        binding: SubjectBinding<'a>,
+        limits: AnalyzeLimits,
+        claim: &OccurrenceKey,
+        run: ClauseLimits,
+        invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     ) -> Result<Self, ClauseItemRefusal> {
         let key = claim.node();
         let input = package.input();
@@ -941,6 +977,7 @@ impl<'a> PackageClauseSubject<'a> {
             temporal: None,
             package_bytes,
             supply,
+            invocation,
         })
     }
 
@@ -982,6 +1019,7 @@ impl<'a> PackageClauseSubject<'a> {
             package_bytes: self.package_bytes,
             supply: self.supply,
             protocol,
+            invocation: self.invocation,
         }
         .item(index)
     }

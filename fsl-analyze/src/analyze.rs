@@ -2027,7 +2027,10 @@ impl AnalyzeRefusal {
                     )],
                 )
             }
-            Self::EngineConflict { .. } | Self::CallerBound { .. } => OutcomeDocument::new(
+            Self::EngineConflict { .. }
+            | Self::CallerBound { .. }
+            | Self::InvocationInvalid
+            | Self::InvocationRequired => OutcomeDocument::new(
                 Operation::Analyze,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),

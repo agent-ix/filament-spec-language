@@ -665,6 +665,7 @@ fn settle_package_run_inner(
                         subject: &subject,
                         registry: &registry,
                         explicit_items,
+                        invocation: invocation.as_ref(),
                     },
                 )
             })
@@ -686,6 +687,7 @@ fn settle_package_run_inner(
         subject: &subject,
         registry: &registry,
         explicit_items,
+        invocation: invocation.as_ref(),
     };
     let mut resolved = Vec::with_capacity(named.len());
     let mut routes: BTreeMap<RequestIndex, Route<'_>> = BTreeMap::new();
@@ -1118,6 +1120,7 @@ fn settle_package_run_inner(
             family: &family,
             inputs: &premise_inputs,
             declared_mismatches: &declared_mismatches,
+            invocation: invocation.as_ref(),
         };
         for item in &negotiated {
             let route = routes.remove(&item.item.request_index);
@@ -1907,6 +1910,7 @@ struct ClaimReads<'r, 'a> {
     subject: &'r SubjectSelection,
     registry: &'r Registry,
     explicit_items: bool,
+    invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
@@ -2226,7 +2230,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }));
         }
         let mut form = temporal_settings(&temporal);
-        let clause_subject = PackageClauseSubject::new(
+        let clause_subject = PackageClauseSubject::new_with_invocation(
             input,
             self.package_bytes,
             self.supply,
@@ -2238,6 +2242,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
             },
+            self.invocation.cloned(),
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Use(refusal) => {
@@ -3988,6 +3993,7 @@ struct WorkInputs<'w, 'a> {
     /// Interface mismatches recomputed from each selected admitted package
     /// composition for external-provider verdict admission.
     declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
+    invocation: Option<&'w fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> WorkInputs<'_, 'a> {
@@ -4181,7 +4187,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         form,
                         protocol,
                         index: item.request_index,
-                        invocation: invocation.clone(),
+                        invocation: self.invocation.cloned(),
                     },
                 )
             }
@@ -4197,7 +4203,7 @@ impl<'a> WorkInputs<'_, 'a> {
                     self.limits,
                     &item.claim,
                     form,
-                    invocation.clone(),
+                    self.invocation.cloned(),
                 )
                 .item(item.request_index)
             }

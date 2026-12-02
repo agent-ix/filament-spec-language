@@ -71,7 +71,12 @@ pub(super) fn zone_clause_item<'a>(
         .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     clause_name(node).ok()?;
-    let (binding, form, input) = (binding.clone(), form.clone(), input.clone());
+    let (binding, form, input, invocation) = (
+        binding.clone(),
+        form.clone(),
+        input.clone(),
+        analysis.invocation.clone(),
+    );
     Some(
         AnalyzeItem::new(
             index,
@@ -90,6 +95,7 @@ pub(super) fn zone_clause_item<'a>(
                         node,
                         model: &model,
                         form: &form,
+                        invocation: invocation.as_ref(),
                     },
                     cancel,
                 )
@@ -110,6 +116,7 @@ struct Run<'r, 'a> {
     node: &'a TemporalClauseNode,
     model: &'r str,
     form: &'r TemporalItem,
+    invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
@@ -122,6 +129,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         node,
         model,
         form,
+        invocation,
     } = *read;
     let simulation = ModelSimulationRequest {
         input: input.clone(),
@@ -166,7 +174,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             digital: false,
         }),
         stutter_closure: false,
-        invocation: analysis.invocation.as_ref(),
+        invocation,
     };
     let reductions = form.reductions.clone();
     let item = TimedItem {
@@ -372,7 +380,11 @@ pub(super) fn zone_derived_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
-    let (package, input) = (analysis.package, &analysis.model);
+    let (package, input, invocation) = (
+        analysis.package,
+        &analysis.model,
+        analysis.invocation.clone(),
+    );
     let model = timed_model(package)?;
     let kind = form.item_kind;
     if !matches!(kind, ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom) {
@@ -415,7 +427,7 @@ pub(super) fn zone_derived_item<'a>(
                         digital: false,
                     }),
                     stutter_closure: false,
-                    invocation: analysis.invocation.as_ref(),
+                    invocation: invocation.as_ref(),
                 };
                 let reductions = form.reductions.clone();
                 let (zone_item, certified, obligation) = match kind {
