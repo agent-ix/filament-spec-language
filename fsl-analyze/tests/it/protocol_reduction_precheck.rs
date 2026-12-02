@@ -45,7 +45,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         documents.start("protocol-precheck", &[("a", 0)]);
         let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
         let binding = json!({"type": "model-binding", "selection": "test/counter"});
-        let mut item = json!({"claim": "Selection", "reductions": {"partial_order": true}});
+        let item = json!({"claim": "Selection", "reductions": {"partial_order": true}});
         let path = request_over(
             &ws,
             &unit,
