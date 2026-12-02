@@ -58,9 +58,10 @@ fn checked_subject(
         return Err(unavailable());
     }
     let timed = TimedSystem::for_subject(&worker, &original.subject).map_err(|_| unavailable())?;
-    if timed::admission::delays_of(&worker, original)?
-        != fsl_eval::simulation::model::DelayClass::Free
-    {
+    if matches!(
+        timed::admission::delays_of(&worker, original)?,
+        fsl_eval::simulation::model::DelayClass::Mixed
+    ) {
         return Err(unavailable());
     }
     let grid = grid::reconstruct(&timed, original, budget)?;
@@ -119,7 +120,7 @@ fn checked_subject(
     )? {
         return Err(Error::ObjectiveMismatch);
     }
-    let graph = enumerate_every_free(&timed, original, grid.scale, &grid.caps, budget)?;
+    let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, budget)?;
     for (key, node) in &graph.nodes {
         budget.work(1)?;
         if matches!(node.control, GeneralLongRunControl::Fire { .. })

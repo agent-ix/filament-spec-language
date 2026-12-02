@@ -73,11 +73,12 @@ pub(in crate::analyze::exact) fn run_in_scope(
     if !matches!(
         timed.source().source,
         fsl_semantics::source::TimeSourceKind::Dense
-    ) || system.input().probabilistic.delays().iter().any(|delay| {
+    ) || (system.input().probabilistic.delays().iter().any(|delay| {
         claim
             .subject
             .owns_operation(delay.operation().model(), delay.operation().key())
-    }) {
+    }) && !crate::exact_probabilistic::every_delay_given(&system, claim))
+    {
         return unavailable();
     }
     let limits = request.limits;

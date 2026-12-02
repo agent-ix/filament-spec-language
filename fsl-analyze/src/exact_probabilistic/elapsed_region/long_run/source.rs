@@ -42,6 +42,9 @@ mod law_cell;
 #[path = "source/planner.rs"]
 mod planner;
 
+#[path = "source/given.rs"]
+mod given;
+
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
@@ -93,15 +96,15 @@ impl Source {
                 && super::super::super::super::unbounded::same_action(&edge.choice, choice)
                 && edge.probability > zero()
         }) {
-            let GeneralLongRunControl::Operation { identity, .. } =
-                &self.positions.get(edge.to.index())?.control
-            else {
-                return None;
+            let identity = match &self.positions.get(edge.to.index())?.control {
+                GeneralLongRunControl::Operation { identity, .. } => identity.as_ref(),
+                GeneralLongRunControl::Given { given, .. } => &given.first()?.0,
+                _ => return None,
             };
-            if selected.is_some_and(|previous| previous != identity.as_ref()) {
+            if selected.is_some_and(|previous| previous != identity) {
                 return None;
             }
-            selected = Some(identity.as_ref());
+            selected = Some(identity);
         }
         selected
     }
@@ -504,10 +507,13 @@ where
         Ok(law.identity.clone())
     }
 
-    #[implements("FR-196-AC-30")]
+    #[implements("FR-196-AC-30", "FR-196-AC-31")]
     fn expand_ready(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
+        if self.source.positions[at].tail == DigitalTail::Running && self.draw_given(at)? {
+            return Ok(());
+        }
         if self.source.positions[at].tail == DigitalTail::Running {
             self.start_free(at, DigitalTail::Running, None)?;
             if self.timed.is_quiescent(&self.source.positions[at].model)? {
@@ -1216,11 +1222,11 @@ where
             timed.source().source,
             fsl_semantics::source::TimeSourceKind::Dense
         )
-        || system.input().probabilistic.delays().iter().any(|delay| {
+        || (system.input().probabilistic.delays().iter().any(|delay| {
             claim
                 .subject
                 .owns_operation(delay.operation().model(), delay.operation().key())
-        })
+        }) && !crate::exact_probabilistic::every_delay_given(system, claim))
     {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
             span: claim.span,
@@ -1332,9 +1338,8 @@ where
                 builder.expand_fire(at)?
             }
             GeneralLongRunControl::Operation { .. } => builder.expand_operation(at)?,
-            GeneralLongRunControl::Given { .. } | GeneralLongRunControl::Wait { .. } => {
-                return Err(ProbabilityDocumentError::MalformedMember("state").into());
-            }
+            GeneralLongRunControl::Given { .. } => builder.commit_given(at)?,
+            GeneralLongRunControl::Wait { .. } => builder.wait_given(at)?,
         }
         if builder.source.product.edges.len() == start {
             builder.source.dead.push(ProbStateId(at));

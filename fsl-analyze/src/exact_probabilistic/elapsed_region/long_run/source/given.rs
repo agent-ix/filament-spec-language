@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Native conditioned Given vectors and their immutable committed waits.
+
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_exact::{Integer, Rational, RationalArithmetic};
+use fsl_eval::simulation::model::ModelRestoreBudget;
+use fsl_replay::{ClockPlace, DigitalTail, GeneralLongRunControl};
+use ix_trace_rs::implements;
+
+use super::super::Geometry;
+use super::{one, zero, Builder, Error, Position};
+use crate::exact_probabilistic::region::Region;
+use crate::exact_probabilistic::{ProbEdge, ProbStateId, ProductAction};
+
+impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+where
+    K: FnMut(
+        &Position,
+        &mut fsl_replay::ProbabilityKeyAdmission<'a>,
+    )
+        -> Result<fsl_replay::ProbabilityProductKey, fsl_replay::ProbabilityDocumentError>,
+{
+    #[implements("FR-196-AC-31", "FR-204-AC-45")]
+    fn arithmetic(&mut self, operation: RationalArithmetic<'_>) -> Result<Rational, Error> {
+        self.work(1)?;
+        let bits = filament_exact::rational_arithmetic_bits(operation)
+            .to_u64()
+            .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+        self.reserve(
+            usize::try_from(bits.div_ceil(8))
+                .map_err(|_| fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?,
+        )?;
+        let value = match filament_exact::evaluate_rational_arithmetic(
+            operation,
+            None,
+            self.admission.meter(),
+        ) {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Incomplete(error) => {
+                self.work(0)?;
+                return Err(
+                    fsl_replay::ProbabilityDocumentError::Accounting(Box::new(error)).into(),
+                );
+            }
+            filament_exact::Outcome::Refused(_) | filament_exact::Outcome::Undefined(_) => {
+                return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+            }
+        };
+        super::super::check_scalar(value.max_part_bits(), self.limits.scalar_bits)?;
+        Ok(value)
+    }
+
+    /// Integral translation preserves the actual fraction order. Saturation
+    /// keeps the original cap; a rounded corner never establishes a guard.
+    #[implements("FR-196-AC-31", "FR-922-AC-13", "FR-204-AC-45")]
+    fn after_given(
+        &mut self,
+        at: usize,
+        geometry: &Geometry,
+        ticks: u64,
+    ) -> Result<Option<Geometry>, Error> {
+        self.work(1)?;
+        let model = std::rc::Rc::clone(&self.source.positions[at].model);
+        let physical = self.representative_of(&model, geometry)?;
+        let duration = Rational::new(Integer::from(ticks), Integer::from(self.scale))
+            .map_err(|_| fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?;
+        if self.timed.delay(&physical, &duration)?.is_none() {
+            return Ok(None);
+        }
+        self.reserve_region(&geometry.region)?;
+        self.reserve_corners(&geometry.region)?;
+        let mut places = geometry
+            .region
+            .places()
+            .into_iter()
+            .zip(geometry.region.caps())
+            .map(|(place, cap)| {
+                let translated = match place {
+                    ClockPlace::Integer(value) => value.checked_add(ticks).map(ClockPlace::Integer),
+                    ClockPlace::Open { integer, class } => integer
+                        .checked_add(ticks)
+                        .map(|integer| ClockPlace::Open { integer, class }),
+                    ClockPlace::Saturated => Some(ClockPlace::Saturated),
+                }
+                .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+                Ok(match translated {
+                    ClockPlace::Integer(value) if value >= *cap => ClockPlace::Saturated,
+                    ClockPlace::Open { integer, .. } if integer >= cap - 1 => ClockPlace::Saturated,
+                    other => other,
+                })
+            })
+            .collect::<Result<Vec<_>, fsl_replay::ProbabilityDocumentError>>()?;
+        let classes = places
+            .iter()
+            .filter_map(|place| match place {
+                ClockPlace::Open { class, .. } => Some(*class),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        for place in &mut places {
+            if let ClockPlace::Open { class, .. } = place {
+                *class = u32::try_from(
+                    classes.iter().position(|value| value == class).ok_or(
+                        fsl_replay::ProbabilityDocumentError::MalformedMember("clocks"),
+                    )? + 1,
+                )
+                .map_err(|_| fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+            }
+        }
+        let region = Region::of(geometry.region.caps(), &places).ok_or(
+            fsl_replay::ProbabilityDocumentError::MalformedMember("clocks"),
+        )?;
+        let corner = geometry
+            .corner
+            .iter()
+            .zip(geometry.region.caps())
+            .map(|(value, cap)| {
+                value
+                    .checked_add(ticks)
+                    .map(|value| value.min(cap - 1))
+                    .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if !region.corners().contains(&corner) {
+            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("corner").into());
+        }
+        Ok(Some(Geometry {
+            live: geometry.live.clone(),
+            region,
+            corner,
+        }))
+    }
+
+    #[implements("FR-196-AC-31", "FR-196-AC-29", "FR-204-AC-45")]
+    pub(super) fn draw_given(&mut self, at: usize) -> Result<bool, Error> {
+        if self.system.input().probabilistic.delays().is_empty() {
+            return Ok(false);
+        }
+        let windows = self.current_windows(at)?;
+        let mut racers = Vec::new();
+        for window in windows {
+            self.work(1)?;
+            let Some(declaration) =
+                self.system
+                    .input()
+                    .probabilistic
+                    .delays()
+                    .iter()
+                    .find(|declaration| {
+                        let operation = declaration.operation();
+                        self.system
+                            .operation_text(operation.declaring().clone(), operation.name())
+                            == Some(window.identity.operation.as_str())
+                    })
+            else {
+                continue;
+            };
+            let DelayDistribution::Discrete(support) = declaration.distribution() else {
+                return Err(fsl_replay::ProbabilityDocumentError::Unsupported.into());
+            };
+            let mut eligible = std::collections::BTreeMap::new();
+            let mut mass = zero();
+            for (duration, probability) in support {
+                self.work(1)?;
+                super::super::check_scalar(probability.max_part_bits(), self.limits.scalar_bits)?;
+                if probability <= &zero() {
+                    continue;
+                }
+                let ticks = crate::exact_probabilistic::digital::units(duration, self.scale)
+                    .ok_or(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?;
+                let geometry = self.cloned_geometry(at)?;
+                let Some(after) = self.after_given(at, &geometry, ticks)? else {
+                    continue;
+                };
+                let model = std::rc::Rc::clone(&self.source.positions[at].model);
+                if !self
+                    .laws_in(&model, &after)?
+                    .iter()
+                    .any(|law| law.schedule == window.schedule)
+                {
+                    continue;
+                }
+                self.reserve(std::mem::size_of::<(u64, Rational)>())?;
+                let previous = eligible.remove(&ticks).unwrap_or_else(zero);
+                eligible.insert(
+                    ticks,
+                    self.arithmetic(RationalArithmetic::Add(&previous, probability))?,
+                );
+                mass = self.arithmetic(RationalArithmetic::Add(&mass, probability))?;
+            }
+            if mass.is_zero() {
+                continue;
+            }
+            let mut support = Vec::new();
+            for (ticks, probability) in eligible {
+                self.reserve(std::mem::size_of::<(u64, Rational)>())?;
+                support.push((
+                    ticks,
+                    self.arithmetic(RationalArithmetic::Divide(&probability, &mass))?,
+                ));
+            }
+            self.reserve(std::mem::size_of::<(
+                super::planner::Window,
+                Vec<(u64, Rational)>,
+            )>())?;
+            racers.push((window, support));
+        }
+        let Some((representative, _)) = racers.first() else {
+            return Ok(false);
+        };
+        let representative = representative.identity.clone();
+        self.reserve(racers.len().saturating_mul(std::mem::size_of::<usize>()))?;
+        let mut indices = vec![0; racers.len()];
+        loop {
+            self.work(1)?;
+            self.reserve(
+                racers
+                    .iter()
+                    .map(|(window, _)| {
+                        window.schedule.as_bytes().len()
+                            + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
+                    })
+                    .sum(),
+            )?;
+            let mut given = Vec::new();
+            let mut probability = one();
+            for ((window, support), index) in racers.iter().zip(&indices) {
+                let (ticks, weight) = &support[*index];
+                given.push((window.schedule.clone(), *ticks));
+                probability =
+                    self.arithmetic(RationalArithmetic::Multiply(&probability, weight))?;
+            }
+            let geometry = self.cloned_geometry(at)?;
+            let ready = self.key_at(at)?;
+            let target = Position {
+                model: std::rc::Rc::clone(&self.source.positions[at].model),
+                geometry,
+                control: GeneralLongRunControl::Given {
+                    held: self.source.positions[at].control.held(),
+                    ready,
+                    given,
+                },
+                tail: DigitalTail::Running,
+                selected: None,
+                pending: None,
+            };
+            self.edge(target, false, |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: ProductAction::Identity(representative.clone()),
+                action: None,
+                draw: None,
+                probability,
+                elapsed: zero(),
+                rewards: Vec::new(),
+            })?;
+            let mut carry = true;
+            for (index, (_, support)) in indices.iter_mut().zip(&racers).rev() {
+                *index += 1;
+                if *index < support.len() {
+                    carry = false;
+                    break;
+                }
+                *index = 0;
+            }
+            if carry {
+                break;
+            }
+        }
+        Ok(true)
+    }
+
+    #[implements("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-45")]
+    pub(super) fn commit_given(&mut self, at: usize) -> Result<(), Error> {
+        let GeneralLongRunControl::Given { held, ready, given } =
+            &self.source.positions[at].control
+        else {
+            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
+        };
+        let (held, ready, given) = (*held, ready.clone(), given.clone());
+        self.reserve(
+            ready.as_bytes().len()
+                + given
+                    .iter()
+                    .map(|(schedule, _)| {
+                        schedule.as_bytes().len()
+                            + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
+                    })
+                    .sum::<usize>(),
+        )?;
+        let bound = given.iter().map(|(_, delay)| *delay).min().ok_or(
+            fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
+        )?;
+        let mut geometry = self.cloned_geometry(at)?;
+        let count = geometry.live.len();
+        self.reserve_region(&geometry.region)?;
+        self.reserve_corners(&geometry.region)?;
+        let mut caps = geometry.region.caps().to_vec();
+        caps.push(
+            bound
+                .checked_add(1)
+                .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?,
+        );
+        let mut origins = (0..count).map(Some).collect::<Vec<_>>();
+        origins.push(None);
+        let (region, corner) = geometry
+            .region
+            .post_at_corner(&geometry.corner, &caps, &origins, &[(count, 0)])
+            .ok_or(fsl_replay::ProbabilityDocumentError::MalformedMember(
+                "clocks",
+            ))?;
+        geometry.region = region;
+        geometry.corner = corner;
+        let fire_geometry = self
+            .after_given(at, &geometry, bound)?
+            .ok_or(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?;
+        let tie = given
+            .iter()
+            .filter(|(_, delay)| *delay == bound)
+            .map(|(schedule, _)| schedule.clone())
+            .collect::<Vec<_>>();
+        let model = std::rc::Rc::clone(&self.source.positions[at].model);
+        let laws = self.laws_in(&model, &fire_geometry)?;
+        if tie
+            .iter()
+            .any(|schedule| !laws.iter().any(|law| &law.schedule == schedule))
+        {
+            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+        }
+        let ready_at = *self.known.get(ready.as_bytes()).ok_or(
+            fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
+        )?;
+        let ready_geometry = self.cloned_geometry(ready_at)?;
+        self.reserve(given.len().saturating_mul(std::mem::size_of::<Geometry>()))?;
+        let mut proposal_regions = Vec::new();
+        for (_, ticks) in &given {
+            proposal_regions.push(
+                self.after_given(ready_at, &ready_geometry, *ticks)?
+                    .ok_or(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?,
+            );
+        }
+        self.reserve(given.len().saturating_mul(
+            std::mem::size_of::<super::law_cell::Proposal<'_>>()
+                + std::mem::size_of::<fsl_replay::Schedule>(),
+        ))?;
+        let racers = given
+            .iter()
+            .map(|(schedule, _)| schedule.clone())
+            .collect::<Vec<_>>();
+        let proposals = given
+            .iter()
+            .zip(&proposal_regions)
+            .map(|((schedule, ticks), geometry)| super::law_cell::Proposal {
+                schedule,
+                region: &geometry.region,
+                tied: *ticks == bound,
+                given: Some(*ticks),
+            })
+            .collect::<Vec<_>>();
+        let control = GeneralLongRunControl::Fire {
+            held,
+            ready,
+            given: given.clone(),
+            tie,
+        };
+        let Some(original) = super::law_cell::strict(
+            &ready_geometry,
+            &fire_geometry,
+            &racers,
+            &proposals,
+            &control,
+            self.limits.scalar_bits,
+            &mut self.admission,
+        )?
+        else {
+            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+        };
+        if super::law_cell::finish(
+            &original,
+            &ready_geometry,
+            &fire_geometry,
+            control.clone(),
+            self.limits.scalar_bits,
+            &mut self.admission,
+        )?
+        .is_none()
+        {
+            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+        }
+        let fire = Position {
+            model: std::rc::Rc::clone(&model),
+            geometry: fire_geometry,
+            control,
+            tail: DigitalTail::Running,
+            selected: None,
+            pending: None,
+        };
+        let fire_at = self.intern(fire)?;
+        let GeneralLongRunControl::Fire { tie, .. } = &self.source.positions[fire_at].control
+        else {
+            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
+        };
+        let tie = tie.clone();
+        self.complete_tied_law(fire_at, &tie)?;
+        let fire_key = self.key_at(fire_at)?;
+        let target = Position {
+            model,
+            geometry,
+            control: GeneralLongRunControl::Wait {
+                held,
+                fire: fire_key.clone(),
+            },
+            tail: DigitalTail::Running,
+            selected: None,
+            pending: None,
+        };
+        let action =
+            ProductAction::PostState(Box::new(self.source.product.states[fire_at].clone()));
+        self.edge(target, false, |to| ProbEdge {
+            from: ProbStateId(at),
+            to,
+            choice: action,
+            action: None,
+            draw: None,
+            probability: one(),
+            elapsed: zero(),
+            rewards: Vec::new(),
+        })
+    }
+
+    #[implements("FR-196-AC-28", "FR-196-AC-31", "FR-922-AC-13")]
+    pub(super) fn wait_given(&mut self, at: usize) -> Result<(), Error> {
+        let GeneralLongRunControl::Wait { fire, .. } = &self.source.positions[at].control else {
+            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
+        };
+        let fire_at = *self.known.get(fire.as_bytes()).ok_or(
+            fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
+        )?;
+        let current = &self.source.positions[at].geometry;
+        let target = &self.source.positions[fire_at].geometry;
+        if current.region == target.region && current.corner == target.corner {
+            let geometry = self.cloned_geometry(fire_at)?;
+            let target = Position {
+                model: std::rc::Rc::clone(&self.source.positions[fire_at].model),
+                geometry,
+                control: self.source.positions[fire_at].control.clone(),
+                tail: DigitalTail::Running,
+                selected: None,
+                pending: None,
+            };
+            return self.post_action(at, target, zero(), false, None);
+        }
+        if self.timed.is_urgent(&self.source.positions[at].model)? {
+            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+        }
+        let mut geometry = self.cloned_geometry(at)?;
+        let elapsed = if let Some(corner) = geometry.region.unit_corner(&geometry.corner) {
+            geometry.corner = corner;
+            Rational::new(Integer::from(1_u64), Integer::from(self.scale))
+                .map_err(|_| fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?
+        } else if let Some(region) = geometry.region.successor_at_corner(&geometry.corner) {
+            geometry.region = region;
+            zero()
+        } else {
+            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+        };
+        if geometry.region.places().last() == Some(&ClockPlace::Saturated) {
+            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+        }
+        let model = std::rc::Rc::clone(&self.source.positions[at].model);
+        let physical = self.representative_of(&model, &geometry)?;
+        if self.timed.broken_invariant(&physical)?.is_some() {
+            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+        }
+        let target = Position {
+            model,
+            geometry,
+            control: self.source.positions[at].control.clone(),
+            tail: DigitalTail::Running,
+            selected: None,
+            pending: None,
+        };
+        if elapsed.is_zero() {
+            self.post_action(at, target, elapsed, false, None)
+        } else {
+            self.edge(target, false, |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: ProductAction::UnitDelay,
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed,
+                rewards: Vec::new(),
+            })
+        }
+    }
+}

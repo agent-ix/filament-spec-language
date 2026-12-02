@@ -360,7 +360,7 @@ where
     /// original tie order, every positive current argument outcome and every
     /// feasible post. No post is selected to make an assignment feasible.
     #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-45")]
-    fn complete_tied_law(&mut self, at: usize, tie: &[Schedule]) -> Result<(), Error> {
+    pub(super) fn complete_tied_law(&mut self, at: usize, tie: &[Schedule]) -> Result<(), Error> {
         let geometry = self.cloned_geometry(at)?;
         self.reserve_due(tie)?;
         self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
@@ -434,7 +434,7 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn reserve_due(&mut self, remaining: &[Schedule]) -> Result<(), Error> {
+    pub(super) fn reserve_due(&mut self, remaining: &[Schedule]) -> Result<(), Error> {
         let bytes = remaining
             .iter()
             .try_fold(0_usize, |bytes, schedule| {
@@ -448,7 +448,7 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn reserve_region(&mut self, region: &Region) -> Result<(), Error> {
+    pub(super) fn reserve_region(&mut self, region: &Region) -> Result<(), Error> {
         let dimensions = region.caps().len();
         self.work(
             u64::try_from(dimensions.saturating_mul(dimensions).saturating_add(1))
@@ -463,7 +463,7 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn reserve_corners(&mut self, region: &Region) -> Result<(), Error> {
+    pub(super) fn reserve_corners(&mut self, region: &Region) -> Result<(), Error> {
         let dimensions = region.caps().len();
         self.work(
             u64::try_from(dimensions.saturating_mul(dimensions).saturating_add(1))
