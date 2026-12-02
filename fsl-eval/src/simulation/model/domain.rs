@@ -26,6 +26,8 @@ use arrangements_impl::arrangements;
 use arrangements_impl::arrangements_multiply_step;
 #[path = "domain/gcd_step.rs"]
 mod gcd_step_impl;
+#[path = "domain/exact_division.rs"]
+mod exact_division_impl;
 #[cfg(any(test, kani))]
 use gcd_step_impl::greatest_common_divisor_step;
 #[path = "domain/combinations.rs"]

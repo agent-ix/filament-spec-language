@@ -4,8 +4,16 @@
 
 #[cfg(not(verus_keep_ghost))]
 use super::gcd_step_impl;
+#[cfg(not(verus_keep_ghost))]
+use super::exact_division_impl;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+#[path = "exact_division.rs"]
+mod exact_division_impl;
+#[cfg(verus_keep_ghost)]
+#[path = "verus_proofs.rs"]
+mod arrangements_verus;
 #[cfg(verus_keep_ghost)]
 #[path = "combinations_verus.rs"]
 mod combinations_verus;
@@ -96,40 +104,177 @@ pub(crate) fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
 
 #[inline(always)]
 #[cfg_attr(not(verus_keep_ghost), implements("FR-120-AC-26", "FR-120-AC-28"))]
+#[cfg_attr(
+    verus_keep_ghost,
+    verus_spec(result =>
+        requires count <= 3 && count <= pool,
+        ensures result as int
+            == combinations_verus::saturate_u128(
+                combinations_verus::binomial_count(pool as int, count as int),
+            ),
+    )
+)]
 pub(crate) fn small_binomial(pool: u128, count: u128) -> u128 {
     if count > pool {
         return 0;
     }
     match count {
-        0 => 1,
-        1 => pool,
+        0 => {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(combinations_verus::binomial_count(pool as int, 0) == 1);
+                assert(combinations_verus::saturate_u128(1) == 1);
+            }
+            1
+        }
+        1 => {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                combinations_verus::binomial_one(pool as int);
+                assert(combinations_verus::binomial_count(pool as int, 1) == pool as int);
+                assert(combinations_verus::saturate_u128(pool as int) == pool as int);
+            }
+            pool
+        }
         2 => {
             let predecessor = pool - 1;
-            if pool.is_multiple_of(2) {
-                (pool / 2).saturating_mul(predecessor)
+            if pool % 2 == 0 {
+                #[cfg(kani)]
+                assert!(2_u128 > 0 && pool % 2 == 0);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(2_u128 > 0);
+                    assert(pool % 2 == 0);
+                }
+                let half = exact_division_impl::divide_exact_u128(pool, 2);
+                let result = half.saturating_mul(predecessor);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    combinations_verus::small_binomial_two_saturates(
+                        pool,
+                        half,
+                        predecessor,
+                        half,
+                        predecessor,
+                        result,
+                    );
+                }
+                result
             } else {
-                pool.saturating_mul(predecessor / 2)
+                #[cfg(kani)]
+                assert!(2_u128 > 0 && predecessor % 2 == 0);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(2_u128 > 0);
+                    assert(predecessor % 2 == 0);
+                }
+                let half = exact_division_impl::divide_exact_u128(predecessor, 2);
+                let result = pool.saturating_mul(half);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    combinations_verus::small_binomial_two_saturates(
+                        pool,
+                        half,
+                        pool,
+                        pool,
+                        half,
+                        result,
+                    );
+                }
+                result
             }
         }
         3 => {
             let factors = [pool, pool - 1, pool - 2];
-            let (a, b, c) = if factors[0].is_multiple_of(2) {
-                (factors[0] / 2, factors[1], factors[2])
-            } else if factors[1].is_multiple_of(2) {
-                (factors[0], factors[1] / 2, factors[2])
+            let (a, b, c) = if factors[0] % 2 == 0 {
+                #[cfg(kani)]
+                assert!(2_u128 > 0 && factors[0] % 2 == 0);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(2_u128 > 0);
+                    assert(factors[0] % 2 == 0);
+                }
+                (exact_division_impl::divide_exact_u128(factors[0], 2), factors[1], factors[2])
+            } else if factors[1] % 2 == 0 {
+                #[cfg(kani)]
+                assert!(2_u128 > 0 && factors[1] % 2 == 0);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(2_u128 > 0);
+                    assert(factors[1] % 2 == 0);
+                }
+                (factors[0], exact_division_impl::divide_exact_u128(factors[1], 2), factors[2])
             } else {
-                (factors[0], factors[1], factors[2] / 2)
+                #[cfg(kani)]
+                assert!(2_u128 > 0 && factors[2] % 2 == 0);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(2_u128 > 0);
+                    assert(factors[2] % 2 == 0);
+                }
+                (factors[0], factors[1], exact_division_impl::divide_exact_u128(factors[2], 2))
             };
-            let (a, b, c) = if a.is_multiple_of(3) {
-                (a / 3, b, c)
-            } else if b.is_multiple_of(3) {
-                (a, b / 3, c)
+            #[cfg(verus_keep_ghost)]
+            let (half_a, half_b, half_c) = (a, b, c);
+            let (a, b, c) = if a % 3 == 0 {
+                #[cfg(kani)]
+                assert!(3_u128 > 0 && a % 3 == 0);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(3_u128 > 0);
+                    assert(a % 3 == 0);
+                }
+                (exact_division_impl::divide_exact_u128(a, 3), b, c)
+            } else if b % 3 == 0 {
+                #[cfg(kani)]
+                assert!(3_u128 > 0 && b % 3 == 0);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(3_u128 > 0);
+                    assert(b % 3 == 0);
+                }
+                (a, exact_division_impl::divide_exact_u128(b, 3), c)
             } else {
-                (a, b, c / 3)
+                #[cfg(kani)]
+                assert!(3_u128 > 0 && c % 3 == 0);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(3_u128 > 0);
+                    assert(c % 3 == 0);
+                }
+                (a, b, exact_division_impl::divide_exact_u128(c, 3))
             };
-            a.saturating_mul(b).saturating_mul(c)
+            let ab = a.saturating_mul(b);
+            let result = ab.saturating_mul(c);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                combinations_verus::small_binomial_three_factor_relation(
+                    pool,
+                    half_a,
+                    half_b,
+                    half_c,
+                    a,
+                    b,
+                    c,
+                );
+                combinations_verus::small_binomial_three_saturates(
+                    pool,
+                    a,
+                    b,
+                    c,
+                    ab,
+                    result,
+                );
+            }
+            result
         }
-        _ => u128::MAX,
+        _ => {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(false);
+            }
+            u128::MAX
+        }
     }
 }
 

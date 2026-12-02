@@ -76,7 +76,7 @@ proof fn lemma_arrangements_product_nonnegative(base: nat, length: nat)
     }
 }
 
-proof fn lemma_saturated_u128_product(left: u128, right: u128)
+pub(crate) proof fn lemma_saturated_u128_product(left: u128, right: u128)
     ensures
         left.saturating_mul(right) as int
             == saturate_u128((left as int) * (right as int)),
