@@ -20,6 +20,7 @@ use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as Iteration
 use fsl_eval::value::composite::{construct_record, construct_tuple};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 #[cfg(feature = "test-support")]
 std::thread_local! {
@@ -55,6 +56,7 @@ impl From<fsl_eval::value::collections::Halt> for Halt {
     }
 }
 
+#[implements("FR-560-AC-2")]
 fn integer(values: &[Value], handle: i64) -> Result<Integer, Halt> {
     match value(values, handle)? {
         Value::Integer(integer) => Ok(integer),
@@ -90,10 +92,12 @@ fn decimal(values: &[Value], handle: i64) -> Result<Decimal, Halt> {
     }
 }
 
+#[implements("FR-560-AC-2")]
 fn store_integer(values: &mut Vec<Value>, value: Integer) -> Result<i64, Halt> {
     store_value(values, Value::Integer(value))
 }
 
+#[implements("FR-560-AC-2")]
 fn store_value(values: &mut Vec<Value>, value: Value) -> Result<i64, Halt> {
     let handle =
         i64::try_from(values.len()).map_err(|_| Halt::Fault("jit-value-handle-overflow"))?;
@@ -188,6 +192,7 @@ impl<'a> KernelState<'a> {
 }
 
 /// Run `op` on the operands `a` and `b` over `state`.
+#[implements("FR-560-AC-2")]
 pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Result<i64, Halt> {
     let KernelState {
         meter,

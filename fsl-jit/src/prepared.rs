@@ -747,6 +747,7 @@ impl<'p> PreparedJit<'p> {
 }
 
 /// The 64-bit register image of `arguments` for `compiled`.
+#[implements("FR-560-AC-2")]
 fn registers(
     compiled: &Compiled,
     arguments: &[Value],
@@ -773,6 +774,7 @@ fn registers(
         .collect()
 }
 
+#[implements("FR-560-AC-2")]
 fn result_value(compiled: &Compiled, frame: &EntryFrame<'_>) -> Option<Value> {
     if compiled.result_is_boolean {
         Some(Value::Boolean(frame.result() != 0))

@@ -34,6 +34,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareMeter};
 use fsl_semantics::check::CheckedNode;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use fsl_eval::execution::coverage::{first_outside_body, OutsideCoverage as Outside};
@@ -211,6 +212,7 @@ fn fits_i64((low, high): (i128, i128)) -> bool {
     low >= i128::from(i64::MIN) && high <= i128::from(i64::MAX)
 }
 
+#[implements("FR-560-AC-2")]
 fn same_register_type(left: Ty, right: Ty) -> bool {
     matches!(
         (left, right),
@@ -264,6 +266,7 @@ fn untranslated(node: CheckedNode<'_>) -> Outside {
 }
 
 /// The register representation and any proven machine-width interval.
+#[implements("FR-560-AC-2")]
 pub(crate) fn type_of(value_type: &ValueType) -> Option<Ty> {
     match value_type {
         ValueType::Boolean => Some(Ty::Boolean),
@@ -648,6 +651,7 @@ impl Emitter<'_, '_, '_> {
         Failure::Unsupported(untranslated(node))
     }
 
+    #[implements("FR-560-AC-2")]
     fn emit(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
         if depth > MAX_DEPTH {
             return Err(self.unsupported(node));
@@ -1708,6 +1712,7 @@ impl Emitter<'_, '_, '_> {
         Ok((joined, Ty::Boolean))
     }
 
+    #[implements("FR-560-AC-2")]
     fn emit_if(
         &mut self,
         node: CheckedNode<'_>,
