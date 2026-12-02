@@ -105,6 +105,6 @@ fn native_reader_retains_closed_shape_scalars_and_refusal_precedence() {
     wrong["edges"][0]["to"] = "missing-step".into();
     assert!(matches!(
         read_verification_plan(&package, &serde_json::to_vec(&wrong).expect("JSON writes")),
-        Err(VerificationPlanRefusal::PackageMismatch { .. })
+        Err(VerificationPlanRefusal::PackageIdentityMismatch { .. })
     ));
 }
