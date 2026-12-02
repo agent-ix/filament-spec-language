@@ -25,8 +25,7 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_package::PackageTerminalDeclaration;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::source::{
-    Activation, CheckedNode, CheckedTemporalClause, FormulaNodeId, TemporalClauseNode,
-    TemporalProfile,
+    Activation, CheckedNode, FormulaNodeId, TemporalClauseNode, TemporalProfile,
 };
 
 use super::expression::{Reader, Sym, Views};

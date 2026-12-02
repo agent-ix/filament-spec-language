@@ -32,7 +32,7 @@ pub struct SymbolicField {
     /// Whether the field is declared `?`.
     pub optional: bool,
     /// The position of the field among the type's declared fields.
-    pub(crate) declared: usize,
+    pub declared: usize,
     /// The number of values of the field's finite domain (absent excluded);
     /// `None` for a field with no finite domain.
     pub domain_len: Option<u128>,

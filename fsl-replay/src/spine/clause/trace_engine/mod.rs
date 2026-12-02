@@ -15,6 +15,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClaimInstances, ClauseLetters, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::protocol::{MemoryModel, ProtocolSystem, ProtocolTransition};
+use fsl_eval::simulation::SubjectSystem;
 use fsl_eval::temporal::{evaluate_with_enabledness, LetterStop, TemporalOutcome, TemporalTrace};
 use ix_trace_rs::implements;
 
