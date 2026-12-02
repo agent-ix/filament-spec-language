@@ -472,7 +472,6 @@ mod tests {
     use crate::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
     use crate::model_check::refinement_replay::replay_timed_refinement_trace;
     use crate::model_check::replay::ModelTraceRefusal;
-    use crate::refinement::{open_systems, AbstractInitial};
     use crate::{
         acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
         StageLimits,
@@ -525,13 +524,6 @@ mod tests {
         assert!(input.timed_model_in("Impl", CAS).is_none());
         let mut concrete_request = world.concrete_request(refinement_fixture::UNLIMITED);
         concrete_request.input = input;
-        let systems = open_systems(
-            world.refinement(),
-            &concrete_request,
-            world.package(),
-            AbstractInitial::Snapshots(vec![world.abstract_initial()]),
-        )
-        .expect("the refinement systems admit");
         let payload = TemporalCounterexample {
             initial_state: 0,
             prefix: Vec::new(),
@@ -545,10 +537,21 @@ mod tests {
             closure_stutters: Vec::new(),
         };
         let replay = replay_timed_refinement_trace(
-            world.refinement(),
-            &systems,
+            &crate::RefinementReplayRequest {
+                subject: crate::SimulationCertificateRequest {
+                    concrete: crate::checked_subject(&concrete_request, Vec::new())
+                        .expect("the original checked owner is retained"),
+                    refinement: world.refinement().name().to_owned(),
+                    abstract_initial: vec![world.abstract_initial()],
+                },
+                abstract_protocol_binding: None,
+                limits: crate::ModelCheckLimits {
+                    limits: Limits::default(),
+                    ..crate::ModelCheckLimits::default()
+                },
+                retained: None,
+            },
             &payload,
-            &Limits::default(),
         );
         assert!(matches!(
             replay,
