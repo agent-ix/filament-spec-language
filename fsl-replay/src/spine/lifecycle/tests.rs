@@ -328,6 +328,40 @@ fn protocol_source(name: &str, close: bool) -> String {
     )
 }
 
+/// FR-503-AC-4 (TC-1298): the replay route keeps clean protocol siblings
+/// when one protocol is missing its closing brace and the recovery
+/// diagnostic spans that declaration from its `protocol` keyword.
+#[trace("TC-1298", "FR-503-AC-4")]
+#[test]
+fn parse_keeps_clean_siblings_of_a_protocol_missing_its_closing_brace() {
+    let w = protocol_source("W", true);
+    let x = protocol_source("X", false);
+    let z = protocol_source("Z", true);
+    let unit = format!("{HEADER}{w}\n{x}\n{z}");
+    let failure = parse(
+        &request(unit.as_bytes()),
+        SourceLimits::default(),
+        &Cancel::new(),
+    )
+    .expect_err("X has an attributable syntax refusal");
+    let StageFailure::RefusedWithPayload(_, results) = failure else {
+        panic!("expected a refusal with protocol results, got {failure:?}");
+    };
+    let [crate::spine::ProtocolResult::Cleared { declaration: first, .. }, crate::spine::ProtocolResult::Refused {
+        declaration: owner,
+        declaration_span,
+        code,
+        ..
+    }, crate::spine::ProtocolResult::Cleared { declaration: last, .. }] =
+        results.protocol_results.as_slice()
+    else {
+        panic!("expected W, X, Z results, got {:?}", results.protocol_results);
+    };
+    assert_eq!((first.as_str(), owner.as_str(), last.as_str()), ("W", "X", "Z"));
+    assert_eq!(*code, Code::InvalidSyntax);
+    assert!(unit[declaration_span.start..declaration_span.end].starts_with("protocol X"));
+}
+
 /// FR-503-AC-2 (TC-1298 rows 1-2): S1's attributable refusal retains every
 /// delimited protocol result in declaration order.
 #[trace("TC-1298", "FR-503-AC-2")]
