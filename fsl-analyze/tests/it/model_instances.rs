@@ -769,12 +769,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .formula()
         .nodes()
         .iter()
-        .position(|node| {
-            matches!(
-                node,
-                filament_checked::model::temporal::FormulaNode::Holds
-            )
-        })
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .expect("Thing has one holds atom");
     let thing_atom = thing_clause
         .formula()
@@ -797,12 +792,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .formula()
         .nodes()
         .iter()
-        .position(|node| {
-            matches!(
-                node,
-                filament_checked::model::temporal::FormulaNode::Holds
-            )
-        })
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .expect("Lamp has one holds atom");
     let lamp_atom = lamp_clause
         .formula()
@@ -1687,10 +1677,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                     .nodes()
                     .iter()
                     .position(|node| {
-                        matches!(
-                            node,
-                            filament_checked::model::temporal::FormulaNode::Holds
-                        )
+                        matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
                     })
                     .expect("a holds atom");
                 let atom = FormulaNodeId::from_arena_index(atom);

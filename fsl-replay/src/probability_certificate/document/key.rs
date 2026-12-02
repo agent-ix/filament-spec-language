@@ -1165,7 +1165,9 @@ fn step_measure_key(monitor: NodeRef<'_>, window: bool) -> bool {
         )
         && matches!(
             parts.clone().nth(2).map(|part| part.node()),
-            Some(Node::String("inactive" | "active" | "complete" | "censored"))
+            Some(Node::String(
+                "inactive" | "active" | "complete" | "censored"
+            ))
         )
 }
 

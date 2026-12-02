@@ -37,6 +37,7 @@ const PACKAGE: &str = "test/rpc";
 mod clock_wire_resources;
 mod paid_initial;
 mod paid_local_loops;
+mod stack_safe_collection_write;
 mod task_source_memo;
 
 type ClockReferenceEnumeration = Result<

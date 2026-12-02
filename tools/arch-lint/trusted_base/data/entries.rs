@@ -489,25 +489,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::model_check::identity::StateGraphIdentity::resolve",
         1,
     ),
-    shared("S-15", "fsl_replay::timed::clock_constraints", 9),
-    shared("S-15", "fsl_replay::timed::follow_carries", 2),
-    shared("S-15", "fsl_replay::timed::model_constants", 4),
-    shared(
-        "S-15",
-        "fsl_replay::timed::clock_constraints_with_budget",
-        2,
-    ),
-    shared("S-15", "fsl_replay::timed::follow_carries_with_budget", 2),
-    call(
-        "P-2",
-        "fsl_replay::probability_certificate::digital_probability_product_key",
-        3,
-    ),
-    call(
-        "P-2",
-        "fsl_replay::probability_certificate::document::timed::digital_key_clocks",
-        2,
-    ),
     call("P-6", "fsl_replay::refinement::history::initial_history", 1),
     call("P-6", "fsl_replay::refinement::history::step_history", 1),
     call(

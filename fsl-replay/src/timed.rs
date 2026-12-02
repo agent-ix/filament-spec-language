@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The core's own timed machinery (ADR-026 CF-3): the fresh exploration
-//! FR-237's replay runs, apart from EN-6's, over the certificate checker's
-//! zones.
+//! Timed helpers used by the producer and checker. The exact clock walks in
+//! this module are checker items; producer explorations derive their own.
 
 pub(crate) mod explore;
 
@@ -12,10 +11,10 @@ use fsl_eval::simulation::model::TimedSystem;
 use fsl_semantics::check::{ClockConstraint, ConvexPart, PlaceStep, Written};
 use ix_trace_rs::implements;
 
-/// Every atomic clock constraint the model compares a clock with: each guard
-/// part's, those of each quantifier family below it (FR-230 "Family parts"),
-/// and each time invariant's bounds. The core's own walk, apart from every
-/// engine's (ADR-026 CF-6).
+/// Every atomic clock constraint the checked timed model compares with: each
+/// guard part's, those of each quantifier family below it (FR-230 "Family
+/// parts"), and each time invariant's bounds. This is the checker's walk,
+/// independent of each producer's traversal (ADR-026 CF-6).
 #[implements("FR-245-AC-2")]
 pub(crate) fn clock_constraints<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a ClockConstraint> {
     clock_constraints_with_budget(timed, &mut |_, _| Ok::<(), std::convert::Infallible>(()))
@@ -96,8 +95,8 @@ pub(crate) fn model_constants<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a Rat
 /// [`fsl_semantics::check::ClockId`], to the entry of every field its value
 /// reaches through collection writes (FR-230 "Collection-valued writes"):
 /// the constants of the field a value is carried into are compared with it.
-/// The core's own reading of the writes, apart from every engine's (ADR-026
-/// CF-6).
+/// This is the checker's reading of the writes, independent of each producer
+/// (ADR-026 CF-6).
 #[implements("FR-245-AC-2")]
 pub(crate) fn follow_carries<T: Clone + Ord>(timed: &TimedSystem<'_, '_>, largest: &mut [T]) {
     follow_carries_with_budget(timed, largest, &mut |_, _| {

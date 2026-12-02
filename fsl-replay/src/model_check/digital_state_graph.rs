@@ -14,8 +14,6 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 
-use crate::timed::model_constants;
-
 /// A limit that stopped integer-clock graph expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DigitalGraphLimit {
@@ -266,6 +264,40 @@ fn grid(timed: &TimedSystem<'_, '_>) -> (Rational, Rational) {
         .unwrap_or_else(|| Rational::from_integer(Integer::zero()));
     let cap = largest.add(&unit);
     (unit, cap)
+}
+
+/// The producer's constants for the closed integer-clock graph, read from
+/// its own timed model rather than the checker-side walk.
+#[implements("FR-852-AC-6")]
+fn model_constants<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a Rational> {
+    let model = timed.model();
+    let mut parts = model
+        .guards()
+        .iter()
+        .flat_map(|guard| guard.parts())
+        .collect::<Vec<_>>();
+    let mut constants = Vec::new();
+    let mut next = 0;
+    while let Some(part) = parts.get(next).copied() {
+        next += 1;
+        constants.extend(part.clocks().iter().map(|constraint| constraint.bound()));
+        parts.extend(part.families().iter().flat_map(|family| family.parts()));
+    }
+    constants.extend(
+        model
+            .invariants()
+            .iter()
+            .flat_map(|invariant| invariant.bounds())
+            .map(|constraint| constraint.bound()),
+    );
+    constants.extend(
+        model
+            .resets()
+            .iter()
+            .flat_map(|resets| resets.resets())
+            .map(|reset| reset.value()),
+    );
+    constants
 }
 
 fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {

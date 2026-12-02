@@ -35,10 +35,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
 use fsl_replay::{
-    digital_probability_product_key, ClaimClock, ClockPlace, Corner, DigitalClockKey,
-    DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
-    ProbabilityProductKey, RegionClock, RegionKey, TimedProbabilityForm, TimedProbabilityObjective,
-    TimedProbabilityRoute,
+    ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
+    DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock, RegionKey,
+    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_semantics::check::{
     ActivationGuard, BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
@@ -4474,6 +4473,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-922-AC-5")]
+    #[implements("FR-920-AC-1", "FR-920-AC-2")]
     #[implements("FR-201-AC-81")]
     #[implements("FR-877-AC-9", "FR-877-AC-10")]
     #[implements("FR-204-AC-35")]
@@ -4651,7 +4651,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let key = if self.subdivisions == 1 {
             let pending = self.tied_pending(&state.tied)?;
-            digital_probability_product_key(DigitalProductKeyInput {
+            super::product_key::digital(DigitalProductKeyInput {
                 binding,
                 discrete,
                 unit,
@@ -4691,7 +4691,7 @@ impl<'c> Builder<'_, '_, 'c> {
             } else {
                 None
             };
-            let key = RegionKey {
+            super::product_key::region(RegionKey {
                 binding,
                 discrete,
                 unit,
@@ -4706,8 +4706,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 monitor: with_residual(monitor).map(Into::into),
                 accumulator: None,
                 pending,
-            };
-            key.encode()
+            })
         }
         .map_err(|_| fault("certificate-timed-product-key-encodes"))?;
         Ok(key)

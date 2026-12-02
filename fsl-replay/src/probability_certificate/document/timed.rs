@@ -9563,17 +9563,30 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
         })
 }
 
-/// The discrete model state a digital timed product key carries, whether the
-/// key is the checker-facing digital state key or the finite-measure
-/// producer's wrapped form: the one decoder (ADR-038 RL-5) the producer's
-/// successor comparison and the checker's graph both read.
+/// Whether `key` has the shape of a digital timed product key: its state
+/// member is `["digital", ...]`. A shape test only; it never decodes the
+/// state, so a digital key the decoder rejects is still told from an untimed
+/// key.
 #[ix_trace_rs::string_edge]
-#[implements("FR-204-AC-56")]
+#[implements("FR-204-AC-56", "FR-920-AC-13")]
+pub fn is_digital_timed_key(key: &ProbabilityProductKey) -> bool {
+    serde_json::from_slice::<JsonValue>(key.as_bytes()).is_ok_and(|root| {
+        root.get(4)
+            .and_then(|state| state.get(1))
+            .and_then(|payload| payload.get(0))
+            .and_then(JsonValue::as_str)
+            == Some("digital")
+    })
+}
+
+/// The discrete model state a digital timed product key carries, read
+/// through the one digital key type (ADR-038 RL-5) that the producer's
+/// successor comparison and the checker's graph both use; `None` for any
+/// other key.
+#[ix_trace_rs::string_edge]
+#[implements("FR-204-AC-56", "FR-920-AC-13")]
 pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<JsonValue> {
-    let flat = window::checker_measure_key(key).ok()?;
-    let root: JsonValue = serde_json::from_slice(flat.as_bytes()).ok()?;
-    let digital = root.get(4)?.get(1)?.as_array()?;
-    (digital.first()?.as_str()? == "digital").then(|| digital.get(1).cloned())?
+    crate::DigitalProductKeyInput::read(key).map(|input| input.discrete)
 }
 
 /// The clock valuation a digital timed product key names, in

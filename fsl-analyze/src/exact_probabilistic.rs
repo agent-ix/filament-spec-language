@@ -21,9 +21,9 @@
 //! path that reaches it ([`ProbBuild::Undefined`], ADR-028 XV-8).
 //!
 //! This is the untimed product. A timed subject's digital product (FR-204)
-//! and the canonical byte encoding of a state key (FR-196 "Canonical
-//! probability product key") belong to the checker's side and are not built
-//! here.
+//! and its independent timed ProductKey encoding (FR-196 "Canonical
+//! probability product key") are built here. The checker re-derives keys
+//! independently from the checked claim.
 
 mod build;
 mod digital;
@@ -40,6 +40,7 @@ mod fair_interval;
 mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
+mod product_key;
 mod region;
 pub(crate) mod reset_long_run;
 mod residual;
@@ -51,6 +52,8 @@ mod tail;
 mod unbounded;
 mod window;
 mod witness;
+
+pub(crate) use product_key::digital_clock_valuation;
 
 use ix_trace_rs::implements;
 

@@ -468,33 +468,63 @@ fn the_planner_returns_optimal_and_infeasible_with_certificates() {
 
 // ---- FR-756: TLA+ and Lean export --------------------------------------
 
-/// FR-756-AC-1: each profile echoes its id and family and classifies the
-/// counter's state clause `value <= 5` `preserved`; two exports are byte-equal.
+/// FR-756-AC-1: the TLA profile echoes its id and family; two exports are byte-equal.
 #[test]
 #[trace("TC-2106", "FR-756-AC-1")]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
-fn tla_and_lean_exports_echo_their_profile_and_preserve_a_finite_invariant() {
-    for (profile, family) in [
-        ("filament.output.tla2/v1", "tla"),
-        ("filament.output.lean4/v1", "lean"),
-    ] {
-        let export = || {
-            crate::plan_export_surface::counter_export(
-                json!({"profile": profile, "obligations": ["Bounded"]}),
-            )
-        };
-        let (_, first) = export();
-        let (_, second) = export();
-        assert_eq!(first, second, "deterministic");
-        assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
-        assert_eq!(first["export"]["target_family"], family, "{first}");
+fn tla_export_echoes_its_profile_and_family() {
+    let profile = "filament.output.tla2/v1";
+    let export = || {
+        crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        )
+    };
+    let (first_exit, first) = export();
+    let (second_exit, second) = export();
+    assert_eq!(first_exit, 0, "{first}");
+    assert_eq!(second_exit, 0, "{second}");
+    assert_eq!(first, second, "deterministic");
+    assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
+    assert_eq!(first["export"]["target_family"], "tla", "{first}");
+}
+
+/// FR-756-AC-1: the Lean profile echoes its id and family; two exports are byte-equal.
+#[test]
+#[trace("TC-2106", "FR-756-AC-1")]
+#[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
+fn lean_export_echoes_its_profile_and_family() {
+    let profile = "filament.output.lean4/v1";
+    let export = || {
+        crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        )
+    };
+    let (first_exit, first) = export();
+    let (second_exit, second) = export();
+    assert_eq!(first_exit, 0, "{first}");
+    assert_eq!(second_exit, 0, "{second}");
+    assert_eq!(first, second, "deterministic");
+    assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
+    assert_eq!(first["export"]["target_family"], "lean", "{first}");
+}
+
+/// FR-756-AC-1: both target profiles preserve the counter's finite state invariant.
+#[test]
+#[trace("TC-2106", "FR-756-AC-1")]
+#[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
+fn finite_invariant_is_preserved_by_tla_and_lean_exports() {
+    for profile in ["filament.output.tla2/v1", "filament.output.lean4/v1"] {
+        let (exit, value) = crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        );
+        assert_eq!(exit, 0, "{value}");
         assert_eq!(
-            first["export"]["records"][0]["obligation"], "Bounded",
-            "{first}"
+            value["export"]["records"][0]["obligation"], "Bounded",
+            "{value}"
         );
         assert_eq!(
-            first["export"]["records"][0]["disposition"], "preserved",
-            "{first}"
+            value["export"]["records"][0]["disposition"], "preserved",
+            "{value}"
         );
     }
 }
@@ -1124,7 +1154,7 @@ fn reach(objective: &str, policy: Value) -> Value {
 #[test]
 #[trace("TC-2105", "FR-755-AC-3")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-4")]
-#[ignore = "QSL-2874: positive-length canonical policy monitors remain required after wiring and lambda"]
+#[trace("FSpec-TC-1603", "FSpec-FR-803-AC-2")]
 fn the_planner_keeps_plans_within_policy() {
     let value = reach("", json!(["NotOne"]));
     let result = &value["synthesis"];

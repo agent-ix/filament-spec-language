@@ -740,7 +740,7 @@ impl<'a> SourcePlan<'a> {
         Ok(self.policy_cache[index])
     }
 
-    #[implements("FR-1012-AC-10", "FR-1012-AC-11")]
+    #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11")]
     fn canonical_policy(
         &mut self,
         index: usize,
@@ -760,20 +760,46 @@ impl<'a> SourcePlan<'a> {
             .cloned()
             .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
         let instances = policy_instances.as_deref().unwrap_or(&[]);
-        let identity = node.identity();
-        let parameter = node.over();
-        let mut contexts = Vec::new();
-        self.policy_capacity(&mut contexts, instances.len())?;
-        contexts.extend(instances.iter().map(|instance| PolicyContext {
-            node: &identity,
-            claim: node.claim(),
-            parameter: &parameter,
-            instance: &instance.key,
-        }));
+        let compact_monitor = policy.uses_compact_source_monitor();
+        let identity = (!compact_monitor).then(|| node.identity());
+        let parameter = (!compact_monitor).then(|| node.over());
+        let contexts = if compact_monitor {
+            None
+        } else {
+            let identity = identity
+                .as_ref()
+                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+            let parameter = parameter
+                .as_ref()
+                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+            let mut contexts = Vec::new();
+            self.policy_capacity(&mut contexts, instances.len())?;
+            contexts.extend(instances.iter().map(|instance| PolicyContext {
+                node: &identity,
+                claim: node.claim(),
+                parameter: &parameter,
+                instance: &instance.key,
+            }));
+            Some(contexts)
+        };
         let before = if let Some(bytes) = previous {
-            policy
-                .admit(&contexts, bytes, &mut self.system.evaluation_meter())
-                .map_err(|error| self.policy_stop(error))?
+            let admitted = if compact_monitor {
+                policy.admit_source_monitor(
+                    instances.len(),
+                    bytes,
+                    &mut self.system.evaluation_meter(),
+                )
+            } else {
+                match contexts.as_deref() {
+                    Some(contexts) => {
+                        policy.admit(contexts, bytes, &mut self.system.evaluation_meter())
+                    }
+                    None => {
+                        return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
+                    }
+                }
+            };
+            admitted.map_err(|error| self.policy_stop(error))?
         } else {
             Vec::new()
         };
@@ -852,9 +878,21 @@ impl<'a> SourcePlan<'a> {
         if close {
             return Ok(MonitorStep::Continue(Vec::new()));
         }
-        let encoded = policy
-            .encode(&contexts, &after, &mut self.system.evaluation_meter())
-            .map_err(|error| self.policy_stop(error))?;
+        let encoded = if compact_monitor {
+            policy.encode_source_monitor(
+                instances.len(),
+                &after,
+                &mut self.system.evaluation_meter(),
+            )
+        } else {
+            match contexts.as_deref() {
+                Some(contexts) => {
+                    policy.encode(contexts, &after, &mut self.system.evaluation_meter())
+                }
+                None => return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested)),
+            }
+        }
+        .map_err(|error| self.policy_stop(error))?;
         Ok(MonitorStep::Continue(encoded))
     }
 

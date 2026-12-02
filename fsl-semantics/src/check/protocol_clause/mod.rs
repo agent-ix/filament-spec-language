@@ -38,6 +38,7 @@ mod types;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
+use crate::check::Edge;
 pub use awaits::Selections;
 pub use coverage::{content, profile_uses};
 pub(crate) use graph::{dominates, repeat_body};
@@ -72,7 +73,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
         // `ProtocolAnchor` cause's own span directly instead, so this
         // `Location` is never resolved.
         location: filament_semantic_value::location::ExpressionLocation::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

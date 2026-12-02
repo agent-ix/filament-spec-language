@@ -24,10 +24,10 @@ mod arrangements_impl;
 use arrangements_impl::arrangements;
 #[cfg(kani)]
 use arrangements_impl::arrangements_multiply_step;
-#[path = "domain/gcd_step.rs"]
-mod gcd_step_impl;
 #[path = "domain/exact_division.rs"]
 mod exact_division_impl;
+#[path = "domain/gcd_step.rs"]
+mod gcd_step_impl;
 #[cfg(kani)]
 use gcd_step_impl::greatest_common_divisor_step;
 #[path = "domain/combinations.rs"]

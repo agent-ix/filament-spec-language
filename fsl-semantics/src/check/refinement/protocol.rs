@@ -13,6 +13,7 @@
 //! every step class has exactly one row. A refused clause is reported by the
 //! clause's own checks alone.
 
+use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::EffectiveId;
@@ -354,7 +355,7 @@ impl SelectedProtocol {
     pub(crate) fn unkeyed(&self, refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
         SemanticCheckRefusal {
             location: refusal.location,
-            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                 refinement: self.refinement.clone(),
                 span: self.first,
                 cause: RefinementCause::Check(*refusal.cause),

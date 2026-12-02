@@ -538,7 +538,10 @@ impl Exploration<'_, '_, '_> {
                 let result: Result<Result<_, ExpansionStop>, ModelCheckRefusal> = (|| {
                     let order = self.system.shared_transition_key(transition)?;
                     let (state, permutation) = if self.symmetry.is_trivial() {
-                        ((*state).clone(), fsl_eval::simulation::Permutation::identity())
+                        (
+                            (*state).clone(),
+                            fsl_eval::simulation::Permutation::identity(),
+                        )
                     } else {
                         match self.system.canonicalise(state, self.symmetry) {
                             Ok(canonical) => canonical,
@@ -547,7 +550,8 @@ impl Exploration<'_, '_, '_> {
                     };
                     let key = self.system.canonical_state_key(&state)?;
                     Ok(Ok((order, key, (*transition).clone(), state, permutation)))
-                })();
+                })(
+                );
                 result
             },
         );
@@ -603,8 +607,8 @@ impl Exploration<'_, '_, '_> {
                 )));
             }
             let edge = walk.transitions;
-            let existing_target = known
-                .get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes());
+            let existing_target =
+                known.get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes());
             // Path-only deadlock runs need a transition only for a state's
             // first-discovery parent link. Do not retain distinct identities
             // for back, self, or other non-tree edges.

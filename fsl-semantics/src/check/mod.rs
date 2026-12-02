@@ -101,6 +101,7 @@ pub use composition::{
     CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot, CompositionSlotKey,
     CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember, ReadClause, ReadComponent,
     ReadComposition, ReadGuaranteeMember, ReadPremise, ReadSupply,
+    GUARANTEE_POWERSET_COMPOSITION_PROFILE,
 };
 pub use dispatch_link::PendingLinks;
 pub use extension::{ExtensionCause, NamedDeclaration};
@@ -657,10 +658,10 @@ pub use protocol_slots::{
 pub use refusal::{
     AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd, CheckCause,
     CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole, DispatchLinkCause,
-    DispatchSubtypeFailure, ExcludedClauseForm, ExecutionPointRefusal, IdentityForm, IdentityNode,
-    IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault, MeasureObligation,
-    MemberCandidate, NavigationBound, Obligation, ObservationReason, OperandText,
-    PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
+    DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal, Hollow, IdentityForm,
+    IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault,
+    MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
+    OperandText, PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
     ProtocolConstruct, ProtocolReferenceCause, ProvedInterval, QualifiedCandidate,
     RefusedProtocolDependency, RelatedEnd, ReservedSlotName, SemanticCheckRefusal,
     ShadowedDeclaration, SlotKind, SlotTag, StageLimitCause, StateGraphCause, TaskSetDefect,
@@ -1013,6 +1014,9 @@ pub struct FslCheckedGraph {
     /// FR-001: the checked unit's `RawSourceRef`, for the lock's `sources`
     /// entry.
     source: fsl_foundation::source::provenance::RawSourceRef,
+    /// FR-530: header profile selections resolved by declaration-level `using`
+    /// aliases, including component composition profiles.
+    profile_selections: Vec<fsl_foundation::selection::AuthoredProfileSelection>,
     sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
     /// Per-declaration source references for a multi-unit checked package.
     source_owners: BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
@@ -1360,6 +1364,7 @@ impl DebugWith for FslCheckedGraph {
             use_captures: _,
             graph_identity: _,
             source,
+            profile_selections: _,
             sources,
             source_owners,
             function_sources,
@@ -2790,7 +2795,7 @@ impl PackageDeclarations {
                             if let Some(&first) = seen_time_sources.get(&key) {
                                 return Some(SemanticCheckRefusal {
                                     location: root(Origin::Expression),
-                                    cause: Box::new(CheckCause::Temporal(Box::new(
+                                    cause: Box::new(CheckCause::Temporal(Edge::new(
                                         TemporalCause::DuplicateTimeSource {
                                             model: source.model.name.clone(),
                                             first,
@@ -2819,7 +2824,7 @@ impl PackageDeclarations {
                                     };
                                     return Some(SemanticCheckRefusal {
                                         location: root(Origin::Expression),
-                                        cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+                                        cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
                                     });
                                 };
                                 let target = match units.target(&source.unit.name) {
@@ -2827,7 +2832,7 @@ impl PackageDeclarations {
                                     Ok(None) => {
                                         return Some(SemanticCheckRefusal {
                                             location: root(Origin::Expression),
-                                            cause: Box::new(CheckCause::Temporal(Box::new(
+                                            cause: Box::new(CheckCause::Temporal(Edge::new(
                                                 TemporalCause::MalformedTimeUnit {
                                                     name: source.unit.name.clone(),
                                                     span: source.unit.span,
@@ -2838,7 +2843,7 @@ impl PackageDeclarations {
                                     Err(cause) => {
                                         return Some(SemanticCheckRefusal {
                                             location: root(Origin::Expression),
-                                            cause: Box::new(CheckCause::Temporal(Box::new(
+                                            cause: Box::new(CheckCause::Temporal(Edge::new(
                                                 TemporalCause::TimeQuantity {
                                                     cause: Box::new(cause),
                                                     span: source.unit.span,
@@ -2867,7 +2872,7 @@ impl PackageDeclarations {
                                             };
                                             return Some(SemanticCheckRefusal {
                                                 location: root(Origin::Expression),
-                                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                                     cause,
                                                 ))),
                                             });
@@ -2883,7 +2888,7 @@ impl PackageDeclarations {
                                                 return Some(SemanticCheckRefusal {
                                                     location: root(Origin::Expression),
                                                     cause: Box::new(CheckCause::Temporal(
-                                                        Box::new(TemporalCause::ZeroDenominator {
+                                                        Edge::new(TemporalCause::ZeroDenominator {
                                                             span: period.magnitude.span,
                                                         }),
                                                     )),
@@ -2932,7 +2937,7 @@ impl PackageDeclarations {
                                                 return Some(SemanticCheckRefusal {
                                                     location: root(Origin::Expression),
                                                     cause: Box::new(CheckCause::Temporal(
-                                                        Box::new(TemporalCause::TimeQuantity {
+                                                        Edge::new(TemporalCause::TimeQuantity {
                                                             cause: Box::new(cause),
                                                             span,
                                                         }),
@@ -2945,7 +2950,7 @@ impl PackageDeclarations {
                                         {
                                             return Some(SemanticCheckRefusal {
                                                 location: root(Origin::Expression),
-                                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                                     TemporalCause::InvalidTickPeriod {
                                                         span: period.span,
                                                     },
@@ -2976,7 +2981,7 @@ impl PackageDeclarations {
                             }
                             return Some(SemanticCheckRefusal {
                                 location: root(Origin::Expression),
-                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                     TemporalCause::MissingTimedModel {
                                         name: source.model.name.clone(),
                                         span: source.model.span,
@@ -2997,7 +3002,7 @@ impl PackageDeclarations {
                                 // reset.
                                 ClockSite::Expression(used) => Some(SemanticCheckRefusal {
                                     location: root(Origin::Expression),
-                                    cause: Box::new(CheckCause::Temporal(Box::new(match used {
+                                    cause: Box::new(CheckCause::Temporal(Edge::new(match used {
                                         ClockUse::Literal => TemporalCause::ClockWrite {
                                             span: position.span,
                                         },
@@ -3016,13 +3021,14 @@ impl PackageDeclarations {
                         // checked with the clauses they read (`timed_model`).
                         return None;
                     }
-                    let cause = CheckCause::Temporal(Box::new(TemporalCause::TimedFacetRequired {
-                        construct: form.construct(),
-                        owner: form.owner(timed_model).to_owned(),
-                        selected: selected.clone(),
-                        required,
-                        span: form.span(),
-                    }));
+                    let cause =
+                        CheckCause::Temporal(Edge::new(TemporalCause::TimedFacetRequired {
+                            construct: form.construct(),
+                            owner: form.owner(timed_model).to_owned(),
+                            selected: selected.clone(),
+                            required,
+                            span: form.span(),
+                        }));
                     Some(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(cause),
@@ -3120,7 +3126,7 @@ impl PackageDeclarations {
                         location: root(Origin::Expression),
                         cause: Box::new(match finding {
                             task_set::Finding::Cause(cause) => {
-                                CheckCause::Temporal(Box::new(cause))
+                                CheckCause::Temporal(Edge::new(cause))
                             }
                             task_set::Finding::RationalBits { span, bits } => {
                                 CheckCause::ResourceExhausted(Box::new(StageLimitCause {
@@ -3142,7 +3148,7 @@ impl PackageDeclarations {
             } else {
                 refusals.extend(self.task_set_forms.iter().map(|form| SemanticCheckRefusal {
                     location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::Temporal(Box::new(
+                    cause: Box::new(CheckCause::Temporal(Edge::new(
                         TemporalCause::TimedFacetRequired {
                             construct: form.construct(),
                             owner: form.owner(),
@@ -4635,7 +4641,7 @@ impl PackageDeclarations {
         for (owner, defect) in &internal_lists.defects {
             refusals.push(SemanticCheckRefusal {
                 location: Location::root(Origin::Expression),
-                cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+                cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                     refinement: owner.clone().unwrap_or_default(),
                     span: fsl_foundation::Span { start: 0, end: 0 },
                     cause: RefinementCause::InternalList(defect.clone()),
@@ -4972,7 +4978,7 @@ impl PackageDeclarations {
                     if reported_protocol_names.insert((name, span.start, span.end)) {
                         refusals.push(SemanticCheckRefusal {
                             location: root(Origin::Expression),
-                            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+                            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                                 ProtocolAnchorCause::Ambiguous {
                                     name: protocol.name.name.clone(),
                                     loci: loci.clone(),
@@ -5242,7 +5248,7 @@ impl PackageDeclarations {
                     continue;
                 };
                 *refusal.cause =
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::RefusedDependency {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::RefusedDependency {
                         function: function.clone(),
                         refused_dependency: Box::new(RefusedProtocolDependency {
                             declaration: function.clone(),
@@ -5681,7 +5687,7 @@ impl PackageDeclarations {
             ));
             refusals.extend(causes.into_iter().map(|cause| SemanticCheckRefusal {
                 location: root(Origin::Expression),
-                cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+                cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
             }));
         }
         // FR-165: each state-graph claim, checked through the `StateGraph`
@@ -5736,7 +5742,7 @@ impl PackageDeclarations {
             if let Some((_, earlier_span, _)) = earlier {
                 refusals.push(SemanticCheckRefusal {
                     location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::StateGraph(Box::new(
+                    cause: Box::new(CheckCause::StateGraph(Edge::new(
                         StateGraphCause::AmbiguousName {
                             name: (*name).to_owned(),
                             earlier: *earlier_span,
@@ -9034,6 +9040,7 @@ impl PackageDeclarations {
         let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
+            profile_selections: self.profile_selections,
             sources: self.sources,
             source_owners: self.source_owners,
             function_sources: self.function_sources,
