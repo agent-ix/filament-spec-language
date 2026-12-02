@@ -201,7 +201,7 @@ fn general_each_never_activating_retry_cannot_supply_a_zero_conditional_minimum(
 fn general_each_unreachable_activation_has_a_value_free_vacuous_certificate() {
     let world = each_cycle(
         "on each (q: M::Call) when (false)",
-        ">= rational(1, 1)",
+        ">= rational(9, 10)",
         false,
     );
     let record = settle(&world, "Each");

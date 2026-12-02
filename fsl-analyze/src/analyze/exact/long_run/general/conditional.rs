@@ -13,6 +13,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::CheckedProbabilisticClaim;
 
+#[derive(Debug)]
 enum Failure {
     Unavailable,
     Document(ProbabilityDocumentError),
@@ -759,7 +760,7 @@ pub(super) fn run_in_scope(
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject),
     };
-    let (parts, mut document) = match prepare(
+    let prepared = prepare(
         &system,
         &timed,
         claim,
@@ -768,7 +769,12 @@ pub(super) fn run_in_scope(
         document_limits,
         cancel,
         &mut candidate,
-    ) {
+    );
+    #[cfg(feature = "test-support")]
+    if let Err(error) = &prepared {
+        eprintln!("General Each prepare: {error:?}");
+    }
+    let (parts, mut document) = match prepared {
         Ok(prepared) => prepared,
         Err(Failure::Document(ProbabilityDocumentError::UndefinedPredicate(_)))
         | Err(Failure::Source(kernel::SourceError::Document(
@@ -891,5 +897,9 @@ pub(super) fn run_in_scope(
         cancel,
         &work,
     );
+    #[cfg(feature = "test-support")]
+    if let Err(error) = &checked {
+        eprintln!("General Each independent check: {error:?}");
+    }
     checked_report(checked, certificate, None, None, subject)
 }
