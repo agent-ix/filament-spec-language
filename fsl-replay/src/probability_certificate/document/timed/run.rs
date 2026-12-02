@@ -784,13 +784,17 @@ fn class_row_operations(
     if actual.model_ranked() != expected.model_ranked() {
         return Ok(None);
     }
-    if post
-        .monitor
-        .as_ref()
+    let monitor = post.monitor.as_ref();
+    let phase = monitor
         .and_then(|monitor| monitor.get(2))
-        .and_then(JsonValue::as_str)
-        == Some("censored")
-    {
+        .and_then(JsonValue::as_str);
+    let deadline_expired = before.claim_kind() == Some("deadline")
+        && matches!(phase, Some("accept" | "reject"))
+        && from.claim.as_ref().is_some_and(|elapsed| {
+            rational_units(subject.bound, subject.grid)
+                .is_ok_and(|bound| elapsed.add(&step.elapsed) > bound)
+        });
+    if phase == Some("censored") || deadline_expired {
         let Some(elapsed) = from
             .claim
             .as_ref()
