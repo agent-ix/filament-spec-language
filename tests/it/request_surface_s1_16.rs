@@ -1270,21 +1270,50 @@ fn lean_export_refusals_and_family_check() {
 }
 
 /// FSpec FR-651-AC-5: TLC's reachable state count and verdict over the
-/// counter's TLA+ export equal FSL's exploration of the same model, six
-/// states with `Bounded` holding; the export reports no native count.
+/// counter's TLA+ export equal FSL's independent analyze result; the export
+/// reports no native count.
 #[test]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-5")]
 fn tla_export_agrees_with_fsl_exploration() {
+    let (analysis_exit, analysis) = crate::plan_export_surface::counter_analysis();
+    assert_eq!(analysis_exit, 0, "{analysis}");
+    let fsl_item = analysis["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .expect("FSL analyzed the Bounded item");
+    let fsl_states = fsl_item["exploration"]["states"]
+        .as_str()
+        .and_then(|states| states.parse::<u64>().ok())
+        .expect("FSL reported explored states");
+    let fsl_verdict = match fsl_item["category"].as_str() {
+        Some("success") => "holds",
+        Some("violation") => "violated",
+        other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
+    };
     let (_, value) = crate::plan_export_surface::counter_export(json!({
         "profile": "filament.output.tla2/v1", "obligations": ["Bounded"], "observer": "tlc"}));
     let export = &value["export"];
     assert!(export.get("native").is_none(), "{value}");
     let observer = &export["observer"];
-    if observer["outcome"] == "tool-not-found" {
-        assert_eq!(observer["reason"], "tlc not found", "{value}");
-    } else {
-        assert_eq!(observer["reachable_states"], 6, "{value}");
-        assert_eq!(observer["verdict"], "holds", "{value}");
+    match observer["outcome"].as_str() {
+        Some("tool-not-found") => assert_eq!(observer["reason"], "tlc not found", "{value}"),
+        Some("tool-unavailable") => {
+            assert_eq!(observer["tool"], "tlc", "{value}");
+            assert!(
+                observer["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("accepted versions: none")),
+                "{value}"
+            );
+        }
+        Some("completed") => {
+            assert_eq!(
+                observer["reachable_states"], fsl_states,
+                "{value}; FSL: {analysis}"
+            );
+            assert_eq!(observer["verdict"], fsl_verdict, "{value}; FSL: {analysis}");
+        }
+        other => panic!("unexpected TLC observer outcome {other:?}: {value}"),
     }
 }
 

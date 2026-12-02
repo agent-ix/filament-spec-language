@@ -670,7 +670,13 @@ pub(super) fn run(
     }
     let (text, name_map, regions_written) = match lowered {
         Some(done) => (done.text, done.name_map, done.definitions as u64),
-        None => match hybrid_mode_skeleton(&graph, request.target, &module)? {
+        None => match hybrid_mode_skeleton(
+            &graph,
+            clauses,
+            &request.obligations,
+            request.target,
+            &module,
+        )? {
             Some((text, name_map, definitions)) => (text, name_map, definitions),
             None => (
                 match request.target {
@@ -697,49 +703,60 @@ pub(super) fn run(
 #[implements("FSpec-FR-811-AC-7")]
 fn hybrid_mode_skeleton(
     graph: &Graph<'_>,
+    clauses: &[ClauseFact],
+    requested: &[String],
     target: Target,
     module: &str,
 ) -> Result<Option<(String, Vec<Value>, u64)>> {
     if target != Target::Tla {
         return Ok(None);
     }
-    let nodes = &graph.package.resolved_graph().nodes;
-    let mut modes = Vec::new();
-    for (_, model_node) in nodes
+    let selected: BTreeSet<&str> = requested.iter().map(String::as_str).collect();
+    let model_positions: BTreeSet<usize> = clauses
         .iter()
-        .enumerate()
-        .filter(|(_, node)| &*node.node_tag == "hybrid" && &*node.semantic_form == "hybrid_model")
-    {
-        let body = serde_json::to_value(&model_node.body)
-            .map_err(|_| internal("a hybrid model does not serialize"))?;
-        let references = body["members"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|member| member["name"] == "modes")
-            .and_then(|member| member["value"]["members"].as_array())
-            .ok_or_else(|| internal("a hybrid model has no mode list"))?;
-        for reference in references {
-            let position = graph
-                .position_of(&reference["target"])
-                .ok_or_else(|| internal("a hybrid model mode names no node"))?;
+        .filter(|clause| selected.contains(clause.name.as_str()))
+        .filter_map(|clause| clause.obligation.as_ref())
+        .filter_map(|key| graph.by_key.get(key).copied())
+        .flat_map(|root| graph.closure(root))
+        .filter(|&position| {
             let node = graph.node(position);
-            let declaration = serde_json::to_value(&node.declaration)
-                .map_err(|_| internal("a hybrid mode declaration does not serialize"))?;
-            let name = declaration["qualified_name"]
-                .as_array()
-                .and_then(|names| names.last())
-                .and_then(Value::as_str)
-                .ok_or_else(|| internal("a hybrid mode has no name"))?;
-            let (node_id, locus) = graph.locate(position)?;
-            modes.push((name.to_owned(), position, node_id, locus));
-        }
-        if modes.is_empty() {
-            return Err(internal("a hybrid model has no modes"));
-        }
+            &*node.node_tag == "hybrid" && &*node.semantic_form == "hybrid_model"
+        })
+        .collect();
+    if model_positions.len() != 1 {
+        return Ok(None);
+    }
+    let Some(&model_position) = model_positions.iter().next() else {
+        return Ok(None);
+    };
+    let model_node = graph.node(model_position);
+    let body = serde_json::to_value(&model_node.body)
+        .map_err(|_| internal("a hybrid model does not serialize"))?;
+    let references = body["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|member| member["name"] == "modes")
+        .and_then(|member| member["value"]["members"].as_array())
+        .ok_or_else(|| internal("a hybrid model has no mode list"))?;
+    let mut modes = Vec::new();
+    for reference in references {
+        let position = graph
+            .position_of(&reference["target"])
+            .ok_or_else(|| internal("a hybrid model mode names no node"))?;
+        let node = graph.node(position);
+        let declaration = serde_json::to_value(&node.declaration)
+            .map_err(|_| internal("a hybrid mode declaration does not serialize"))?;
+        let name = declaration["qualified_name"]
+            .as_array()
+            .and_then(|names| names.last())
+            .and_then(Value::as_str)
+            .ok_or_else(|| internal("a hybrid mode has no name"))?;
+        let (node_id, locus) = graph.locate(position)?;
+        modes.push((name.to_owned(), position, node_id, locus));
     }
     if modes.is_empty() {
-        return Ok(None);
+        return Err(internal("a hybrid model has no modes"));
     }
     let values = modes
         .iter()
@@ -752,16 +769,12 @@ fn hybrid_mode_skeleton(
             "region": [locus["start"], locus["end"]]}));
         comments.push(format!("\\* fsl: {node} {}", locus));
     }
-    let initial = values
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "\"NoMode\"".to_owned());
     let text = format!(
-        "---- MODULE {module} ----\nEXTENDS Naturals, Integers, Sequences, FiniteSets, TLC\n\nVARIABLES mode\n\nvars == <<mode>>\n\n{}\nModes == {{{}}}\n\nTypeOK == mode \\in Modes\n\nInit == mode = {initial}\n\nNext == mode' \\in Modes\n\nSpec == Init /\\ [][Next]_vars\n\n====\n",
+        "---- MODULE {module} ----\n\n{}\nModes == {{{}}}\n\n====\n",
         comments.join("\n"),
         values.join(", ")
     );
-    Ok(Some((text, name_map, 7)))
+    Ok(Some((text, name_map, 1)))
 }
 
 /// Ensure a protocol-required temporal subject has the static role bindings

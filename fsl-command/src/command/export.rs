@@ -9,6 +9,7 @@ mod evidence;
 mod lower;
 mod map;
 mod request;
+mod tools;
 
 use super::{
     check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
@@ -523,11 +524,23 @@ fn tlc_observer(text: &str, obligations: &[String]) -> Value {
     else {
         return json!({"outcome": "tool-error", "reason": "the mapped module has no safe module name"});
     };
-    let Ok(directory) = tempfile::tempdir() else {
-        return json!({"outcome": "tool-error", "reason": "could not create an observer directory"});
+    let host = tools::HostTools::from_env();
+    let probed = match tools::probe(tools::Tool::Tlc, &host) {
+        Ok(probed) => probed,
+        Err(unavailable) => {
+            let outcome = if unavailable.missing {
+                "tool-not-found"
+            } else {
+                "tool-unavailable"
+            };
+            return json!({"outcome": outcome, "tool": unavailable.tool, "reason": unavailable.reason});
+        }
     };
-    let module_path = directory.path().join(format!("{module}.tla"));
-    let config_path = directory.path().join(format!("{module}.cfg"));
+    let Ok(sandbox) = tools::Sandbox::new() else {
+        return json!({"outcome": "tool-error", "reason": "could not create an observer sandbox"});
+    };
+    let module_path = sandbox.path().join(format!("{module}.tla"));
+    let config_path = sandbox.path().join(format!("{module}.cfg"));
     let invariants = obligations
         .iter()
         .map(|name| format!("INVARIANT {}", map::mangle("c_", name)))
@@ -542,23 +555,41 @@ fn tlc_observer(text: &str, obligations: &[String]) -> Value {
     {
         return json!({"outcome": "tool-error", "reason": "could not write the TLC inputs"});
     }
-    let output = match std::process::Command::new("tlc")
-        .args(["-workers", "1", "-config"])
-        .arg(config_path.file_name().unwrap_or_default())
-        .arg(module_path.file_name().unwrap_or_default())
-        .current_dir(directory.path())
-        .output()
-    {
-        Ok(output) => output,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return json!({"outcome": "tool-not-found", "reason": "tlc not found"});
+    let args = [
+        std::ffi::OsString::from("-workers"),
+        std::ffi::OsString::from("1"),
+        std::ffi::OsString::from("-config"),
+        config_path.file_name().unwrap_or_default().to_os_string(),
+        module_path.file_name().unwrap_or_default().to_os_string(),
+    ];
+    let output = tools::run(
+        &probed,
+        &args,
+        &sandbox,
+        tools::RunBounds {
+            wall: std::time::Duration::from_secs(120),
+            rss_bytes: 2 * 1024 * 1024 * 1024,
+            output_bytes: 4 * 1024 * 1024,
+        },
+    );
+    let (code, stdout, stderr) = match output {
+        tools::RunEnd::Exited {
+            code,
+            stdout,
+            stderr,
+        } => (code, stdout, stderr),
+        tools::RunEnd::WallExceeded => {
+            return json!({"outcome": "tool-error", "reason": "TLC wall-time limit exceeded"});
         }
-        Err(error) => {
-            return json!({"outcome": "tool-error", "reason": error.to_string()});
+        tools::RunEnd::MemoryExceeded => {
+            return json!({"outcome": "tool-error", "reason": "TLC RSS limit exceeded"});
+        }
+        tools::RunEnd::OutputExceeded => {
+            return json!({"outcome": "tool-error", "reason": "TLC output limit exceeded"});
         }
     };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&stdout);
+    let stderr = String::from_utf8_lossy(&stderr);
     let report = format!("{stdout}\n{stderr}");
     let states = tlc_distinct_states(&report);
     let invariant_violation = report.lines().any(|line| {
@@ -568,13 +599,17 @@ fn tlc_observer(text: &str, obligations: &[String]) -> Value {
     });
     if invariant_violation {
         if let Some(states) = states {
-            return json!({"outcome": "completed", "reachable_states": states, "verdict": "violated"});
+            return json!({"outcome": "completed", "reachable_states": states, "verdict": "violated",
+                "tool_version": probed.version, "tool_sha256": probed.sha256,
+                "jar_sha256": probed.jar_sha256});
         }
         return json!({"outcome": "tool-error", "reason": report.trim()});
     }
-    if output.status.success() && !report.contains("Error:") {
+    if code == Some(0) && !report.contains("Error:") {
         if let Some(states) = states {
-            json!({"outcome": "completed", "reachable_states": states, "verdict": "holds"})
+            json!({"outcome": "completed", "reachable_states": states, "verdict": "holds",
+                "tool_version": probed.version, "tool_sha256": probed.sha256,
+                "jar_sha256": probed.jar_sha256})
         } else {
             json!({"outcome": "tool-error", "reason": "TLC output has no recognized state-count summary"})
         }
@@ -767,18 +802,16 @@ fn compile_and_map(
                     population_bounds: clause
                         .population_bounds()
                         .iter()
-                        .map(|bound| {
-                            map::PopulationBound {
-                                label: bound.label.clone(),
-                                population: bound.population.node.clone(),
-                                maximum: bound.maximum,
-                                source_region: population_bound_region(
-                                    source.source().text(),
-                                    &source.source().identity().authority,
-                                    &source.source().identity().identity,
-                                    &bound.label,
-                                ),
-                            }
+                        .map(|bound| map::PopulationBound {
+                            label: bound.label.clone(),
+                            population: bound.population.node.clone(),
+                            maximum: bound.maximum,
+                            source_region: population_bound_region(
+                                source.source().text(),
+                                &source.source().identity().authority,
+                                &source.source().identity().identity,
+                                &bound.label,
+                            ),
                         })
                         .collect(),
                 })

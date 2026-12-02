@@ -999,6 +999,41 @@ pub(crate) fn counter_export(member: Value) -> (u8, Value) {
     (exit, value)
 }
 
+/// Run FSL's analyze route over the same counter unit, package, initial state
+/// and `Bounded` claim used by its TLA export.
+pub(crate) fn counter_analysis() -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = counter_request(
+        directory.path(),
+        json!({"profile": "filament.output.tla2/v1", "obligations": ["Bounded"]}),
+    );
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read the counter request"))
+            .expect("a counter request document");
+    request["format"] = json!("native-analyze/1");
+    let body = request["request"]
+        .as_object_mut()
+        .expect("the request body");
+    body.remove("export");
+    body.insert("documents".to_owned(), json!([{"file": "counter-0.json"}]));
+    body.insert("items".to_owned(), json!([{"claim": "Bounded"}]));
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&request).expect("serialize native-analyze request"),
+    )
+    .expect("write native-analyze request");
+    let result = fsl_command::command::analyze(
+        &path,
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("analyze the counter with FSL");
+    (
+        result.exit_code,
+        serde_json::from_str(&result.value.to_string()).expect("analyze document JSON"),
+    )
+}
+
 /// The JSON form of an FR-286 outcome document.
 pub(crate) fn outcome_json(document: &fsl_replay::OutcomeDocument) -> Value {
     serde_json::from_slice(&document.to_bytes().expect("serializes")).unwrap()
@@ -1429,23 +1464,46 @@ fn the_counter_export_equals_its_golden_files() {
 }
 
 /// FR-1018-AC-2, FSpec FR-818-AC-2: with TLC present its state count and
-/// verdict equal FSL's exploration of the counter (six states, `Bounded`
-/// holding); without it the oracle names the missing tool. The export
-/// outcome itself reports no native exploration (FSpec FR-817).
+/// verdict equal FSL's independent analyze run over the same counter; without
+/// it the oracle names the missing tool. Export itself reports no exploration.
 #[test]
 #[trace("TC-2868", "FR-1018-AC-2")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
 fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
+    let (analysis_exit, analysis) = counter_analysis();
+    assert_eq!(analysis_exit, 0, "{analysis}");
+    let fsl_item = analysis["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .expect("FSL analyzed the Bounded item");
+    let fsl_states = fsl_item["exploration"]["states"]
+        .as_str()
+        .and_then(|states| states.parse::<u64>().ok())
+        .expect("FSL reported explored states");
+    let fsl_verdict = match fsl_item["category"].as_str() {
+        Some("success") => "holds",
+        Some("violation") => "violated",
+        other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
+    };
     let (_, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
         "obligations": ["Bounded"], "observer": "tlc"}));
     assert!(value["export"].get("native").is_none(), "{value}");
     let observer = &value["export"]["observer"];
     assert!(observer.is_object(), "{value}");
-    if observer["outcome"] == "tool-not-found" {
-        names(observer, "tlc not found");
-    } else {
-        assert_eq!(observer["reachable_states"], 6, "{value}");
-        assert_eq!(observer["verdict"], "holds", "{value}");
+    match observer["outcome"].as_str() {
+        Some("tool-not-found") => names(observer, "tlc not found"),
+        Some("tool-unavailable") => {
+            assert_eq!(observer["tool"], "tlc", "{value}");
+            names(observer, "accepted versions: none");
+        }
+        Some("completed") => {
+            assert_eq!(
+                observer["reachable_states"], fsl_states,
+                "{value}; FSL: {analysis}"
+            );
+            assert_eq!(observer["verdict"], fsl_verdict, "{value}; FSL: {analysis}");
+        }
+        other => panic!("unexpected TLC observer outcome {other:?}: {value}"),
     }
 }
 

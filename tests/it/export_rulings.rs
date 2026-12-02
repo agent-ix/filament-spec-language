@@ -173,7 +173,7 @@ fn an_invariant_among_refused_names_is_preserved() {
 fn the_floor_is_decided_before_the_text_is_charged() {
     let mut member = tla(json!(["SlowEnough"]));
     member["limits"] = json!({"export.output_bytes": 1});
-    let (exit, value) = export(BRAKING, false, member);
+    let (exit, value) = export(BRAKING, false, member.clone());
     assert_eq!(exit, 21, "{value}");
     names(&value["export"], "below-fidelity-floor");
     let mut member = tla(json!(["SlowEnough"]));
@@ -743,17 +743,35 @@ fn an_unrepresented_claim_still_exports_its_model() {
     let (exit, value) = export(BRAKING, false, member);
     assert_eq!(exit, 0, "{value}");
     assert_eq!(
+        value["export"]["records"][0]["disposition"], "unrepresented",
+        "{value}"
+    );
+    assert_eq!(
         value["export"]["records"][0]["regions"],
         json!([]),
         "{value}"
     );
     let module = text(&value);
-    let init = module
-        .split("\n\n")
-        .find(|definition| definition.contains("Init =="))
-        .expect("an Init definition");
-    assert!(init.contains("Moving"), "{init}");
+    assert!(
+        module.contains("Modes == {\"Moving\", \"Stopped\"}"),
+        "{module}"
+    );
     assert!(module.contains("Stopped"), "{module}");
+    for invented in ["Init ==", "Next ==", "Spec ==", "TypeOK =="] {
+        assert!(!module.contains(invented), "{invented}: {module}");
+    }
     let entries = value["export"]["name_map"].as_array().expect("a name map");
     assert!(entries.len() >= 2, "{value}");
+
+    let with_unrelated = format!(
+        "{BRAKING}hybrid Other using p {{ mode Hidden invariant {{ x >= 0 }} flow {{ x' = 0; }} }}\n"
+    );
+    let (exit, value) = export(&with_unrelated, false, member);
+    assert_eq!(exit, 0, "{value}");
+    let module = text(&value);
+    assert!(
+        module.contains("Modes == {\"Moving\", \"Stopped\"}"),
+        "{module}"
+    );
+    assert!(!module.contains("Hidden"), "{module}");
 }
