@@ -8,6 +8,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::hyper::{CheckedStepMatch, ParameterBinding};
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelSystem};
 use fsl_semantics::check::CheckedHyperClause;
+use ix_trace_rs::implements;
 
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::execute::ReplayRefusal;
@@ -35,6 +36,7 @@ pub struct HyperReplayRequest<'p, 'r> {
     pub cancel: &'r Cancel,
 }
 
+#[implements("FR-1051-AC-4")]
 fn same_owner(left: SubjectPackage<'_>, right: SubjectPackage<'_>) -> bool {
     match (left, right) {
         (
@@ -49,6 +51,7 @@ fn same_owner(left: SubjectPackage<'_>, right: SubjectPackage<'_>) -> bool {
 }
 
 /// Own all derived readers for the duration of one checker operation.
+#[implements("FR-1051-AC-4", "FR-183-AC-13")]
 pub(super) fn with_replay<T>(
     request: &HyperReplayRequest<'_, '_>,
     read: impl FnOnce(&HyperReplay<'_, '_>) -> Result<T, ReplayRefusal>,
@@ -218,6 +221,7 @@ pub(super) fn with_replay<T>(
 }
 
 /// Build the execution descriptor and systems from the checked HP-1 occurrence.
+#[implements("FR-1051-AC-4", "FR-179-AC-2")]
 pub(super) fn with_relation<T>(
     request: &HyperReplayRequest<'_, '_>,
     read: impl FnOnce(&super::ModelRelationReplayInput<'_, '_>) -> Result<T, ReplayRefusal>,

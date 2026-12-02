@@ -32,6 +32,9 @@ use prefix::{expand, replay_prefix_stopped, Position, MODEL_STEPS, PROTOCOL_STEP
 /// Returns a replay refusal for an invalid behaviour or an internal evaluation fault.
 #[implements(
     "FR-125-AC-9",
+    "FR-330-AC-16",
+    "FR-330-AC-19",
+    "FR-330-AC-20",
     "FR-330-AC-21",
     "FR-531-AC-65",
     "FR-531-AC-66",
@@ -255,6 +258,7 @@ pub fn behaviour_valuations(
 ///
 /// # Errors
 /// Returns a replay refusal for invalid binding, steps, or a supplied loop.
+#[implements("FR-941-AC-4")]
 pub fn evaluate_protocol_trace<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     payload: &TemporalCounterexample<ProtocolTransition>,
