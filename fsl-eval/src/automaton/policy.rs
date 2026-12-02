@@ -33,15 +33,98 @@ pub struct StepPolicy {
 #[derive(Default)]
 pub struct PolicyKeyCache {
     eventual: [Option<Vec<u8>>; 2],
+    eventual_difference: Option<usize>,
 }
 
 impl PolicyKeyCache {
-    fn eventual_slot(&mut self, state: PolicyState) -> Option<&mut Option<Vec<u8>>> {
+    fn eventual_index(state: PolicyState) -> Option<usize> {
         match state {
-            PolicyState::Eventually(false) => Some(&mut self.eventual[0]),
-            PolicyState::Eventually(true) => Some(&mut self.eventual[1]),
+            PolicyState::Eventually(false) => Some(0),
+            PolicyState::Eventually(true) => Some(1),
             PolicyState::Safety(_) | PolicyState::Bounded(_) => None,
         }
+    }
+
+    fn retain_eventual(
+        &mut self,
+        state: PolicyState,
+        bytes: Vec<u8>,
+        budget: &Budget<'_>,
+    ) -> Result<(), PolicyStateError> {
+        let index = Self::eventual_index(state).ok_or(PolicyStateError::Invalid)?;
+        if self.eventual[index].is_some() {
+            return Ok(());
+        }
+        let other = 1 - index;
+        if let Some(other_bytes) = self.eventual[other].as_deref() {
+            let mut difference = None;
+            for (position, (left, right)) in bytes.iter().zip(other_bytes).enumerate() {
+                budget.work(1)?;
+                if left != right {
+                    difference = Some(position);
+                    break;
+                }
+            }
+            if difference.is_none() {
+                budget.work(1)?;
+            }
+            self.eventual_difference = Some(difference.unwrap_or(bytes.len().min(other_bytes.len())));
+        }
+        self.eventual[index] = Some(bytes);
+        Ok(())
+    }
+
+    fn eventual_match(
+        &self,
+        bytes: &[u8],
+        budget: &Budget<'_>,
+    ) -> Result<Option<PolicyState>, PolicyStateError> {
+        let (Some(false_key), Some(true_key), Some(difference)) = (
+            self.eventual[0].as_deref(),
+            self.eventual[1].as_deref(),
+            self.eventual_difference,
+        ) else {
+            return Ok(None);
+        };
+        for position in 0..difference {
+            let Some(actual) = bytes.get(position) else {
+                return Err(PolicyStateError::Invalid);
+            };
+            budget.work(1)?;
+            if actual != &false_key[position] {
+                return Err(PolicyStateError::Invalid);
+            }
+        }
+        let actual = bytes.get(difference);
+        let false_byte = false_key.get(difference);
+        let true_byte = true_key.get(difference);
+        budget.work(1)?;
+        let state = if actual == false_byte {
+            PolicyState::Eventually(false)
+        } else {
+            budget.work(1)?;
+            if actual != true_byte {
+                return Err(PolicyStateError::Invalid);
+            }
+            PolicyState::Eventually(true)
+        };
+        let expected = match state {
+            PolicyState::Eventually(false) => false_key,
+            PolicyState::Eventually(true) => true_key,
+            PolicyState::Safety(_) | PolicyState::Bounded(_) => {
+                return Err(PolicyStateError::Invalid)
+            }
+        };
+        if bytes.len() != expected.len() {
+            return Err(PolicyStateError::Invalid);
+        }
+        for (actual, expected) in bytes.iter().zip(expected).skip(difference + 1) {
+            budget.work(1)?;
+            if actual != expected {
+                return Err(PolicyStateError::Invalid);
+            }
+        }
+        Ok(Some(state))
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -651,17 +734,19 @@ impl StepPolicy {
                 .to_le_bytes(),
         )?;
         for ((context, value), cache) in contexts.iter().zip(states).zip(caches.iter_mut()) {
-            let slot = cache
-                .eventual_slot(*value)
+            let index = PolicyKeyCache::eventual_index(*value)
                 .ok_or(PolicyStateError::Invalid)?;
-            if slot.is_none() {
-                *slot = Some(key(context, *value, self.kind, &budget)?);
+            if cache.eventual[index].is_none() {
+                let encoded = key(context, *value, self.kind, &budget)?;
+                cache.retain_eventual(*value, encoded, &budget)?;
             } else {
                 // The state-specific canonical key is unchanged. Charge the
                 // cache lookup, while output byte copies remain fully metered.
                 budget.work(1)?;
             }
-            let encoded = slot.as_deref().ok_or(PolicyStateError::Invalid)?;
+            let encoded = cache.eventual[index]
+                .as_deref()
+                .ok_or(PolicyStateError::Invalid)?;
             budget.copy(
                 &mut output,
                 &u64::try_from(encoded.len())
@@ -696,6 +781,12 @@ impl StepPolicy {
             let count = take_count(&mut input, &budget)?;
             let octets = input.get(..count).ok_or(PolicyStateError::Invalid)?;
             input = input.get(count..).ok_or(PolicyStateError::Invalid)?;
+            budget.work(1)?;
+            if let Some(value) = cache.eventual_match(octets, &budget)? {
+                budget.growth(&mut states, 1)?;
+                states.push(value);
+                continue;
+            }
             budget.work(octets.len())?;
             let document = quire_canonical::read_with_reservation(
                 octets,
@@ -792,15 +883,17 @@ impl StepPolicy {
             };
             let body = members.nth(2).ok_or(PolicyStateError::Invalid)?;
             let value = self.read_state(body, &budget)?;
-            let slot = cache
-                .eventual_slot(value)
+            let index = PolicyKeyCache::eventual_index(value)
                 .ok_or(PolicyStateError::Invalid)?;
-            if slot.is_none() {
-                *slot = Some(key(context, value, self.kind, &budget)?);
+            if cache.eventual[index].is_none() {
+                let expected = key(context, value, self.kind, &budget)?;
+                cache.retain_eventual(value, expected, &budget)?;
             } else {
                 budget.work(1)?;
             }
-            let expected = slot.as_deref().ok_or(PolicyStateError::Invalid)?;
+            let expected = cache.eventual[index]
+                .as_deref()
+                .ok_or(PolicyStateError::Invalid)?;
             if expected.len() != octets.len() {
                 return Err(PolicyStateError::Invalid);
             }
