@@ -46,9 +46,9 @@ pub enum CounterexampleWireError {
     /// not carry (FSpec FR-485-AC-20).
     #[error("the counterexample's item reads the models {models:?}")]
     CrossModelState {
-        /// One `[context model, other model]` pair per other model the item
-        /// reads, in ascending declaration key: one cause each.
-        models: Vec<[String; 2]>,
+        /// The context model's name, then each other model's the item reads,
+        /// in ascending declaration key.
+        models: Vec<String>,
     },
 }
 

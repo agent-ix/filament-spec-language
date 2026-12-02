@@ -418,7 +418,7 @@ impl<'a> ModelSystem<'a> {
         let mut read: Vec<&DeclarationKey> = reads.iter().filter(|key| !held(key)).collect();
         read.sort();
         // Every other model the item reads, once each, in ascending
-        // declaration key: FR-485-AC-20 asks one cause per other model.
+        // declaration key: the one cause names every other model.
         let mut others: Vec<String> = Vec::new();
         for key in read {
             let name = self

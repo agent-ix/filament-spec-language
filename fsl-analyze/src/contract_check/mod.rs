@@ -92,9 +92,9 @@ pub enum ContractRefusal {
     /// The form or an element it reads lies outside what the arm decides.
     Unsupported(ContractForm, ContractCheckUnsupported),
     /// The item reads the populations of another model, which the record does
-    /// not carry (FSpec FR-485-AC-20): one `[context model, other model]`
-    /// pair per other model, each one cause.
-    CrossModelState(ContractForm, Vec<[String; 2]>),
+    /// not carry (FSpec FR-485-AC-20): one cause whose models are the
+    /// context model's name, then each other model's.
+    CrossModelState(ContractForm, Vec<String>),
     /// The subject's model system does not admit.
     Admission,
     /// A broken invariant.
@@ -496,9 +496,9 @@ pub(crate) enum ContractReport {
     Found(ContractOutcome),
     /// An arm `unsupported` outcome.
     Unsupported(ContractForm, ContractCheckUnsupported),
-    /// An arm `unsupported` outcome: the item reads other models, one
-    /// `[context model, other model]` cause per other model.
-    CrossModelState(ContractForm, Vec<[String; 2]>),
+    /// An arm `unsupported` outcome: the item reads other models; the
+    /// context model's name, then each other model's.
+    CrossModelState(ContractForm, Vec<String>),
 }
 
 fn invalid_input() -> Refusal {

@@ -1139,8 +1139,8 @@ mod simulation {
     /// reads, not what the state lists. An invariant of `Impl::Counter` that
     /// ranges over `Spec::counters` and `Third::counters` is violated in the
     /// initial state, whose `Impl` system lists neither population; the item
-    /// settles `unsupported` `cross-model-state` with one cause per other
-    /// model, `[context, Spec]` then `[context, Third]` in ascending
+    /// settles `unsupported` with one `cross-model-state` cause whose models
+    /// are the context model, then `Spec` and `Third` in ascending
     /// declaration key, and keeps no counterexample.
     #[trace("FSpec-TC-974", "FSpec-FR-485-AC-20")]
     #[test]
@@ -1191,8 +1191,8 @@ mod simulation {
         assert_eq!(form.as_str(), "invariant");
         assert_eq!(
             models,
-            &[[CAS, SPEC], [CAS, THIRD]],
-            "one cause per other model"
+            &[CAS, SPEC, THIRD],
+            "one cause: the context model, then each other model"
         );
         assert!(
             record.contract_check.is_none(),
@@ -1827,6 +1827,142 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
     );
 }
 
+/// FSpec FR-485-AC-18, "Replay": a received `preservation` counterexample
+/// over `paint(c: Color)` replays with its recorded argument read against
+/// the operation's parameter. The written document reproduces; with the
+/// argument `red` (a value of the domain at which `paint` has no such
+/// outcome) it does not; and a value that is no member of `Color`, a
+/// parameter identity that is not `paint`'s, or one argument too many are
+/// no recorded application of `paint` and do not reproduce.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-18")]
+#[test]
+fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
+    let world = world(
+        "enum Color { red, blue }\n\
+         object Lamp { lit: Boolean; population lamps; \
+         operation paint(c: Color): Color modifies self.lit; }\n\
+         post Lit using v on Lamp::paint \
+         { self.lit and c = Color::blue and result = Color::red }\n\
+         invariant Dim using v on Lamp at current { not self.lit }\n",
+        0,
+    );
+    let claim = clause(&world, "Dim");
+    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let snapshots = base
+        .snapshots
+        .values()
+        .map(|bytes| {
+            let mut snapshot: serde_json::Value =
+                serde_json::from_slice(bytes).expect("a snapshot is JSON");
+            snapshot["populations"]
+                .as_array_mut()
+                .expect("a snapshot lists populations")
+                .push(serde_json::json!({"population": "lamps", "complete": true,
+                    "objects": []}));
+            let bytes = snapshot.to_string().into_bytes();
+            (
+                document_reference(&bytes).expect("a document names itself"),
+                bytes,
+            )
+        })
+        .collect::<DocumentProvision>();
+    let mut universes = base.universes.clone();
+    universes.push(PopulationUniverse {
+        population: source_population(&world.package, "lamps"),
+        keys: vec!["l".to_owned()],
+    });
+    let subject = || ModelSimulationRequest {
+        snapshots: &snapshots,
+        universes: universes.clone(),
+        ..world.subject(&["a"], UNLIMITED).simulation
+    };
+    let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
+        package: Some(&world.package),
+        input: None,
+        claim: selected,
+        subject: subject(),
+        abstract_subject: None,
+        max_cases: None,
+    });
+    let record = analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![contract_item(
+            RequestIndex::new(0),
+            &world.package,
+            &claim,
+            request,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let wire = record
+        .contract_check
+        .as_ref()
+        .expect("a refuted item keeps its counterexample")
+        .wire
+        .clone()
+        .expect("the counterexample is spelled");
+    assert_eq!(wire["obligation"], "preservation", "{wire}");
+    let system = ModelSystem::new(subject()).expect("admits");
+    let target = ContractTarget::new(
+        select_contract(&world.package, &claim).expect("selects"),
+        &world.package,
+        &system,
+        None,
+    )
+    .expect("no fault")
+    .expect("decided");
+    let read = |wire: &serde_json::Value| {
+        let document: ContractCounterexampleDocument =
+            serde_json::from_value(wire.clone()).expect("a document");
+        target.read_document(&document).expect("no fault")
+    };
+    assert!(matches!(read(&wire), ReadDocument::Reproduced(_)), "{wire}");
+
+    let with_argument = |edit: &dyn Fn(&mut Vec<serde_json::Value>)| {
+        let mut edited = wire.clone();
+        edit(
+            edited["executions"][0]["arguments"]
+                .as_array_mut()
+                .expect("the arguments"),
+        );
+        read(&edited)
+    };
+    let color = |member: &str| {
+        serde_json::json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
+            "member": member})
+    };
+    // A value of the parameter's domain at which `paint` reaches no such
+    // post-state: the bound application has no matching outcome.
+    assert!(matches!(
+        with_argument(&|arguments| arguments[0]["value"] = color("red")),
+        ReadDocument::NotReproduced(_)
+    ));
+    // No member of `Color`: the value is not one of the parameter's type.
+    assert!(matches!(
+        with_argument(&|arguments| arguments[0]["value"] = color("green")),
+        ReadDocument::NotReproduced(_)
+    ));
+    // A parameter identity that is not `paint`'s.
+    assert!(matches!(
+        with_argument(&|arguments| {
+            arguments[0]["parameter"] = serde_json::json!(
+                r#"{"node":"ix://source/package/Lamp/paint/d","package":"source/package"}"#
+            )
+        }),
+        ReadDocument::NotReproduced(_)
+    ));
+    // One argument more than `paint` has.
+    assert!(matches!(
+        with_argument(&|arguments| {
+            let extra = arguments[0].clone();
+            arguments.push(extra);
+        }),
+        ReadDocument::NotReproduced(_)
+    ));
+}
+
 /// The item `claim` over `world` with the unit's own populations `declared`
 /// (a population name and the one key its universe ranges over) listed,
 /// empty, in every initial snapshot.
@@ -1925,9 +2061,8 @@ fn a_state_listing_a_second_models_population_is_refused_as_cross_model_state() 
         panic!("expected cross-model-state: {:?}", terminal(&record));
     };
     assert_eq!(form.as_str(), "invariant");
-    // One cause for the one other model: `[context model, Config]`.
-    assert_eq!(models.len(), 1, "{models:?}");
-    assert_ne!(models[0][0], models[0][1], "{models:?}");
+    // The context model, the unit's source model, then `Config`.
+    assert_eq!(models, &["source/package", "test/config"], "{models:?}");
     assert!(
         record.contract_check.is_none(),
         "no counterexample is recorded"

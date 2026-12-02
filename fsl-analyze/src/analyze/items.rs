@@ -476,7 +476,7 @@ pub fn statistical_item<'a>(
                     fsl_replay::CounterexampleWireError::CrossModelState { models },
                 )) => EngineReport::Refused(Refusal::failed_with_detail(
                     BROKEN,
-                    serde_json::Map::from_iter([("models".to_owned(), serde_json::json!(models))]),
+                    serde_json::Map::from_iter([("models".to_owned(), models.into())]),
                 )),
             }
         },
