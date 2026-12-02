@@ -189,7 +189,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
     )
     .expect("rational-to-integer conversion completes");
     assert!(
-        matches!(rational_to_integer.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(3))
+        matches!(rational_to_integer.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(3_i64))
     );
 
     let text = filament_exact::admit_text(
