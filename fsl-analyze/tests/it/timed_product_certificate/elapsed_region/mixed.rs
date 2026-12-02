@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::{
     accepted, document_limits, key, model, parity, proof, quantile, ratio, refutation,
-    rejected_rule, set_key, skew_with_prefix, structural_refusal, subsystem,
+    rejected_rule, set_key, settle, skew_with_prefix, structural_refusal, subsystem,
 };
 use crate::timed_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
@@ -104,6 +104,98 @@ fn mixed_elapsed_quantile_uses_the_complete_conditioned_race_kernel() {
     // instead of the independently checked upper value -1/2.
     let witness = refutation(&world, "Refuted", ratio(1, 2));
     assert!(!witness.scheduler.is_empty());
+}
+
+#[trace("FR-203-AC-27", "FR-877-AC-20", "FR-921-AC-34")]
+#[test]
+fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root() {
+    let world =
+        race(&(quantile("Proved", "0.25", "<= 1 ms") + &quantile("Refuted", "0.75", "<= 1 ms")))
+            .with_initial_states(&[(2, false, false, false), (0, false, false, false)]);
+    let system = world.system();
+    let initials = system.initial();
+    let model_keys = initials
+        .iter()
+        .map(|state| {
+            system
+                .state_key(state, Default::default())
+                .expect("initial key")
+                .0
+        })
+        .collect::<Vec<_>>();
+    let semantics = model_keys
+        .iter()
+        .map(|bytes| serde_json::from_slice::<Value>(bytes).expect("model key")["semantic"].clone())
+        .collect::<Vec<_>>();
+    assert_ne!(semantics[0], semantics[1]);
+
+    fn contains_json(value: &Value, wanted: &Value) -> bool {
+        value == wanted
+            || match value {
+                Value::Array(items) => items.iter().any(|item| contains_json(item, wanted)),
+                Value::Object(items) => items.values().any(|item| contains_json(item, wanted)),
+                _ => false,
+            }
+    }
+
+    // Root zero never activates and has value zero. The second root must
+    // start its mixed race, whose hand probability at one ms is at least1/2.
+    let doc = proof(&world, "Proved", ratio(0, 1), "lower");
+    for (semantic, expected) in semantics.iter().zip([
+        json!({"numerator": "0", "denominator": "1"}),
+        json!({"numerator": "1", "denominator": "4"}),
+    ]) {
+        let rows = doc["values"]
+            .as_array()
+            .expect("values")
+            .iter()
+            .filter(|row| {
+                let product = key(row);
+                product[5][2] == "inactive"
+                    && product[4][1][6] == "running"
+                    && product[4][1][4]
+                        .as_array()
+                        .expect("clocks")
+                        .iter()
+                        .all(|clock| clock[1] == "0" && clock[3] == "0")
+                    && contains_json(&product, semantic)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1, "one stated value for each original root");
+        assert_eq!(rows[0]["value"], expected);
+    }
+
+    for compact in [false, true] {
+        let record = if compact {
+            settle_limited(&world, "Refuted", |limits| limits.max_witness_paths = 0)
+        } else {
+            settle(&world, "Refuted")
+        };
+        assert!(
+            is_refuted(&record),
+            "nonzero root, compact={compact}: {record:#?}"
+        );
+        let reproduced = record
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("independent replay accepts the selected original root");
+        assert_eq!(reproduced.mass().expect("mass"), &ratio(1, 2));
+        let witness = reproduced.evidence();
+        assert_eq!(witness.subsystem.is_some(), compact);
+        assert_eq!(witness.paths.is_empty(), compact);
+        assert_eq!(
+            system
+                .state_key(&witness.initial, Default::default())
+                .expect("witness initial key")
+                .0,
+            model_keys[1],
+            "the refutation retains initial tuple index one"
+        );
+        let initial_key: Value =
+            serde_json::from_slice(witness.initial_key.as_bytes()).expect("product key");
+        assert!(contains_json(&initial_key, &semantics[1]));
+        assert!(!contains_json(&initial_key, &semantics[0]));
+    }
 }
 
 #[trace("FR-877-AC-19", "FR-877-AC-20", "FR-877-AC-22", "FR-920-AC-14")]
