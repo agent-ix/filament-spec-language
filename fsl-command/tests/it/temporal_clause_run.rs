@@ -79,7 +79,10 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
 
     let violation_request = base_request(json!({"lasso":{"prefix":[], "loop":["s0", "s1"]}}));
     let violation_path = write_request(directory.path(), "violation.json", &violation_request);
-    let (exit, violation) = run(&violation_path);
+    let violation_result = command::run(&violation_path, &crate::negotiation::Fr290)
+        .expect("the violation request runs through the command");
+    let exit = violation_result.exit_code;
+    let violation = violation_result.value.as_value().clone();
     assert_eq!(exit, 10, "{violation}");
     assert_eq!(violation["format"], "native-run-result/2", "{violation}");
     assert_eq!(violation["disposition"]["stage"], "evaluate", "{violation}");
@@ -89,8 +92,13 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
     );
     assert_eq!(violation["disposition"]["truth"], false, "{violation}");
     assert_eq!(violation["basis"], "closed-scope", "{violation}");
+    assert!(violation.get("witness").is_none(), "{violation}");
     assert_eq!(
         violation["disposition"]["temporal"]["kind"], "violated",
+        "{violation}"
+    );
+    assert_eq!(
+        violation["disposition"]["temporal"]["position"], 0,
         "{violation}"
     );
     let counterexample = &violation["disposition"]["temporal"]["counterexample"];
@@ -110,6 +118,16 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
     assert_eq!(counterexample["fairness"], json!([]), "{violation}");
     assert_eq!(counterexample["interval"], Value::Null, "{violation}");
     assert_eq!(counterexample["trace_position"], 0, "{violation}");
+    let command_bytes = violation_result
+        .value
+        .to_bytes()
+        .expect("the command writes canonical result bytes");
+    let rfc8785_bytes = fsl_foundation::canonical_json::encode(&violation)
+        .expect("the violation result has RFC 8785 bytes");
+    assert_eq!(
+        command_bytes, rfc8785_bytes,
+        "the violation bytes are RFC 8785"
+    );
 
     let success_request = base_request(json!({"lasso":{"prefix":[], "loop":["s0", "s1", "s2"]}}));
     let success_path = write_request(directory.path(), "success.json", &success_request);
@@ -148,7 +166,7 @@ fn invocation_document() -> Value {
 }
 
 #[test]
-#[trace("TC-1160", "FR-312-AC-7")]
+#[trace("TC-1160", "FR-312-AC-7", "FR-312-AC-18")]
 fn malformed_temporal_trace_requests_refuse_at_request_stage() {
     let directory = tempfile::tempdir().unwrap();
     setup(directory.path());
