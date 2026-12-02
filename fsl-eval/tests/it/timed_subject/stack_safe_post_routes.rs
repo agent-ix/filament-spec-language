@@ -53,7 +53,7 @@ fn timer(n: &str) -> Json {
 /// a record field, and the same over a sequence of records whose `ts` the
 /// body pins, step at depths 0 to 2 to the same 8 successors (the 4 values
 /// of the granted `phase` and the 2 of `inflight`; `late` is written).
-#[trace("TC-902")]
+#[trace("FR-356-AC-9", "TC-902")]
 #[test]
 fn stack_safe_navigated_located_fixture() {
     let objects = |fields: Json| json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(fields)}]);
@@ -80,7 +80,7 @@ fn stack_safe_navigated_located_fixture() {
 /// FR-356-AC-9 (E13, E14; TC-902): `self.phase = pre^N(self.peer).phase`
 /// over a reference field, on two objects that refer to each other, steps at
 /// depths 0 to 2 to the same successors.
-#[trace("TC-902")]
+#[trace("FR-356-AC-9", "TC-902")]
 #[test]
 fn stack_safe_reference_navigation_fixture() {
     let mut document: Json = serde_json::from_slice(&timer_document()).expect("JSON");
@@ -112,7 +112,7 @@ fn stack_safe_reference_navigation_fixture() {
 /// self.inflight` steps at depths 0 to 2: an even number of `not` layers
 /// leaves the two successors of the granted `late`, an odd number
 /// contradicts `self.phase = 1` and leaves none.
-#[trace("TC-902")]
+#[trace("FR-356-AC-9", "TC-902")]
 #[test]
 fn stack_safe_post_targets_fixture() {
     for (depth, expected) in [(0, 2), (1, 0), (2, 2)] {

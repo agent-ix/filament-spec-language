@@ -104,7 +104,7 @@ fn assembly_refusals(document: &[u8], body: &str) -> Vec<AssemblyError> {
         .errors
 }
 
-#[trace("FR-104-AC-7", "FR-104-AC-8", "TC-902")]
+#[trace("FR-104-AC-7", "TC-902")]
 #[test]
 fn nested_pre_preserves_each_node_and_its_read_anchor() {
     let document = config_version_document(
@@ -136,7 +136,7 @@ fn nested_pre_preserves_each_node_and_its_read_anchor() {
     }
 }
 
-#[trace("FR-104-AC-7", "FR-104-AC-8", "TC-902")]
+#[trace("FR-104-AC-7", "TC-902")]
 #[test]
 fn nested_pre_keeps_ineligible_leaf_and_binding_refusal_locations() {
     let document = config_version_document(

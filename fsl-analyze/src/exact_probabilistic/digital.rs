@@ -7008,8 +7008,8 @@ impl<'c> Builder<'_, '_, 'c> {
 }
 
 #[cfg(test)]
+mod constraint_tests;
+#[cfg(test)]
 mod ordering_tests;
 #[cfg(test)]
 mod window_shape_tests;
-#[cfg(test)]
-mod constraint_tests;
