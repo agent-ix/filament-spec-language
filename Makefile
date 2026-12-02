@@ -405,7 +405,11 @@ ci-docs:
 # and stack overflows. Needs `cargo install cargo-fuzz`. Not part of `ci:`.
 FUZZ_RUNS ?= 10000
 FUZZ_SECONDS ?= 60
-.PHONY: fuzz-parse_bytes fuzz-format_idempotent
+.PHONY: fuzz-parse_bytes fuzz-format_idempotent fuzz-certificate_check
+
+fuzz-certificate_check:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" certificate_check -- -max_total_time=$(FUZZ_SECONDS) -max_len=64
 
 fuzz-parse_bytes:
 	cp Cargo.lock fuzz/Cargo.lock

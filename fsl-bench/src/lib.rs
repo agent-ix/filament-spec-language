@@ -46,6 +46,7 @@ pub fn widen(count: usize) -> u64 {
     u64::try_from(count).expect("a benchmark count fits in u64")
 }
 
+pub mod certificate_check;
 pub mod check;
 #[cfg(feature = "counters")]
 pub mod counters;
