@@ -79,6 +79,7 @@ mod tests {
         nodes: &'a [NodeKind<usize>],
         index: usize,
         location: &'a Location,
+        value_type: &'a ValueType,
     }
 
     impl<'a> NodeSource<'a> for Chain<'a> {
@@ -95,7 +96,7 @@ mod tests {
             Self { index, ..self }
         }
         fn value_type(self) -> &'a ValueType {
-            &ValueType::Boolean
+            self.value_type
         }
         fn location(self) -> Option<&'a Location> {
             Some(self.location)
@@ -154,10 +155,12 @@ mod tests {
             near: filament_checked::node::EndSide::Source,
             unique: true,
         };
+        let value_type = ValueType::Boolean;
         let root = Chain {
             nodes: &nodes,
             index: depth,
             location: &location,
+            value_type: &value_type,
         };
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let mut machine = Machine::new(
@@ -212,6 +215,7 @@ mod tests {
             nodes: &non_attribute,
             index: depth,
             location: &location,
+            value_type: &value_type,
         };
         assert!(!machine.reads_witnessed(root));
         if compare {
@@ -222,6 +226,7 @@ mod tests {
             nodes: &navigation,
             index: depth,
             location: &location,
+            value_type: &value_type,
         };
         assert!(Machine::navigated(root));
         if compare {

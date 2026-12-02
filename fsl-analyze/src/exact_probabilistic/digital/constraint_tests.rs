@@ -13,7 +13,7 @@ fn part(label: usize, children: Vec<Vec<ConvexPart>>) -> ConvexPart {
         Vec::new(),
         None,
         ClockOp::Less,
-        Rational::from_integer(Integer::from(1)),
+        Rational::from_integer(Integer::from(1_i64)),
         Span {
             start: label,
             end: label + 1,

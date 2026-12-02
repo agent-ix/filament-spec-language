@@ -265,7 +265,8 @@ mod tests {
     #[test]
     fn decoding_matches_the_recursive_body() {
         let bounded = ValueType::Int(
-            IntegerInterval::new(Integer::from(-2), Integer::from(2)).expect("ordered bounds"),
+            IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
+                .expect("ordered bounds"),
         );
         let reference = ObjectReference::new(
             crate::test_ids::universe_id([1]),
