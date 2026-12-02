@@ -3,8 +3,8 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{
-    AnalyzeLimits, ClaimItem, DeadlineSupply, Engines, NegotiatedItem, SourceProvision,
-    SubjectBinding,
+    AnalyzeLimits, ClaimItem, DeadlineSupply, Engines, ItemForm, NegotiatedItem, SourceProvision,
+    SubjectBinding, TemporalItem,
 };
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
@@ -180,6 +180,7 @@ fn stack_safe_prove_provider_deep() {
         )
         .expect("the source claim selects");
         item.backend = Some(backend);
+        item.form = Some(ItemForm::Temporal(TemporalItem::default()));
         item.candidates = vec![candidate.clone()];
         item.options.required = true;
         let subject = world.subject();
