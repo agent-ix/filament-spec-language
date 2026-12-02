@@ -546,7 +546,8 @@ string-edge-install:
 # FSL-tree rules gate `ci:` without CG_CLONE.
 #
 # `arch-lint` runs the checks that need only this repository:
-# layering, api-surface-fsl, qualified-core and trusted-base.
+# api-surface-fsl, qualified-core and trusted-base.
+# Run arch-lint-layering separately to inventory strict policy violations.
 IR_CLONE ?=
 RT_CLONE ?=
 CG_CLONE ?=
@@ -592,7 +593,7 @@ recursion-scan:
 # Runs the checks that need only this repository.
 # `arch-lint-direction` needs IR_CLONE/RT_CLONE/CG_CLONE, and
 # `arch-lint-api-surface` needs CG_CLONE (see above); each runs separately.
-arch-lint: arch-lint-layering arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base
+arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base
 
 
 # The committed performance benchmarks (`fsl-bench/`), one

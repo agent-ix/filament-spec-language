@@ -13,7 +13,7 @@ name = "filament-spec-language"
 layer = "root"
 core = false
 normal = ["filament-checked", "filament-contract-model", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-analyze", "fsl-command", "fsl-cst", "fsl-forms", "fsl-foundation", "fsl-hybrid-reference", "fsl-inspect", "fsl-jit", "fsl-package", "fsl-replay", "fsl-semantics", "fsl-walk-grow", "quire-canonical"]
-dev = ["filament-eval", "filament-observation", "filament-specification", "fsl-bench", "fsl-eval", "fsl-route", "xtask"]
+dev = ["arch-lint", "filament-eval", "filament-observation", "filament-specification", "fsl-bench", "fsl-eval", "fsl-route", "xtask"]
 build = []
 
 [[packages]]
