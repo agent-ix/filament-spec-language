@@ -195,6 +195,22 @@ fn paid_timed_initial_and_state_copy_preserve_optional_presence_and_provenance()
 fn paid_model_value_copy_charges_owned_payloads_and_shares_existing_value_arcs() {
     let world = world(&rpc_unit(4, ""));
     let held = system(&world);
+    // The official Exact marker remains unavailable after transport; copying
+    // this inline tag neither observes it nor turns it into a scalar value.
+    let mut marker_budget = Budget {
+        storage_bound: 0,
+        ..Budget::admitting()
+    };
+    let marker = held
+        .clone_value_with_budget(
+            &Value::UnavailableSequenceOccurrence,
+            IdentityLimits::default(),
+            &mut marker_budget,
+            &Cancel::new(),
+        )
+        .unwrap();
+    assert!(matches!(marker, Value::UnavailableSequenceOccurrence));
+    assert_eq!(marker_budget.storage, 0);
     let text = Value::String("owned value".to_owned());
     let mut paid = Budget::admitting();
     let copy = held

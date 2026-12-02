@@ -159,7 +159,8 @@ pub(in crate::simulation::model) fn admit_value_clone(
         }
         Value::Enum(value) => text(value.variant().case(), policy),
         Value::Reference(value) => admit_reference_clone(value, policy),
-        Value::Population(_)
+        Value::UnavailableSequenceOccurrence
+        | Value::Population(_)
         | Value::Boolean(_)
         | Value::Float(_)
         | Value::Uuid(_)

@@ -2685,7 +2685,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             arguments,
             post,
         )?;
-        self.steps_over(guarded, state)
+        self.steps_over(guarded, state, None)
     }
 
     /// Apply an already derived candidate's guard and reset data at `state`.
@@ -2695,7 +2695,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         candidates: Vec<GuardedStep>,
         state: &TimedState,
     ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
-        self.steps_over(candidates, state)
+        self.steps_over(candidates, state, None)
     }
 
     /// The stop an undefined finding of an expansion is. A contract
