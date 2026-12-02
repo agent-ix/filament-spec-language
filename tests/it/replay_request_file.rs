@@ -503,9 +503,14 @@ fn replay_with_limits_applies_the_callers_settings() {
         .unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
         .expect_err("a one-byte reader bound refuses the request");
+    // The package is 4363 bytes: the 4207 it measured before QSL-2790 B4 (#4442,
+    // 13e2c9a8e6) plus the 156-byte `"checked_term_data":{...}` object. The
+    // emitter now always writes the use-location channel (FR-531-AC-65, an empty
+    // `use_locations` is a complete channel), so the object is no longer omitted
+    // and carries its six empty channels.
     assert_eq!(
         error.cause.to_string(),
-        "invalid replay request: input bytes limit exceeded: required 4207, bound 1 at \"/package\""
+        "invalid replay request: input bytes limit exceeded: required 4363, bound 1 at \"/package\""
     );
 
     let mut accounting = CommandLimits::replay();
