@@ -58,6 +58,7 @@ pub mod parse;
 pub mod prop;
 pub mod recursion;
 pub mod rss;
+pub mod temporal_trace;
 pub mod text_cluster;
 pub mod timed_idle;
 pub mod world;

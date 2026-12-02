@@ -33,3 +33,10 @@ missing_docs = "warn"
 
 [lints.clippy]
 all = "deny"
+
+[[bin]]
+name = "temporal_trace"
+path = "fuzz_targets/temporal_trace.rs"
+test = false
+doc = false
+bench = false
