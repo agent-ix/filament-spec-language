@@ -1215,6 +1215,12 @@ fn spine_run_document(
                 setting,
             }
         }
+        CallOutcome::FamilyIncomplete(cause) => types::SpineOutcome::FamilyIncomplete {
+            code: cause.code.code(),
+            cause: cause.code.cause(),
+            fields: cause.fields.clone(),
+            occurrence_index: cause.occurrence_index,
+        },
         CallOutcome::RelationshipIncomplete(reasons) => types::SpineOutcome::IncompleteReasons {
             reasons: reasons.clone(),
         },

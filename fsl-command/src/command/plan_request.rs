@@ -570,6 +570,20 @@ fn cause_member(cause: &PlanStopCause) -> Value {
         PlanStopCause::InvariantUndetermined { invariant, .. } => {
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
+        PlanStopCause::FamilySemanticIncomplete(cause) => {
+            let mut value = json!({
+                "type": "family-semantic-incomplete",
+                "code": cause.code.code(),
+                "cause": cause.code.cause(),
+            });
+            if let Some(fields) = &cause.fields {
+                value["fields"] = json!(fields);
+            }
+            if let Some(index) = cause.occurrence_index {
+                value["occurrence_index"] = json!(index);
+            }
+            value
+        }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     }
 }
