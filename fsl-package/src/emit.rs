@@ -9331,14 +9331,16 @@ fn emit_package_nodes(
     // FR-322: the sidecar is ordered by owner node id, then ordinal.
     step_rows
         .sort_by(|left, right| (&left.node_id, left.ordinal).cmp(&(&right.node_id, right.ordinal)));
-    let mut existing_node_ids: BTreeSet<CheckedNodeId> =
-        nodes.iter().map(|node| node.node_id.clone()).collect();
-    let mut clock_place_nodes: BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>> =
-        BTreeMap::new();
-    for node in &nodes {
-        clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
-    }
     if !graph.time_sources().is_empty() {
+        let mut existing_node_ids: BTreeSet<CheckedNodeId> =
+            nodes.iter().map(|node| node.node_id.clone()).collect();
+        let mut clock_place_nodes: BTreeMap<
+            CheckedNodeId,
+            Result<CheckedClockPlace, &'static str>,
+        > = BTreeMap::new();
+        for node in &nodes {
+            clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
+        }
         let text_type = match literal_type(&nodes, "text") {
             Some(id) => id,
             None => node_id(
