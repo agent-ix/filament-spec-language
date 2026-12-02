@@ -178,6 +178,13 @@ impl<'a> ModelKeyScope<'a> {
         result.map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
     }
 
+    /// Native Exact allocations use the same original reservation. Callers
+    /// poll after the operation so cancellation retains its original cause.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn exact_reservation(&self) -> impl filament_exact::Reservation + '_ {
+        ModelKeyReserve(self)
+    }
+
     pub(crate) fn vector<T>(
         &self,
         capacity: usize,
@@ -276,6 +283,13 @@ impl<'a> ModelKeyScope<'a> {
 }
 
 struct ModelKeyReserve<'a, 'b>(&'a ModelKeyScope<'b>);
+impl filament_exact::Reservation for ModelKeyReserve<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .reserve(bytes)
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
 impl quire_canonical::Reservation for ModelKeyReserve<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
         self.0

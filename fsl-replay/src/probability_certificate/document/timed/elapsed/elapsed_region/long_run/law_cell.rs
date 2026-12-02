@@ -168,6 +168,61 @@ impl Budget<'_> {
         )
     }
 
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    fn universe(&mut self, dim: usize) -> Result<Zone, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        Zone::universe_with_budget(dim, &mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    fn reindex(&mut self, zone: &Zone, clocks: &[usize]) -> Result<Zone, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        zone.reindex_with_budget(clocks, &mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))?
+            .map_err(zone_error)
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    fn closed_hull(&mut self, zone: &Zone) -> Result<Option<Zone>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        zone.nonempty_closed_hull(&mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    fn bound(
+        &mut self,
+        zone: &Zone,
+        left: usize,
+        right: usize,
+    ) -> Result<Option<(Integer, bool)>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        zone.bound_with_budget(left, right, &mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))?
+            .map_err(zone_error)
+    }
+
     #[implements("FR-204-AC-45")]
     pub(super) fn vector<T>(&mut self, capacity: usize) -> Result<Vec<T>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
@@ -334,16 +389,6 @@ impl Budget<'_> {
         Ok(())
     }
 
-    fn matrix(&mut self, dim: usize) -> Result<(), Error> {
-        let cells = dim.checked_mul(dim).ok_or(Error::KeySizeOverflow)?;
-        self.work(cells)?;
-        let payload =
-            usize::try_from(self.limits.scalar_bits.saturating_add(7) / 8).unwrap_or(usize::MAX);
-        self.retain(
-            cells.saturating_mul(std::mem::size_of::<Option<Integer>>().saturating_add(payload)),
-        )
-    }
-
     pub(super) fn ticks(&mut self, physical: &Rational, scale: u64) -> Result<Integer, Error> {
         let scaled = crate::probability_certificate::document::arithmetic(
             filament_exact::RationalArithmetic::Multiply(
@@ -434,11 +479,10 @@ impl LawCell {
             .checked_add(racers)
             .ok_or(Error::KeySizeOverflow)?;
         let dim = winner.checked_add(1).ok_or(Error::KeySizeOverflow)?;
-        budget.matrix(dim)?;
         budget.retain(slot_count.saturating_mul(std::mem::size_of::<Age>()))?;
         budget.retain(racers.saturating_mul(std::mem::size_of::<usize>()))?;
         let mut cell = Self {
-            relation: Zone::universe(dim),
+            relation: budget.universe(dim)?,
             shift,
             proposals: (first_proposal..winner).collect(),
             winner,
@@ -695,13 +739,12 @@ impl LawCell {
         )?;
         let mut swap = (0..self.relation.dim()).collect::<Vec<_>>();
         swap.swap(proposal, second);
-        budget.matrix(other.relation.dim())?;
-        let other = other.relation.reindex(&swap).map_err(zone_error)?;
+        let other = budget.reindex(&other.relation, &swap)?;
         let mut combined = self.fork(budget)?;
         for left in 0..other.dim() {
             for right in 0..other.dim() {
                 budget.work(1)?;
-                if let Some((value, strict)) = other.bound(left, right).map_err(zone_error)? {
+                if let Some((value, strict)) = budget.bound(&other, left, right)? {
                     combined.bound(left, right, &value, strict, budget)?;
                 }
             }
@@ -709,18 +752,11 @@ impl LawCell {
         if combined.relation.is_empty() {
             return Ok(true);
         }
-        budget.matrix(combined.relation.dim())?;
         let zero = Integer::from(0_u64);
-        Ok(combined
-            .relation
-            .bound(proposal, second)
-            .map_err(zone_error)?
-            == Some((zero.clone(), false))
-            && combined
-                .relation
-                .bound(second, proposal)
-                .map_err(zone_error)?
-                == Some((zero, false)))
+        Ok(
+            budget.bound(&combined.relation, proposal, second)? == Some((zero.clone(), false))
+                && budget.bound(&combined.relation, second, proposal)? == Some((zero, false)),
+        )
     }
 
     /// The entire public vector is fixed before a free assignment cell is selected.
@@ -893,14 +929,7 @@ impl LawCell {
         for (truth, op) in
             std::iter::once((true, atom.op())).chain(negative.iter().map(|op| (false, *op)))
         {
-            budget.matrix(self.relation.dim())?;
-            budget.retain(
-                self.proposals
-                    .len()
-                    .saturating_add(self.original_tie.len())
-                    .saturating_mul(std::mem::size_of::<usize>()),
-            )?;
-            let mut branch = self.clone();
+            let mut branch = self.fork(budget)?;
             let atom = PlaceConstraint::new(atom.place(), op, atom.bound().clone());
             if branch.constraints(racer, ages, std::slice::from_ref(&atom), scale, budget)? {
                 result.push((truth, branch));
@@ -921,20 +950,12 @@ impl LawCell {
             return Ok(None);
         }
         let dim = self.relation.dim();
-        budget.matrix(dim)?;
-        let Some(relation) = self.relation.nonempty_closed_hull(|amount| {
-            crate::probability_certificate::document::timed::charge_work(
-                budget.meter,
-                budget.cancel,
-                amount,
-            )
-        })?
-        else {
+        let Some(relation) = budget.closed_hull(&self.relation)? else {
             return Ok(None);
         };
         for left in 0..dim {
             for right in 0..dim {
-                let entry = relation.bound(left, right).map_err(zone_error)?;
+                let entry = budget.bound(&relation, left, right)?;
                 if let Some((bound, _)) = &entry {
                     budget.integer(bound)?;
                 }
@@ -982,10 +1003,8 @@ impl LawCell {
         }
         budget.retain(dim.saturating_mul(std::mem::size_of::<usize>()))?;
         let origins = (0..dim).collect::<Vec<_>>();
-        budget.matrix(dim)?;
-        let actual = self.relation.reindex(&origins).map_err(zone_error)?;
-        budget.matrix(dim)?;
-        let whole = source.relation.reindex(&origins).map_err(zone_error)?;
+        let actual = budget.reindex(&self.relation, &origins)?;
+        let whole = budget.reindex(&source.relation, &origins)?;
         budget.work(dim.saturating_mul(dim))?;
         actual.includes(&whole).map_err(zone_error)
     }

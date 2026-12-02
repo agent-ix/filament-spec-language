@@ -120,6 +120,30 @@ impl Exact for i64 {
 type Cell<W> = Option<W>;
 
 impl Zone<Integer> {
+    #[implements("FR-204-AC-45")]
+    fn copy_bound(
+        value: &Integer,
+        scope: &crate::probability_certificate::ModelKeyScope<'_>,
+    ) -> Result<Integer, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        scope.integer(value)?;
+        let footprint = value.copy_footprint();
+        scope.work(
+            footprint
+                .limbs
+                .checked_add(1)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )?;
+        scope.reserve(footprint.bytes)?;
+        value.try_clone().map_err(|error| match error {
+            filament_exact::IntegerCopyError::Allocation { requested } => {
+                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+        })
+    }
+
     /// Copy the existing encoded cells under the caller's original admission.
     /// Inline integers have no heap payload; large integers reserve their actual
     /// owned limbs before the fallible copy. This does not fund zone arithmetic.
@@ -129,7 +153,6 @@ impl Zone<Integer> {
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        use fsl_eval::simulation::model::ModelKeyError;
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             budget,
@@ -140,30 +163,125 @@ impl Zone<Integer> {
         for cell in &self.cells {
             cells.push(match cell {
                 None => None,
-                Some(value) => {
-                    scope.integer(value)?;
-                    let footprint = value.copy_footprint();
-                    scope.work(
-                        footprint
-                            .limbs
-                            .checked_add(1)
-                            .ok_or(ModelKeyError::SizeOverflow)?,
-                    )?;
-                    scope.reserve(footprint.bytes)?;
-                    Some(value.try_clone().map_err(|error| match error {
-                        filament_exact::IntegerCopyError::Allocation { requested } => {
-                            ModelKeyError::Encoding(
-                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-                            )
-                        }
-                    })?)
-                }
+                Some(value) => Some(Self::copy_bound(value, &scope)?),
             });
         }
         Ok(Self {
             dim: self.dim,
             cells,
         })
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    pub(crate) fn universe_with_budget(
+        dim: usize,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(count.checked_add(dim).ok_or(ModelKeyError::SizeOverflow)?)?;
+        if dim != 0 {
+            scope.integer(&Integer::one())?;
+        }
+        let mut cells = scope.vector(count)?;
+        cells.resize(count, None);
+        Ok(Self::universe_in(dim, cells))
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    pub(crate) fn reindex_with_budget(
+        &self,
+        clocks: &[usize],
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Self, ZoneError>, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.integer(&Integer::one())?;
+        scope.work(self.dim)?;
+        for index in 0..self.dim {
+            if let Some(value) = self.cell(index, index) {
+                scope.integer(value)?;
+            }
+        }
+        self.reindex_in(
+            clocks,
+            |dim| scope.vector(dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?),
+            |value| Self::copy_bound(value, &scope),
+            |amount| scope.work(amount),
+        )
+    }
+
+    /// Forget strictness in a nonempty canonical DBM. Its numerical bounds
+    /// already satisfy every triangle inequality, which remains true after
+    /// strictness is forgotten; another shortest-path closure is unnecessary.
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub(crate) fn nonempty_closed_hull(
+        &self,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.dim)?;
+        let one = Integer::one();
+        scope.integer(&one)?;
+        for index in 0..self.dim {
+            if let Some(value) = self.cell(index, index) {
+                scope.integer(value)?;
+            }
+        }
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let mut cells = scope.vector(self.cells.len())?;
+        for cell in &self.cells {
+            scope.work(1)?;
+            cells.push(match cell {
+                None => None,
+                Some(value) if value.is_even() => {
+                    scope.integer(value)?;
+                    // An even e has bits(e + 1) <= max(bits(e), 1), including
+                    // negative e. Both input policies are admitted above.
+                    let limbs = value.magnitude_bits().div_ceil(32).max(1);
+                    scope.work(
+                        usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
+                            .map_err(|_| ModelKeyError::SizeOverflow)?,
+                    )?;
+                    let result = value.add_reserved(&one, &mut scope.exact_reservation());
+                    scope.poll()?;
+                    let value = result.map_err(|error| match error {
+                        filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
+                        filament_exact::IntegerReserveError::Allocation { requested } => {
+                            ModelKeyError::Encoding(
+                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            )
+                        }
+                    })?;
+                    scope.integer(&value)?;
+                    Some(value)
+                }
+                Some(value) => Some(Self::copy_bound(value, &scope)?),
+            });
+        }
+        Ok(Some(Self {
+            dim: self.dim,
+            cells,
+        }))
     }
     /// Decode the same encoded bound under an original model-key caller.
     /// The reserved Exact primitives allocate their own actual output blocks;
@@ -527,11 +645,14 @@ impl<W: Exact> Zone<W> {
     }
 
     /// The zone of every valuation with every clock non-negative.
+    #[implements("FSpec-FR-725-AC-16")]
     pub fn universe(dim: usize) -> Self {
-        let mut zone = Self {
-            dim,
-            cells: vec![None; dim * dim],
-        };
+        Self::universe_in(dim, vec![None; dim * dim])
+    }
+
+    #[implements("FSpec-FR-725-AC-16")]
+    fn universe_in(dim: usize, cells: Vec<Cell<W>>) -> Self {
+        let mut zone = Self { dim, cells };
         for k in 0..dim {
             zone.cells[k * dim + k] = zero_le();
             zone.cells[k] = zero_le();
@@ -581,32 +702,57 @@ impl<W: Exact> Zone<W> {
     /// Reindex a closed zone to a list of clocks in the old zone. The
     /// reference clock stays first; repeated indices intentionally alias
     /// one valuation in the resulting product.
+    #[implements("FSpec-FR-725-AC-16")]
     pub fn reindex(&self, clocks: &[usize]) -> Result<Self, ZoneError> {
+        let result = self.reindex_in::<std::convert::Infallible>(
+            clocks,
+            |dim| Ok(Vec::with_capacity(dim * dim)),
+            |value| Ok(value.clone()),
+            |_| Ok(()),
+        );
+        match result {
+            Ok(result) => result,
+            Err(never) => match never {},
+        }
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    fn reindex_in<E>(
+        &self,
+        clocks: &[usize],
+        mut vector: impl FnMut(usize) -> Result<Vec<Cell<W>>, E>,
+        mut copy: impl FnMut(&W) -> Result<W, E>,
+        mut work: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<Result<Self, ZoneError>, E> {
+        work(clocks.len())?;
         if clocks.first() != Some(&0) {
-            return Err(ZoneError::MissingReferenceClock);
+            return Ok(Err(ZoneError::MissingReferenceClock));
         }
         for &clock in clocks {
-            self.check_clock(clock)?;
-        }
-        let dim = clocks.len();
-        let mut zone = Self {
-            dim,
-            cells: vec![None; dim * dim],
-        };
-        if self.is_empty() {
-            zone.cells.fill(Some(W::of(-2)));
-            return Ok(zone);
-        }
-        for (i, &old_i) in clocks.iter().enumerate() {
-            for (j, &old_j) in clocks.iter().enumerate() {
-                zone.cells[i * dim + j] = if old_i == old_j {
-                    zero_le()
-                } else {
-                    self.cell(old_i, old_j).clone()
-                };
+            if let Err(error) = self.check_clock(clock) {
+                return Ok(Err(error));
             }
         }
-        Ok(zone)
+        let dim = clocks.len();
+        let mut cells = vector(dim)?;
+        work(self.dim)?;
+        let empty = self.is_empty();
+        for &old_i in clocks {
+            for &old_j in clocks {
+                work(1)?;
+                cells.push(if empty {
+                    Some(copy(&W::of(-2))?)
+                } else if old_i == old_j {
+                    Some(copy(&W::of(1))?)
+                } else {
+                    self.cell(old_i, old_j)
+                        .as_ref()
+                        .map(&mut copy)
+                        .transpose()?
+                });
+            }
+        }
+        Ok(Ok(Self { dim, cells }))
     }
 
     /// Add clocks fixed at zero, retaining all existing clock relations.
@@ -724,44 +870,6 @@ impl<W: Exact> Zone<W> {
     /// canonical matrix is tighter than `(0, <=)`.
     pub fn is_empty(&self) -> bool {
         (0..self.dim).any(|k| tighter(self.cell(k, k), &zero_le()))
-    }
-
-    /// Close a nonempty strict cell topologically. An empty strict cell
-    /// contributes no boundary, even when relaxing its atoms would be nonempty.
-    /// The caller admits matrix storage before this operation.
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
-    pub(crate) fn nonempty_closed_hull<E>(
-        &self,
-        mut charge: impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<Option<Self>, E> {
-        charge(1)?;
-        if self.is_empty() {
-            return Ok(None);
-        }
-        let dim = u64::try_from(self.dim).unwrap_or(u64::MAX);
-        charge(
-            dim.saturating_mul(dim)
-                .saturating_mul(dim)
-                .saturating_add(dim.saturating_mul(dim)),
-        )?;
-        let mut result = Self {
-            dim: self.dim,
-            cells: self
-                .cells
-                .iter()
-                .map(|cell| {
-                    cell.as_ref().map(|bound| {
-                        if bound.even() {
-                            bound.plus(&W::of(1))
-                        } else {
-                            bound.clone()
-                        }
-                    })
-                })
-                .collect(),
-        };
-        result.close();
-        Ok(Some(result))
     }
 
     /// Canonical form by shortest-path closure; an empty zone takes the

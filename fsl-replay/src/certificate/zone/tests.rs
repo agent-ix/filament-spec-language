@@ -583,3 +583,184 @@ fn checker_zone_copy_preserves_actual_limb_storage_and_spent_prefix() {
     drop(admission);
     assert_eq!(storage, exact);
 }
+
+/// The existing independently closed matrix reader is the oracle for forgetting
+/// strictness, including empty cells whose relaxed atoms alone would be feasible.
+#[trace("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[test]
+fn checker_zone_closed_hull_matches_independent_matrix_closure() {
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+        .with_cancel(cancel.clone());
+    let mut storage = 0;
+    let mut rng = Seeded(0x725_c105_ed);
+    let mut nonempty = 0;
+    for _ in 0..400 {
+        let dim = usize::try_from(rng.below(3) + 1).unwrap();
+        let mut zone: Zone = rng.raw(dim, 4).to_zone();
+        zone.close();
+        let before = storage;
+        let actual = {
+            let mut admission =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, 8_000_000, &cancel);
+            zone.nonempty_closed_hull(&mut admission, &cancel).unwrap()
+        };
+        if zone.is_empty() {
+            assert_eq!(actual, None);
+            assert_eq!(
+                storage, before,
+                "empty strict cells have no closed hull allocation"
+            );
+            continue;
+        }
+        nonempty += 1;
+        let bounds = (0..dim).flat_map(|left| {
+            let zone = &zone;
+            (0..dim).map(move |right| {
+                zone.bound(left, right)
+                    .unwrap()
+                    .map(|(value, _)| (value, false))
+            })
+        });
+        let expected = Zone::from_matrix(dim, bounds).unwrap();
+        let actual = actual.unwrap();
+        assert_eq!(
+            actual, expected,
+            "forgetting strictness preserves canonical triangle bounds"
+        );
+        let mut closed_again = actual.clone();
+        closed_again.close();
+        assert_eq!(actual, closed_again);
+    }
+    assert!(nonempty > 0);
+    let mut strict = Zone::universe(2);
+    strict.constrain(1, 0, &Integer::from(2_i64), true).unwrap();
+    strict
+        .constrain(0, 1, &Integer::from(-1_i64), true)
+        .unwrap();
+    let mut admission =
+        crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, 8_000_000, &cancel);
+    let hull = strict
+        .nonempty_closed_hull(&mut admission, &cancel)
+        .unwrap()
+        .unwrap();
+    for boundary in [1, 2] {
+        assert!(!reference::zone_contains(&strict, &[0, boundary], 1));
+        assert!(reference::zone_contains(&hull, &[0, boundary], 1));
+    }
+}
+
+#[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+#[test]
+fn checker_zone_universe_and_reindex_keep_actual_storage_and_spent_prefix() {
+    use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+        .with_cancel(cancel.clone());
+    let mut storage = 17;
+    let bytes = u64::try_from(4 * std::mem::size_of::<Option<Integer>>()).unwrap();
+    let mut admission =
+        ProbabilityKeyAdmission::new(&mut meter, &mut storage, 17 + bytes - 1, &cancel);
+    let error = Zone::universe_with_budget(2, &mut admission, &cancel).unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes,
+            ..
+        }
+    ));
+    drop(admission);
+    assert_eq!(storage, 17);
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 17 + bytes, &cancel);
+    assert_eq!(
+        Zone::universe_with_budget(2, &mut admission, &cancel).unwrap(),
+        Zone::universe(2)
+    );
+    drop(admission);
+    assert_eq!(
+        storage,
+        17 + bytes,
+        "universe has only its actual cell buffer"
+    );
+
+    let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
+    let mut zone = Zone::universe(2);
+    zone.constrain(0, 1, &large.neg(), true).unwrap();
+    let clocks = [0, 1, 1];
+    let expected = zone.reindex(&clocks).unwrap();
+    let copy_bytes = expected
+        .cells
+        .iter()
+        .flatten()
+        .map(|value| value.copy_footprint().bytes)
+        .sum::<usize>()
+        + expected.cells.len() * std::mem::size_of::<Option<Integer>>();
+    let copy_bytes = u64::try_from(copy_bytes).unwrap();
+    let bound = storage + copy_bytes - 1;
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+    let error = zone
+        .reindex_with_budget(&clocks, &mut admission, &cancel)
+        .unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes,
+            ..
+        }
+    ));
+    drop(admission);
+    assert!(
+        storage > 17 + bytes,
+        "the failed copy retains its admitted cell buffer prefix"
+    );
+    let exact = storage + copy_bytes;
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, exact, &cancel);
+    assert_eq!(
+        zone.reindex_with_budget(&clocks, &mut admission, &cancel)
+            .unwrap()
+            .unwrap(),
+        expected
+    );
+    drop(admission);
+    assert_eq!(storage, exact);
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, exact, &cancel);
+    let error = zone
+        .reindex_with_budget(&clocks, &mut admission, &cancel)
+        .unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+    ));
+    drop(admission);
+    assert_eq!(storage, exact);
+}
+
+#[trace("FR-204-AC-45")]
+#[test]
+fn checker_zone_universe_preserves_original_work_and_integer_denials() {
+    use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
+    for work in [true, false] {
+        let cancel = filament_exact::Cancel::new();
+        let mut limits = crate::AccountingLimits::default().0;
+        if work {
+            limits.work_units = 0;
+        } else {
+            limits.integer_bits = 0;
+        }
+        let mut meter = filament_exact::Meter::new(limits).with_cancel(cancel.clone());
+        let mut storage = 29;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 8_000_000, &cancel);
+        let error = Zone::universe_with_budget(2, &mut admission, &cancel).unwrap_err();
+        assert!(
+            matches!(admission.refusal(error), ProbabilityDocumentError::Accounting(issue)
+            if issue.limit_kind == if work { filament_exact::LimitKind::WorkUnits } else { filament_exact::LimitKind::IntegerBits })
+        );
+        drop(admission);
+        assert_eq!(
+            storage, 29,
+            "original policy denial precedes the cell buffer allocation"
+        );
+    }
+}
