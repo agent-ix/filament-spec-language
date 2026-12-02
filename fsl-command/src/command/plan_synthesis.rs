@@ -177,7 +177,7 @@ pub(super) fn run(
     } = plan;
     let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)?;
     request
-        .check_grammar(false, NATIVE_RUN_POINTER)
+        .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
         .map_err(request_refusal)?;
     let lengths = lengths(checked)?;
     let Some(initial) = request.initial.as_deref() else {
