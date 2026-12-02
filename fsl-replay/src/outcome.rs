@@ -2070,9 +2070,9 @@ fn statistical_decision_wire(
     })
 }
 
-/// FSpec FR-410's `estimate`. The backend-provider `Estimate` schema has no
-/// spelling for an absent estimate or a censored quantile, so neither is
-/// written: `None` for no estimate, and no `quantile` member for a censored one.
+/// FSpec FR-410's `estimate`: write the numeric estimate and, when present,
+/// the quantile. A censored quantile carries its finite horizon; an absent
+/// numeric estimate has no member in the backend-provider schema.
 #[implements("FSpec-FR-410-AC-7")]
 fn statistical_estimate_wire(
     estimate: Option<&filament_exact::Rational>,

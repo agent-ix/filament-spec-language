@@ -5,6 +5,7 @@
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::statistical::provider::{serve_items, RoutedItem};
 use fsl_analyze::statistical::StatisticalRequest;
+use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::statistical::{
     read_statistical_verdict, BoundComparison, ClaimForm, Decision, StatisticalLimits,
     StatisticalMethod, TimedSampling, VerdictBound,
@@ -25,6 +26,39 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
                 workers: 1,
                 subject: world.subject(),
                 claim: world.claim(claim),
+                method: StatisticalMethod::Okamoto,
+                seed: 7,
+                sampler: crate::statistical_witness_support::sampler(),
+                limits: StatisticalLimits::default(),
+                max_witnesses,
+                symmetry: Vec::new(),
+                timed_sampling: TimedSampling::default(),
+            },
+        }],
+        &Cancel::new(),
+    )
+    .remove(0)
+    .expect("the item settles a record");
+    serde_json::to_value(OutcomeItem::from_terminal(&record)).expect("the item serializes")
+}
+
+fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses: u32) -> Value {
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim(claim_name)
+        .expect("the timed claim checks");
+    let record = serve_items(
+        vec![RoutedItem {
+            index: fsl_foundation::RequestIndex::new(0),
+            request: StatisticalRequest {
+                workers: 1,
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
                 method: StatisticalMethod::Okamoto,
                 seed: 7,
                 sampler: crate::statistical_witness_support::sampler(),
@@ -317,14 +351,75 @@ fn a_censored_quantile_witness_writes_its_step_horizon() {
     let censored = json!({"type": "censored", "horizon": {
         "value": {"numerator": "1", "denominator": "1"}
     }});
-    assert_eq!(verdict["quantile"], censored, "{verdict}");
+    assert_eq!(verdict["estimate"]["quantile"], censored, "{verdict}");
     let witnesses = verdict["witnesses"].as_array().expect("witnesses");
     assert_eq!(witnesses.len(), 3, "{verdict}");
     for witness in witnesses {
         assert_schema_admits(witness);
         assert_eq!(witness["value"], censored, "{witness}");
     }
-    assert!(item.get("notes").is_none(), "{item}");
+    assert_eq!(item["notes"][0]["code"], "witnesses-beyond-limit", "{item}");
+    assert!(
+        item["notes"][0]["details"]["found"]
+            .as_str()
+            .expect("count")
+            .parse::<u64>()
+            .expect("decimal count")
+            > 3,
+        "{item}"
+    );
+}
+
+/// FSpec FR-410 admits a timed censored horizon as a Rational Quantity in
+/// both the estimate's quantile and each sampled witness.
+#[trace("TC-3136", "FR-193-AC-1", "FSpec-FR-410-AC-7", "FSpec-FR-410-AC-14")]
+#[test]
+fn a_censored_quantile_witness_writes_its_rational_time_horizon() {
+    let document = crate::timed_world::document(&["x"], &[("send", &["phase"])]);
+    let body = format!(
+        "{}pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+         post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+         delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+         workload Steady on M {{ weight Call::send = 1; }}\n\
+         probabilistic Late using ev on M over (c: M::Call) under Steady on origin \
+         with alpha 0.01, beta 0.01, indifference 0.01 \
+         {{ quantile 0.95 of (elapsed from holds(c.phase = 0) until holds(c.phase = 2) \
+         within rational(3, 2) ms) <= 1 ms }}\n",
+        crate::timed_world::DENSE
+    );
+    let world = crate::timed_world::world(
+        &document,
+        "profile ev = \"filament.temporal.timed/v1\";\n",
+        &body,
+    );
+    let item = timed_item(&world, "Late", 3);
+    assert_eq!(item["result"], "measured", "{item}");
+    let verdict = &item["verdict"];
+    assert_valid(
+        &provider_definition("StatisticalVerdict"),
+        verdict,
+        "the verdict with a censored timed quantile",
+    );
+    let censored = json!({"type": "censored", "horizon": {
+        "value": {"numerator": "3", "denominator": "2"}, "unit": "ms"
+    }});
+    assert_eq!(verdict["estimate"]["quantile"], censored, "{verdict}");
+    let witnesses = verdict["witnesses"].as_array().expect("witnesses");
+    assert_eq!(witnesses.len(), 3, "{verdict}");
+    for witness in witnesses {
+        assert_schema_admits(witness);
+        assert_eq!(witness["value"], censored, "{witness}");
+    }
+    assert_eq!(item["notes"][0]["code"], "witnesses-beyond-limit", "{item}");
+    assert!(
+        item["notes"][0]["details"]["found"]
+            .as_str()
+            .expect("count")
+            .parse::<u64>()
+            .expect("decimal count")
+            > 3,
+        "{item}"
+    );
 }
 
 /// A reader admits a witnessed verdict written by hand from FSpec FR-410:
