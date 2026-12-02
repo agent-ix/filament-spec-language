@@ -8,6 +8,7 @@ use std::sync::Arc;
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, NativeJoinChargeKind};
 use filament_exact::NodeKey;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
+use ix_trace_rs::implements;
 
 use super::{Candidate, EmitRefusal, UseEmissionBudget};
 
@@ -212,7 +213,7 @@ pub(super) struct OriginalRoots<'a> {
 }
 
 impl<'a> OriginalRoots<'a> {
-
+    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
     pub(super) fn new<'g>(
         order: &[&'a Candidate<'g>],
         budget: &mut UseEmissionBudget<'_>,
@@ -231,6 +232,7 @@ impl<'a> OriginalRoots<'a> {
         )
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
     fn build(
         count: usize,
         mut seed: impl FnMut(usize) -> RootSeed<'a>,
@@ -269,6 +271,7 @@ impl<'a> OriginalRoots<'a> {
         Ok(Self { by_package })
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
     pub(super) fn key(
         &self,
         id: &CheckedNodeId,
@@ -287,6 +290,7 @@ impl<'a> OriginalRoots<'a> {
         Ok(Some(seed.key.clone()))
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
     fn same_header(
         original: &CheckedNodeId,
         current: &CheckedNodeId,

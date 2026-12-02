@@ -19,6 +19,7 @@ pub(super) struct UseEmissionBudget<'a> {
 
 impl<'a> UseEmissionBudget<'a> {
     /// Admit the original known-size metadata container and slots before allocation.
+    #[implements("FR-531-AC-68")]
     pub(super) fn metadata_items(
         &mut self,
         count: usize,
