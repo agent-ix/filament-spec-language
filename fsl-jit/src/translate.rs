@@ -1594,7 +1594,7 @@ impl Emitter<'_, '_, '_> {
                     None => self.slots.remove(binder),
                 };
                 let (step_value, step_ty) = step_result?;
-                let _ = self.shim_call(
+                let _ = self.shim_call_typed(
                     node,
                     OpKind::IterationAbsorb {
                         shape,
@@ -1603,8 +1603,8 @@ impl Emitter<'_, '_, '_> {
                         result_boolean: step_ty == Ty::Boolean,
                         result_integer: matches!(step_ty, Ty::Int(..)),
                     },
-                    iteration,
-                    step_value,
+                    (iteration, Ty::Opaque),
+                    (step_value, step_ty),
                 );
                 self.builder.ins().jump(header, &[]);
                 self.builder.switch_to_block(finish_block);
