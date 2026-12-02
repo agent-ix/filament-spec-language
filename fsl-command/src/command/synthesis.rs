@@ -721,6 +721,7 @@ pub(super) fn run_bytes(
     run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
     engines: &fsl_analyze::analyze::Engines,
+    cancel: &filament_exact::Cancel,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
     let started = Instant::now();
@@ -925,6 +926,7 @@ pub(super) fn run_bytes(
                 package: compiled.checked.package(),
                 checked,
                 engines,
+                cancel,
                 wire: &wire,
                 synthesis_node,
                 member: &requested.member,

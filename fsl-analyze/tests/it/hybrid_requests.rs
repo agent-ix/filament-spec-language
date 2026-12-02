@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use filament_exact::{Integer, Rational, ScalarLimits};
@@ -1251,7 +1251,11 @@ synthesis Reach using p grammar Tank domain Lengths
 
     assert_eq!(program, workspace.path("unit.native"));
     let observed = Arc::new(Mutex::new(None));
-    let engine = recording_hybrid_engine(Arc::clone(&observed), false);
+    let engine = recording_hybrid_engine(
+        Arc::clone(&observed),
+        false,
+        Arc::new(AtomicBool::new(false)),
+    );
     let result = fsl_command::command::run_with_providers(
         &request,
         &crate::analyze_cli_support::Fr290,
@@ -1280,7 +1284,11 @@ synthesis Reach using p grammar Tank domain Lengths
         }))
     );
 
-    let malformed_engine = recording_hybrid_engine(Arc::new(Mutex::new(None)), true);
+    let malformed_engine = recording_hybrid_engine(
+        Arc::new(Mutex::new(None)),
+        true,
+        Arc::new(AtomicBool::new(false)),
+    );
     let error = fsl_command::command::run_with_providers(
         &request,
         &crate::analyze_cli_support::Fr290,
@@ -1298,12 +1306,62 @@ synthesis Reach using p grammar Tank domain Lengths
             ..
         } if path == "/trace/start/time/lower"
     ));
+
+    let mut grid_request: Value =
+        serde_json::from_slice(&std::fs::read(&request).expect("the original request is readable"))
+            .expect("the original request is JSON");
+    grid_request["request"]["synthesis"]["dwell_grid"] =
+        json!({"type": "rational", "numerator": "3", "denominator": "1"});
+    let grid_request = workspace.write("grid-request.json", grid_request.to_string().as_bytes());
+    let grid_result = fsl_command::command::run_with_providers(
+        &grid_request,
+        &crate::analyze_cli_support::Fr290,
+        vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("a missed exact dwell grid is an incomplete plan outcome");
+    let grid_outcome: Value = serde_json::from_str(&grid_result.value.to_string())
+        .expect("the grid-exhausted result is JSON");
+    assert_eq!(grid_result.exit_code, 22, "{grid_outcome}");
+    assert_eq!(grid_outcome["synthesis"]["status"], "incomplete");
+    assert_eq!(
+        grid_outcome["synthesis"]["cause"],
+        json!({
+            "type": "grid-exhausted",
+            "dwell_grid": {"type": "rational", "numerator": "3", "denominator": "1"}
+        })
+    );
+
+    let cancel_seen = Arc::new(AtomicBool::new(false));
+    let cancelled_engine =
+        recording_hybrid_engine(Arc::new(Mutex::new(None)), false, Arc::clone(&cancel_seen));
+    let caller_cancel = filament_exact::Cancel::new();
+    caller_cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled_result = fsl_command::command::run_with_providers(
+        &request,
+        &crate::analyze_cli_support::Fr290,
+        vec![cancelled_engine],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &caller_cancel,
+    )
+    .expect("caller cancellation becomes an incomplete plan outcome");
+    let cancelled_outcome: Value = serde_json::from_str(&cancelled_result.value.to_string())
+        .expect("the cancelled plan outcome is JSON");
+    assert!(cancel_seen.load(Ordering::SeqCst));
+    assert_eq!(cancelled_result.exit_code, 22, "{cancelled_outcome}");
+    assert_eq!(cancelled_outcome["synthesis"]["status"], "incomplete");
+    assert_eq!(
+        cancelled_outcome["synthesis"]["cause"],
+        json!({"type": "cancelled", "source": "requested"})
+    );
 }
 
 #[derive(Debug)]
 struct RecordingHybridPlanProvider {
     observed: Arc<Mutex<Option<Value>>>,
     malformed_trace: bool,
+    cancel_seen: Arc<AtomicBool>,
 }
 
 impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
@@ -1320,6 +1378,7 @@ impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
         request: &fsl_replay::HybridPlanSolveRequest<'_>,
         cancel: &filament_exact::Cancel,
     ) -> fsl_replay::HybridPlanAnswer {
+        self.cancel_seen.store(cancel.poll(), Ordering::SeqCst);
         *self
             .observed
             .lock()
@@ -1348,7 +1407,11 @@ impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
     }
 }
 
-fn recording_hybrid_engine(observed: Arc<Mutex<Option<Value>>>, malformed_trace: bool) -> Engine {
+fn recording_hybrid_engine(
+    observed: Arc<Mutex<Option<Value>>>,
+    malformed_trace: bool,
+    cancel_seen: Arc<AtomicBool>,
+) -> Engine {
     let descriptor = fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("tc-3035-provider")),
         fsl_route::ProviderOrigin::Linked,
@@ -1370,6 +1433,7 @@ fn recording_hybrid_engine(observed: Arc<Mutex<Option<Value>>>, malformed_trace:
         Box::new(RecordingHybridPlanProvider {
             observed,
             malformed_trace,
+            cancel_seen,
         }),
     )
     .expect("the fixture descriptor advertises the hybrid capability")
