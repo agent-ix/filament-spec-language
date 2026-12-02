@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    ClockPlaceReference, Integer, Meter, ObjectReference, Outcome, ScalarLimits, Value, ValueType,
+    ClockPlaceReference, Integer, Meter, ObjectReference, Outcome, Reservation, ReservationDenied,
+    ScalarLimits, Value, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission, PathStep};
 use filament_semantic_value::catalog::CatalogCode;
@@ -41,6 +42,22 @@ const LIMITS: ScalarLimits = ScalarLimits {
     result_units: 1 << 30,
 };
 
+struct UnmeteredTestClockPlaceReservation;
+
+impl Reservation for UnmeteredTestClockPlaceReservation {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+fn clock_place_reference_for_test(
+    universe: filament_exact::UniverseId,
+    text: &str,
+) -> Result<ClockPlaceReference, filament_exact::ClockPlaceReferenceError> {
+    let mut reservation = UnmeteredTestClockPlaceReservation;
+    ClockPlaceReference::new(universe, text, &mut reservation)
+}
+
 /// FR-829-AC-9: Rust hash identity for a foreign clock reference is its place
 /// text, matching equality and collection-key identity.
 #[trace("FR-829-AC-9")]
@@ -50,12 +67,12 @@ fn foreign_clock_reference_hash_identity_uses_place_text() {
     use std::hash::{Hash, Hasher};
 
     let place = expected_place("c1", "x");
-    let left = filament_exact::ClockPlaceReference::new(
+    let left = clock_place_reference_for_test(
         crate::support::ids::universe_id(b"hash-identity-left"),
         &place,
     )
     .expect("canonical left clock-place reference");
-    let right = filament_exact::ClockPlaceReference::new(
+    let right = clock_place_reference_for_test(
         crate::support::ids::universe_id(b"hash-identity-right"),
         &place,
     )
@@ -789,7 +806,7 @@ fn assert_supplied_clock_data(
         )],
         observation: Some(observation),
     };
-    let forged = ClockPlaceReference::new(
+    let forged = clock_place_reference_for_test(
         reference.universe().clone(),
         &expected_place("c1", "undeclared"),
     )
@@ -1019,7 +1036,7 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
         member: "captures".to_owned(),
         index: Some(4),
     };
-    let forged = ClockPlaceReference::new(
+    let forged = clock_place_reference_for_test(
         reference.universe().clone(),
         &expected_place("c1", "undeclared"),
     )
@@ -1591,7 +1608,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
         reference.universe(),
         "the negative uses a distinct real catalog universe"
     );
-    let hostile = ClockPlaceReference::new(foreign_universe, reference.text())
+    let hostile = clock_place_reference_for_test(foreign_universe, reference.text())
         .expect("canonical clock place in a foreign universe");
     let keys = package
         .graph()
@@ -2000,11 +2017,8 @@ fn source_uses_place_text_clock_reference_equality() {
     let universe = crate::support::ids::universe_id(b"clock-reference-test");
     let clock = |owner: &str, field: &str| {
         Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(
-                universe.clone(),
-                &expected_place(owner, field),
-            )
-            .expect("canonical place reference"),
+            clock_place_reference_for_test(universe.clone(), &expected_place(owner, field))
+                .expect("canonical place reference"),
         )
     };
     let compare = |left: Value, right: Value| {
@@ -2036,11 +2050,8 @@ fn source_uses_place_text_clock_reference_equality() {
     let foreign_universe = crate::support::ids::universe_id(b"foreign-clock-reference-test");
     let foreign = |owner: &str, field: &str| {
         Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(
-                foreign_universe.clone(),
-                &expected_place(owner, field),
-            )
-            .expect("place reference in another universe"),
+            clock_place_reference_for_test(foreign_universe.clone(), &expected_place(owner, field))
+                .expect("place reference in another universe"),
         )
     };
     assert!(matches!(
@@ -2254,20 +2265,14 @@ fn source_compares_clock_reference_map_keys_by_place_text() {
     let foreign_universe = crate::support::ids::universe_id(b"clock-map-key-foreign");
     let clock = |owner: &str, field: &str| {
         Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(
-                universe.clone(),
-                &expected_place(owner, field),
-            )
-            .expect("canonical place reference"),
+            clock_place_reference_for_test(universe.clone(), &expected_place(owner, field))
+                .expect("canonical place reference"),
         )
     };
     let foreign = |owner: &str, field: &str| {
         Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(
-                foreign_universe.clone(),
-                &expected_place(owner, field),
-            )
-            .expect("place reference in another universe"),
+            clock_place_reference_for_test(foreign_universe.clone(), &expected_place(owner, field))
+                .expect("place reference in another universe"),
         )
     };
     let map_type =

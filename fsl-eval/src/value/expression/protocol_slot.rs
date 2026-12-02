@@ -227,7 +227,8 @@ pub(crate) fn reference_occurrences(
             | Value::ClockReference(_)
             | Value::Population(_)
             | Value::Uuid(_)
-            | Value::Timestamp(_) => {}
+            | Value::Timestamp(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
     }
     Ok(references)
@@ -311,7 +312,8 @@ pub(crate) fn clock_reference_occurrences(
             | Value::Population(_)
             | Value::Uuid(_)
             | Value::Timestamp(_)
-            | Value::Reference(_) => {}
+            | Value::Reference(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
     }
     Ok(references)
@@ -363,7 +365,8 @@ pub(crate) fn contains_foreign_clock_reference(
             | Value::Enum(_)
             | Value::Population(_)
             | Value::Uuid(_)
-            | Value::Timestamp(_) => {}
+            | Value::Timestamp(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
     }
     false

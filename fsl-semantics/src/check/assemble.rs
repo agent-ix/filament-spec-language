@@ -4089,7 +4089,8 @@ pub(crate) fn dense_model_data_environment(
 /// model admission whose completion waits for the conformance stage.
 pub(crate) struct AdmittedTypes {
     pub(crate) types: TypeEnvironment,
-    pub(crate) pending: Option<filament_semantic_value::declaration::PendingTypeEnvironment>,
+    pub(crate) pending:
+        Option<filament_semantic_value::declaration::PendingTypeEnvironment<'static>>,
 }
 
 /// `failure` as the assembly cause a refused or exhausted type admission

@@ -2738,7 +2738,8 @@ pub(super) fn collect_references<'v>(
             | Value::ClockReference(_)
             | Value::Population(_)
             | Value::Composite(_)
-            | Value::Union(_) => {}
+            | Value::Union(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
         pending[first_child..].reverse();
     }

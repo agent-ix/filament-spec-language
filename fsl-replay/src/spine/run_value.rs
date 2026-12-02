@@ -1400,7 +1400,9 @@ impl<'a> Forms<'a> {
                 })
             }
             Value::Reference(reference) => reference_form(reference),
-            Value::ClockReference(_) => return Err(WriteStop::NoForm),
+            Value::ClockReference(_) | Value::UnavailableSequenceOccurrence => {
+                return Err(WriteStop::NoForm);
+            }
             Value::Population(id) => {
                 let world = self.world.ok_or(WriteStop::NoForm)?;
                 let binding = world

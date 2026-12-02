@@ -2,7 +2,17 @@
 //! A canonical clock-place reference value for the unit tests of the
 //! `ClockReference` arms (FR-230-AC-71).
 
-use filament_exact::{ClockPlaceReference, NodeKey, PathSegment, UniverseId, Value};
+use filament_exact::{
+    ClockPlaceReference, NodeKey, PathSegment, Reservation, ReservationDenied, UniverseId, Value,
+};
+
+struct UnmeteredTestClockPlaceReservation;
+
+impl Reservation for UnmeteredTestClockPlaceReservation {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
 
 /// The `place/v2` text of the smallest canonical identity: a one-field path,
 /// no collection step and no slots.
@@ -35,7 +45,9 @@ pub(crate) fn clock_reference_of(field: &str) -> Value {
     let universe = UniverseId::new(
         NodeKey::new("fixture", vec![PathSegment::Text("universe".into())], 1).expect("a key"),
     );
+    let mut reservation = UnmeteredTestClockPlaceReservation;
     Value::ClockReference(
-        ClockPlaceReference::new(universe, &place_text(field)).expect("a canonical place id"),
+        ClockPlaceReference::new(universe, &place_text(field), &mut reservation)
+            .expect("a canonical place id"),
     )
 }

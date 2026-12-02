@@ -3,7 +3,7 @@
 //! (check 1), admitting its populations and objects (checks 5 to 8) and
 //! resolving `self`, `parameters` and `result` (checks 9 and 10).
 
-use super::{admission_record, AdmissionRecordExt};
+use super::{admission_record, allocation_failed_record, AdmissionRecordExt};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_exact::{
@@ -1684,11 +1684,23 @@ fn admit_leaf(
                         None => record,
                     }
                 })?;
+            let mut reservation = UnmeteredClockPlaceReservation;
             let place = filament_exact::ClockPlaceReference::new(
                 admitted.universe().clone(),
                 admitted.object().as_str(),
+                &mut reservation,
             )
-            .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
+            .map_err(|error| match error {
+                filament_exact::ClockPlaceReferenceError::Construction(_) => {
+                    admission_record(Code::InvalidRuntimeInput, "invalid-value")
+                }
+                filament_exact::ClockPlaceReferenceError::Reservation(
+                    filament_exact::ClockPlaceReferenceReserveError::Denied,
+                ) => allocation_failed_record(admitted.object().as_str().len()),
+                filament_exact::ClockPlaceReferenceError::Reservation(
+                    filament_exact::ClockPlaceReferenceReserveError::Allocation { requested },
+                ) => allocation_failed_record(requested),
+            })?;
             Ok(Value::ClockReference(place))
         }
         (RawForm::Variant(variant), filament_exact::ValueType::Enum(slot)) => {
@@ -1702,6 +1714,17 @@ fn admit_leaf(
             Code::InvalidRuntimeInput,
             "wrong-value-kind",
         )),
+    }
+}
+
+/// This legacy observation admission path has no caller-owned heap budget for
+/// the clock-place value. Keep the existing policy explicit while Exact
+/// reserves the resulting text before its fallible allocation.
+struct UnmeteredClockPlaceReservation;
+
+impl filament_exact::Reservation for UnmeteredClockPlaceReservation {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        Ok(())
     }
 }
 
@@ -6023,8 +6046,9 @@ mod tests {
             )
             .expect("universe node key"),
         );
+        let mut reservation = UnmeteredClockPlaceReservation;
         let reference = filament_exact::Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(universe, &text)
+            filament_exact::ClockPlaceReference::new(universe, &text, &mut reservation)
                 .expect("canonical clock place reference"),
         );
         let set = filament_exact::CollectionType::new(

@@ -362,7 +362,7 @@ impl VariantCaseDeclaration {
 
 /// The staged model type admission, held until the conformance stage has
 /// judged every redefinition.
-pub struct StagedTypes(pub filament_semantic_value::declaration::PendingTypeEnvironment);
+pub struct StagedTypes(pub filament_semantic_value::declaration::PendingTypeEnvironment<'static>);
 
 impl std::fmt::Debug for StagedTypes {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

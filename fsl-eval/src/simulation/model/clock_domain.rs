@@ -7,7 +7,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use filament_exact::{ClockPlaceReference, FieldValue, NodeKey, ObjectReference, Value, ValueType};
+use filament_exact::{
+    ClockPlaceReference, ClockPlaceReferenceError, ClockPlaceReferenceReserveError, FieldValue,
+    NodeKey, ObjectReference, Reservation, ReservationDenied, Value, ValueType,
+};
 use fsl_semantics::model::clock_reference::identity::{
     Decimal, PathEntry, PlaceIdentity, SlotIndex,
 };
@@ -48,6 +51,36 @@ pub enum ClockDomainRefusal {
     MissingAuthority,
     /// An admitted clock-place value cannot be represented as a model identity.
     InvalidAdmittedSeed,
+    /// Retaining an admitted clock-place identity failed in the allocator.
+    AllocationFailed {
+        /// Requested text capacity.
+        requested: usize,
+    },
+}
+
+/// This legacy model path has no caller-owned heap budget for clock-place ids.
+pub(super) struct UnmeteredClockDomainReservation;
+
+impl Reservation for UnmeteredClockDomainReservation {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+fn clock_place_reference(
+    universe: filament_exact::UniverseId,
+    text: &str,
+) -> Result<ClockPlaceReference, ClockDomainRefusal> {
+    let mut reservation = UnmeteredClockDomainReservation;
+    ClockPlaceReference::new(universe, text, &mut reservation).map_err(|error| match error {
+        ClockPlaceReferenceError::Construction(_) => ClockDomainRefusal::InvalidAdmittedSeed,
+        ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Denied) => {
+            ClockDomainRefusal::InvalidAdmittedSeed
+        }
+        ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Allocation {
+            requested,
+        }) => ClockDomainRefusal::AllocationFailed { requested },
+    })
 }
 
 type Candidates = Result<Vec<ClockPlaceReference>, ClockDomainRefusal>;
@@ -237,11 +270,13 @@ impl ModelSystem<'_> {
                         let Ok(reference) = encode_identity(&owner, &identity, limits) else {
                             continue;
                         };
-                        let Ok(reference) = ClockPlaceReference::new(
+                        let reference = match clock_place_reference(
                             owner.universe().clone(),
                             reference.object().as_str(),
-                        ) else {
-                            continue;
+                        ) {
+                            Ok(reference) => reference,
+                            Err(ClockDomainRefusal::InvalidAdmittedSeed) => continue,
+                            Err(refusal) => return Err(refusal),
                         };
                         if seen.insert(reference.clone()) {
                             found.push(reference);
@@ -297,13 +332,10 @@ fn collect_clock_references(
             }
             Value::Reference(reference) if is_clock_type(reference.object_type()) => {
                 charge_seed(work, limit)?;
-                references.push(
-                    ClockPlaceReference::new(
-                        reference.universe().clone(),
-                        reference.object().as_str(),
-                    )
-                    .map_err(|_| ClockDomainRefusal::InvalidAdmittedSeed)?,
-                );
+                references.push(clock_place_reference(
+                    reference.universe().clone(),
+                    reference.object().as_str(),
+                )?);
             }
             Value::Option(option) => pending.extend(option.payload()),
             Value::Collection(collection) => pending.extend(collection.elements()),
@@ -329,7 +361,8 @@ fn collect_clock_references(
             | Value::Uuid(_)
             | Value::Timestamp(_)
             | Value::Enum(_)
-            | Value::Population(_) => {}
+            | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
         pending[first_child..].reverse();
     }
@@ -485,7 +518,10 @@ mod walk_tests {
     use ix_trace_rs::trace;
 
     use super::super::frames::shapes::{self, on_small_stack, Rng};
-    use super::{charge_seed, collect_clock_references, is_clock_type, ClockDomainRefusal};
+    use super::{
+        charge_seed, clock_place_reference, collect_clock_references, is_clock_type,
+        ClockDomainRefusal,
+    };
 
     /// The recursive body [`collect_clock_references`] replaced.
     fn recursive(
@@ -501,13 +537,10 @@ mod walk_tests {
             }
             Value::Reference(reference) if is_clock_type(reference.object_type()) => {
                 charge_seed(work, limit)?;
-                references.push(
-                    ClockPlaceReference::new(
-                        reference.universe().clone(),
-                        reference.object().as_str(),
-                    )
-                    .map_err(|_| ClockDomainRefusal::InvalidAdmittedSeed)?,
-                );
+                references.push(clock_place_reference(
+                    reference.universe().clone(),
+                    reference.object().as_str(),
+                )?);
             }
             Value::Option(option) => {
                 if let Some(payload) = option.payload() {

@@ -628,6 +628,7 @@ fn composition_view_with_work<'p>(
     let (holder, node) = found.ok_or(CompositionViewRefusal::NotComposition)?;
     let CheckedTerm::ComponentComposition {
         rule,
+        composition_profile: _,
         components,
         guarantees,
         relies,

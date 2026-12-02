@@ -1748,6 +1748,7 @@ fn admit_argument_values(
                         return Err(InputRefusal::DanglingReference { parameter }.into());
                     }
                 }
+                Value::UnavailableSequenceOccurrence => {}
                 Value::Option(option) => pending.extend(option.payload()),
                 Value::Composite(composite) => {
                     pending.extend(composite.slots().iter().filter_map(|slot| match slot {

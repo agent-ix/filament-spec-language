@@ -59,9 +59,10 @@ use filament_exact::{
     IeeeFlags, IeeeOperation, IeeeValue, IeeeWidth,
 };
 use filament_exact::{
-    compare_keys, form, form_grouped, retain_composite, ClockPlaceReference, CollectionValue,
-    CompositeValue, FieldValue, ObjectReference, OptionValue, Quantity, UnionValue, Value,
-    ValueType,
+    compare_keys, form, form_grouped, retain_composite, ClockPlaceReference,
+    ClockPlaceReferenceError, ClockPlaceReferenceReserveError, CollectionValue, CompositeValue,
+    FieldValue, ObjectReference, OptionValue, Quantity, Reservation, ReservationDenied, UnionValue,
+    Value, ValueType,
 };
 use filament_exact::{
     evaluate_boolean, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers,
@@ -385,7 +386,8 @@ fn size_of(operand: Value) -> Result<Integer, Halt> {
         | Value::Union(_)
         | Value::ClockReference(_)
         | Value::Collection(_)
-        | Value::Reference(_) => Err(invariant("collection-value-expected")),
+        | Value::Reference(_)
+        | Value::UnavailableSequenceOccurrence => Err(invariant("collection-value-expected")),
     }
 }
 
@@ -427,6 +429,36 @@ fn clock_identity_halt(
             invariant("checked-clock-place-identity-is-canonical")
         }
     }
+}
+
+/// This legacy evaluator path has no caller-owned heap budget for a clock-place
+/// identity; Exact still reports allocation failure separately from invalid text.
+struct UnmeteredClockPlaceReservation;
+
+impl Reservation for UnmeteredClockPlaceReservation {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+fn clock_place_reference_halt(
+    universe: filament_exact::UniverseId,
+    text: &str,
+) -> Result<ClockPlaceReference, Halt> {
+    let mut reservation = UnmeteredClockPlaceReservation;
+    ClockPlaceReference::new(universe, text, &mut reservation).map_err(|error| match error {
+        ClockPlaceReferenceError::Construction(_) => {
+            invariant("checked-clock-place-identity-is-canonical")
+        }
+        ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Denied) => {
+            invariant("unmetered-clock-place-reservation-denied")
+        }
+        ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Allocation {
+            requested,
+        }) => Halt::Family(FamilyResult::Refused(Box::new(ClockIdentityAllocation(
+            requested,
+        )))),
+    })
 }
 
 /// The one target of a single-valued navigation end `[lower, upper]` (FR-364
@@ -1430,8 +1462,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ))
             .map_err(clock_identity_halt)?;
-        ClockPlaceReference::new(owner.universe().clone(), &text)
-            .map_err(|_| invariant("checked-clock-place-identity-is-canonical"))
+        clock_place_reference_halt(owner.universe().clone(), &text)
     }
 
     /// FR-1000: evaluate against the reference literals admitted with the
@@ -3746,7 +3777,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Collection(_)
                     | Value::ClockReference(_)
                     | Value::Map(_)
-                    | Value::Reference(_) => {
+                    | Value::Reference(_)
+                    | Value::UnavailableSequenceOccurrence => {
                         return Err(invariant("quantity-scale-factor-expected"));
                     }
                 };
@@ -4493,7 +4525,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Composite(_)
                     | Value::ClockReference(_)
                     | Value::Union(_)
-                    | Value::Reference(_) => return Err(invariant("collection-value-expected")),
+                    | Value::Reference(_)
+                    | Value::UnavailableSequenceOccurrence => {
+                        return Err(invariant("collection-value-expected"));
+                    }
                 }
             }
             NodeKind::Navigate {
