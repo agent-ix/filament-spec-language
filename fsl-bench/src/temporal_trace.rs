@@ -251,7 +251,7 @@ mod tests {
 
     // The legacy ticket's loop_start is represented by a prefix/repeat split.
     #[test]
-    #[trace("FR-329-AC-3", "FR-645-AC-1", "FR-645-AC-5")]
+    #[trace("FR-329-AC-3", "FR-645-AC-5")]
     fn a_lasso_with_loop_start_past_the_end_is_refused_typed() {
         for split in [3, 4] {
             let report = evaluate("Reaches", lasso(&[0, 1, 2], split), 100_000);
