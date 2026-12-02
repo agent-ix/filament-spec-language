@@ -3,11 +3,11 @@
 //! a true refinement is not reproduced by replay.
 
 use fsl_eval::simulation::model::operation_identity_text;
-use fsl_replay::{DisagreementCause, RefinementFailure, RefinementTraceSettlement};
+use fsl_replay::{DisagreementCause, RefinementFailure, RefinementTraceSettlement, StepRejection};
 use ix_trace_rs::trace;
 
 use super::{cas, check, counterexample, handmade, replay, walk};
-use crate::refinement_fixture::{cas_refines_counter, key, World, CAS, UNLIMITED};
+use crate::refinement_fixture::{cas_refines_counter, key, World, CAS, SPEC, UNLIMITED};
 
 /// R-58: `CasRefinesCounter` is true: every `begin` and `retry` step of the
 /// CAS counter stutters, and every `commit` of the abstract counter is one
@@ -63,10 +63,15 @@ fn a_foreign_same_named_mapping_cannot_refute_the_native_refinement() {
     let forged = counterexample(check(&cas(&foreign)));
     assert!(
         matches!(
-            forged.refinement,
-            Some(RefinementFailure::NoAbstractMatch { position: 2 })
+            &forged.refinement,
+            Some(RefinementFailure::AbstractStepRejected {
+                position: 2,
+                transition,
+                cause: StepRejection::Postcondition,
+            }) if transition.operation == operation_identity_text(&key(SPEC, "Counter/inc")).expect("an operation")
         ),
-        "the foreign mapping's exact failure: {forged:?}",
+        "the foreign mapping's exact failure: {:?}",
+        forged.refinement,
     );
     assert_eq!(forged.prefix.len(), 2);
     assert!(matches!(
