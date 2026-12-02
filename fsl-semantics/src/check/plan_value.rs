@@ -756,11 +756,11 @@ pub(crate) fn declare_hybrid(
                     ValueType::Rational(
                         RationalDomain::new(
                             IntegerInterval::new(Integer::zero(), Integer::one())
-                                .ok_or_else(|| unsupported(location))?,
+                                .map_err(|_| unsupported(location))?,
                             IntegerInterval::new(Integer::one(), Integer::from(u64::MAX))
-                                .ok_or_else(|| unsupported(location))?,
+                                .map_err(|_| unsupported(location))?,
                         )
-                        .ok_or_else(|| unsupported(location))?,
+                        .map_err(|_| unsupported(location))?,
                     ),
                     Presence::Required,
                 ),

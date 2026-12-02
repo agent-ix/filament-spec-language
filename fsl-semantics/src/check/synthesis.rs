@@ -327,12 +327,16 @@ pub(crate) fn check_forms(
                     Some(
                         super::plan_value::declare(
                             scope,
-                            &named,
-                            form,
-                            object,
-                            source_owners.get(&form.name.name).unwrap_or(source),
-                            package_name,
-                            &location,
+                            super::plan_value::PlanValueContext {
+                                named: &named,
+                                form,
+                                grammar: object,
+                                random_parameters: &random_parameters,
+                                time_source,
+                                source: source_owners.get(&form.name.name).unwrap_or(source),
+                                package_name,
+                                location: &location,
+                            },
                         )
                         .map_err(|refusal| vec![refusal])?,
                     )
