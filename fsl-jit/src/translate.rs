@@ -777,20 +777,11 @@ impl Emitter<'_, '_, '_> {
                 );
                 Ok((result, Ty::Opaque))
             }
-            NodeKind::Local(slot) => self.slots.get(slot).copied().ok_or_else(|| {
-                // A binding with no register image has no slot.
-                match node.value_type() {
-                    value_type @ ValueType::Int(_) if type_of(value_type).is_none() => {
-                        Failure::Unsupported(Outside {
-                            construct: filament_eval::UntranslatableConstruct::ValueType(Box::new(
-                                value_type.clone(),
-                            )),
-                            location: node.location().clone(),
-                        })
-                    }
-                    _ => self.unsupported(node),
-                }
-            }),
+            NodeKind::Local(slot) => self
+                .slots
+                .get(slot)
+                .copied()
+                .ok_or_else(|| self.unsupported(node)),
             NodeKind::Let {
                 slot, value, body, ..
             } => {
