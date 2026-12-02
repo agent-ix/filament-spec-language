@@ -525,6 +525,7 @@ impl<'p> ValueTarget<'p> {
     /// parameter's domain. A bound on a parameter that is not an integer one
     /// changes nothing.
     #[must_use]
+    #[implements("FSpec-FR-483-AC-2", "FSpec-FR-484-AC-8")]
     pub fn bounded(mut self, node: NodeKey, interval: &IntegerInterval) -> Self {
         for parameter in &mut self.parameters {
             if parameter.node != node {
