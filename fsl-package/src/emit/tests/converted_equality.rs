@@ -1069,6 +1069,7 @@ fn equality_producer_rows_are_emitted_in_checked_term_data() {
             "equality_decisions",
             "probabilistic_claims",
             "protocol_locations",
+            "use_locations",
         ]
     );
     assert!(
