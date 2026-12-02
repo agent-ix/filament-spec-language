@@ -11,14 +11,7 @@ use serde_json::{json, Value};
 use super::{export, Case, INVALID_UTF8};
 
 /// The Counter unit: one model invariant the export obligation names.
-pub(super) const COUNTER: &str = "language \"ix:native\" edition \"1-draft\";\n\
-     profile v = \"filament.value.complete/v1\";\n\
-     profile m = \"filament.model.complete/v1\";\n\
-     model Queue = \"test/counter\";\n\
-     pre SpaceAvailable using v on Queue::Counter::inc { self.value < 2 }\n\
-     post AppendOne using v on Queue::Counter::inc \
-     { pre(self.value) < 2 and self.value = pre(self.value) + 1 }\n\
-     invariant Bounded using m on Queue::Counter at current { self.value <= 2 }\n";
+pub(super) const COUNTER: &str = include_str!("../../fixtures/cli-contract/counter.native");
 
 const MODEL: &[u8] = include_bytes!("../../fixtures/cli-contract/counter.semantic-ir.json");
 

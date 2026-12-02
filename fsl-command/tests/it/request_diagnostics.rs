@@ -620,6 +620,29 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         assert_eq!(document["format"], format);
 
         let directory = tempfile::tempdir().unwrap();
+        if matches!(
+            (format, selection),
+            ("native-run/1", Some(ExportSelection::Evidence))
+        ) {
+            let positions = ["\"models\":", "\"program\":", "\"export_evidence\":"].map(|member| {
+                text.find(member)
+                    .expect("evidence example member is present")
+            });
+            assert!(
+                positions[0] < positions[1] && positions[1] < positions[2],
+                "evidence member order: {text}"
+            );
+            std::fs::write(
+                directory.path().join("unit.native"),
+                include_str!("../fixtures/cli-contract/counter.native"),
+            )
+            .unwrap();
+            std::fs::write(
+                directory.path().join("counter.json"),
+                include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json"),
+            )
+            .unwrap();
+        }
         let path = directory.path().join("request.json");
         std::fs::write(&path, &text).unwrap();
         match (format, selection) {
