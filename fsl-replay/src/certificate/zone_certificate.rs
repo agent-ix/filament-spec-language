@@ -1067,6 +1067,53 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     (free_delay, decision): (bool, &mut Option<StateGraphCertificateDecision>),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     let simulation = request.subject.simulation();
+    let absent = || ZoneCertificateRefusal::IdentityMismatch {
+        certificate: Box::new(obligation_identity::Read::identity(&certificate.obligation)),
+        recompiled: Box::new(ItemIdentity::Other),
+    };
+    let item = match request.subject.package {
+        super::subject::SubjectPackage::Source { package, .. } => match request.item.clone() {
+            CertifiedItem::Refinement {
+                refinement,
+                abstract_package,
+                abstract_initial,
+            } => {
+                let occurrence = refinement.requirement_occurrence().ok_or_else(absent)?;
+                let refinement = package
+                    .graph()
+                    .refinements()
+                    .iter()
+                    .find(|own| own.requirement_occurrence() == Some(occurrence))
+                    .ok_or_else(absent)?;
+                CertifiedItem::Refinement {
+                    refinement,
+                    abstract_package,
+                    abstract_initial,
+                }
+            }
+            CertifiedItem::StateGraph { claim, over } => {
+                let claim = package
+                    .graph()
+                    .state_graph_claim(claim.name())
+                    .filter(|own| own.occurrence() == claim.occurrence())
+                    .ok_or_else(absent)?;
+                CertifiedItem::StateGraph { claim, over }
+            }
+            CertifiedItem::Schedulability { claim } => {
+                let claim = package
+                    .graph()
+                    .task_sets()
+                    .claims()
+                    .iter()
+                    .find(|own| own.name == claim.name && own.occurrence() == claim.occurrence())
+                    .ok_or_else(absent)?;
+                CertifiedItem::Schedulability { claim }
+            }
+            item => item,
+        },
+        super::subject::SubjectPackage::Package(_) => request.item.clone(),
+    };
+    let request = ZoneCertificateRequest { item, ..request };
     let own_clause = match &request.item {
         CertifiedItem::Clause { claim } => own_clause(&request.subject.package, claim).ok(),
         _ => None,
