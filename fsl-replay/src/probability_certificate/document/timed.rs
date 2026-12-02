@@ -9533,18 +9533,28 @@ pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<Json
 /// that names a clock twice or not at all, or a value that is not a whole
 /// number of ticks.
 #[ix_trace_rs::string_edge]
-#[implements("FR-920-AC-13")]
 pub fn digital_key_clocks(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &ProbabilityProductKey,
 ) -> Option<fsl_eval::simulation::model::ClockValuation> {
-    let input = crate::DigitalProductKeyInput::read(key)?;
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
-    if input.clocks.len() != timed.places().len() {
+    let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
+    let keyed = root.get(4)?.get(1)?;
+    if keyed.get(0)?.as_str()? != "digital" {
         return None;
     }
-    let mut values = Vec::with_capacity(input.clocks.len());
+    let number = |value: &JsonValue| -> Option<u64> {
+        value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+    };
+    let scale = number(keyed.get(3)?)?;
+    let listed = keyed.get(4)?.as_array()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
+    if listed.len() != timed.places().len() {
+        return None;
+    }
+    let mut values = Vec::with_capacity(listed.len());
     for place in timed.places() {
         let field = timed.model().clock(place.clock())?;
         let owner = field.owner();
@@ -9561,18 +9571,16 @@ pub fn digital_key_clocks(
             fsl_eval::simulation::model::reference_canonical_text(place.object()).ok()?;
         let receiver: JsonValue = serde_json::from_str(&receiver).ok()?;
         let identity = json!([declaring, field.name(), receiver]);
-        let mut matching = input
-            .clocks
+        let mut matching = listed
             .iter()
-            .filter(|clock| clock.identity == identity);
+            .filter(|clock| clock.get(0) == Some(&identity));
         let clock = matching.next()?;
         if matching.next().is_some() {
             return None;
         }
-        values.push(
-            Rational::from_integer(clock.value.into())
-                .div(&Rational::from_integer(input.scale.into()))?,
-        );
+        let whole = number(clock.get(1)?)?;
+        values
+            .push(Rational::from_integer(whole.into()).div(&Rational::from_integer(scale.into()))?);
     }
     Some(fsl_eval::simulation::model::ClockValuation::new(values))
 }

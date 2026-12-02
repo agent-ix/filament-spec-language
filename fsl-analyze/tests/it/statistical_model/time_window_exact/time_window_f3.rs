@@ -130,84 +130,124 @@ fn check_document(world: &crate::timed_world::World, document: &Json) -> String 
     format!("{verdict:?}")
 }
 
-/// `document` with its first `state` key replaced by `rewrite` of it.
+/// `document` with one key its `values` rows name replaced, wherever any row
+/// names it, by `rewrite` of it.
 fn rewrite_first_key(document: &Json, rewrite: impl Fn(Json) -> Json) -> Json {
-    fn first<'a>(node: &'a mut Json) -> Option<&'a mut Json> {
+    fn value_key(node: &Json) -> Option<&str> {
         match node {
-            Json::Object(members) => {
-                if members.get("state").is_some_and(Json::is_string) {
-                    return members.get_mut("state");
-                }
-                members.values_mut().find_map(first)
-            }
-            Json::Array(items) => items.iter_mut().find_map(first),
+            Json::Object(members) => members
+                .get("values")
+                .and_then(|values| values.get(0)?.get("state")?.as_str())
+                .or_else(|| members.values().find_map(value_key)),
+            Json::Array(items) => items.iter().find_map(value_key),
             _ => None,
         }
     }
-    let mut document = document.clone();
-    let state = first(&mut document).expect("a keyed row");
-    let key: Json = serde_json::from_slice(
-        &URL_SAFE_NO_PAD
-            .decode(state.as_str().expect("a key"))
-            .expect("a base64url key"),
-    )
-    .expect("key JSON");
+    fn replace(node: &mut Json, from: &str, to: &str) {
+        match node {
+            Json::Object(members) => {
+                for (name, member) in members.iter_mut() {
+                    if name == "state" && member.as_str() == Some(from) {
+                        *member = Json::String(to.to_owned());
+                    } else {
+                        replace(member, from, to);
+                    }
+                }
+            }
+            Json::Array(items) => items.iter_mut().for_each(|item| replace(item, from, to)),
+            _ => {}
+        }
+    }
+    let from = value_key(document).expect("a keyed value row").to_owned();
+    let key: Json =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(&from).expect("a base64url key"))
+            .expect("key JSON");
     let bytes = fsl_foundation::canonical_json::encode(&rewrite(key)).expect("canonical key");
-    *state = Json::String(URL_SAFE_NO_PAD.encode(bytes));
+    let mut document = document.clone();
+    replace(&mut document, &from, &URL_SAFE_NO_PAD.encode(bytes));
     document
 }
 
-/// FR-920-AC-13: every key of the FR-204-AC-56 quantile certificates is the
+/// Assert `key` is the key the one digital key type writes from the members
+/// it reads back, byte for byte.
+fn assert_digital_key(claim: &str, key: &fsl_replay::ProbabilityProductKey) {
+    let input = fsl_replay::DigitalProductKeyInput::read(key).unwrap_or_else(|| {
+        panic!(
+            "{claim}: not a digital key: {}",
+            String::from_utf8_lossy(key.as_bytes())
+        )
+    });
+    assert_eq!(
+        fsl_replay::digital_probability_product_key(input).as_ref(),
+        Ok(key),
+        "{claim}"
+    );
+}
+
+/// FR-920-AC-13: every key of FR-204-AC-56's `<= 2` quantile certificate and
+/// of its censoring `within 11 ms` refutation's witness is the
 /// time-window-measure key the one digital key type writes from its own
-/// members, byte for byte (the `within 11 ms` claim censors); a key with
-/// FR-196's untimed measure key written around it, or with a `"0"`
-/// remaining rank, is one the rebuilt product does not reach.
+/// members, byte for byte; a certificate key with FR-196's untimed measure
+/// key written around it, or with a `"0"` remaining rank, is one the rebuilt
+/// product does not reach.
 #[trace("TC-709", "FR-920-AC-13", "FR-204-AC-56")]
 #[test]
 fn d2_timed_quantile_keys_are_the_checker_digital_key() {
-    for claim in [
-        "quantile 0.5 of (steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms) <= 2",
-        "quantile 0.5 of (steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms) >= 5",
-    ] {
-        let world = send(claim);
-        let document = proof_document(&world);
-        let keys = document_keys(&document);
-        assert!(!keys.is_empty(), "{claim}: the document names keys");
-        for key in &keys {
-            let input = fsl_replay::DigitalProductKeyInput::read(key).unwrap_or_else(|| {
-                panic!(
-                    "{claim}: not a digital key: {}",
-                    String::from_utf8_lossy(key.as_bytes())
-                )
-            });
-            assert_eq!(
-                fsl_replay::digital_probability_product_key(input).as_ref(),
-                Ok(key),
-                "{claim}"
-            );
-        }
-        let wrapped = rewrite_first_key(&document, |key| {
-            json!([
-                "filament.probability-product-key/v1",
-                key[1],
-                null,
-                null,
-                ["filament.simulation.state-key/v1", key],
-                ["measure", "0", key[5][2]],
-                key[6],
-                null
-            ])
-        });
-        let ranked = rewrite_first_key(&document, |mut key| {
-            key[5][1] = json!("0");
-            key
-        });
-        for forged in [wrapped, ranked] {
-            let text = check_document(&world, &forged);
-            assert!(
-                text.contains("Malformed") && text.contains("\"values\""),
-                "{claim}: {text}"
-            );
-        }
+    let proved = "quantile 0.5 of (steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms) <= 2";
+    let world = send(proved);
+    let document = proof_document(&world);
+    let keys = document_keys(&document);
+    assert!(!keys.is_empty(), "the document names keys");
+    for key in &keys {
+        assert_digital_key(proved, key);
     }
+    let wrapped = rewrite_first_key(&document, |key| {
+        json!([
+            "filament.probability-product-key/v1",
+            key[1],
+            null,
+            null,
+            ["filament.simulation.state-key/v1", key],
+            ["measure", "0", key[5][2]],
+            key[6],
+            null
+        ])
+    });
+    let ranked = rewrite_first_key(&document, |mut key| {
+        key[5][1] = json!("0");
+        key
+    });
+    for forged in [wrapped, ranked] {
+        let text = check_document(&world, &forged);
+        assert!(
+            text.contains("Malformed") && text.contains("\"values\""),
+            "{text}"
+        );
+    }
+
+    let censored = "quantile 0.5 of (steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms) <= 5";
+    let record = settle(&send(censored));
+    let witness = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap_or_else(|| panic!("a replayed refutation: {record:#?}"));
+    let evidence = witness.evidence();
+    let mut keys = vec![&evidence.initial_key];
+    keys.extend(evidence.scheduler.iter().map(|(key, _)| key));
+    keys.extend(
+        evidence
+            .paths
+            .iter()
+            .flat_map(|path| path.steps.iter().map(|step| &step.post_key)),
+    );
+    let mut phases = Vec::new();
+    for key in keys {
+        assert_digital_key(censored, key);
+        let member: Json = serde_json::from_slice(key.as_bytes()).expect("key JSON");
+        phases.push(member[5].clone());
+    }
+    assert!(
+        phases.contains(&json!(["measure", null, "censored"])),
+        "the witness reaches the censored phase: {phases:?}"
+    );
 }
