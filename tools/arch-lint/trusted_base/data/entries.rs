@@ -591,21 +591,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         3,
     ),
     call(
-        "P-7",
-        "fsl_replay::model_check::replay::behaviour_valuations",
-        3,
-    ),
-    call(
-        "P-7",
-        "fsl_replay::model_check::replay::evaluate_model_trace",
-        5,
-    ),
-    call(
-        "P-7",
-        "fsl_replay::model_check::replay::evaluate_protocol_trace",
-        3,
-    ),
-    call(
         "P-8",
         "fsl_replay::certificate::closed_form::task_set::ScheduleSubject::new",
         2,

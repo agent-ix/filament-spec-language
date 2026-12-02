@@ -432,7 +432,6 @@ pub use model_check::refinement_settle::{
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
 pub use model_check::replay::{
-    behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
     replay_checked_source_model_trace, replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_protocol_trace,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
@@ -470,6 +469,9 @@ pub use monitor_plan::{
     MonitorAtom, MonitorPlanRefusal, MonitorProgram, MonitorSubject, MonitorTarget, PlanId,
     PlanRootPremises, PremiseDefect, SubformulaId, TickInterval, TimedMonitorPlan,
     TimingObligation, TimingObligationSettings, PLAN_ROOT_BINDINGS,
+};
+pub use spine::clause::trace_engine::{
+    behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
 };
 
 // FR-492: the refinement simulation query, its request and kind, as
@@ -597,8 +599,8 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
     product_key_membership_checks, reset_product_key_membership_checks,
+    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};

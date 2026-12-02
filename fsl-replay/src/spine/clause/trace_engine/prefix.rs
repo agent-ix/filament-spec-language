@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Producer reconstruction of the supplied untimed transition sequence.
+
+use super::{fault, refused};
+use crate::execute::ReplayRefusal;
+use crate::model_check::counterexample::TemporalCounterexample;
+use crate::model_check::replay::ModelTraceRefusal;
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::ModelSimState;
+use fsl_eval::simulation::protocol::ProtocolTransition;
+use fsl_eval::simulation::{Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
+
+pub(super) struct Position<State = ModelSimState> {
+    pub(super) state: State,
+    pub(super) state_key: fsl_eval::simulation::StateKey,
+}
+
+/// One expansion of a subject's state.
+type SubjectExpansion<S> = Expansion<
+    <S as TransitionSystem>::TransitionId,
+    <S as TransitionSystem>::State,
+    fsl_eval::simulation::model::ModelFinding,
+>;
+
+/// The successors of `state`, or the stop an expansion returned.
+#[allow(
+    clippy::type_complexity,
+    reason = "an expansion or its stop, or a refusal"
+)]
+pub(super) fn expand<S: SubjectSystem>(
+    system: &S,
+    state: &S::State,
+) -> Result<Result<SubjectExpansion<S>, ExpansionStop>, ReplayRefusal> {
+    match system.successors(state) {
+        Ok(expansion) => Ok(Ok(expansion)),
+        Err(stop) if stop.is_internal_failure() => Err(fault("model-expansion")),
+        Err(stop) => Ok(Err(stop)),
+    }
+}
+
+pub(super) struct StepRules<T> {
+    same_identity: fn(&T, &T) -> bool,
+    not_enabled: fn(usize, &T) -> ModelTraceRefusal,
+    result: fn(usize, &T, &T) -> Option<ModelTraceRefusal>,
+}
+
+/// The rules of a model step.
+pub(super) const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
+    same_identity: same_source_transition,
+    not_enabled: model_not_enabled,
+    result: |_, _, _| None,
+};
+
+/// The rules of a protocol step.
+pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition> = StepRules {
+    same_identity: |left, right| left == right,
+    not_enabled: protocol_not_enabled,
+    result: protocol_result,
+};
+
+/// A replayed prefix: each position, and each step as the subject's
+/// system replayed it.
+type Replayed<S> = (
+    Vec<Position<<S as TransitionSystem>::State>>,
+    Vec<<S as TransitionSystem>::TransitionId>,
+);
+
+#[allow(
+    clippy::type_complexity,
+    reason = "a replay or the stop of an expansion, or a refusal"
+)]
+pub(super) fn replay_prefix_stopped<S: SubjectSystem>(
+    system: &S,
+    payload: &TemporalCounterexample<S::TransitionId>,
+    rules: &StepRules<S::TransitionId>,
+) -> Result<Result<Replayed<S>, ExpansionStop>, ReplayRefusal> {
+    if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
+        return Err(refused(ModelTraceRefusal::UntimedDelay {
+            step: Some(step),
+        }));
+    }
+    if payload.final_delay.is_some() {
+        return Err(refused(ModelTraceRefusal::UntimedDelay { step: None }));
+    }
+    let initial = system
+        .try_initial()
+        .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
+    let count = initial.len();
+    let state = initial
+        .into_iter()
+        .nth(payload.initial_state)
+        .ok_or_else(|| {
+            refused(ModelTraceRefusal::InitialState {
+                index: payload.initial_state,
+                count,
+            })
+        })?;
+    let state_key = state_key_of(system, &state)?;
+    let mut positions = vec![Position { state, state_key }];
+    let mut steps = Vec::with_capacity(payload.prefix.len());
+    for (index, step) in payload.prefix.iter().enumerate() {
+        let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
+        let expansion = match expand(system, &current.state)? {
+            Ok(expansion) => expansion,
+            Err(stop) => return Ok(Err(stop)),
+        };
+        let mut enabled = false;
+        let mut reached = None;
+        let mut state_keys = Vec::new();
+        for (transition, next) in expansion.successors {
+            if !(rules.same_identity)(&transition, &step.transition) {
+                continue;
+            }
+            enabled = true;
+            let state_key = state_key_of(system, &next)?;
+            if state_key == step.post_state {
+                reached = Some((
+                    Position {
+                        state: next,
+                        state_key,
+                    },
+                    transition,
+                ));
+                break;
+            }
+            state_keys.push(state_key);
+        }
+        if !enabled {
+            let refusal = (rules.not_enabled)(index, &step.transition);
+            return Err(refused(refusal));
+        }
+        let Some((next, replayed)) = reached else {
+            // The transition identity is enabled at this pre-state, but none
+            // of its replayed successors has the recorded key. This is a
+            // stale post-state even when the subject can explain an absent
+            // transition identity as a different refusal.
+            return Err(refused(ModelTraceRefusal::PostState {
+                step: index,
+                recorded: step.post_state.clone(),
+                reached: state_keys,
+            }));
+        };
+        let replayed = system
+            .reported(replayed, &next.state)
+            .map_err(|_| fault("a-replayed-step-reports"))?;
+        if let Some(refusal) = (rules.result)(index, &step.transition, &replayed) {
+            return Err(refused(refusal));
+        }
+        positions.push(next);
+        steps.push(replayed);
+    }
+    Ok(Ok((positions, steps)))
+}
+
+fn model_not_enabled(step: usize, transition: &ModelTransition) -> ModelTraceRefusal {
+    ModelTraceRefusal::NotEnabled {
+        step,
+        transition: Box::new(transition.clone()),
+    }
+}
+
+/// The refusal of a protocol step that is not enabled.
+fn protocol_not_enabled(step: usize, transition: &ProtocolTransition) -> ModelTraceRefusal {
+    ModelTraceRefusal::ProtocolNotEnabled {
+        step,
+        transition: Box::new(transition.clone()),
+    }
+}
+
+fn protocol_result(
+    step: usize,
+    recorded: &ProtocolTransition,
+    replayed: &ProtocolTransition,
+) -> Option<ModelTraceRefusal> {
+    match (recorded.send_record(), replayed.send_record()) {
+        (Some(recorded), Some(replayed)) if recorded != replayed => {
+            return Some(ModelTraceRefusal::SendRecord {
+                step,
+                recorded: Box::new(recorded.clone()),
+                replayed: Box::new(replayed.clone()),
+            })
+        }
+        _ => {}
+    }
+    (recorded.memory_component() != replayed.memory_component()).then(|| {
+        ModelTraceRefusal::MemoryComponent {
+            step,
+            recorded: recorded.memory_component().cloned(),
+            replayed: replayed.memory_component().cloned(),
+        }
+    })
+}
+
+pub(super) fn state_key_of<S: SubjectSystem>(
+    system: &S,
+    state: &S::State,
+) -> Result<fsl_eval::simulation::StateKey, ReplayRefusal> {
+    SubjectSystem::canonical_state_key(system, state).map_err(|_| fault("replayed-state-encodes"))
+}
+
+fn same_source_transition(left: &ModelTransition, right: &ModelTransition) -> bool {
+    if left == right {
+        return true;
+    }
+    match (
+        crate::task_source_transition_wire(left),
+        crate::task_source_transition_wire(right),
+    ) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
