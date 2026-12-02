@@ -1221,6 +1221,7 @@ fn take_reference(text: &str) -> Option<(ObjectReference, &str)> {
 /// not membership in any source model.
 /// `#[string_edge]`: reads the canonical text this module's own encoder wrote.
 #[ix_trace_rs::string_edge]
+#[implements("FR-196-AC-15")]
 pub fn parse_reference(text: &str) -> Option<ObjectReference> {
     match take_reference(text)? {
         (reference, "") => Some(reference),
