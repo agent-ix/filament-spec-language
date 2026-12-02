@@ -42,6 +42,16 @@ trace, and reruns `check_step` (FR-141) at the failing position, or for a
 lasso checks it fair under `F_C` and evaluates the violated `F_A`
 constraint over its loop. Replay needs no model checker.
 
+The existing checked-package replay entries SHALL resolve the refinement
+from the retained checked package's native claim-and-subject record and
+open their own concrete and abstract systems. The checked owner and its
+admitted dependency closure determine the abstract declaration; a caller's
+opened system or mapping evaluator SHALL NOT determine either subject's
+meaning (FR-1051). These entries SHALL retain the original replay ceilings
+and, when supplied, the original item's cumulative retained-byte allowance.
+This checked-package path does not replace the byte-provision arm's
+recompilation and identity checks.
+
 ## Use case
 
 A verification operator, or an auditor with only the source and the
