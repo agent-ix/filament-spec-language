@@ -381,8 +381,8 @@ pub(crate) struct CellV(pub(crate) fn(i64) -> bool);
 fn protocol_closure_rejects_the_producers_lying_letters() {
     let letters = CellV(|_| true);
     for (formula, expected) in [
-        ("always holds(k.v = 0)", false),
-        ("always holds(k.v >= 0)", true),
+        ("always[0,2] holds(k.v = 0)", false),
+        ("always[0,2] holds(k.v >= 0)", true),
     ] {
         let case = repaired_fill(formula);
         let outcome = case.check("Fill", &letters);
