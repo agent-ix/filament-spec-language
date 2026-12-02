@@ -110,7 +110,7 @@ impl ToolUnavailable {
 }
 
 /// Probe only the configured absolute host path; never search ambient `PATH`.
-#[implements("FR-290-AC-8", "FR-1018-AC-2")]
+#[implements("FR-1018-AC-2")]
 pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
     let (executable, prefix, extra_digest): (PathBuf, Vec<OsString>, Option<PathBuf>) = match tool {
         Tool::Tlc => {
