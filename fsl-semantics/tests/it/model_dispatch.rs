@@ -33,6 +33,8 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{normalize, ModelRefusalCause, NormalizeOutcome};
 use ix_trace_rs::trace;
 
+const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
+
 fn object_type(identity: &str, supertypes: Vec<&str>) -> DomainPackageRecord {
     DomainPackageRecord::ObjectType(ObjectTypeRecord {
         key: DeclarationKey::fixture(identity),
