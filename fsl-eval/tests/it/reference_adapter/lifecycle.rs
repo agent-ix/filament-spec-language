@@ -1198,7 +1198,7 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         "count",
         vec![("n".to_owned(), form(&range(0, 1_000_000)))],
         form(&ValueType::Integer),
-        None,
+        Some(Expression::name("n".to_owned())),
         Expression::if_then_else(
             Expression::binary(
                 BinaryOperator::Equal,
