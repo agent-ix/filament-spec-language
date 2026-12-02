@@ -2279,6 +2279,10 @@ fn verification_plan_refusal(
         }
         if !package.declared_type_spans.contains_key(&step.domain.name)
             && !package
+                .unit_alias_names
+                .iter()
+                .any(|name| name == &step.domain.name)
+            && !package
                 .models
                 .iter()
                 .any(|model| model.object_type_named(&step.domain).is_some())
@@ -8959,7 +8963,19 @@ impl PackageDeclarations {
                             .unwrap_or(("", step.domain.name.as_str()));
                         let object = Identifier::new(object.to_owned()).ok()?;
                         let package = scope.model_spellings().package_identity(unit, alias);
-                        model_objects.read(alias, package)?.get(&object).cloned()
+                        model_objects
+                            .read(alias, package)
+                            .and_then(|objects| objects.get(&object))
+                            .cloned()
+                            .or_else(|| {
+                                self.unit_alias_names
+                                    .iter()
+                                    .any(|name| name == &step.domain.name)
+                                    .then(|| filament_checked::key::DeclarationKey {
+                                        package: self.package_name.clone(),
+                                        node: step.domain.name.clone(),
+                                    })
+                            })
                     })
                     .collect()
             })
@@ -10503,6 +10519,7 @@ impl FslCheckedGraph {
     }
 
     /// FR-192: the domain key already resolved for a checked plan step.
+    #[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
     pub fn verification_plan_domain_key(
         &self,
         plan_index: usize,

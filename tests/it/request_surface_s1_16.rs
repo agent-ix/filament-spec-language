@@ -1506,6 +1506,14 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
     let node_id = document["nodes"][0]["claim"]["node"].clone();
     assert!(node_id.is_object(), "{emitted}");
     assert_eq!(node_id["package"], "lib", "{emitted}");
+    assert_eq!(
+        document["nodes"][0]["domain"]["package"], "app",
+        "{emitted}"
+    );
+    assert_eq!(
+        document["nodes"][0]["domain"]["node"], "Counts",
+        "{emitted}"
+    );
     let plan_run = &emitted["verification_plan"]["dispositions"]["libraryCheck"];
     assert_eq!(plan_run["status"], "tested", "{emitted}");
     assert_eq!(plan_run["result"]["package"], "app", "{emitted}");
