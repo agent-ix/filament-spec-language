@@ -143,7 +143,6 @@ struct Ancestry {
 ///
 /// A package and its index are built together and never paired afterwards,
 /// so no caller can read one package's records through another's index.
-#[derive(Debug)]
 pub struct ModelIndex {
     package: Arc<DomainPackage>,
     records: RecordIndex,
@@ -170,14 +169,7 @@ impl Drop for ModelIndex {
     }
 }
 
-impl PartialEq for ModelIndex {
-    fn eq(&self, other: &Self) -> bool {
-        self.package == other.package
-            && self.records == other.records
-            && self.type_fact_counts == other.type_fact_counts
-            && self.reference_models == other.reference_models
-    }
-}
+mod owned_operations;
 impl Eq for ModelIndex {}
 
 /// The positional index [`ModelIndex`] keeps over its package's records.
@@ -1495,6 +1487,7 @@ impl RecordIndex {
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    mod owned_operation_tests;
     use std::collections::HashSet;
 
     use ix_trace_rs::trace;
