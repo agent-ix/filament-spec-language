@@ -1519,11 +1519,12 @@ mod tests {
     fn bounded_family_incomplete_result_counts_owned_field_bytes() {
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
 
+        let fields = Some(BTreeMap::from([("field".to_owned(), "Aλ".to_owned())]));
         let replay = || {
             let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
                 code: "semantic_incomplete".to_owned(),
                 cause: "missing-value".to_owned(),
-                fields: Some(BTreeMap::from([("field".to_owned(), "Aλ".to_owned())])),
+                fields: fields.clone(),
                 occurrence_index: Some(2),
             });
             ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
@@ -1537,8 +1538,7 @@ mod tests {
 
         let result = replay();
         let measured = measured_encoded_bytes(&result);
-        let expected_owned_bytes =
-            "semantic_incomplete".len() + "missing-value".len() + "field".len() + "Aλ".len();
+        let expected_field_bytes = "field".len() + "Aλ".len();
         let without_fields = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
             ObservedTemporalKind::Formula,
             TemporalPosition::new(0),
@@ -1553,7 +1553,7 @@ mod tests {
         ));
         assert_eq!(
             measured - measured_encoded_bytes(&without_fields),
-            expected_owned_bytes
+            expected_field_bytes
         );
 
         let exact = ReplayLimits::default()

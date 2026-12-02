@@ -3430,11 +3430,10 @@ mod tests {
             "Aλ".to_owned(),
         )])))]);
         let measured = measured_encoded_bytes(&result);
-        let expected_owned_bytes =
-            "semantic_incomplete".len() + "missing-value".len() + "field".len() + "Aλ".len();
+        let expected_field_bytes = "field".len() + "Aλ".len();
         assert_eq!(
             measured - measured_encoded_bytes(&bare),
-            u128::try_from(expected_owned_bytes).expect("small semantic payload")
+            u128::try_from(expected_field_bytes).expect("small field payload")
         );
 
         let exact = ReplayLimits::default()
