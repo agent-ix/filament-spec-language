@@ -730,3 +730,121 @@ fn the_classes_of_a_free_identity_follow_the_live_fraction() {
     assert_eq!(chain_classes([0, 0, 0], b), 2);
     assert_eq!(chain_classes([0, 0, 0], c), 2);
 }
+
+// --- saturated region: two free identities ordered by their delays ----------
+
+/// `p` (free, `Init`, under `x <= 1 ms`, `x` never reset) leads to `S`;
+/// there `b` (sets `late`) and `c` are free with the strict guard `x > 1 ms`
+/// and no window end, so both fire only in the saturated region (`x` past its
+/// constant) and nothing else races. `b` before `c` reaches `late`, `c`
+/// before `b` does not, equal delays are the scheduler's tie: dense and
+/// integer 0..1 (a control).
+fn saturated_pair() -> Row {
+    let space = Space::new(3, Lock::Frozen);
+    vector("3496-saturated-pair", FORM, zero(), one(), space, |text| {
+        model(
+            &["x"],
+            &[
+                ("p", &["phase"]),
+                ("b", &["phase", "late"]),
+                ("c", &["phase"]),
+            ],
+            &format!(
+                "pre P using v on M::Call::p {{ self.phase = 0 }}\n\
+                 post DidP using v on M::Call::p {{ self.phase = 1 }}\n\
+                 pre B using v on M::Call::b {{ self.phase = 1 and self.x > 1 ms }}\n\
+                 post DidB using v on M::Call::b {{ self.phase = 2 and self.late = true }}\n\
+                 pre C using v on M::Call::c {{ self.phase = 1 and self.x > 1 ms }}\n\
+                 post DidC using v on M::Call::c {{ self.phase = 2 }}\n\
+                 time invariant Init when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+                 {text}"
+            ),
+        )
+    })
+}
+
+#[test]
+fn row_3496_saturated_pair_hand() {
+    assert_vector(&saturated_pair(), None);
+}
+
+#[test]
+#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
+fn row_3496_saturated_pair_routes() {
+    assert_routes(&saturated_pair());
+}
+
+/// The weak orders of `k` delays (before, equal, after): 1, 3 and 13 for
+/// `k` = 1, 2 and 3, counted by brute force over delays 0..k. A test-local
+/// cross-check of the spec's count rule for identities in one saturated
+/// region.
+#[test]
+fn identities_in_one_saturated_region_have_the_weak_orders_as_classes() {
+    let orders = |k: usize| {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut delays = vec![0_usize; k];
+        loop {
+            let mut distinct = delays.clone();
+            distinct.sort_unstable();
+            distinct.dedup();
+            seen.insert(
+                delays
+                    .iter()
+                    .map(|d| distinct.iter().position(|e| e == d).expect("present"))
+                    .collect::<Vec<_>>(),
+            );
+            let Some(at) = (0..k).find(|at| delays[*at] + 1 < k) else {
+                break;
+            };
+            delays[at] += 1;
+            delays[..at].iter_mut().for_each(|d| *d = 0);
+        }
+        seen.len()
+    };
+    assert_eq!([orders(1), orders(2), orders(3)], [1, 3, 13]);
+}
+
+// --- a strict invariant ------------------------------------------------------
+
+/// The location invariant `x < 1 ms` is strict: `h` is given at `{0, 1}` and
+/// `f` is free with the guard `x > 0 ms` and sets `late`. Draw 1 is outside
+/// the window (the state would need `x = 1`), so `h` always draws 0 and fires
+/// first: `f` is never reached, dense and integer 0..0. With the closed
+/// `x <= 1 ms` of vector B the maximum is 1/2.
+fn strict_invariant() -> Row {
+    let mut space = Space::new(2, Lock::Frozen);
+    given(&mut space, &[("h", &[whole(0), whole(1)])]);
+    vector(
+        "3496-strict-invariant",
+        FORM,
+        zero(),
+        zero(),
+        space,
+        |text| {
+            model(
+                &["x"],
+                &[("h", &["phase"]), ("f", &["phase", "late"])],
+                &format!(
+                    "pre H using v on M::Call::h {{ self.phase = 0 }}\n\
+                 post DidH using v on M::Call::h {{ self.phase = 1 }}\n\
+                 delay M::Call::h ~ discrete {{ 0 ms: 1, 1 ms: 1 }};\n\
+                 pre F using v on M::Call::f {{ self.phase = 0 and self.x > 0 ms }}\n\
+                 post DidF using v on M::Call::f {{ self.phase = 2 and self.late = true }}\n\
+                 time invariant Init when {{ self.phase = 0 }} {{ self.x < 1 ms }}\n\
+                 {text}"
+                ),
+            )
+        },
+    )
+}
+
+#[test]
+fn row_3496_strict_invariant_hand() {
+    assert_vector(&strict_invariant(), None);
+}
+
+#[test]
+#[ignore = "QSL-3496 S2/S3: the mixed class rows are not built"]
+fn row_3496_strict_invariant_routes() {
+    assert_routes(&strict_invariant());
+}

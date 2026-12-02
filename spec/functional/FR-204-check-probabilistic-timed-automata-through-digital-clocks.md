@@ -136,6 +136,12 @@ unsupported cause `DelayDistribution{operation}`.
   `steps` alone: a loser leaves no trace, so a row's joint class is one
   `steps` per free identity and the rank among those of equal `steps` (this
   is the one definition of joint class; ADR-038 Argument M gives the reason).
+  In a saturated region no clock has a fraction, and the `rank` of the
+  identities placed there is their weak order (before, equal, after): `k`
+  identities in one saturated region have as many classes as there are weak
+  orders of `k` items (1, 3 and 13 for `k` = 1, 2 and 3), the equal order
+  being the exact tie of AC-35. The same rule holds in any open region, where
+  `rank` is the order of the fractions.
   The delay set of one free identity is the chain of successors from the
   state's region until its window closes or the region saturates; the region's
   corner vertices are used only to apply the chosen class's post-state, never
