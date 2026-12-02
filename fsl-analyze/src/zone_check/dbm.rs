@@ -46,6 +46,26 @@ impl Bound {
         }
     }
 
+    /// Additional owned storage requested by a normalized bound clone.
+    /// BigInt keeps zero and one native digit inline; larger clones copy
+    /// exactly the normalized digit slice, independently of spare capacity.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn copy_storage_bytes(&self) -> Option<usize> {
+        let Self::Finite { value, .. } = self else {
+            return Some(0);
+        };
+        #[cfg(target_pointer_width = "64")]
+        const DIGIT_BYTES: usize = 8;
+        #[cfg(not(target_pointer_width = "64"))]
+        const DIGIT_BYTES: usize = 4;
+        let digits = value.bits().div_ceil((DIGIT_BYTES * 8) as u64);
+        if digits <= 1 {
+            Some(0)
+        } else {
+            usize::try_from(digits).ok()?.checked_mul(DIGIT_BYTES)
+        }
+    }
+
     fn zero_le() -> Self {
         Self::le(BigInt::zero())
     }
@@ -200,6 +220,13 @@ pub(super) enum ConstraintEffect {
 }
 
 impl Dbm {
+    /// Requested layout of one matrix buffer, excluding each bound's owned limbs.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn buffer_storage_bytes(dim: usize) -> Option<usize> {
+        dim.checked_mul(dim)?
+            .checked_mul(core::mem::size_of::<Bound>())
+    }
+
     /// The zone holding only the valuation with every clock 0; `dim`
     /// counts the reference clock.
     pub fn zero(dim: usize) -> Self {

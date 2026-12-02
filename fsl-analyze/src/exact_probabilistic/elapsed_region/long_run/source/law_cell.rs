@@ -48,7 +48,7 @@ pub(super) fn has_distinct_proposals(
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     for (index, left) in windows.iter().enumerate() {
         for right in &windows[index..] {
-            reserve_relation(dimensions, scalar_bits, admission)?;
+            reserve_relation(dimensions, count + 1, admission)?;
             let mut origins = Vec::with_capacity(count + 1);
             origins.extend((0..count).map(|at| Some(at + 2)));
             let mut joint = Dbm::universe(dimensions);
@@ -111,21 +111,14 @@ pub(super) fn has_distinct_proposals(
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
 fn reserve_relation(
     dimensions: usize,
-    scalar_bits: u64,
+    origins: usize,
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let bytes_per_bound = usize::try_from(scalar_bits.div_ceil(8))
-        .ok()
-        .and_then(|value| value.checked_add(std::mem::size_of::<Bound>()))
-        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-    let bytes = dimensions
-        .checked_mul(dimensions)
-        .and_then(|value| value.checked_mul(bytes_per_bound))
-        .and_then(|value| value.checked_mul(3))
-        .and_then(|value| {
-            dimensions
+    let bytes = Dbm::buffer_storage_bytes(dimensions)
+        .and_then(|matrix| {
+            origins
                 .checked_mul(std::mem::size_of::<Option<usize>>())?
-                .checked_add(value)
+                .checked_add(matrix)
         })
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
@@ -161,10 +154,9 @@ pub(super) fn strict(
     let dimensions = winner
         .checked_add(1)
         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-    // The original DBM, its closure and its endpoint intersection coexist.
-    // Reserve before constructing any of them, using the caller's existing
-    // storage prefix and scalar ceiling.
-    reserve_relation(dimensions, scalar_bits, admission)?;
+    // The initial matrix and origin indices are constructed here. Closure
+    // and endpoint copies admit their own actual buffers when requested.
+    reserve_relation(dimensions, count + 1, admission)?;
     let GeneralLongRunControl::Fire { given, tie, .. } = fire else {
         return Err(ProbabilityDocumentError::MalformedMember("state"));
     };
@@ -207,7 +199,8 @@ pub(super) fn strict(
     // No absolute timestamp is fixed: a common translation makes every
     // physical origin nonnegative without excluding saturated source ages.
     let source_now = 1;
-    let mut origins: Vec<_> = (0..count).map(|at| Some(at + 2)).collect();
+    let mut origins = Vec::with_capacity(count + 1);
+    origins.extend((0..count).map(|at| Some(at + 2)));
     let mut original = Dbm::universe(dimensions);
     intersect_actual_region(
         &mut original,
@@ -323,7 +316,8 @@ pub(super) fn finish(
     admission
         .reserve(bytes)
         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-    let mut origins: Vec<_> = (0..count).map(|at| Some(at + 2)).collect();
+    let mut origins = Vec::with_capacity(count + 1);
+    origins.extend((0..count).map(|at| Some(at + 2)));
     let Some(mut closed) = close_law_cell(original, fire, scalar_bits, admission)? else {
         return Ok(None);
     };
@@ -435,4 +429,39 @@ fn intersect_corner(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::Cancel;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-10", "FR-204-AC-45")]
+    #[test]
+    fn general_native_proposal_relation_does_not_allocate_its_configured_scalar_ceiling() {
+        let ready = Geometry {
+            live: vec![0],
+            region: Region::of(&[2], &[fsl_replay::ClockPlace::Integer(0)]).unwrap(),
+            corner: vec![0],
+        };
+        let windows = [Region::of(&[2], &[fsl_replay::ClockPlace::Integer(1)]).unwrap()];
+        let mut retained = None;
+        for scalar_bits in [64, 1 << 20] {
+            let cancel = Cancel::new();
+            let mut meter =
+                crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
+            let mut storage = 91;
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 4096, &cancel);
+            assert!(
+                !has_distinct_proposals(&ready, &windows, scalar_bits, &mut admission).unwrap()
+            );
+            drop(admission);
+            if let Some(previous) = retained {
+                assert_eq!(storage, previous);
+            }
+            retained = Some(storage);
+        }
+    }
 }

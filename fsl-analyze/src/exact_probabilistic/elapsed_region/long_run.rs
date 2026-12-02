@@ -359,17 +359,8 @@ pub(super) fn close_law_cell(
         return Err(ProbabilityDocumentError::MalformedMember("state"));
     }
     let dimension = original.dim();
-    let cells = dimension
-        .checked_mul(dimension)
-        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-    let cell_bytes = usize::try_from(scalar_bits.div_ceil(8))
-        .ok()
-        .and_then(|scalar| std::mem::size_of::<Bound>().checked_add(scalar))
-        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-    let bytes = cells
-        .checked_add(1)
-        .and_then(|count| count.checked_mul(cell_bytes))
-        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    let bytes =
+        Dbm::buffer_storage_bytes(dimension).ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
     admission
         .reserve(bytes)
         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
@@ -380,6 +371,12 @@ pub(super) fn close_law_cell(
         if let Bound::Finite { value, .. } = bound {
             check_scalar(value.bits(), scalar_bits)?;
         }
+        let bytes = bound
+            .copy_storage_bytes()
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        admission
+            .reserve(bytes)
+            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
         Ok(())
     })?;
     Ok(closed.map(|bounds| LawCell {
@@ -619,5 +616,71 @@ mod tests {
             tie[0], given[0].0,
             "closure cannot recompute a literal endpoint tie"
         );
+    }
+
+    #[trace("FR-196-AC-29", "FR-204-AC-45")]
+    #[test]
+    fn general_native_law_closure_copies_actual_bounds_from_the_original_prefix() {
+        let mut original = Dbm::universe(2);
+        let large = (BigInt::from(1u8) << 200usize) + 17;
+        original.constrain(1, 0, Bound::lt(large.clone())).unwrap();
+        let expected = original
+            .closed_nonempty(|_| Ok::<_, ()>(()))
+            .unwrap()
+            .unwrap();
+        // One 201-bit bound is copied. The pinned native BigInt uses four
+        // u64 digits on 64-bit targets and seven u32 digits otherwise.
+        let limb_bytes = if cfg!(target_pointer_width = "64") {
+            32
+        } else {
+            28
+        };
+        let requested = (4 * std::mem::size_of::<Bound>() + limb_bytes) as u64;
+        let spent = 137;
+        for scalar_bits in [256, 1 << 20] {
+            let cancel = Cancel::new();
+            let mut meter =
+                crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
+            let mut storage = spent;
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent + requested, &cancel);
+            let closed = close_law_cell(&original, fire(), scalar_bits, &mut admission)
+                .unwrap()
+                .unwrap();
+            assert_eq!(closed.bounds, expected);
+            assert_eq!(
+                closed.bounds.bound(1, 0).unwrap(),
+                &Bound::le(large.clone())
+            );
+            assert_eq!(
+                storage,
+                spent + requested,
+                "an unused scalar ceiling is not allocated storage"
+            );
+        }
+        let cancel = Cancel::new();
+        let mut meter = crate::exact_probabilistic::unbounded::default_refinement_meter(&cancel);
+        let mut storage = spent;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent + requested - 1, &cancel);
+        assert!(
+            matches!(close_law_cell(&original, fire(), 256, &mut admission),
+            Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
+            if bound == spent + requested - 1 && actual == spent + requested)
+        );
+        drop(admission);
+        assert_eq!(
+            storage,
+            spent + (4 * std::mem::size_of::<Bound>()) as u64,
+            "denying the bound copy retains the matrix's consumed prefix"
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 0, &cancel);
+        assert!(matches!(
+            close_law_cell(&original, fire(), 256, &mut admission),
+            Err(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
     }
 }
