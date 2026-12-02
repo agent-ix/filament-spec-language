@@ -141,6 +141,8 @@ mod tests {
             derefed: false,
         }];
         nodes.extend((0..depth).map(NodeKind::Value));
+        let mut non_attribute = nodes.clone();
+        non_attribute[0] = NodeKind::Local(0);
         let root = Chain {
             nodes: &nodes,
             index: depth,
@@ -167,9 +169,8 @@ mod tests {
             }
         }
         // A non-attribute leaf must stay false, even at a witnessed location.
-        nodes[0] = NodeKind::Local(0);
         let root = Chain {
-            nodes: &nodes,
+            nodes: &non_attribute,
             index: depth,
             location: &location,
         };
