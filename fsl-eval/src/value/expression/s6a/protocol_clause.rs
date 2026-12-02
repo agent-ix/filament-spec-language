@@ -5,6 +5,7 @@
 //! halves, split across crates by the orphan rule -- see that module's own
 //! doc for why the impl lives here).
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
@@ -111,6 +112,7 @@ impl<'a> ProtocolClauseEnv<'a> {
         }
     }
 
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     pub(crate) fn with_ordinary_allocation(
         mut self,
         allocation: &'a mut dyn filament_exact::Reservation,

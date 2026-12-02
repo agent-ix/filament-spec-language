@@ -822,6 +822,7 @@ pub(crate) fn evaluate_state_clause_with_types(
 }
 
 #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+#[implements("FR-1040-AC-13", "FR-262-AC-14")]
 fn evaluate_state_clause_observed(
     package: &BarePackage<'_>,
     name: &QualifiedName,
@@ -843,6 +844,7 @@ fn evaluate_state_clause_observed(
 
 /// Original strict-package projection, admission and raw result adapter
 /// under the explicitly lent ordinary native allocation capability.
+#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
 pub(super) fn evaluate_state_clause_observed_using_allocation(
     package: &BarePackage<'_>,
     name: &QualifiedName,
@@ -1857,6 +1859,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,

@@ -616,6 +616,7 @@ pub(crate) fn bind_model_relation_transitions(
     Ok(arguments)
 }
 
+#[implements("FR-1040-AC-13", "FR-262-AC-14")]
 pub(crate) fn settle_model_relation_evaluation(
     evaluation: Evaluation,
 ) -> Result<ModelRelationEvaluation, InternalFault> {
@@ -3181,6 +3182,7 @@ fn evaluate_hyper_holds_inner(
 
 /// Original source clause admission, S6a dispatch and raw result adapter,
 /// with the explicitly lent ordinary native allocation capability.
+#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
 pub(super) fn evaluate_source_clause_with_observation_using_allocation(
     package: &CheckedPackage,
     clause: &QualifiedName,
@@ -3935,6 +3937,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,

@@ -7,6 +7,7 @@ use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
+use ix_trace_rs::implements;
 
 /// One expanded state's successors and findings, as a `TransitionSystem`
 /// returns them. The engine orders `successors` itself (FR-101-AC-1) and
@@ -38,12 +39,14 @@ pub struct ExpansionStop {
 impl ExpansionStop {
     /// The original ordinary physical failure as the shared admission record.
     /// No configured limit, allowance or verdict counter is introduced.
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     pub fn allocation_record(&self) -> Option<fsl_semantics::model::observation::AdmissionRecord> {
         self.allocation_requested
             .map(fsl_semantics::model::observation::allocation_failed_record)
     }
 
     /// Preserve an original physical allocation failure without a limit.
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     pub const fn allocation(requested: usize) -> Self {
         Self {
             cause: fsl_foundation::diagnostic::ALLOCATION_FAILED,

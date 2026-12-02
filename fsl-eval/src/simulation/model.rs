@@ -546,6 +546,7 @@ pub enum ClauseOutcome {
 impl ClauseOutcome {
     /// Retain native allocator metadata before the ordinary verdict adapter
     /// reduces a family's other refusals to their catalog pair.
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     pub fn family_refusal(
         cause: &(impl filament_semantic_value::catalog::CatalogCoded + ?Sized),
         location: Option<&filament_semantic_value::location::ExpressionLocation>,
@@ -569,6 +570,7 @@ impl ClauseOutcome {
     }
 
     /// Preserve a native physical failure at ordinary expansion boundaries.
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     pub fn allocation_stop(&self) -> Option<ExpansionStop> {
         match self {
             Self::Allocation { requested, .. } => Some(ExpansionStop::allocation(*requested)),

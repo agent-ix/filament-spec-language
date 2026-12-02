@@ -3597,6 +3597,7 @@ impl OutcomeDocument {
     }
     /// Report an original native physical allocation failure, retaining its
     /// request and the original expression point when evaluation supplied one.
+    #[implements("FR-286-AC-43")]
     pub fn native_allocation(
         operation: Operation,
         requested: usize,
@@ -7500,6 +7501,7 @@ mod tests {
 
 /// FR-286's physical native allocation payload, using the original expression
 /// location codec without inventing source regions or configured limits.
+#[implements("FR-286-AC-43")]
 pub fn native_allocation_details(
     requested: usize,
     location: Option<&ExpressionLocation>,
