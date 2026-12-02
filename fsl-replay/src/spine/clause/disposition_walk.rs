@@ -228,8 +228,8 @@ mod tests {
 
         let fault =
             InternalFault::new("stage", "original").with_named(vec![("field", "retained".into())]);
-        let mut disposition = ClauseDisposition::EvaluateFault(fault.clone());
-        assert_eq!(disposition.take_fault(), Some(fault.clone()));
+        let disposition = ClauseDisposition::EvaluateFault(fault.clone());
+        assert_eq!(disposition.into_evaluation_fault(), Some(fault.clone()));
         let mut disposition = ClauseDisposition::Admit(AdmissionFailure::Fault(fault.clone()));
         assert_eq!(
             disposition.take_admission(),
@@ -243,9 +243,9 @@ mod tests {
         }));
         let address = refusal.as_ref() as *const ProgressRefusal;
         let expected = refusal.contradiction.clone();
-        let mut disposition = ClauseDisposition::ProgressContradiction(refusal);
+        let disposition = ClauseDisposition::ProgressContradiction(refusal);
         let extracted = disposition
-            .take_progress_refusal()
+            .into_progress_refusal()
             .expect("progress payload is held");
         assert_eq!(extracted.as_ref() as *const ProgressRefusal, address);
         assert_eq!(extracted.contradiction, expected);

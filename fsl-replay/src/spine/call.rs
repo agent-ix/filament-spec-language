@@ -2352,6 +2352,7 @@ pub(crate) struct ReadArguments {
 impl Drop for ReadArguments {
     #[implements("FR-356-AC-14")]
     fn drop(&mut self) {
+        drop(std::mem::take(&mut self.arguments));
         for form in std::mem::take(&mut self.canonical).into_values() {
             fsl_foundation::node_wire::discard_node_json(form);
         }

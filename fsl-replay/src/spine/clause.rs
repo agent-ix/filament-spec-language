@@ -859,6 +859,20 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
 }
 
 impl ClauseDisposition {
+    /// Consume a direct progress-contradiction disposition and return its
+    /// original refusal allocation. Other variants are released normally.
+    #[implements("FR-356-AC-14")]
+    pub fn into_progress_refusal(mut self) -> Option<Box<ProgressRefusal>> {
+        self.take_progress_refusal()
+    }
+
+    /// Consume a direct evaluation-fault disposition and return its original
+    /// fault. Other variants are released normally.
+    #[implements("FR-356-AC-14")]
+    pub fn into_evaluation_fault(mut self) -> Option<InternalFault> {
+        self.take_fault()
+    }
+
     /// Move a call outcome out, leaving a hollow value for destruction only.
     #[implements("FR-356-AC-14")]
     pub(crate) fn take_evaluation(&mut self) -> Option<CallOutcome> {
