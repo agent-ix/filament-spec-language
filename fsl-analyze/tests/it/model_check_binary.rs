@@ -124,10 +124,13 @@ mod repeat_guard;
 mod schedulability;
 mod schedulability_routing;
 mod simulation_findings;
-mod stack_safe_zone_live;
 mod stack_safe_certificate_routes;
-#[allow(dead_code, reason = "shared deep fixture helpers span split integration binaries")]
+#[allow(
+    dead_code,
+    reason = "shared deep fixture helpers span split integration binaries"
+)]
 mod stack_safe_support;
+mod stack_safe_zone_live;
 mod state_graph;
 mod state_graph_certificate;
 mod state_graph_settle;

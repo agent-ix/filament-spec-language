@@ -12,6 +12,11 @@ use fsl_semantics::evaluator::{decodable_argument, STUTTER_TEXT};
 use crate::hyper::StepLabel;
 use crate::simulation::model::encode::parse_reference;
 
+#[cfg(test)]
+thread_local! {
+    static DECODE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Why a label gives its read no value: the label's text does not decode at
 /// the type the read declares.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,6 +93,8 @@ pub(crate) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
     let mut text = text;
     let mut value_type = value_type;
     let mut innermost = loop {
+        #[cfg(test)]
+        DECODE_VISITS.with(|visits| visits.set(visits.get() + 1));
         let ValueType::Option(payload) = value_type else {
             break decode_scalar(text, value_type)?;
         };
@@ -187,7 +194,9 @@ mod tests {
                     r#"{"type":"option","value":"#.repeat(depth),
                     "}".repeat(depth)
                 );
+                super::DECODE_VISITS.with(|visits| visits.set(0));
                 assert!(decode(&text, &value_type).is_none());
+                super::DECODE_VISITS.with(|visits| assert_eq!(visits.get(), depth + 1));
             })
             .expect("small stack thread")
             .join()
