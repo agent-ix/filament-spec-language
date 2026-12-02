@@ -169,7 +169,7 @@ pub(crate) enum OwnClause<'p> {
     /// A clause the package route read at `node`'s claim occurrence.
     Package {
         /// The clause.
-        clause: CheckedTemporalClause,
+        clause: Box<CheckedTemporalClause>,
         /// The clause's node.
         node: NodeKey,
     },
@@ -225,7 +225,7 @@ pub(crate) fn own_clause<'p>(
         SubjectPackage::Package(owner) => owner
             .temporal_clause_with_source(claim, CheckingLimits::default().nodes())
             .map(|(clause, _)| OwnClause::Package {
-                clause,
+                clause: Box::new(clause),
                 node: claim.node().clone(),
             })
             .map_err(|_| unlisted(claim)),

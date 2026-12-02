@@ -548,7 +548,6 @@ fn check_protocol(
             .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
-                system.model(),
                 Bounds {
                     memory: None,
                     instance,
@@ -576,7 +575,6 @@ fn check_protocol(
             .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
-                system.model(),
                 Bounds {
                     memory: Some(bound),
                     instance,
@@ -604,7 +602,6 @@ fn check_protocol(
             .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
-                system.model(),
                 Bounds {
                     memory: Some(bound),
                     instance,
@@ -662,9 +659,8 @@ fn loop_proof_target(item: &CheckItem<'_>) -> Option<ProtocolLoopProofTarget> {
 /// request's clock selections reach the clause-identity re-emit of a protocol
 /// certificate check, whatever the memory model.
 #[implements("FR-338-AC-1", "FR-1051-AC-4")]
-fn check_protocol_system<S: SubjectSystem>(
-    system: &S,
-    model: &ModelSystem<'_>,
+fn check_protocol_system<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
     bounds: Bounds,
     request: &ProtocolCertificateRequest<'_>,
     subject: &ProtocolSubject<'_>,
@@ -672,6 +668,7 @@ fn check_protocol_system<S: SubjectSystem>(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
+    let model = system.model();
     let clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
     let letters = clause
         .as_ref()
