@@ -1067,7 +1067,7 @@ pub(super) fn residual_choices(graph: &CheckerGraph) -> Result<bool, Probability
 
 /// Check public values on a private normalized graph. No private row state
 /// is accepted from, or returned to, a certificate document.
-#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-7")]
+#[implements("FR-196-AC-19", "FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-7")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_values(
     graph: &CheckerGraph,
@@ -1111,7 +1111,49 @@ pub(super) fn check_values(
         )
         .map_err(ProbabilityDocumentError::Graph);
     }
-    let mut evaluated = graph.clone();
+    for (key, state) in &graph.states {
+        let bytes = key
+            .as_bytes()
+            .len()
+            .saturating_add(std::mem::size_of::<(ProbabilityProductKey, CheckerState)>())
+            .saturating_add(
+                state
+                    .choices
+                    .len()
+                    .saturating_mul(std::mem::size_of::<ProbabilityChoice>()),
+            )
+            .saturating_add(
+                state
+                    .choices
+                    .iter()
+                    .flatten()
+                    .map(|edge| {
+                        edge.target
+                            .as_bytes()
+                            .len()
+                            .saturating_add(std::mem::size_of::<ProbabilityEdge>())
+                    })
+                    .fold(0_usize, usize::saturating_add),
+            );
+        reserve_storage(storage, bytes, limits)?;
+    }
+    for value in &certificate.values {
+        reserve_storage(
+            storage,
+            value
+                .state
+                .as_bytes()
+                .len()
+                .saturating_add(std::mem::size_of::<ExactProbabilityValue>()),
+            limits,
+        )?;
+    }
+    let mut evaluated = CheckerGraph {
+        initial: graph.initial.clone(),
+        states: graph.states.clone(),
+        scheduler_actions: BTreeMap::new(),
+        actions_by_state: None,
+    };
     let mut values = certificate.clone();
     let mut owners = BTreeMap::new();
     for (owner, state) in &graph.states {

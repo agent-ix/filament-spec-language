@@ -765,7 +765,6 @@ pub(super) fn evaluation<'a>(
     }) {
         return Ok(std::borrow::Cow::Borrowed(public));
     }
-    let mut graph = public.clone();
     ctx.retain(
         public
             .positions
@@ -780,6 +779,7 @@ pub(super) fn evaluation<'a>(
                     .fold(0_usize, usize::saturating_add),
             ),
     )?;
+    let mut graph = public.clone();
     for (owner, actions) in public.actions.iter().enumerate() {
         let Some(groups) = groups(actions)? else {
             continue;
