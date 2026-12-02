@@ -841,7 +841,26 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
             .expect("the original first unpaid charge");
         assert_eq!(native.kind, kind);
         assert!(native.amount > 0);
-        assert!(matches!(refusal, EmitRefusal::UseLocationLimit { .. }));
+        let EmitRefusal::UseLocationLimit { limit, .. } = refusal else {
+            panic!("the original limit envelope is retained");
+        };
+        assert_eq!(
+            limit.setting(),
+            if kind == filament_contract_model::NativeJoinChargeKind::Work {
+                fsl_foundation::Setting::EmitUseLocationWorkUnits
+            } else {
+                fsl_foundation::Setting::EmitUseLocationStorage
+            }
+        );
+        assert_eq!(
+            limit.configured_bound(),
+            if kind == filament_contract_model::NativeJoinChargeKind::Work {
+                work
+            } else {
+                storage
+            }
+        );
+        assert!(limit.actual() > u128::from(limit.configured_bound()));
     }
     let before = Cancel::new();
     before.cancel(CancelCause::Requested);

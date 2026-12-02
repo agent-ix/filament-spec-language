@@ -7638,9 +7638,9 @@ fn push_scalar_type_unchecked(
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-    mut use_budget: Option<&mut UseEmissionBudget<'_>>,
+    use_budget: Option<&mut UseEmissionBudget<'_>>,
 ) -> Result<(), EmitRefusal> {
-    if let Some(budget) = use_budget.as_deref_mut() {
+    if let Some(budget) = use_budget {
         use fsl_semantics::check::SourceUseBudget;
         use use_locations::UseProducerBudget;
         for (index, row) in data.use_locations.iter().flatten().enumerate() {
@@ -7828,7 +7828,7 @@ fn apply_renames(
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
     substitutions: &mut Vec<(NodeKey, NodeKey)>,
-    mut use_budget: Option<&mut UseEmissionBudget<'_>>,
+    use_budget: Option<&mut UseEmissionBudget<'_>>,
 ) -> Result<(), EmitRefusal> {
     // Several changed operands may meet at one node (for example, a slot
     // domain and its presence predicate). Rebuild each target from its
@@ -7889,7 +7889,7 @@ fn apply_renames(
         }
     }
     if let Some(data) = term_data.as_mut() {
-        if let Some(budget) = use_budget.as_deref_mut() {
+        if let Some(budget) = use_budget {
             replace_term_data_node(data, &changes, Some(budget))?;
         } else {
             replace_term_data_nodes_by_key(data, &keyed_changes);
