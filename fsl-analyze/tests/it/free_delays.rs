@@ -246,6 +246,8 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
 #[trace("FR-204-AC-9", "FR-204-AC-11")]
 #[test]
 fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
+    // Every winner decides the claim, so later silent clock states cannot
+    // consume the state budget intended to bound the initial race rows.
     for (world, rows) in [
         (
             race(
@@ -253,7 +255,12 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                 1,
                 "",
                 &["A", "B"],
-                &claim("Max", "under Both", "<= 0.7", "eventually holds(c.late)"),
+                &claim(
+                    "Max",
+                    "under Both",
+                    "<= 0.7",
+                    "eventually holds(c.phase = 2)",
+                ),
             ),
             10_usize,
         ),
@@ -263,7 +270,12 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                 1,
                 &operation("C", "self.phase = 0 and self.x >= 1 ms", "self.phase = 2"),
                 &["A", "B", "C"],
-                &claim("Max", "under Both", "<= 0.5", "eventually holds(c.late)"),
+                &claim(
+                    "Max",
+                    "under Both",
+                    "<= 0.5",
+                    "eventually holds(c.phase = 2)",
+                ),
             ),
             29_usize,
         ),
