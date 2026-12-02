@@ -675,3 +675,8 @@ figures:
 .PHONY: figures-check
 figures-check:
 	$(IXD) build docs/images/figures.json --out docs/images --check
+
+.PHONY: fuzz-temporal_trace
+fuzz-temporal_trace:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" temporal_trace -- -max_total_time=60 -max_len=34
