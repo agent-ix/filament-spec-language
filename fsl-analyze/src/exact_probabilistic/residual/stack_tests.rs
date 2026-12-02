@@ -1445,7 +1445,7 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
                 clocks: Vec::new(),
                 deadline: None,
                 tail: DigitalTail::Running,
-                monitor: Some(monitor),
+                monitor: Some(monitor.into()),
                 accumulator: None,
                 pending: None,
                 elapsed: None,
@@ -1457,7 +1457,7 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
                 .windows(wrapped.len())
                 .any(|part| part == wrapped.as_slice()));
 
-            let mut key = RegionKey {
+            let key = RegionKey {
                 binding: None,
                 discrete: json!([]),
                 unit: json!(["unit", "second"]),
@@ -1465,15 +1465,12 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
                 clocks: Vec::new(),
                 claim_clocks: Vec::new(),
                 tail: DigitalTail::Running,
-                monitor: Some(monitor_key(&residual)),
+                monitor: Some(monitor_key(&residual).into()),
                 accumulator: None,
                 pending: None,
                 corner: None,
             };
             let region = key.encode().expect("the region key encodes");
-            if let Some(member) = key.monitor.take() {
-                quire_canonical::drop_value(member);
-            }
             assert!(region
                 .as_bytes()
                 .windows(wrapped.len())
