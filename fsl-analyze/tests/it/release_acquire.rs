@@ -19,8 +19,8 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{independent, TransitionSystem};
 use fsl_replay::{
-    MemoryBound, MemoryBoundMember, ModelCheckOutcome, ModelTraceRefusal, ModelTraceSettlement,
-    ReplayRefusal, ResultLabel, StatedMemoryBound, TemporalCounterexample,
+    MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckOutcome, ModelTraceRefusal,
+    ModelTraceSettlement, ReplayRefusal, ResultLabel, StatedMemoryBound, TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
@@ -1450,6 +1450,55 @@ fn a_proved_ra_run_states_its_message_bound() {
             bound: MemoryBound {
                 member: MemoryBoundMember::MaxMessages,
                 value: 4,
+            },
+            reached: false,
+        })
+    );
+}
+
+/// FR-222-AC-5, FR-229-AC-6 and TC-389 AC-13: a relaxed store/load loop
+/// remains proved with one live message when `max_messages` is one.
+#[trace("FR-222-AC-5", "FR-229-AC-6", "TC-389-AC-13")]
+#[test]
+fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
+    let loop_body = format!(
+        "sequence Main {{ parallel Both {{ branch left sequence L {{ \
+         repeat Loop by w visible () while {{ true }} sequence Body {{ {} {} }} }} \
+         branch right sequence R {{ }} }} join all [left, right]; }}",
+        put("Sx", "x", "relaxed"),
+        load_ordered("Lx", "x", 2, "relaxed"),
+    );
+    let unit = String::from("pre IsX using v on M::Cell::set { self.id = 0 }\n\
+         post StoreOne using v on M::Cell::set { self.v = 1 }\n\
+         pre ReadsX2 using v on M::Core::read2 { c.id = 0 }\n\
+         post Read2 using v on M::Core::read2 { self.r2 = pre(c.v) }\n")
+        + &protocol("SB", &loop_body)
+        + "temporal Safe using t0 over (k: M::Core) clock \"model-steps\" on origin { always holds(true) }\n";
+    let case = Case::new(&unit);
+    let selection = ra_main();
+    let clause = case.checked.graph().temporal_clauses()[0].clause();
+    let outcome = case.check_bounded(
+        &selection,
+        ModelCheckItem::Clause {
+            clause,
+            letters: case.letters,
+        },
+        None,
+        Some(1),
+        None,
+    );
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
+        "{outcome:?}"
+    );
+    let record = case.settle_with_messages(&selection, &outcome, false, None, Some(1));
+    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(
+        record.memory_bound,
+        Some(StatedMemoryBound {
+            bound: MemoryBound {
+                member: MemoryBoundMember::MaxMessages,
+                value: 1,
             },
             reached: false,
         })
