@@ -211,6 +211,62 @@ physical sums, phase or original weighting. Existing actual work, storage,
 scalar, state and edge limits and cancellation remain the caller's settings.
 This finite-window arm changes no General or reset-position long-run family.
 
+### Independent U0 expected-elapsed check
+
+For [FR-198](FR-198-decide-unbounded-reachability-and-expected-rewards.md)'s
+bounded U0 profile, the checker SHALL establish eligibility from the original
+admitted subject and selected claim/binding with its own code. The ordinary
+exact value-document check is the only U0 certificate entrypoint. A
+minimum-side partial `lower`, a maximum-side `lower` witness, a chain
+refutation or a different timed form SHALL NOT inherit U0 eligibility; their
+existing independently owned profiles remain unchanged.
+
+After the existing identity, member-set and instancing checks, the checker
+SHALL compare the document's complete fairness objective with the original
+checked claim before using U0 numeric values or authenticating their source.
+The comparison resolves each constraint's actual declaring model-operation
+identity, kind and granularity; display names, an empty replacement set or
+producer eligibility data do not establish equality. The existing form,
+optimization, unit, scale and route comparisons continue to apply. U0 reads
+the region route even when the source constraints are closed.
+
+The checker SHALL independently reconstruct the complete U0 reset-root and
+interval-law kernel: one original zero-clock initial state, fixed live
+places, finite complete discrete and scheduled-identity support, all free
+delays, every positive draw and its single post, every effective full reset,
+and the full legal delay partition with its guard/post boundaries and
+constant laws. It SHALL inspect every reachable legal pretarget waiting
+state for a lock or idle escape, not only states reached by the offered
+policy or completed operations. A retained-clock-only scan is insufficient.
+
+From that kernel the checker SHALL re-establish FR-198's all-action descent
+condition and uniform properness, and the quiescent target suffix with every
+named fairness group disabled over all future nonnegative delays. It SHALL
+establish [FR-922](FR-922-certify-strict-clock-verdicts-over-clock-regions.md)'s
+corner/control correspondence and legal-tight-action attainment for the
+claim's selected side before accepting its arithmetic. Supplied ranks,
+selected policies, target labels and a producer's source graph establish
+none of these facts. The comparison is with the actual original initial
+state, never the first of several or a private progress seed.
+
+U0 authorization is private, model-dependent checker state, not a public
+eligibility flag or a new wire member. The declared `region_built(Fairness)`
+capability remains false. At the explicit unbuilt Fairness route decision,
+only this successful independent authentication permits the selected
+attained exact check. A failed premise or selected unattained side cannot
+establish numeric acceptance; it does not promote another form or a generic
+`ObjectiveMismatch` into U0. General fairness, mixed, elapsed-quantile and
+long-run obligations remain with their existing routes.
+
+The checker SHALL charge each U0 premise, properness, suffix, correspondence
+and attainment pass to the existing cumulative work/storage/scalar/state/edge
+scope and poll the original cancellation. A stopped pass SHALL propagate its
+actual typed cause, bound and setting; it SHALL NOT become outside-profile,
+nonattainment, a sentinel success or an accepted partial scan. Retaining or
+repeating source facts does not reset the allowance. An actual admission
+refusal remains its original refusal. FR-198's producer stop and the existing
+checker refusal/settlement rules continue to own their respective outcomes.
+
 ### Independent reset-position long-run check
 
 For the exact conditional family in
@@ -396,13 +452,15 @@ An omitted constant cannot justify a coarser claimed scale.
 | FR-921-AC-26 | Honest component policies pass all internal endpoint and current-post inequalities with the tau/3 lift; a forged saturated slope h(x)=1-x at rho=0 on all-true residence is never an accepted bounded potential. The honest constant saturated potential at rho=0 fails a positive-delay inequality. | Test |
 | FR-921-AC-27 | A top continuation that can remain forever outside a committed component/payoff fails the rank/routing check; omitting/adding a top row at an uncommitted/committed key is malformed. Existing non-long-run positive-time self-loop stopping refusals remain unchanged. | Test |
 | FR-921-AC-28 | The checker accepts the strict two-phase minimum's feasible history recipe and rejects a literal fixed d=1, a wrong/noninterior anchor, a missing transient or unvisited-component anchor, and a counter advanced at B-to-D. Its concrete rational threshold-crossing chain is accepted only after ratio replay. | Test |
-| FR-921-AC-29 | With zero work or insufficient storage/scalar/state/edge capacity, and cancellation in the actual premise/expansion/component/solve/recipe/codec phases, the checker stops with the corresponding typed outcome before a verdict or acceptance. | Test |
+| FR-921-AC-29 | With zero work or insufficient storage/scalar/state/edge capacity, and cancellation in the actual premise/expansion/component/solve/recipe/codec phases, the checker stops with the corresponding typed outcome before a verdict or acceptance. This includes U0 source/law reconstruction, all-action ranks, complete future target windows, corner correspondence and legal-tight attainment: the actual configured cause, bound and setting are retained, never converted to outside-U0, nonattainment or a successful partial scan, and repeated passes spend the same cumulative allowance. | Test |
 | FR-921-AC-30 | The checker accepts the honest observed-reset-position two-phase lower/upper documents and independently rebuilds exactly x when unread y carries and unread z fully resets. Omitted observed clocks, extra z, a forged literal-reset discriminator or an unreset retained age cannot establish acceptance; all actual source operations/draws/posts remain checked. | Test |
 | FR-921-AC-31 | FR-196-AC-27's honest scale-2 evidence is accepted after independent static provenance reconstruction. Changing the claimed scale to 1 cannot be accepted; disabled fresh constructors and absent slots do not remove their constants from the LCD. | Test |
 | FR-921-AC-32 | General native key admission uses FR-196's closed control/COMMIT codec and rejects malformed stage, role, reference, clock-place, fraction, corner and pending shapes before numerical rows. A structurally valid key still requires independent original-subject reconstruction; it cannot establish source coverage or lawful race commitment by itself. | Test |
 | FR-921-AC-33 | General evidence is accepted only after independent original-source region/law reconstruction, complete key/edge and all-draw/post coverage, physical lock/idle classification, original activation/fairness and actual-observation progress, proper transient routing and all-action component inequalities. Omitted or invented reachable rows, altered held bits, commitment/Given/tie/current-draw context, forged source effects or limiting realization cannot establish acceptance. Abstract continuation rows are never substituted for concrete region-wide values. Existing work/storage/scalar/state/edge limits and cancellation stop the actual affected phase before acceptance. | Test |
 | FR-921-AC-34 | The checker independently accepts FR-877-AC-20's honest mixed quantile evidence. An omitted or repeated class row or positive given/outcome branch cannot establish its Bellman bound. Each P(g)-weighted choice is normalized before component/exit analysis; its missing mass is not an escape, and complete scheduler functions are not materialized as the premise graph. The checker derives the elapsed clock and signed terminal values independently. | Test |
 | FR-921-AC-35 | A mixed elapsed-quantile source jump crossing a private tick is checked without adding an observation, rereading a given draw or emitting a private clock key. A false time-lock inferred from measure absorption or a nonprogressive self-loop valued as a legal infinite stay cannot be accepted. Actual checker work/storage/state/scalar limits and cancellation stop before numeric or vacuous acceptance. | Test |
+| FR-921-AC-36 | FR-198-AC-6's honest U0 minimum and maximum documents retain their original fairness objectives and pass the separate checker. Removing a fairness record or replacing it by a well-formed record with a different operation declaration, name, kind or granularity is refused `ObjectiveMismatch` before U0 source reconstruction or numeric use. A different obligation identity retains `IdentityMismatch`; existing optimization/route mismatches retain their own checks. Recasting U0 evidence as a minimum-side partial `lower`, a maximum-side `lower` witness or a chain does not acquire U0 exact eligibility; those entrypoints retain their existing independently established profiles. | Test |
+| FR-921-AC-37 | The checker independently accepts the attained sides of FR-198-AC-11's complete `Reset`, but accepts no U0 numeric evidence after the missing reset or second-original mutations, from FR-198-AC-12's finish-only policy that hides retry, from FR-198-AC-13's completed-operation scan that hides a waiting lock, or from FR-198-AC-14's zero-time-only target label that hides future enabledness. It independently reconstructs FR-922-AC-15's operation-law/corner-reward correspondence, and FR-922-AC-16's strict-only unattained minimum cannot be accepted while the additional included tight identity permits the minimum 2 ms. Offered roots, ranks, suffix flags or an excluded endpoint never substitute for the complete source and legal-tight scan. | Test |
 | FR-921-AC-38 | The checker independently accepts FR-204-AC-59's honest 3/5 Delay-window evidence and rejects a reward-weighted objective offered Delay keys, an altered authenticated unit or scale, an omitted or changed clipped-duration row, wrong held truth, and a collecting phase in place of completion. The scale-2 sums are physical 3/2 and 5/2, not 3 and 5. A lock before the horizon is not a legal quiescent suffix, and a zero-duration window cannot acquire denominator one. Actual work/storage/scalar/state/edge exhaustion or cancellation stops the affected reconstruction before acceptance; source and objective authentication are not inferred from supplied values. | Test |
 
 ## Dependencies
