@@ -2271,7 +2271,7 @@ fn solve_linear(
 /// potentially growing integer or rational intermediate is formed. The same
 /// Bareiss implementation serves the older callers with their existing budget.
 #[implements("FR-203-AC-29", "FR-204-AC-45", "FR-199-AC-2", "FR-199-AC-6")]
-fn solve_linear_accounted(
+pub(super) fn solve_linear_accounted(
     matrix: Vec<Vec<Rational>>,
     dense: Dense<'_>,
     max_bits: u64,

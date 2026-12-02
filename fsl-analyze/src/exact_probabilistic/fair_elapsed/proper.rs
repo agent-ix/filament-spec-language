@@ -2,7 +2,8 @@
 //! Finite reset-root properness and selected-side attainment.
 
 use filament_exact::{
-    Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Rational, RationalArithmetic,
+    Cancel, Charge, ChargePoint, Integer, Meter, OrderedOperands, OrderingOperator, Outcome,
+    Rational, RationalArithmetic,
 };
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_replay::ModelCheckLimit;
@@ -39,7 +40,7 @@ pub(super) struct Context<'a> {
 
 impl Context<'_> {
     #[implements("FR-198-AC-15")]
-    fn step(&mut self) -> Result<(), ProductRefusal> {
+    pub(super) fn step(&mut self) -> Result<(), ProductRefusal> {
         if self.cancel.poll() {
             if let Some(cause) = self.cancel.tripped() {
                 return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
@@ -51,7 +52,7 @@ impl Context<'_> {
     }
 
     #[implements("FR-198-AC-15")]
-    fn reserve<T>(&mut self, count: usize) -> Result<(), ProductRefusal> {
+    pub(super) fn reserve<T>(&mut self, count: usize) -> Result<(), ProductRefusal> {
         self.step()?;
         let next = count
             .checked_mul(std::mem::size_of::<T>())
@@ -68,7 +69,7 @@ impl Context<'_> {
     }
 
     #[implements("FR-198-AC-15")]
-    fn value(&mut self, value: &Rational) -> Result<(), ProductRefusal> {
+    pub(super) fn value(&mut self, value: &Rational) -> Result<(), ProductRefusal> {
         self.step()?;
         if value.max_part_bits() > self.max_bits {
             return Err(ProductRefusal::Stopped(ProductStop::Limit {
@@ -77,6 +78,31 @@ impl Context<'_> {
             }));
         }
         Ok(())
+    }
+
+    #[implements("FR-198-AC-15")]
+    pub(super) fn order(
+        &mut self,
+        operator: OrderingOperator,
+        left: &Rational,
+        right: &Rational,
+    ) -> Result<bool, ProductRefusal> {
+        self.value(left)?;
+        self.value(right)?;
+        match filament_exact::order_numbers(
+            operator,
+            OrderedOperands::Rationals(left, right),
+            self.meter,
+        ) {
+            Outcome::Completed(value) => Ok(value),
+            Outcome::Incomplete(error) => match self.cancel.tripped() {
+                Some(cause) => Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause))),
+                None => Err(ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(
+                    error,
+                ))),
+            },
+            Outcome::Undefined(_) | Outcome::Refused(_) => Err(fault("reset-root-ordering")),
+        }
     }
 
     /// Eight bounded rational temporaries and their unreduced arithmetic
@@ -96,7 +122,7 @@ impl Context<'_> {
     }
 
     #[implements("FR-198-AC-15")]
-    fn arithmetic(
+    pub(super) fn arithmetic(
         &mut self,
         operation: RationalArithmetic<'_>,
     ) -> Result<Rational, ProductRefusal> {
@@ -117,7 +143,11 @@ impl Context<'_> {
     }
 
     #[implements("FR-198-AC-15")]
-    fn filled<T: Clone>(&mut self, count: usize, value: T) -> Result<Vec<T>, ProductRefusal> {
+    pub(super) fn filled<T: Clone>(
+        &mut self,
+        count: usize,
+        value: T,
+    ) -> Result<Vec<T>, ProductRefusal> {
         self.reserve::<T>(count)?;
         let mut result = Vec::new();
         result
@@ -197,7 +227,7 @@ pub(super) fn all_action_ranks(
                     return Err(fault("reset-root-edge-domain"));
                 }
                 cx.value(&edge.probability)?;
-                if edge.probability <= zero() {
+                if cx.order(OrderingOperator::LessOrEqual, &edge.probability, &zero())? {
                     return Err(fault("reset-root-positive-support"));
                 }
                 mass = cx.arithmetic(RationalArithmetic::Add(&mass, &edge.probability))?;
@@ -294,7 +324,8 @@ pub(super) fn legal_tight_attainment(
     // a forward edge may refer to a row not visited by the action scan yet.
     for (state, value) in values.iter().enumerate() {
         cx.value(value)?;
-        if *value < zero() || (target[state] && !value.is_zero()) {
+        if cx.order(OrderingOperator::Less, value, &zero())? || (target[state] && !value.is_zero())
+        {
             return Err(fault("reset-root-value-domain"));
         }
     }
@@ -326,7 +357,7 @@ pub(super) fn legal_tight_attainment(
             for edge in &action.edges {
                 cx.step()?;
                 cx.value(&edge.elapsed)?;
-                if edge.elapsed <= zero() {
+                if cx.order(OrderingOperator::LessOrEqual, &edge.elapsed, &zero())? {
                     return Err(fault("reset-root-positive-delay"));
                 }
                 let continuation = values
@@ -338,8 +369,12 @@ pub(super) fn legal_tight_attainment(
                 value = cx.arithmetic(RationalArithmetic::Add(&value, &weighted))?;
             }
             let violates = match objective {
-                UnboundedObjective::Min => value < values[state],
-                UnboundedObjective::Max => value > values[state],
+                UnboundedObjective::Min => {
+                    cx.order(OrderingOperator::Less, &value, &values[state])?
+                }
+                UnboundedObjective::Max => {
+                    cx.order(OrderingOperator::Greater, &value, &values[state])?
+                }
             };
             if violates {
                 return Err(fault("reset-root-bellman-inequality"));
@@ -394,7 +429,7 @@ mod tests {
     }
 
     fn half() -> Rational {
-        Rational::new(Integer::one(), Integer::from(2)).expect("nonzero denominator")
+        Rational::new(Integer::one(), Integer::from(2_i64)).expect("nonzero denominator")
     }
 
     fn key(state: u8) -> ProbKey {
@@ -567,7 +602,8 @@ mod tests {
                 .expect("proper graph")
                 .is_some());
             let values = [
-                Rational::new(Integer::from(3), Integer::from(2)).expect("nonzero denominator"),
+                Rational::new(Integer::from(3_i64), Integer::from(2_i64))
+                    .expect("nonzero denominator"),
                 one(),
                 zero(),
             ];
