@@ -80,7 +80,16 @@ impl Source {
                 cancel,
             ) {
                 Ok(source) => Some(source),
-                Err(ProductRefusal::TimedFormShape { .. }) => return Ok(false),
+                Err(ProductRefusal::TimedFormShape { .. }) => {
+                    let mut meter = work.meter();
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        &mut meter,
+                        storage,
+                        storage_bound.min(limits.document.storage_bytes),
+                        cancel,
+                    );
+                    return self.mark_ready_persistent_locks(timed, needed, &mut admission);
+                }
                 Err(error) => return Err(Error::Product(error)),
             };
         }
@@ -160,7 +169,11 @@ impl Source {
             self.dead
                 .retain(|state| !decided.iter().any(|(known, _)| known == state));
         }
-        Ok(changed)
+        if changed {
+            Ok(true)
+        } else {
+            self.mark_ready_persistent_locks(timed, needed, &mut admission)
+        }
     }
 }
 

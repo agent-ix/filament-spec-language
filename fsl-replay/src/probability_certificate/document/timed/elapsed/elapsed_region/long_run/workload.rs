@@ -200,13 +200,9 @@ pub(super) fn dispatch(
     let SourceContext { timed, caps, scale } = *source;
     let workload = timed
         .system()
-        .source_package()
-        .and_then(|package| {
-            package
-                .graph()
-                .probabilistic_model()
-                .workload(workload_name)
-        })
+        .input()
+        .probabilistic
+        .workload(workload_name)
         .ok_or(Error::ObjectiveMismatch)?;
     let inventory = plans::eligible_racers(&ready.frame, given, timed, caps, scale, budget)?;
     let mut counts = buffer::<(&str, usize)>(inventory.len(), budget)?;
@@ -262,7 +258,7 @@ pub(super) fn dispatch(
             .map(|(_, count)| *count)
             .ok_or_else(unavailable)?;
         let mut weight = None;
-        for (candidate, offered) in workload.weights() {
+        for (candidate, offered) in workload.operations() {
             let mut admission = ProbabilityKeyAdmission::new(
                 budget.meter,
                 budget.storage,
@@ -338,7 +334,9 @@ pub(super) fn dispatch(
                     return Err(unavailable());
                 }
             }
-            draw.posts.truncate(1);
+            // Retain every authenticated equivalent guarded post. The existing
+            // full-key/PostState owner coalesces their identical physical image;
+            // source lock proofs still inspect complete original clock effects.
         }
         let row = given::operation_row(graph, key, current, choice, source, budget)?;
         for (target, draw) in row.successors {

@@ -59,6 +59,9 @@ mod locks;
 #[path = "source/continuation.rs"]
 mod continuation;
 
+#[path = "source/persistent.rs"]
+mod persistent;
+
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
