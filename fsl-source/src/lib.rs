@@ -436,7 +436,7 @@ pub struct QuireFence {
 /// The original document is passed unchanged to Quire. Each returned map is
 /// verified against that source before a caller can translate diagnostic
 /// offsets. Other clause languages are intentionally omitted.
-#[implements("FR-355-AC-4", "FR-355-AC-5", "FR-355-AC-8")]
+#[implements("FR-355-AC-4", "FR-355-AC-5", "FR-355-AC-8", "FR-030-AC-6", "FR-355-AC-10")]
 #[ix_trace_rs::string_edge]
 pub fn extract_quire_fences(
     original: &Source,

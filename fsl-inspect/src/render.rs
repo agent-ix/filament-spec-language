@@ -15,6 +15,7 @@ use fsl_foundation::{
     },
 };
 use fsl_replay::{Certification, OutcomeDocument, RenderLimits};
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use crate::{
@@ -59,6 +60,7 @@ pub enum RenderCause {
 }
 
 impl CatalogCoded for RenderCause {
+    #[implements("FR-298-AC-5")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::UnsupportedForm { .. } => {

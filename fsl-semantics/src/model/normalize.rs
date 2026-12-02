@@ -1037,6 +1037,7 @@ fn validate_selection(domain_package: &DomainPackage) -> Result<(), ModelRefusal
 /// `normalize.record` charge, so a refusal retains the meter for the exact
 /// records already processed.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-5")]
 fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRefusal> {
     let mut record_types: Vec<_> = domain_package
         .records
@@ -2014,7 +2015,7 @@ fn signature_type_refusal(
 /// already failed -- a node's own dangling references do not exempt it from
 /// also being reported as a duplicate key.
 #[ix_trace_rs::string_edge]
-#[implements("FR-056-AC-1")]
+#[implements("FR-056-AC-1", "FSpec-FR-208-AC-7", "FSpec-FR-208-AC-8")]
 fn check_node<'a>(
     record: &'a DomainPackageRecord,
     index: &RecordIndex,
