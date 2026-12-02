@@ -23,7 +23,7 @@ use serde_json::json;
 use crate::counter::{self, Documents, Letters, UNLIMITED};
 use crate::stack_safe_support::{deep_unit, on_small_stack};
 
-const DEPTH: usize = 200;
+const DEPTH: usize = 100_000;
 
 /// A right-nested chain retained in the checked formula's arena.
 fn not_chain(inner: &str) -> String {
@@ -56,6 +56,7 @@ impl Counter {
         let initial = documents.start("deep-start", &[("c", 0)]);
         let package = deep_unit(&documents.document, source.clone(), DEPTH + 16);
         let clause = package.graph().temporal_clauses()[0].clause().clone();
+        assert!(clause.formula().nodes().len() > DEPTH);
         Self {
             package,
             documents,
