@@ -34,6 +34,7 @@ use ix_trace_rs::implements;
 
 mod clause_state;
 mod correction;
+mod disposition_walk;
 mod late_data;
 mod ledger_wire;
 mod model_trace;
@@ -427,7 +428,6 @@ pub enum ClauseRunStage {
 
 /// FR-109's disposition: one record per non-`Evaluate` stage, or the S6a
 /// outcome (FR-100's mapping, reused unchanged) for `Evaluate`.
-#[derive(Debug)]
 pub enum ClauseDisposition {
     /// Exact source attribution or its original native owner refused.
     UseSource {
@@ -870,10 +870,11 @@ impl ClauseDisposition {
     }
     /// The FR-109 stage this disposition reports at.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
     pub fn stage(&self) -> ClauseRunStage {
-        match self {
+        match self.semantic() {
             Self::UseSource { .. } => ClauseRunStage::Evaluate,
-            Self::ConsumingSlot { original, .. } => original.stage(),
+            Self::ConsumingSlot { .. } => unreachable!("semantic removes consuming-slot wrappers"),
             Self::Compile(_)
             | Self::UnknownLanguage { .. }
             | Self::ExtractionClauseCount { .. } => ClauseRunStage::Compile,
@@ -907,14 +908,15 @@ impl ClauseDisposition {
     /// finite-window `Temporal` verdict is `Pending` or `Indeterminate` where
     /// the catalog says so.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         use filament_semantic_value::catalog::Category;
-        match self {
+        match self.semantic() {
             Self::UseSource { failure, .. } => {
                 fsl_foundation::Code::from_code(failure.catalog_code().code())
                     .map_or(Category::InternalFailure, |code| code.category())
             }
-            Self::ConsumingSlot { original, .. } => original.category(),
+            Self::ConsumingSlot { .. } => unreachable!("semantic removes consuming-slot wrappers"),
             Self::Compile(refusal) => refusal.code().category(),
             Self::ArgumentRefusal(refusal) => refusal.category(),
             Self::UnknownLanguage { .. }
@@ -975,9 +977,9 @@ impl ClauseDisposition {
 
     /// FR-109 Outputs' `truth`: only for `success` and `violation`.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
     pub fn truth(&self) -> Option<bool> {
-        match self {
-            Self::ConsumingSlot { original, .. } => original.truth(),
+        match self.semantic() {
             Self::Evaluate(CallOutcome::Completed(CallValue::Boolean(value))) => Some(*value),
             Self::Evaluate(CallOutcome::Undefined { .. }) => Some(false),
             Self::FrameViolation(_) | Self::OperationContractViolation(_) => Some(false),
