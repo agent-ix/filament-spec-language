@@ -4488,6 +4488,8 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::FrameIdentity(_)
         | ReplayRefusal::ClauseIdentity(_)
         | ReplayRefusal::UnknownClause { .. }
+        | ReplayRefusal::UnknownRefinement { .. }
+        | ReplayRefusal::RefinementSubject(_)
         | ReplayRefusal::WrongObservation { .. }
         | ReplayRefusal::Admission(_)
         | ReplayRefusal::UnusedObjectEnvironment
@@ -5212,9 +5214,14 @@ mod tests {
         let parsed = parse(&request, limits.source, &cancel)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
-            .expect("selects")
-            .into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &cancel,
+        )
+        .expect("selects")
+        .into_value();
         let checked = check(
             &parsed,
             "fixture".to_owned(),
@@ -6999,9 +7006,14 @@ mod tests {
         let parsed = parse(&request, limits.source, &live)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
-            .expect("selects")
-            .into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &live,
+        )
+        .expect("selects")
+        .into_value();
         let cancelled = Cancel::new();
         cancelled.cancel(CancelCause::Requested);
         let result = check(

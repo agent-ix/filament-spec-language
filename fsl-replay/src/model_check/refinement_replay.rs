@@ -55,7 +55,9 @@ use crate::refinement::{
     ProtocolAssumptionWitness, ProtocolRelationError, ProtocolStateRelation, RefinementFailure,
     RefinementPosition, RefinementSystems, RowClockStep, StepVerdict, Taken,
 };
-use crate::refinement::{with_replay_systems, RefinementRead, RefinementReplayRequest};
+use crate::refinement::{
+    with_replay_systems, with_replay_systems_accounted, RefinementRead, RefinementReplayRequest,
+};
 use crate::result::DisagreementCause;
 use crate::timed::explore::{explore, widen, Closure};
 
@@ -835,7 +837,20 @@ pub fn replay_refinement_trace(
     request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    with_replay_systems(
+    replay_refinement_trace_accounted(request, payload).map(|(settled, _)| settled)
+}
+
+/// The refinement replay verdict and, when a protocol subject was opened,
+/// its actual transition ceiling and expanded count before it is dropped.
+/// An initial-admission stop before the protocol exists has no snapshot.
+///
+/// # Errors
+/// Preserves the ordinary entry's typed admission and replay refusals.
+pub fn replay_refinement_trace_accounted(
+    request: &RefinementReplayRequest<'_, '_>,
+    payload: &TemporalCounterexample,
+) -> Result<(RefinementTraceSettlement, Option<(u64, u64)>), ReplayRefusal> {
+    with_replay_systems_accounted(
         request,
         RefinementTraceSettlement::Stopped,
         |refinement, systems| refinement_trace_on(refinement, systems, payload),

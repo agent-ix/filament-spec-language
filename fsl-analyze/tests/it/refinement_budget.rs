@@ -363,13 +363,13 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    let settlement = replay_refinement_trace(
-        world.refinement(),
-        &systems,
-        &payload,
-        &fsl_replay::ModelCheckLimits::default(),
-    )
-    .expect("the trace replays");
+    let replay_request = fsl_replay::RefinementReplayRequest {
+        subject: certified(&world, b),
+        abstract_protocol_binding: None,
+        limits: ModelCheckLimits::default(),
+        retained: None,
+    };
+    let settlement = replay_refinement_trace(&replay_request, &payload).expect("the trace replays");
     let RefinementTraceSettlement::Stopped(limit) = settlement else {
         panic!("the replay stops: {settlement:?}");
     };
@@ -388,14 +388,7 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         &ModelCheckLimits::default(),
         &certified(&world, b),
         &Cancel::new(),
-        |payload| {
-            replay_refinement_trace(
-                world.refinement(),
-                &systems,
-                payload,
-                &fsl_replay::ModelCheckLimits::default(),
-            )
-        },
+        |payload| replay_refinement_trace(&replay_request, payload),
     );
     assert_eq!(
         record.value,

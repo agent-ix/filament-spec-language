@@ -718,6 +718,8 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::AmbiguousOperation { .. }
             | ReplayRefusal::FrameIdentity(_)
             | ReplayRefusal::UnknownClause { .. }
+            | ReplayRefusal::UnknownRefinement { .. }
+            | ReplayRefusal::RefinementSubject(_)
             | ReplayRefusal::MissingFairnessPremise { .. }
             | ReplayRefusal::ObservedTemporalMismatch { .. }
             | ReplayRefusal::ObservedTemporalInput { .. }

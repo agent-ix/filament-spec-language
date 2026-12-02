@@ -117,18 +117,14 @@ fn replay(
     subject: &Subject<'_>,
     payload: &TemporalCounterexample,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    let systems = open_systems(
-        subject.refinement,
-        &subject.concrete,
-        subject.package,
-        subject.abstract_initials.clone(),
-    )
-    .expect("the subjects open");
     replay_refinement_trace(
-        subject.refinement,
-        &systems,
+        &fsl_replay::RefinementReplayRequest {
+            subject: certified(subject),
+            abstract_protocol_binding: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
         payload,
-        &fsl_replay::ModelCheckLimits::default(),
     )
 }
 

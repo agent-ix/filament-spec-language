@@ -8,9 +8,9 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{
-    open_systems, replay_refinement_trace, settle_refinement_safety, CounterexampleKind,
-    ModelCheckLimits, RefinementFailure, RefinementRead, SafetyOutcome, SafetyUndecided,
-    SettlementBasis, SimulationCertificateRequest, TerminalValue, Undetermined,
+    replay_refinement_trace, settle_refinement_safety, CounterexampleKind, ModelCheckLimits,
+    RefinementFailure, RefinementRead, SafetyOutcome, SafetyUndecided, SettlementBasis,
+    SimulationCertificateRequest, TerminalValue, Undetermined,
 };
 use ix_trace_rs::trace;
 
@@ -169,18 +169,19 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         &filament_exact::Cancel::new(),
         |payload| {
             replays.set(replays.get() + 1);
-            let systems = open_systems(
-                world.refinement(),
-                &concrete,
-                world.package(),
-                initials.clone(),
-            )
-            .expect("the subjects open");
             let settled = replay_refinement_trace(
-                world.refinement(),
-                &systems,
+                &fsl_replay::RefinementReplayRequest {
+                    subject: SimulationCertificateRequest {
+                        concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
+                            .expect("the native concrete subject"),
+                        refinement: RefinementRead::name(world.refinement()).to_owned(),
+                        abstract_initial: initials.clone().into(),
+                    },
+                    abstract_protocol_binding: None,
+                    limits: ModelCheckLimits::default(),
+                    retained: None,
+                },
                 payload,
-                &ModelCheckLimits::default(),
             );
             if let Ok(fsl_replay::RefinementTraceSettlement::Reproduced { failure, .. }) = &settled
             {

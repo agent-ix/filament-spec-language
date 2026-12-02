@@ -9,9 +9,8 @@ use fsl_analyze::zone_check::{
     check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome,
     TimedRefinementUndecided, TimedSafetyOutcome, ZoneUndecided,
 };
-use fsl_eval::simulation::Limits;
 use fsl_replay::{
-    open_systems, replay_timed_refinement_trace, Lasso, ModelTraceRefusal, RefinementFailure,
+    replay_timed_refinement_trace, Lasso, ModelTraceRefusal, RefinementFailure,
     RefinementTraceSettlement, ReplayRefusal, TemporalCounterexample,
 };
 use ix_trace_rs::trace;
@@ -141,18 +140,11 @@ fn a_refinement_lasso_with_no_loop_delay_is_refused_at_replay() {
     };
     let mut forged = *counterexample;
     forged.prefix[0].delay = Some(Rational::from_integer(Integer::zero()));
-    let [refinement] = world.package.graph().refinements() else {
-        panic!("one refinement");
-    };
-    let systems = open_systems(
-        refinement,
-        &world.concrete_request(),
-        &world.package,
-        vec![world.abstract_initial.clone()],
+    let refusal = replay_timed_refinement_trace(
+        &crate::timed_refinement::replay_request(&world, vec![world.abstract_initial.clone()]),
+        &forged,
     )
-    .expect("the subjects open");
-    let refusal = replay_timed_refinement_trace(refinement, &systems, &forged, &Limits::default())
-        .expect_err("a zero-delay loop is refused");
+    .expect_err("a zero-delay loop is refused");
     assert!(
         matches!(
             &refusal,

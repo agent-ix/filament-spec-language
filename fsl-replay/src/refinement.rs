@@ -69,8 +69,10 @@ pub use read::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, StepMapping,
 };
-pub(crate) use replay_subject::with_systems as with_replay_systems;
 pub use replay_subject::RefinementReplayRequest;
+pub(crate) use replay_subject::{
+    with_systems as with_replay_systems, with_systems_accounted as with_replay_systems_accounted,
+};
 pub use step_view::{
     step_view_over, ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal,
     UnsteppedConstruct,

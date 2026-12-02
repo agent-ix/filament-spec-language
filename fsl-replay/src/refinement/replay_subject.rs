@@ -34,11 +34,11 @@ pub struct RefinementReplayRequest<'p, 'r> {
 
 /// Open fresh checker systems and keep the borrowed refinement local to its
 /// checked owner. Source and package replay use this same admission path.
-pub(crate) fn with_systems<R>(
+pub(crate) fn with_systems_accounted<R>(
     request: &RefinementReplayRequest<'_, '_>,
     stopped: impl FnOnce(ReachedLimit) -> R,
     read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
-) -> Result<R, ReplayRefusal> {
+) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
     let declared = find_declared(
         &request.subject.concrete.package,
         &request.subject.refinement,
@@ -98,10 +98,13 @@ pub(crate) fn with_systems<R>(
     let mut systems = match opened {
         Ok(systems) => systems,
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
-            return Ok(stopped(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: crate::timed::explore::widen(limit),
-            }));
+            return Ok((
+                stopped(ReachedLimit {
+                    limit: ModelCheckLimit::MaxStates,
+                    value: crate::timed::explore::widen(limit),
+                }),
+                None,
+            ));
         }
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
             if !stop.is_internal_failure() && stop.limit.is_some() =>
@@ -121,7 +124,7 @@ pub(crate) fn with_systems<R>(
                     )))
                 }
             };
-            return Ok(stopped(reached));
+            return Ok((stopped(reached), None));
         }
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Admission(failure))) => {
             return Err(ReplayRefusal::Admission(*failure));
@@ -142,5 +145,18 @@ pub(crate) fn with_systems<R>(
             protocol.share_replay_retained(retained);
         }
     }
-    read(refinement, &systems)
+    let result = read(refinement, &systems);
+    let transitions = systems
+        .abstract_protocol
+        .as_ref()
+        .map(|protocol| protocol.replay_transitions());
+    result.map(|result| (result, transitions))
+}
+
+pub(crate) fn with_systems<R>(
+    request: &RefinementReplayRequest<'_, '_>,
+    stopped: impl FnOnce(ReachedLimit) -> R,
+    read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
+) -> Result<R, ReplayRefusal> {
+    with_systems_accounted(request, stopped, read).map(|(result, _)| result)
 }

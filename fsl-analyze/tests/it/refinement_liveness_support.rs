@@ -8,8 +8,8 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    open_systems, replay_refinement_trace, LivenessHalf, ModelCheckLimits, ModelCheckOutcome,
-    RefinementOutcome, RefinementTraceSettlement, SafetyOutcome, TemporalCounterexample,
+    replay_refinement_trace, LivenessHalf, ModelCheckLimits, ModelCheckOutcome, RefinementOutcome,
+    RefinementTraceSettlement, SafetyOutcome, TemporalCounterexample,
 };
 use fsl_semantics::check::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
@@ -88,18 +88,22 @@ pub(crate) fn replayed(
     world: &AuxWorld<'_>,
     payload: &TemporalCounterexample,
 ) -> RefinementTraceSettlement {
-    let systems = open_systems(
-        world.refinement(),
-        &world.concrete_request(AUX_UNLIMITED),
-        world.package(),
-        world.abstract_initials(),
-    )
-    .expect("the subjects open");
     replay_refinement_trace(
-        world.refinement(),
-        &systems,
+        &fsl_replay::RefinementReplayRequest {
+            subject: fsl_replay::SimulationCertificateRequest {
+                concrete: fsl_analyze::analyze::checked_subject(
+                    &world.concrete_request(AUX_UNLIMITED),
+                    Vec::new(),
+                )
+                .expect("the native concrete subject"),
+                refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+                abstract_initial: world.abstract_initials().into(),
+            },
+            abstract_protocol_binding: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
         payload,
-        &fsl_replay::ModelCheckLimits::default(),
     )
     .expect("the trace replays")
 }
