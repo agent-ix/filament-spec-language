@@ -1182,6 +1182,20 @@ pub(super) fn paths_run(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<bool, ProbabilityDocumentError> {
+    paths_run_clocks(subject, witness, kept, cancel, meter, None)
+}
+
+/// [`paths_run`], also recording into `finals` each live clock valuation the
+/// run's own replay reaches at the last position of each kept path (the
+/// checker's own clocks, never the witness's).
+pub(super) fn paths_run_clocks(
+    subject: &RunSubject<'_, '_, '_>,
+    witness: &super::super::super::ProbabilisticCounterexample,
+    kept: &[usize],
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    mut finals: Option<&mut Vec<Vec<Rational>>>,
+) -> Result<bool, ProbabilityDocumentError> {
     let mut initial = subject.timed.initial();
     let (Some(first), true) = (initial.pop(), initial.is_empty()) else {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -1253,6 +1267,20 @@ pub(super) fn paths_run(
                 return Ok(false);
             }
             frontier = next;
+        }
+        if let Some(finals) = finals.as_deref_mut() {
+            for reached in &frontier {
+                finals.push(
+                    subject
+                        .timed
+                        .places()
+                        .iter()
+                        .zip(reached.timed.clocks().values())
+                        .filter(|(place, _)| subject.timed.live(place, reached.timed.discrete()))
+                        .map(|(_, clock)| clock.clone())
+                        .collect(),
+                );
+            }
         }
         if let Some(watch) = &subject.steps {
             let terminal = match path.steps.last() {

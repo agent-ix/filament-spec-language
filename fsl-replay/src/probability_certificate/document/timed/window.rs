@@ -1928,23 +1928,6 @@ pub(in crate::probability_certificate) fn replay_undefined(
         .steps
         .iter()
         .fold(int(0), |total, step| total.add(&step.elapsed));
-    // The site's clock valuation is the final product key's own live clocks
-    // (UE-2): a forged valuation under a true timestamp is refused.
-    let Some(key_clocks) = checker_measure_key(&witness.product_state)
-        .ok()
-        .and_then(|flat| crate::digital_key_clocks(system, claim, &flat))
-        .or_else(|| crate::digital_key_clocks(system, claim, &witness.product_state))
-    else {
-        return Ok(None);
-    };
-    let final_state = last.map_or(&evidence.initial, |step| &step.post);
-    let live_clocks = timed
-        .places()
-        .iter()
-        .zip(key_clocks.values())
-        .filter(|(place, _)| timed.live(place, final_state))
-        .map(|(_, clock)| clock.clone())
-        .collect::<Vec<_>>();
     if site.locus != crate::UndefinedLocus::FractionValue
         || !matches!(
             witness.evaluation.cause,
@@ -1952,10 +1935,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
         )
         || site.position != steps
         || site.state_key != final_state_key
-        || site
-            .time
-            .as_ref()
-            .is_none_or(|point| point.stamp != stamp || point.clocks != live_clocks)
+        || site.time.as_ref().is_none_or(|point| point.stamp != stamp)
         || witness.product_state
             != last
                 .map_or(&evidence.initial_key, |step| &step.post_key)
@@ -2026,8 +2006,23 @@ pub(in crate::probability_certificate) fn replay_undefined(
         window_horizon: Some(measure.watch.query.horizon),
         steps: super::run::steps_watch(claim),
     };
-    if !super::run::paths_run(&subject, evidence, &[0], cancel, &mut meter)
-        .map_err(from_document)?
+    // The site's clock valuation is a live valuation the checker's own run of
+    // the path reaches at its last position (UE-2): a forged valuation under
+    // a true timestamp is refused.
+    let mut reached = Vec::new();
+    if !super::run::paths_run_clocks(
+        &subject,
+        evidence,
+        &[0],
+        cancel,
+        &mut meter,
+        Some(&mut reached),
+    )
+    .map_err(from_document)?
+        || !site
+            .time
+            .as_ref()
+            .is_some_and(|point| reached.contains(&point.clocks))
     {
         return Ok(None);
     }
