@@ -243,7 +243,7 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
     }
 }
 
-#[trace("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-19")]
+#[trace("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-19", "FR-877-AC-10")]
 #[test]
 fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
     for (world, rows) in [
@@ -297,6 +297,28 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
             matches!(build(rows - 1), Err(fsl_analyze::exact_probabilistic::ProductRefusal::Stopped(fsl_analyze::exact_probabilistic::ProductStop::Limit { limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates, value }) ) if value == (rows - 1) as u64),
             "N-1 reports exact_prob.max_states"
         );
+        let mut limits = ExactProbLimits::default();
+        limits.document.storage_bytes = 1;
+        let bytes = fsl_analyze::exact_probabilistic::build_product_with_region_route(
+            ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits,
+            },
+            &Cancel::new(),
+        );
+        assert!(matches!(
+            bytes,
+            Err(fsl_analyze::exact_probabilistic::ProductRefusal::Stopped(
+                fsl_analyze::exact_probabilistic::ProductStop::Limit {
+                    limit: fsl_replay::ModelCheckLimit::CertificateMaxWorkingBytes,
+                    value: 1
+                }
+            ))
+        ));
     }
 }
 
