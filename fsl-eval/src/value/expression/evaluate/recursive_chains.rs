@@ -58,3 +58,143 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::node_source::Callee;
+    use super::super::{Location, ObjectEnvironment};
+    use super::*;
+    use filament_checked::node::CheckedLiteral;
+    use filament_exact::{Meter, Value, ValueType};
+    use filament_semantic_value::location::ExpressionOwner;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use ix_trace_rs::trace;
+
+    /// A flat fixture arena for the otherwise unrepresentable nested Option
+    /// read. Only the chain walkers read it; no evaluator admission is bypassed.
+    #[derive(Clone, Copy)]
+    struct Chain<'a> {
+        nodes: &'a [NodeKind<usize>],
+        index: usize,
+        location: &'a Location,
+    }
+
+    impl<'a> NodeSource<'a> for Chain<'a> {
+        type Child = usize;
+        type Literal = CheckedLiteral;
+        fn kind(self) -> &'a NodeKind<usize> {
+            &self.nodes[self.index]
+        }
+        fn literal(literal: &'a CheckedLiteral) -> &'a Value {
+            &literal.0
+        }
+        fn at(self, index: usize) -> Self {
+            Self { index, ..self }
+        }
+        fn value_type(self) -> &'a ValueType {
+            &ValueType::Boolean
+        }
+        fn location(self) -> Option<&'a Location> {
+            Some(self.location)
+        }
+        fn occurrence(self) -> Option<OccurrenceKey> {
+            None
+        }
+        fn occurrence_ref(self) -> Option<&'a OccurrenceKey> {
+            None
+        }
+        fn children(self) -> Vec<Self> {
+            panic!("chain walkers follow their single operand directly")
+        }
+        fn try_for_each_child<E>(self, _: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
+            panic!("chain walkers follow their single operand directly")
+        }
+        fn callee(
+            self,
+            _: Option<&'a fsl_semantics::CheckedGraph>,
+            _: usize,
+        ) -> Option<Callee<'a, Self>> {
+            None
+        }
+    }
+
+    fn witnessed(depth: usize, compare: bool) {
+        let (package, _) = super::super::tests::population_function_package();
+        let graph = package.graph();
+        let objects = ObjectEnvironment::default();
+        let location = Location::root(ExpressionOwner::Expression);
+        let field = filament_semantic_value::declaration::FieldRef::new(
+            graph
+                .scope()
+                .types()
+                .object_types()
+                .next()
+                .expect("fixture object")
+                .key()
+                .clone(),
+            "x",
+        );
+        let mut nodes = vec![NodeKind::Attribute {
+            reference: 0,
+            field,
+            optional: true,
+            derefed: false,
+        }];
+        nodes.extend((0..depth).map(NodeKind::Value));
+        let root = Chain {
+            nodes: &nodes,
+            index: depth,
+            location: &location,
+        };
+        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let mut machine = Machine::new(
+            graph.evaluator_scope(),
+            graph,
+            &objects,
+            &mut meter,
+            graph.evaluator_dispatch_tables(),
+        );
+        for expected in [false, true] {
+            if expected {
+                machine.witnessed_reads.insert(location.clone());
+            }
+            assert_eq!(machine.reads_witnessed(root), expected);
+            if compare {
+                assert_eq!(
+                    machine.reads_witnessed(root),
+                    machine.reads_witnessed_recursive(root)
+                );
+            }
+        }
+        // A non-attribute leaf must stay false, even at a witnessed location.
+        nodes[0] = NodeKind::Local(0);
+        let root = Chain {
+            nodes: &nodes,
+            index: depth,
+            location: &location,
+        };
+        assert!(!machine.reads_witnessed(root));
+        if compare {
+            assert!(!machine.reads_witnessed_recursive(root));
+        }
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_reads_witnessed_matches_recursive() {
+        for depth in 0..40 {
+            witnessed(depth, true);
+        }
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_reads_witnessed_deep() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| witnessed(100_000, false))
+            .expect("small stack thread")
+            .join()
+            .expect("witnessed and unwitnessed reads complete");
+    }
+}

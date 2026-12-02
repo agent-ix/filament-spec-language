@@ -168,6 +168,30 @@ mod tests {
     use super::{decodable_argument, decode, decode_scalar, OptionValue, Value, ValueType};
     use ix_trace_rs::trace;
 
+    /// The malformed scalar is reached after peeling every wrapper. This
+    /// exercises the full descent without the quadratic payload-type cloning
+    /// needed to construct 100,000 present Option values.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_step_value_decode_deep() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let depth = 100_000;
+                let value_type =
+                    (0..depth).fold(ValueType::Boolean, |inner, _| ValueType::option(inner));
+                let text = format!(
+                    "{}invalid{}",
+                    r#"{"type":"option","value":"#.repeat(depth),
+                    "}".repeat(depth)
+                );
+                assert!(decode(&text, &value_type).is_none());
+            })
+            .expect("small stack thread")
+            .join()
+            .expect("full descent completes");
+    }
+
     /// The recursive body [`decode`] replaces, kept as its oracle.
     fn decode_recursive(text: &str, value_type: &ValueType) -> Option<Value> {
         if !decodable_argument(value_type) {
