@@ -402,7 +402,7 @@ fn stack_safe_clock_place_type_deep() {
 /// the universe under a single and an unbounded sequence multiplicity: the
 /// same type or the same refusal, so a bad map key still wins over a bad
 /// bound and a bad bound over a bad value.
-#[trace("TC-902", "FR-356-AC-11")]
+#[trace("TC-902", "FR-356-AC-11", "FR-056-AC-63")]
 #[test]
 fn stack_safe_model_value_type_matches_recursive() {
     let (records, all) = universe();

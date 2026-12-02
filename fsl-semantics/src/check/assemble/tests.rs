@@ -6106,7 +6106,7 @@ fn compound_quantity_type_factors_reuse_the_quantity_cores_affine_refusal() {
 /// has no checked type -- the member is declared with no kernel type and
 /// refused where used. Read below the semantic-IR
 /// validator, whose pinned native set names no `Rational`.
-#[trace("TC-897")]
+#[trace("TC-897", "FR-056-AC-43", "FR-056-AC-63")]
 #[test]
 fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
     let single = Multiplicity {

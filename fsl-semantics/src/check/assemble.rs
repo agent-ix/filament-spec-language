@@ -2656,6 +2656,7 @@ fn model_value_type(
 
 /// The checked type of a native reference, named directly or through a
 /// package value type's target.
+#[implements("FR-056-AC-43", "FR-056-AC-63")]
 fn model_native_value_type(
     native: NativeValueType,
     units: &BTreeMap<String, filament_exact::UnitId>,
@@ -2733,6 +2734,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
     type Out = ValueType;
     type Err = Unmapped;
 
+    #[implements("FR-056-AC-63")]
     fn enter(
         &mut self,
         (value_type, multiplicity): Self::Node,
