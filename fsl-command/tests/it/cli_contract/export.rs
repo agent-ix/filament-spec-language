@@ -136,6 +136,14 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
         );
         assert_eq!(refusal["details"]["bound"], bound.to_string());
         assert!(refusal["details"]["actual"].as_str().is_some());
+        assert_eq!(refusal["details"]["kind"], "input-bytes-exceeded");
+        if let Some(path) = refusal["details"].get("path") {
+            assert!(
+                path.as_str().is_some_and(|path| path.starts_with('/')),
+                "package pointer must remain an RFC 6901 path: {}",
+                outcome.document
+            );
+        }
     }
 
     let exact = export_with_read_storage_limit(&path, minimum);

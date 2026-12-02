@@ -93,11 +93,12 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   limits equal them.
 - Step 4: with explicit limits the fixture reads under them; with the outer
   configuration the defaults are `i2.work_units=1000000` and
-  `i2.native_join_storage=16777216`; a limits value with no storage value is
-  not constructible.
+  `i2.native_join_storage=16777216` and `i2.read_storage_bytes=16777216`; a
+  limits value with no storage value is not constructible.
 - Step 5: every override changes only its matching field.
-- Step 6: zero and `u64::MAX` are accepted; zero storage refuses the nonempty
-  join.
+- Step 6: zero and `u64::MAX` are accepted for each setting; zero storage
+  refuses the nonempty join, and zero read-storage bytes refuses the nonempty
+  strict read.
 - Step 7: `(W, S)` admits the join; `(W - 1, S)` refuses naming
   `i2.work_units`; `(W, S - 1)` refuses naming `i2.native_join_storage`.
 - Step 8: each refusal is `stage_limit_exceeded`-class with `kind`, `bound`,

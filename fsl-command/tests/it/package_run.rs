@@ -95,7 +95,11 @@ fn run(directory: &Path, request: Value) -> (u8, Value) {
     }
 }
 
-fn run_with_read_storage_limit(directory: &Path, request: Value, bound: u64) -> (u8, Value) {
+fn run_with_read_storage_limit(
+    directory: &Path,
+    request: Value,
+    bound: u64,
+) -> (u8, Value, Option<Value>) {
     use std::collections::BTreeMap;
 
     let path = directory.join("read-storage-request.json");
@@ -110,8 +114,17 @@ fn run_with_read_storage_limit(directory: &Path, request: Value, bound: u64) -> 
         ..Default::default()
     };
     match fsl_command::command::run_with_overrides(&path, &overrides, &crate::negotiation::Fr290) {
-        Ok(result) => (result.exit_code, result.value.as_value().clone()),
-        Err(error) => (error.category().exit_code(), error.value().unwrap()),
+        Ok(result) => (result.exit_code, result.value.as_value().clone(), None),
+        Err(error) => {
+            let outcome =
+                serde_json::to_value(error.outcome_document(fsl_replay::Operation::Execute))
+                    .unwrap();
+            (
+                error.category().exit_code(),
+                error.value().unwrap(),
+                Some(outcome),
+            )
+        }
     }
 }
 
@@ -160,14 +173,25 @@ fn assert_read_storage_bound_results(
     expect_admitted: impl Fn(u8, &Value),
 ) {
     for bound in [0, minimum - 1] {
-        let (exit, value) = run_with_read_storage_limit(directory, request.clone(), bound);
+        let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
         assert_eq!(exit, 22, "{value}");
         let details = read_storage_details(&value);
         assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
         assert_eq!(details["bound"], bound.to_string(), "{value}");
         assert!(details["actual"].as_str().is_some(), "{value}");
+        assert_eq!(details["kind"], "input-bytes-exceeded", "{value}");
+        let outcome = outcome.expect("strict-read refusal outcome document");
+        super::cli_contract::assert_outcome_schema(&outcome);
+        let diagnostic_details = &outcome["diagnostics"][0]["details"];
+        assert_eq!(diagnostic_details, details, "{outcome}");
+        if let Some(path) = details.get("path") {
+            assert!(
+                path.as_str().is_some_and(|path| path.starts_with('/')),
+                "package pointer must remain an RFC 6901 path: {value}"
+            );
+        }
     }
-    let (exit, value) = run_with_read_storage_limit(directory, request, minimum);
+    let (exit, value, _) = run_with_read_storage_limit(directory, request, minimum);
     assert!(
         !has_read_storage_refusal(&value),
         "exact byte bound: {value}"
@@ -254,7 +278,8 @@ fn package_run_and_synthesis_honor_exact_strict_read_storage_bounds() {
     let package_run = json!({"models": [], "package": {"file": "package.json"},
         "call": {"function": "half", "arguments": []}});
     let run_minimum = minimum_read_storage_bound(|bound| {
-        let (_, value) = run_with_read_storage_limit(directory.path(), package_run.clone(), bound);
+        let (_, value, _) =
+            run_with_read_storage_limit(directory.path(), package_run.clone(), bound);
         has_read_storage_refusal(&value)
     });
     assert!(run_minimum > 0);
@@ -266,7 +291,7 @@ fn package_run_and_synthesis_honor_exact_strict_read_storage_bounds() {
     let synthesis = json!({"models": [], "package": {"file": "package.json"},
         "synthesis": {"declaration": "missing"}});
     let synthesis_minimum = minimum_read_storage_bound(|bound| {
-        let (_, value) = run_with_read_storage_limit(directory.path(), synthesis.clone(), bound);
+        let (_, value, _) = run_with_read_storage_limit(directory.path(), synthesis.clone(), bound);
         has_read_storage_refusal(&value)
     });
     assert!(synthesis_minimum > 0);
