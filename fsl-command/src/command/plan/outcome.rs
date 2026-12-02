@@ -371,7 +371,7 @@ mod tests {
                 )]));
                 run.document = Some(document);
                 let copied = crate::unique_json::Deep::new(run.document());
-                let value = copied.as_ref();
+                let value: &Value = &copied;
                 assert_eq!(value["status"], "passed");
                 for (mut value, leaf) in [
                     (&value["document"], Value::Null),
