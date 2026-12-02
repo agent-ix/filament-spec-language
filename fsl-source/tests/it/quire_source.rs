@@ -54,7 +54,6 @@ fn unavailable_quire_extraction_is_not_a_successful_empty_list() {
 fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
     let prefix = "# Ω original\n\n## Invariants\n\n";
     let valid = "### authored\n\n```filament\n  true\n```\n";
-    let obsolete = "### obsolete\n\n```quire\nfalse\n```\n";
     let original = source(&format!("{prefix}{valid}"));
     let fences = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
         .expect("exact Filament clause selected");
@@ -64,14 +63,28 @@ fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
     assert_eq!(fence.map.body().text(), "  true");
     assert_eq!(fence.map.body().identity().identity, "ix://example/runtime-rules/spec#authored");
     assert_eq!(fence.first_line, 8);
-    for text in [format!("{prefix}{obsolete}"), format!("{prefix}{valid}\n{obsolete}")] {
-        let original = source(&text);
-        let error = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
-            .expect_err("old-only and mixed obsolete tags must not produce an empty/partial success");
-        assert_eq!(error.code(), Code::InvalidModelBinding);
-        let extraction = error.extraction().expect("real Quire refusal retained");
-        assert!(extraction.diagnostics.iter().any(|diagnostic| diagnostic.code == "semantic.clause-language-invalid"));
-        assert_eq!(error.selection().body.identity, "ix://example/runtime-rules/spec#filament");
+    for language in ["quire", "fsl", "Filament", "QUIRE", "", "unknown", "acme:", ":tla", "acme:tla:extra"] {
+        let obsolete = format!("### obsolete\n\n```{language}\nfalse\n```\n");
+        for text in [format!("{prefix}{obsolete}"), format!("{prefix}{valid}\n{obsolete}")] {
+            let original = source(&text);
+            let error = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+                .expect_err("invalid-only and mixed tags must not produce an empty/partial success");
+            assert_eq!(error.code(), Code::InvalidModelBinding, "{language:?}");
+            let extraction = error.extraction().expect("real Quire refusal retained");
+            assert!(matches!(extraction.availability.state, fsl_source::AvailabilityState::Unavailable));
+            assert!(extraction.diagnostics.iter().any(|diagnostic| diagnostic.code.starts_with("semantic.clause-language-")), "{language:?}: {:?}", extraction.diagnostics);
+            assert_eq!(error.selection().body.identity, "ix://example/runtime-rules/spec#filament");
+        }
+    }
+    for language in ["ocl", "sysml", "fretish", "acme:tla", "ix:native"] {
+        let original = source(&format!("{prefix}### carried\n\n```{language}\nnot an expression (((\n```\n"));
+        assert!(extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+            .expect("admitted foreign clauses remain opaque").is_empty());
+    }
+    for language in ["text", "quire", "fsl", "Filament", "QUIRE", "", "unknown"] {
+        let original = source(&format!("# Original\n\n## Notes\n\n```{language}\nnonsemantic bytes\n```\n"));
+        assert!(extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+            .expect("Notes is outside semantic clause scope").is_empty());
     }
 }
 

@@ -460,13 +460,6 @@ pub fn extract_quire_fences(
             cause: Cause::Preflight(cause),
         }));
     }
-    // Other languages do not participate. Obsolete clause tags still reach
-    // Quire so an invalid language cannot become an empty successful selection.
-    if quire_rs::diagrams_from_content(original.text(), Some("filament")).is_empty()
-        && quire_rs::diagrams_from_content(original.text(), Some("quire")).is_empty()
-    {
-        return Ok(Vec::new());
-    }
     let extraction = extract_clauses(original.text(), context);
     if extraction.availability.state == AvailabilityState::Unavailable {
         return Err(Box::new(Error {
