@@ -54,12 +54,15 @@
 //! acceptance.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::{convert::Infallible, fmt, marker::PhantomData};
 
 use filament_exact::Cancel;
 use fsl_eval::fairness::{
     is_live, Constraint, EdgeLabel, FairnessError, Graph, Identity, Obligation, Strength, Vertex,
 };
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
+use serde_json::ser::{CompactFormatter, Formatter};
 
 use crate::certificate::closure::{
     CertificateRejection, ClosureCertificate, ProductStateRef, TemporalCertificateCheck,
@@ -69,7 +72,9 @@ use crate::proof_result::IncompleteCause;
 
 /// One component of a component certificate: its product states and the
 /// reason no fair accepting cycle stays inside it.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+/// Refinement traversal in `Clone`, `PartialEq` and `Debug` uses a heap
+/// stack; each state's own trait implementation remains the contract of `K`.
+#[derive(Eq, serde::Serialize)]
 pub struct Component<K = ProductStateRef> {
     /// The component's product states.
     pub states: Vec<K>,
@@ -91,9 +96,116 @@ impl ComponentCertificate {
     /// Deterministic ordered JSON bytes for comparing complete certificates.
     /// This representation is internal to certificate verification and is
     /// not a replay request schema.
+    #[implements("FR-356-AC-11", "FR-126-AC-18")]
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
+        let mut bytes = Vec::new();
+        let mut formatter = CompactFormatter;
+        formatter
+            .begin_object(&mut bytes)
+            .map_err(serde_json::Error::io)?;
+        ordered_key(&mut bytes, &mut formatter, "closure", true)?;
+        serde_json::to_writer(&mut bytes, &self.closure)?;
+        ordered_key(&mut bytes, &mut formatter, "components", false)?;
+        let mut pending = vec![Ordered::Components(&self.components)];
+        while let Some(step) = pending.pop() {
+            match step {
+                Ordered::Components(components) => {
+                    formatter
+                        .begin_array(&mut bytes)
+                        .map_err(serde_json::Error::io)?;
+                    pending.push(Ordered::EndArray);
+                    for (index, component) in components.iter().enumerate().rev() {
+                        pending.push(Ordered::Component(component));
+                        pending.push(Ordered::ArrayValue(index == 0));
+                    }
+                }
+                Ordered::ArrayValue(first) => formatter
+                    .begin_array_value(&mut bytes, first)
+                    .map_err(serde_json::Error::io)?,
+                Ordered::EndArray => formatter
+                    .end_array(&mut bytes)
+                    .map_err(serde_json::Error::io)?,
+                Ordered::EndObject => formatter
+                    .end_object(&mut bytes)
+                    .map_err(serde_json::Error::io)?,
+                Ordered::Component(component) => {
+                    formatter
+                        .begin_object(&mut bytes)
+                        .map_err(serde_json::Error::io)?;
+                    ordered_key(&mut bytes, &mut formatter, "states", true)?;
+                    serde_json::to_writer(&mut bytes, &component.states)?;
+                    ordered_key(&mut bytes, &mut formatter, "witness", false)?;
+                    pending.push(Ordered::EndObject);
+                    pending.push(Ordered::Witness(&component.witness));
+                }
+                Ordered::Witness(witness) => {
+                    formatter
+                        .begin_object(&mut bytes)
+                        .map_err(serde_json::Error::io)?;
+                    ordered_key(&mut bytes, &mut formatter, "kind", true)?;
+                    let kind = match witness {
+                        ComponentWitness::Trivial => "trivial",
+                        ComponentWitness::MissingAcceptance { .. } => "missing_acceptance",
+                        ComponentWitness::UnfairWeak { .. } => "unfair_weak",
+                        ComponentWitness::UnfairVisibility { .. } => "unfair_visibility",
+                        ComponentWitness::UnfairStrong { .. } => "unfair_strong",
+                    };
+                    serde_json::to_writer(&mut bytes, kind)?;
+                    pending.push(Ordered::EndObject);
+                    match witness {
+                        ComponentWitness::Trivial => {}
+                        ComponentWitness::MissingAcceptance { set } => {
+                            ordered_key(&mut bytes, &mut formatter, "set", false)?;
+                            serde_json::to_writer(&mut bytes, set)?;
+                        }
+                        ComponentWitness::UnfairWeak { constraint } => {
+                            ordered_key(&mut bytes, &mut formatter, "constraint", false)?;
+                            serde_json::to_writer(&mut bytes, constraint)?;
+                        }
+                        ComponentWitness::UnfairVisibility { constraints, sub }
+                        | ComponentWitness::UnfairStrong { constraints, sub } => {
+                            ordered_key(&mut bytes, &mut formatter, "constraints", false)?;
+                            serde_json::to_writer(&mut bytes, constraints)?;
+                            ordered_key(&mut bytes, &mut formatter, "sub", false)?;
+                            pending.push(Ordered::Components(sub));
+                        }
+                    }
+                }
+            }
+        }
+        formatter
+            .end_object(&mut bytes)
+            .map_err(serde_json::Error::io)?;
+        Ok(bytes)
     }
+}
+
+enum Ordered<'a> {
+    Components(&'a [Component]),
+    Component(&'a Component),
+    Witness(&'a ComponentWitness),
+    ArrayValue(bool),
+    EndArray,
+    EndObject,
+}
+
+#[implements("FR-356-AC-11", "FR-126-AC-18")]
+fn ordered_key(
+    bytes: &mut Vec<u8>,
+    formatter: &mut CompactFormatter,
+    key: &str,
+    first: bool,
+) -> Result<(), serde_json::Error> {
+    formatter
+        .begin_object_key(bytes, first)
+        .map_err(serde_json::Error::io)?;
+    serde_json::to_writer(&mut *bytes, key)?;
+    formatter
+        .end_object_key(bytes)
+        .map_err(serde_json::Error::io)?;
+    formatter
+        .begin_object_value(bytes)
+        .map_err(serde_json::Error::io)
 }
 
 /// A closure, component or SMT proof certificate carried by an EN-1 holding
@@ -107,7 +219,9 @@ pub enum ProofCertificate {
 }
 
 /// FR-339's component witness.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+/// Its traits walk nested components iteratively, apart from the generic
+/// Serde encoding, whose serializer controls the traversal protocol.
+#[derive(Eq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ComponentWitness<K = ProductStateRef> {
     /// One state with no edge to itself: the component holds no cycle.
@@ -143,6 +257,226 @@ pub enum ComponentWitness<K = ProductStateRef> {
         sub: Vec<Component<K>>,
     },
 }
+
+impl<K> ComponentWitness<K> {
+    #[implements("FR-356-AC-11")]
+    fn refinement(&self) -> &[Component<K>] {
+        match self {
+            Self::UnfairVisibility { sub, .. } | Self::UnfairStrong { sub, .. } => sub,
+            Self::Trivial | Self::MissingAcceptance { .. } | Self::UnfairWeak { .. } => &[],
+        }
+    }
+
+    #[implements("FR-356-AC-11")]
+    fn copied_head(&self) -> Self {
+        match self {
+            Self::Trivial => Self::Trivial,
+            Self::MissingAcceptance { set } => Self::MissingAcceptance { set: *set },
+            Self::UnfairWeak { constraint } => Self::UnfairWeak {
+                constraint: *constraint,
+            },
+            Self::UnfairVisibility { constraints, .. } => Self::UnfairVisibility {
+                constraints: constraints.clone(),
+                sub: Vec::new(),
+            },
+            Self::UnfairStrong { constraints, .. } => Self::UnfairStrong {
+                constraints: constraints.clone(),
+                sub: Vec::new(),
+            },
+        }
+    }
+
+    #[implements("FR-356-AC-11")]
+    fn same_head(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Trivial, Self::Trivial) => true,
+            (Self::MissingAcceptance { set: left }, Self::MissingAcceptance { set: right }) => {
+                left == right
+            }
+            (Self::UnfairWeak { constraint: left }, Self::UnfairWeak { constraint: right }) => {
+                left == right
+            }
+            (
+                Self::UnfairVisibility {
+                    constraints: left, ..
+                },
+                Self::UnfairVisibility {
+                    constraints: right, ..
+                },
+            )
+            | (
+                Self::UnfairStrong {
+                    constraints: left, ..
+                },
+                Self::UnfairStrong {
+                    constraints: right, ..
+                },
+            ) => left == right,
+            _ => false,
+        }
+    }
+}
+
+struct CopyComponents<K>(PhantomData<K>);
+
+impl<'a, K: Clone + 'a> Fold for CopyComponents<&'a K> {
+    type Node = &'a Component<K>;
+    type Frame = Component<K>;
+    type Out = Component<K>;
+    type Err = Infallible;
+
+    #[implements("FR-356-AC-11")]
+    fn enter(
+        &mut self,
+        node: Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<Self::Frame, Self::Out>, Infallible> {
+        let copied = Component {
+            states: node.states.clone(),
+            witness: node.witness.copied_head(),
+        };
+        kids.extend(node.witness.refinement());
+        Ok(Entered::Open(copied))
+    }
+
+    #[implements("FR-356-AC-11")]
+    fn exit(
+        &mut self,
+        mut node: Self::Frame,
+        kids: &mut [Self::Out],
+    ) -> Result<Self::Out, Infallible> {
+        if let ComponentWitness::UnfairVisibility { sub, .. }
+        | ComponentWitness::UnfairStrong { sub, .. } = &mut node.witness
+        {
+            sub.extend(kids.iter_mut().map(|kid| {
+                std::mem::replace(
+                    kid,
+                    Component {
+                        states: Vec::new(),
+                        witness: ComponentWitness::Trivial,
+                    },
+                )
+            }));
+        }
+        Ok(node)
+    }
+}
+
+impl<K: Clone> Clone for Component<K> {
+    #[implements("FR-356-AC-11")]
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut CopyComponents(PhantomData), self);
+        copy
+    }
+}
+
+impl<K: Clone> Clone for ComponentWitness<K> {
+    #[implements("FR-356-AC-11")]
+    fn clone(&self) -> Self {
+        let mut copy = self.copied_head();
+        if let Self::UnfairVisibility { sub, .. } | Self::UnfairStrong { sub, .. } = &mut copy {
+            sub.extend(self.refinement().iter().cloned());
+        }
+        copy
+    }
+}
+
+#[implements("FR-356-AC-11")]
+fn same_components<K: PartialEq>(left: &[Component<K>], right: &[Component<K>]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut pending: Vec<_> = left.iter().zip(right).rev().collect();
+    while let Some((left, right)) = pending.pop() {
+        if left.states != right.states || !left.witness.same_head(&right.witness) {
+            return false;
+        }
+        let left = left.witness.refinement();
+        let right = right.witness.refinement();
+        if left.len() != right.len() {
+            return false;
+        }
+        pending.extend(left.iter().zip(right).rev());
+    }
+    true
+}
+
+impl<K: PartialEq> PartialEq for Component<K> {
+    #[implements("FR-356-AC-11")]
+    fn eq(&self, other: &Self) -> bool {
+        same_components(std::slice::from_ref(self), std::slice::from_ref(other))
+    }
+}
+
+impl<K: PartialEq> PartialEq for ComponentWitness<K> {
+    #[implements("FR-356-AC-11")]
+    fn eq(&self, other: &Self) -> bool {
+        self.same_head(other) && same_components(self.refinement(), other.refinement())
+    }
+}
+
+enum Shown<'a, K> {
+    Component(&'a Component<K>),
+    Witness(&'a ComponentWitness<K>),
+}
+
+#[implements("FR-356-AC-11")]
+fn show_components<K: fmt::Debug>(f: &mut fmt::Formatter<'_>, root: Shown<'_, K>) -> fmt::Result {
+    debug_tree(f, root, |node| match node {
+        Shown::Component(component) => DebugNode::record(
+            "Component",
+            [
+                ("states", DebugField::Value(&component.states)),
+                (
+                    "witness",
+                    DebugField::Node(Shown::Witness(&component.witness)),
+                ),
+            ],
+        ),
+        Shown::Witness(witness) => match witness {
+            ComponentWitness::Trivial => DebugNode::unit("Trivial"),
+            ComponentWitness::MissingAcceptance { set } => {
+                DebugNode::record("MissingAcceptance", [("set", DebugField::Value(set))])
+            }
+            ComponentWitness::UnfairWeak { constraint } => DebugNode::record(
+                "UnfairWeak",
+                [("constraint", DebugField::Value(constraint))],
+            ),
+            ComponentWitness::UnfairVisibility { constraints, sub }
+            | ComponentWitness::UnfairStrong { constraints, sub } => DebugNode::record(
+                if matches!(witness, ComponentWitness::UnfairStrong { .. }) {
+                    "UnfairStrong"
+                } else {
+                    "UnfairVisibility"
+                },
+                [
+                    ("constraints", DebugField::Value(constraints)),
+                    (
+                        "sub",
+                        DebugField::Nodes(sub.iter().map(Shown::Component).collect()),
+                    ),
+                ],
+            ),
+        },
+    })
+}
+
+impl<K: fmt::Debug> fmt::Debug for Component<K> {
+    #[implements("FR-356-AC-11")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        show_components(f, Shown::Component(self))
+    }
+}
+
+impl<K: fmt::Debug> fmt::Debug for ComponentWitness<K> {
+    #[implements("FR-356-AC-11")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        show_components(f, Shown::Witness(self))
+    }
+}
+
+#[cfg(test)]
+mod stack_tests;
 
 /// Move the nested components of `witness` onto `out`.
 fn take_nested<K>(witness: &mut ComponentWitness<K>, out: &mut Vec<Component<K>>) {
