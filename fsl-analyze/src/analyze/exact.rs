@@ -610,6 +610,348 @@ fn is_unbounded_eventually_formula(formula: &fsl_semantics::check::CheckedTempor
     )
 }
 
+fn is_origin_bounded_always_formula(
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+) -> bool {
+    if !matches!(
+        &claim.activation,
+        fsl_semantics::check::ClaimActivation::Origin
+    ) || !claim.fairness.is_empty()
+    {
+        return false;
+    }
+    let fsl_semantics::check::ProbForm::Probability {
+        bound: Bound::AtLeast(_),
+        event:
+            Event::Formula {
+                formula,
+                timed_horizon: None,
+                ..
+            },
+    } = &claim.form
+    else {
+        return false;
+    };
+    let formula = formula.formula();
+    let Some(FormulaNode::Unary {
+        operator: UnaryTemporal::Always,
+        interval: Some(CheckedInterval::Steps(interval)),
+        operand,
+    }) = formula.nodes().get(formula.root().index())
+    else {
+        return false;
+    };
+    interval.lower() == 0
+        && matches!(
+            interval.upper(),
+            filament_semantic_value::bound::TemporalUpper::Finite(_)
+        )
+        && matches!(
+            formula.nodes().get(operand.index()),
+            Some(FormulaNode::Holds { .. })
+        )
+}
+
+struct EarlyBoundedRefutation<'a, 'p> {
+    simulation: &'a ModelSimulationRequest<'p>,
+    claim: &'a CheckedProbabilisticClaim,
+    product: &'a ProbProduct,
+    lower_product: &'a ProbProduct,
+    monitor: Option<fsl_eval::automaton::Monitor<fsl_eval::automaton::PropertyAutomaton>>,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'a>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &'a WorkScope,
+}
+
+/// Settle a bounded-always refutation from only represented rejecting paths
+/// of a partial product. The complete lower product selects one consistent
+/// scheduler; it is never used as the source of counterexample paths.
+#[implements("FR-203-AC-40")]
+fn try_early_bounded_always_refutation(
+    request: EarlyBoundedRefutation<'_, '_>,
+) -> Option<EngineReport> {
+    use crate::exact_probabilistic::{
+        decide_measure_exact, produce_partial_rejecting_witness, FhObjective, FhResult,
+        MonitorVerdict, ProductKind, WitnessError, WitnessScope,
+    };
+
+    let EarlyBoundedRefutation {
+        simulation,
+        claim,
+        product,
+        lower_product,
+        monitor,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        work,
+    } = request;
+    let ProbForm::Probability {
+        bound: Bound::AtLeast(threshold),
+        event: Event::Formula { formula, .. },
+    } = &claim.form
+    else {
+        return None;
+    };
+    let monitor = monitor?;
+
+    let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
+        Ok(system) => system,
+        Err(failure) => return Some(build_refusal(ProductRefusal::Admission(failure), subject)),
+    };
+    let checker = match check_subject(simulation, cancel) {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => {
+            return Some(build_refusal(ProductRefusal::Admission(failure), subject))
+        }
+        None => return Some(broken()),
+    };
+    let bindings = match claim_subject::claim_bindings(&system, claim) {
+        Ok(bindings) => bindings,
+        Err(error) => return Some(graph_failure_at_claim(error, limits, subject, Some(claim))),
+    };
+    // The existing checker API exposes one claim binding per witness. Keep
+    // this shortcut to the single-binding product shape it can represent.
+    if bindings.len() > 1 {
+        return None;
+    }
+
+    // A bounded monitor's decided states are its complete terminal values.
+    // The lower completion's synthetic reject sink is a solver device only.
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let mut budget = candidate::CandidateBudget::new(document_limits, work, cancel);
+    let mask_bytes = lower_product
+        .states
+        .len()
+        .saturating_mul(std::mem::size_of::<Option<Rational>>())
+        .saturating_add(product.states.len().saturating_mul(
+            2 * std::mem::size_of::<bool>() + std::mem::size_of::<Option<usize>>(),
+        ));
+    if let Err(error) = budget.reserve(mask_bytes) {
+        return Some(document_failure_at_claim(error, subject, claim));
+    }
+    for state in &product.states {
+        if let Err(issue) =
+            witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
+        {
+            return Some(settled(&issue, subject));
+        }
+        if state.pending.is_some() || state.accumulator.is_some() {
+            return None;
+        }
+    }
+    let mut terminal = vec![None; lower_product.states.len()];
+    for (state, verdict) in &lower_product.decided {
+        if let Err(issue) =
+            witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
+        {
+            return Some(settled(&issue, subject));
+        }
+        let Some(value) = terminal.get_mut(state.index()) else {
+            return Some(broken());
+        };
+        *value = Some(match verdict {
+            MonitorVerdict::Accept => Rational::from_integer(1_i64.into()),
+            MonitorVerdict::Reject => Rational::from_integer(0_i64.into()),
+        });
+    }
+    let policy = if product.kind == ProductKind::Dtmc {
+        vec![None; product.states.len()]
+    } else {
+        match decide_measure_exact(
+            lower_product,
+            &terminal,
+            FhObjective::Min,
+            limits.max_rational_bits,
+            &mut budget.meter,
+            &mut budget.retained,
+            document_limits.storage_bytes,
+        ) {
+            Ok(FhResult::Exact { policy, .. }) => policy,
+            Ok(FhResult::Bounds { .. } | FhResult::PrecisionBudget { .. }) => {
+                return Some(rational_bits_limit(limits, subject));
+            }
+            Err(crate::exact_probabilistic::QualifiedFhError::Accounting(error)) => {
+                return Some(document_failure_at_claim(
+                    ProbabilityDocumentError::Accounting(error),
+                    subject,
+                    claim,
+                ));
+            }
+            Err(crate::exact_probabilistic::QualifiedFhError::Storage { bound, actual }) => {
+                return Some(document_failure_at_claim(
+                    ProbabilityDocumentError::Limit {
+                        limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                        bound,
+                        actual,
+                    },
+                    subject,
+                    claim,
+                ));
+            }
+            Err(crate::exact_probabilistic::QualifiedFhError::RationalBits { bound, actual }) => {
+                return Some(document_failure_at_claim(
+                    ProbabilityDocumentError::Limit {
+                        limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
+                        bound,
+                        actual,
+                    },
+                    subject,
+                    claim,
+                ));
+            }
+            Err(crate::exact_probabilistic::QualifiedFhError::Graph(
+                crate::exact_probabilistic::FhError::Cancelled(cause),
+            )) => return Some(settled(&ExactProbBuildIssue::Cancelled(cause), subject)),
+            Err(crate::exact_probabilistic::QualifiedFhError::Graph(_)) => return None,
+        }
+    };
+    if policy.len() < product.states.len() {
+        return Some(broken());
+    }
+
+    let context = match claim_subject::monitor_context(
+        claim,
+        bindings.first().map(|binding| &binding.reference),
+    ) {
+        Ok(context) => context,
+        Err(error) => return Some(graph_failure_at_claim(error, limits, subject, Some(claim))),
+    };
+    let qualified_monitor = match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
+        &formula.formula().evaluator_view(),
+        &context,
+        monitor,
+        limits.model.max_automaton_states,
+    ) {
+        Ok(monitor) => monitor,
+        Err(error) => return Some(bounded_monitor_failure(error, subject, claim)),
+    };
+
+    let mut rejecting = vec![false; product.states.len()];
+    let mut stopped = vec![false; product.states.len()];
+    for (state, verdict) in &product.decided {
+        if let Err(issue) =
+            witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
+        {
+            return Some(settled(&issue, subject));
+        }
+        let (Some(reject), Some(stop)) = (
+            rejecting.get_mut(state.index()),
+            stopped.get_mut(state.index()),
+        ) else {
+            return Some(broken());
+        };
+        *reject = *verdict == MonitorVerdict::Reject;
+        *stop = true;
+    }
+    let past = Rational::from_integer(1_i64.into()).sub(threshold);
+    let mut producer_issue = None;
+    for (_, instance, initial) in &product.initial {
+        let binding = match instance.as_ref() {
+            Some(instance) => bindings
+                .iter()
+                .find(|binding| &binding.instance == instance),
+            None => bindings.first(),
+        };
+        if !bindings.is_empty() && binding.is_none() {
+            return Some(broken());
+        }
+        let reference = binding.map(|binding| &binding.reference);
+        let witness_monitor = &qualified_monitor;
+        let mut post_state_error = None;
+        let witness = {
+            let mut control = |charge: crate::exact_probabilistic::WitnessWork<'_>| {
+                let result = witness_payload_bytes(charge, &system, |state| {
+                    match keys::model_state_key(reference, &state.model, limits.document, cancel) {
+                        Ok(key) => Ok(key.as_bytes().len()),
+                        Err(error) => {
+                            post_state_error = Some(error);
+                            Err(Box::new(ExactProbBuildIssue::BrokenInvariant))
+                        }
+                    }
+                })
+                .and_then(|bytes| {
+                    witness_charge(
+                        &mut budget.meter,
+                        &mut budget.retained,
+                        bytes,
+                        limits,
+                        cancel,
+                    )
+                });
+                result.map_err(|issue| {
+                    producer_issue = Some(issue);
+                    WitnessError::InvalidState
+                })
+            };
+            produce_partial_rejecting_witness(
+                product,
+                lower_product,
+                &policy,
+                match &claim.scheduler {
+                    ProbScheduler::Every => WitnessScope::EveryScheduler,
+                    ProbScheduler::Workload(_) => WitnessScope::Workload,
+                },
+                *initial,
+                &rejecting,
+                &stopped,
+                &past,
+                limits,
+                &mut control,
+            )
+        };
+        if let Some(error) = post_state_error.take() {
+            return Some(document_failure_at_claim(error, subject, claim));
+        }
+        if let Some(issue) = producer_issue.take() {
+            return Some(settled(&issue, subject));
+        }
+        let witness = match witness {
+            Ok(Some(witness)) => witness,
+            Ok(None) => continue,
+            Err(WitnessError::Limit { limit, value }) => {
+                return Some(settled(
+                    &ExactProbBuildIssue::Limit { limit, value },
+                    subject,
+                ));
+            }
+            Err(_) => return None,
+        };
+        let report = replay_produced_witness(
+            &system,
+            &checker,
+            claim,
+            product,
+            witness,
+            *initial,
+            reference,
+            Some(witness_monitor),
+            limits,
+            cancel,
+            subject,
+            tamper,
+            budget.meter,
+            budget.retained,
+            work,
+        );
+        return match report {
+            EngineReport::Exact(report)
+                if matches!(
+                    *report,
+                    ExactReport::ReplayParity | ExactReport::ReplayRefused
+                ) =>
+            {
+                None
+            }
+            report => Some(report),
+        };
+    }
+    None
+}
+
 #[track_caller]
 fn broken() -> EngineReport {
     EngineReport::Refused(Refusal::Failed(BROKEN))
@@ -2955,6 +3297,24 @@ fn run(
                     }
                 )
             {
+                if is_origin_bounded_always_formula(claim) {
+                    if let Some(report) =
+                        try_early_bounded_always_refutation(EarlyBoundedRefutation {
+                            simulation: &simulation,
+                            claim,
+                            product: &product,
+                            lower_product: &lower_product,
+                            monitor,
+                            limits: &limits,
+                            cancel,
+                            subject,
+                            tamper: tamper_witness,
+                            work: &work,
+                        })
+                    {
+                        return report;
+                    }
+                }
                 return max_states_limit(&limits, subject);
             }
             (product, Some(lower_product), monitor)

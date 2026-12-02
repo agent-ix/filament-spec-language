@@ -1393,7 +1393,6 @@ fn every_scheduler_always_without_random_is_refuted() {
 /// A bounded `always` refutation needs enough independently replayed failure
 /// mass; one false path does not decide a probability threshold.
 #[trace("FR-203-AC-40")]
-#[ignore = "QSL-3913: bounded-always early path-set refutation is not implemented yet"]
 #[test]
 fn bounded_always_early_refutation_requires_replayed_path_mass() {
     const SINGLE_FAILURE: &str = "probabilistic Single using ev on M over (n: M::Node) \
