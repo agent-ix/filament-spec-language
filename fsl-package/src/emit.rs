@@ -12988,6 +12988,12 @@ fn holds_segment(
     id.path.iter().any(holds)
 }
 
+/// Maximum serialized dependency graph bytes retained by one emission. The
+/// `WireGraph` index is proportional to its checked-package graph document;
+/// limiting the combined source bytes therefore bounds retained graph memory
+/// independently of the number of dependencies.
+const MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES: u64 = 16 * 1024 * 1024;
+
 /// The nodes of a package's dependencies by their position in the graph of
 /// the dependency that holds them (FSpec FR-491): the form in which the
 /// package names an operand of a dependency's node, without holding a copy of
@@ -12996,13 +13002,38 @@ fn holds_segment(
 struct ForeignNodes {
     positions: HashMap<NodeKey, Vec<(Box<str>, u64)>>,
     graphs: BTreeMap<fsl_semantics::library::LibraryName, fsl_semantics::check::wire_id::WireGraph>,
+    graph_source_bytes: u64,
+    graph_cache_limit: u64,
 }
 
 impl ForeignNodes {
+    /// Retain a parsed graph only while the aggregate encoded graph size
+    /// stays within this emission's cache budget.
+    fn retain_graph(
+        &mut self,
+        identity: fsl_semantics::library::LibraryName,
+        graph: fsl_semantics::check::wire_id::WireGraph,
+        graph_source_bytes: u64,
+    ) -> bool {
+        if graph_source_bytes
+            > self
+                .graph_cache_limit
+                .saturating_sub(self.graph_source_bytes)
+        {
+            return false;
+        }
+        self.graph_source_bytes += graph_source_bytes;
+        self.graphs.insert(identity, graph);
+        true
+    }
+
     /// Positions for dependency nodes used by compositions. Refinement wire
     /// graphs are loaded lazily and kept only when a refinement uses them.
     fn of(package: &CheckedPackage, limits: EmitLimits) -> Result<Self, EmitRefusal> {
-        let mut foreign = Self::default();
+        let mut foreign = Self {
+            graph_cache_limit: limits.output_bytes.min(MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES),
+            ..Self::default()
+        };
         if package.graph().compositions().is_empty() {
             return Ok(foreign);
         }
@@ -13080,11 +13111,16 @@ impl ForeignNodes {
                 Some(linked) => linked?,
                 None => emit_checked(dependency, limits)?,
             };
-            let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
-                emission.package().bytes(),
-            )
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
-            self.graphs.insert(identity.clone(), graph);
+            let graph_bytes = emission.package().bytes();
+            let graph_source_bytes =
+                u64::try_from(graph_bytes.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(graph_bytes)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            let wire_id = graph
+                .wire_id(key)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            self.retain_graph(identity.clone(), graph, graph_source_bytes);
+            return Ok(wire_id);
         }
         self.graphs
             .get(identity)

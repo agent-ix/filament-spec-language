@@ -1302,7 +1302,7 @@ fn dependency_positions_are_deterministic_and_component_context_aware() {
             key.clone(),
             vec![("test/z-owner".into(), 4), ("test/a-owner".into(), 2)],
         )]),
-        graphs: std::collections::BTreeMap::new(),
+        ..ForeignNodes::default()
     };
     assert_eq!(
         foreign.position(&key, None),
@@ -1328,6 +1328,25 @@ fn dependency_positions_are_deterministic_and_component_context_aware() {
         }),
         "a missing preferred owner falls back to the least direct dependency"
     );
+}
+
+/// Dependency wire graphs are cached only while their combined source size
+/// stays within the per-emission retention budget.
+#[trace("FSpec-FR-322-AC-137")]
+#[test]
+fn dependency_wire_graph_cache_respects_aggregate_source_byte_budget() {
+    let mut foreign = ForeignNodes {
+        graph_cache_limit: 5,
+        ..ForeignNodes::default()
+    };
+    let first = LibraryName::new("test/first").expect("dependency identity");
+    let second = LibraryName::new("test/second").expect("dependency identity");
+
+    assert!(foreign.retain_graph(first.clone(), WireGraph::default(), 3));
+    assert!(!foreign.retain_graph(second, WireGraph::default(), 3));
+    assert_eq!(foreign.graph_source_bytes, 3);
+    assert_eq!(foreign.graphs.len(), 1);
+    assert!(foreign.graphs.contains_key(&first));
 }
 
 /// A component clause's structural key can contain a type operand reached
@@ -1464,7 +1483,7 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
             operand,
             vec![("test/dependency".into(), 0)],
         )]),
-        graphs: std::collections::BTreeMap::new(),
+        ..ForeignNodes::default()
     };
     let refusal = write_index_segments(
         IndexSegmentInput {
