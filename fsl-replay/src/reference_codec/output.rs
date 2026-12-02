@@ -317,6 +317,7 @@ mod tests {
 
     #[test]
     #[trace("FR-940-AC-61", "FR-267-AC-32")]
+    #[trace("FSpec-FR-181-AC-21")]
     fn backend_output_uses_explicit_identity_conventions_and_identity_only_inspection() {
         crate::reference_codec::tests::with_carrier_codec(|codec| {
             let mut native = native_reference(codec);
@@ -337,8 +338,8 @@ mod tests {
                 .unwrap();
             assert_eq!(text["identity"], "36313632");
             assert_eq!(wire["identity"], "6162");
-            assert!(wire["object_type"].get("path").is_some());
-            assert!(native["object_type"].get("original").is_some());
+            assert_eq!(text["object_type"], native["object_type"]);
+            assert_eq!(wire["object_type"], native["object_type"]);
             assert_eq!(
                 scope
                     .encode_output(&wire, ReferenceOutputKind::BackendValue)
@@ -357,10 +358,12 @@ mod tests {
 
     #[test]
     #[trace("FR-940-AC-61", "FR-277-AC-14")]
+    #[trace("FSpec-FR-181-AC-21")]
     fn analysis_output_converts_typed_slots_and_preserves_opaque_metadata() {
         crate::reference_codec::tests::with_carrier_codec(|codec| {
             let mut reference = native_reference(codec);
             reference["identity"] = "6162".into();
+            let effective_type = reference["object_type"].clone();
             let opaque = json!({"type": "reference", "identity": "not a runtime reference"});
             let input = json!({"kind": "formula", "over_binding": reference,
                 "prefix": [{"transition": {"type": "transition", "operation": "tick",
@@ -389,10 +392,7 @@ mod tests {
                 &actual["prefix"][0]["transition"]["receiver"],
                 &actual["prefix"][0]["transition"]["arguments"][1]["value"],
             ] {
-                assert!(
-                    reference["object_type"].get("path").is_some(),
-                    "{reference}"
-                );
+                assert_eq!(reference["object_type"], effective_type, "{reference}");
                 assert_eq!(reference["identity"], "6162");
             }
             let expected =
@@ -441,10 +441,12 @@ mod tests {
 
     #[test]
     #[trace("FR-940-AC-61", "FR-277-AC-14")]
+    #[trace("FSpec-FR-181-AC-21")]
     fn proof_basis_converts_all_entry_references_under_one_carrier_limit() {
         crate::reference_codec::tests::with_carrier_codec(|codec| {
             let mut reference = native_reference(codec);
             reference["identity"] = "6162".into();
+            let effective_type = reference["object_type"].clone();
             let cancel = Cancel::new();
             for kind in ["exact-value", "value-bounds"] {
                 let entry_value = if kind == "exact-value" {
@@ -476,7 +478,7 @@ mod tests {
                     &output.form()["entries"][0]["binding"],
                     &output.form()["entries"][1]["instance"],
                 ] {
-                    assert!(slot["object_type"].get("path").is_some(), "{slot}");
+                    assert_eq!(slot["object_type"], effective_type, "{slot}");
                     assert_eq!(slot["identity"], "6162");
                 }
                 let bytes = u64::try_from(
@@ -508,10 +510,12 @@ mod tests {
 
     #[test]
     #[trace("FR-940-AC-61", "FR-277-AC-14")]
+    #[trace("FSpec-FR-181-AC-21")]
     fn simulation_and_task_carriers_convert_typed_steps_and_keep_opaque_states() {
         crate::reference_codec::tests::with_carrier_codec(|codec| {
             let mut reference = native_reference(codec);
             reference["identity"] = "6162".into();
+            let effective_type = reference["object_type"].clone();
             let transition = json!({"type": "transition", "operation": "tick",
                 "receiver": reference, "arguments": []});
             let state = json!({"type": "reference", "identity": "opaque state payload"});
@@ -537,7 +541,7 @@ mod tests {
                 &item["traces"][0]["steps"][0]["transition"]["receiver"],
                 &item["findings"][0]["self"],
             ] {
-                assert!(reference["object_type"]["path"].is_array(), "{reference}");
+                assert_eq!(reference["object_type"], effective_type, "{reference}");
                 assert_eq!(reference["identity"], "6162");
             }
             let task_step = json!({"type": "task-transition", "action": "release",
@@ -552,7 +556,7 @@ mod tests {
             for arm in ["release", "source_transition"] {
                 let reference =
                     &output["counterexample"]["prefix"][0]["transition"][arm]["receiver"];
-                assert!(reference["object_type"]["path"].is_array(), "{reference}");
+                assert_eq!(reference["object_type"], effective_type, "{reference}");
                 assert_eq!(reference["identity"], "6162");
             }
         });

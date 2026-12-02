@@ -165,15 +165,16 @@ pub(super) fn canonical_argument_reference(type_identity: &str, key: &str) -> Va
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let object_type = json!({
+    let universe = json!({
         "package": PACKAGE,
         "path": ["model", "object_type", type_identity],
         "ordinal": 0
     });
     json!({
         "type": "reference",
-        "universe": object_type.clone(),
-        "object_type": object_type,
+        "universe": universe,
+        "object_type": {"owner_effective_type": null,
+            "original": {"package": PACKAGE, "node": type_identity}},
         "identity": identity
     })
 }
