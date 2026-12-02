@@ -36,15 +36,16 @@ fn phase_clock_document() -> Vec<u8> {
     let mut document: Value =
         serde_json::from_slice(&crate::timed_world::document(&[], &[("arm", &["p"])]))
             .expect("domain document");
-    document["constructs"]
+    let value_type = document["constructs"]
         .as_array_mut()
         .expect("constructs")
-        .push(json!({
-            "kind": {"module": crate::timed_world::PACKAGE, "name": "variant_type"},
-            "moduleVersion": "1.0.0",
-            "construct": {"identity": "none", "shape": "enumeration",
-                "members": {"variants": "required"}, "meaning": meaning::VARIANT_TYPE},
-        }));
+        .iter_mut()
+        .find(|construct| construct["kind"]["name"] == "value_type")
+        .expect("value type construct");
+    value_type["kind"]["name"] = json!("variant_type");
+    value_type["construct"]["shape"] = json!("enumeration");
+    value_type["construct"]["members"] = json!({"variants": "required"});
+    value_type["construct"]["meaning"] = json!(meaning::VARIANT_TYPE);
     document["types"][0] = crate::timed_world::wire_type(
         &phase,
         "variant_type",
