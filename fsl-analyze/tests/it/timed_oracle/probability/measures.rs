@@ -67,7 +67,7 @@ fn row_3447_accumulate_concrete_rewards_hand() {
     assert_hand(&accumulate(3));
 }
 
-#[trace("FSpec-FR-421-AC-8", "FSpec-FR-407-AC-23")]
+#[trace("FSpec-FR-407-AC-23")]
 #[test]
 fn row_3447_accumulate_concrete_rewards_routes() {
     assert_routes(&accumulate(4));
@@ -80,7 +80,7 @@ fn row_3447_reward_fraction_concrete_rewards_hand() {
     assert_hand(&reward_fraction("0.25", ratio(1, 4)));
 }
 
-#[trace("FSpec-FR-421-AC-8", "FR-254-AC-5")]
+#[trace("FSpec-FR-407-AC-22", "FR-254-AC-5")]
 #[test]
 fn row_3447_reward_fraction_concrete_rewards_routes() {
     assert_routes(&reward_fraction("0.25", ratio(1, 4)));
@@ -95,7 +95,7 @@ fn row_3447_delay_fraction_concrete_stamps_hand() {
     assert_hand(&delay_fraction("0.5", half()));
 }
 
-#[trace("FSpec-FR-421-AC-8", "FSpec-FR-407-AC-20")]
+#[trace("FSpec-FR-407-AC-20")]
 #[test]
 fn row_3447_delay_fraction_concrete_stamps_routes() {
     assert_routes(&delay_fraction("0.5", half()));
