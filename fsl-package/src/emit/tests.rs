@@ -72,6 +72,7 @@ mod guarantee;
 mod hybrid;
 mod hyper_clause;
 mod identity_budget;
+mod index_identity;
 mod inventory_ceilings;
 mod large_cycle;
 mod let_binder;
