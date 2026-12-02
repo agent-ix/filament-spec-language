@@ -1514,6 +1514,60 @@ fn items_take_the_most_severe_exit_and_their_own_budgets() {
     }
 }
 
+/// FR-651-AC-4: `accounting` set to exactly the units one `seven` call
+/// consumes completes `seven` in both of two identical items, and one unit
+/// fewer leaves the first item incomplete. The consumed units are found by
+/// bisecting `work_units` between a bound that stops the call and one that
+/// completes it, so no count is hard-coded.
+#[test]
+#[trace("TC-1711", "FR-651-AC-4")]
+fn items_complete_with_exactly_the_units_one_call_consumes() {
+    let directory = tempfile::tempdir().unwrap();
+    write_cases(directory.path());
+    extend_unit(
+        directory.path(),
+        "function seven using v(): Int[0, 9] pure { 7 }\n",
+    );
+    let seven = json!({"call": {"function": "seven", "arguments": []}});
+    let kinds = |units: u64| {
+        let output = request(
+            directory.path(),
+            "items",
+            json!({"observations": observations(), "accounting": {"work_units": units},
+                "selections": [seven.clone(), seven.clone()]}),
+        );
+        let document = items_document(&output);
+        document["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                item["result"]["outcome"]["kind"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let completes = |units: u64| kinds(units).iter().all(|kind| kind == "completed");
+    let (mut stops, mut completes_at) = (0_u64, 1000_u64);
+    assert!(!completes(stops), "zero units stop the call");
+    assert!(completes(completes_at), "a thousand units complete it");
+    while completes_at - stops > 1 {
+        let middle = stops + (completes_at - stops) / 2;
+        if completes(middle) {
+            completes_at = middle;
+        } else {
+            stops = middle;
+        }
+    }
+    let just_enough = completes_at;
+    assert!(just_enough > 0);
+    assert_eq!(kinds(just_enough), ["completed", "completed"]);
+    let short = kinds(just_enough - 1);
+    assert_eq!(short[0], "incomplete", "{short:?}");
+}
+
 /// FR-652-AC-1: a `context` selection is read and reaches FR-106 admission,
 /// which refuses an object invariant selected by `Context` (FR-106-AC-46).
 #[test]
