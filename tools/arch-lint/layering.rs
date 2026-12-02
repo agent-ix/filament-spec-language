@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -38,6 +39,7 @@ fn invalid(message: impl Into<Box<str>>) -> Error {
 
 impl Policy {
     /// Parse and validate policy structure and target references.
+    #[implements("FR-059-AC-13")]
     pub fn parse(text: &str) -> Result<Self> {
         let policy: Self = toml::from_str(text)
             .map_err(|error| invalid(format!("invalid layering policy: {error}")))?;
@@ -121,6 +123,7 @@ impl Policy {
     }
 
     /// Read the authoritative policy beneath a repository root.
+    #[implements("FR-059-AC-13")]
     pub fn load(root: &Path) -> Result<Self> {
         let path = root.join("spec/architecture/layering.toml");
         let text = fs::read_to_string(&path).map_err(|error| Error::io(&path, error))?;
@@ -128,6 +131,7 @@ impl Policy {
     }
 
     /// Qualified-core package names, shared by direction and ambient checks.
+    #[implements("FR-059-AC-12")]
     pub fn core_crates(&self) -> impl Iterator<Item = &str> {
         self.packages
             .iter()
@@ -143,6 +147,7 @@ impl Policy {
                 .any(|prefix| name.starts_with(prefix))
     }
 
+    #[implements("FR-059-AC-12", "FR-059-AC-14", "FR-059-AC-15")]
     fn check(&self, metadata: &Value) -> Result<Vec<String>> {
         let malformed = || Error::new(Code::InvalidMetadata, "unexpected cargo metadata shape");
         let packages = metadata["packages"].as_array().ok_or_else(malformed)?;
@@ -237,6 +242,7 @@ impl Policy {
 }
 
 /// Inspect declarations without resolving a platform or feature selection.
+#[implements("FR-059-AC-12")]
 pub fn run(root: &Path) -> Result<(String, bool)> {
     let policy = Policy::load(root)?;
     let manifest = root.join("Cargo.toml");

@@ -30,6 +30,7 @@ use std::{
 };
 
 use error::{Code, Error, Result};
+use ix_trace_rs::implements;
 
 fn usage() -> Error {
     Error::new(
@@ -256,6 +257,7 @@ fn run_api_surface(mut args: Vec<String>) -> Result<(String, bool)> {
     Ok((summary, all_passed))
 }
 
+#[implements("FR-284-AC-1", "FR-284-AC-4")]
 fn run_qualified_core(mut args: Vec<String>) -> Result<(String, bool)> {
     let fsl = require(&mut args, "--fsl")?;
     if !args.is_empty() {

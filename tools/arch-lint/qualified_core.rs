@@ -321,6 +321,7 @@ fn backend_or_driver(package: &Package) -> Option<Offence> {
 }
 
 /// The full rule under a core crate (FR-284).
+#[implements("FR-284-AC-1")]
 fn core_offence(package: &Package, policy: &Policy) -> Option<Offence> {
     let name = package.name.as_str();
     if policy.core_crates().any(|core| core == name) && package.workspace_member {
@@ -385,6 +386,7 @@ fn chain(
 /// refuses and recording it, with the chain it was reached through. With
 /// `fcd`, [`FCD_LIFT_CLAP`]'s edges are applied before any package is
 /// marked seen, so they hold whatever order the walk finds them in.
+#[implements("FR-284-AC-1")]
 fn walk(
     graph: &DepGraph,
     start: usize,
@@ -430,6 +432,7 @@ fn walk(
 /// crate, and the CG, RT and driver rule under every other workspace
 /// member (FR-280-AC-3). A core crate absent from the graph is a usage
 /// error: the check never passes over a tree it did not see.
+#[implements("FR-284-AC-1")]
 pub(crate) fn check_direction(graph: &DepGraph, policy: &Policy) -> Result<Vec<DirectionFinding>> {
     let mut findings = BTreeSet::new();
     for core in policy.core_crates() {
