@@ -9,11 +9,12 @@
 //! `["workload-resolve",schedule,delay]` and
 //! `["free-delays",[[given,free],...]]`, written and read as RFC 8785 JCS
 //! octets through `quire-canonical`. Parsing is syntactic only: it checks the
-//! octets, the tag, the members, the decimal delays or class deltas and the schedule order
-//! inside each row, and names schedules by their canonical bytes. Whether a
-//! body is an enabled choice at a state is the checker's: [`FreeDelaysRace`]
-//! admits a `FreeDelays` body against the race the checker rederived, and
-//! every refusal is `invalid_runtime_input`/`invalid-value`.
+//! octets, the tag, the members, the decimal delays or class deltas and the
+//! schedule order inside each row, and names schedules by their canonical
+//! bytes. Whether a body is an enabled choice at a state is the checker's:
+//! [`FreeDelaysRace`] admits digital ticks against its rederived race; the
+//! region checker independently reconstructs class choices. Every body
+//! refusal is `invalid_runtime_input`/`invalid-value`.
 
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
@@ -47,6 +48,8 @@ pub struct FreeDelayRow {
 
 /// A free delay on the document's route: an integer tick on the digital
 /// route, or a symbolic class of the region race chain.
+/// Ticks encode as unsigned decimal strings; classes encode as an object
+/// with `steps` and `rank`, each an unsigned decimal string.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum FreeDelay {
     /// Integer digital units.
