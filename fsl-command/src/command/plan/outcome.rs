@@ -138,6 +138,7 @@ pub struct PlanRunOutcome {
 }
 
 impl Drop for PlanRunOutcome {
+    #[implements("FR-356-AC-14")]
     fn drop(&mut self) {
         if let Some(document) = self.document.take() {
             fsl_foundation::node_wire::discard_node_json(document);
@@ -146,6 +147,7 @@ impl Drop for PlanRunOutcome {
 }
 
 impl Drop for StepDisposition {
+    #[implements("FR-356-AC-14")]
     fn drop(&mut self) {
         if let Some(result) = self.result.take() {
             fsl_foundation::node_wire::discard_node_json(result);

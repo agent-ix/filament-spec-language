@@ -171,6 +171,7 @@ impl NativeResult {
 }
 
 impl Drop for NativeResult {
+    #[implements("FR-356-AC-14")]
     fn drop(&mut self) {
         fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
     }
