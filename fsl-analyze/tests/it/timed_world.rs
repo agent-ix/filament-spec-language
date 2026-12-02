@@ -239,6 +239,31 @@ pub(crate) const DENSE: &str = "dimension Time;\nunit s : Time = rational(1, 1);
 
 /// Original immutable PM-2 shares, with an independent current activation draw.
 pub(crate) fn general_original_share_world(each: bool, lower: &str, upper: &str) -> World {
+    general_share_world(
+        each,
+        "self.x = 1 ms",
+        "delay M::Call::a ~ discrete { 1 ms: 1 };\ndelay M::Call::b ~ discrete { 1 ms: 1 };\n",
+        lower,
+        upper,
+    )
+}
+
+/// The same original shares with free point proposals or a real open choice.
+pub(crate) fn general_free_share_world(open: bool, lower: &str, upper: &str) -> World {
+    general_share_world(
+        false,
+        if open {
+            "self.x > 0 ms"
+        } else {
+            "self.x = 1 ms"
+        },
+        "",
+        lower,
+        upper,
+    )
+}
+
+fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper: &str) -> World {
     let mut package: Json = serde_json::from_slice(&document(
         &["x"],
         &[("a", &["late", "retried"]), ("b", &["phase", "inflight"])],
@@ -264,18 +289,17 @@ pub(crate) fn general_original_share_world(each: bool, lower: &str, upper: &str)
     };
     let body = format!(
         "{}\
-         pre A using v on M::Call::a {{ self.phase = 0 and self.x = 1 ms and \
+         pre A using v on M::Call::a {{ self.phase = 0 and {guard} and \
          (if which then not self.retried else not self.late) }}\n\
          post TookA using v on M::Call::a {{ \
          self.late = (pre(self.late) or not which) and \
          self.retried = (pre(self.retried) or which) }}\n\
-         pre B using v on M::Call::b {{ self.phase = 0 and self.x = 1 ms }}\n\
+         pre B using v on M::Call::b {{ self.phase = 0 and {guard} }}\n\
          post TookB using v on M::Call::b {{ \
          self.phase = (if activate then 1 else 2) and \
          self.inflight = (self.late and self.retried) }}\n\
          random M::Call::b(activate) ~ {{ true: 1, false: 1 }};\n\
-         delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-         delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+         {delays}\
          workload Shares on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
          time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
          probabilistic Lower using inf on M over (c: M::Call) under Shares {activation} {{ \

@@ -506,12 +506,13 @@ impl SourceGraph {
                     admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
                 )
             })?;
+        let delay_class =
+            super::super::route::delay_class_with_admission(system, claim, &mut admission)?;
         if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
-            || system.input().probabilistic.delays().iter().any(|delay| {
-                claim
-                    .subject
-                    .owns_operation(delay.operation().model(), delay.operation().key())
-            })
+            || !matches!(
+                delay_class,
+                Some(fsl_eval::simulation::model::DelayClass::Free)
+            )
         {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.span,
@@ -1254,14 +1255,17 @@ mod source_admission_tests {
             &cancel,
         );
         assert!(
-            matches!(&result, Err(ProductRefusal::Expansion(
-                fsl_eval::simulation::ExpansionStop {
-                    limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                        LimitKind::IntegerBits,
-                    )),
-                    ..
-                }
-            ))),
+            matches!(
+                &result,
+                Err(ProductRefusal::Expansion(
+                    fsl_eval::simulation::ExpansionStop {
+                        limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
+                            LimitKind::IntegerBits,
+                        )),
+                        ..
+                    }
+                ))
+            ),
             "the original guard expansion must retain its scalar stop: {:?}",
             result.as_ref().err(),
         );

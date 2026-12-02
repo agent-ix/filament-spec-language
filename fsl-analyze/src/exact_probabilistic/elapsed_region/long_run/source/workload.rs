@@ -11,8 +11,8 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
-    /// A physical point window fixes one proposal time. Region/corner
-    /// alternatives alone do not introduce an original scheduler choice.
+    /// Independent legal proposal times must coincide at the same Ready
+    /// valuation. Region/corner multiplicity alone establishes no choice.
     #[implements("FR-204-AC-10", "FR-204-AC-11", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     pub(super) fn note_workload_delays(
         &mut self,
@@ -24,6 +24,7 @@ where
         }
         let windows = self.current_windows(ready)?;
         let model = Rc::clone(&self.source.positions[ready].model);
+        let geometry = self.cloned_geometry(ready)?;
         let urgent = self.timed.is_urgent(&model)?;
         let idle = !has_given && self.timed.is_quiescent(&model)?;
         for window in windows {
@@ -31,28 +32,21 @@ where
             if self.given_operation(&window.identity.operation)? {
                 continue;
             }
-            if idle || (!urgent && window.regions.len() > 1) {
+            if idle {
                 self.source.residual_choice = true;
                 break;
             }
             if urgent {
                 continue;
             }
-            for region in window.regions {
-                self.reserve(
-                    region
-                        .caps()
-                        .len()
-                        .saturating_mul(std::mem::size_of::<fsl_replay::ClockPlace>()),
-                )?;
-                if !region
-                    .places()
-                    .iter()
-                    .any(|place| matches!(place, fsl_replay::ClockPlace::Integer(_)))
-                {
-                    self.source.residual_choice = true;
-                    return Ok(());
-                }
+            if law_cell::has_distinct_proposals(
+                &geometry,
+                &window.regions,
+                self.limits.scalar_bits,
+                &mut self.admission,
+            )? {
+                self.source.residual_choice = true;
+                return Ok(());
             }
         }
         Ok(())
@@ -217,6 +211,39 @@ mod tests {
             ">= rational(1, 10)",
             "<= rational(1, 4)",
         );
+        let sixth = Rational::new(1_u64.into(), 6_u64.into()).unwrap();
+        check_original_shares(world, false, [sixth.clone(), sixth]);
+    }
+
+    #[trace("FR-204-AC-11", "FR-204-AC-20", "FR-921-AC-33")]
+    #[test]
+    fn native_workload_point_proposals_and_open_free_choices_have_distinct_objectives() {
+        let sixth = Rational::new(1_u64.into(), 6_u64.into()).unwrap();
+        check_original_shares(
+            crate::timed_world::general_free_share_world(
+                false,
+                ">= rational(1, 10)",
+                "<= rational(1, 4)",
+            ),
+            false,
+            [sixth.clone(), sixth],
+        );
+        check_original_shares(
+            crate::timed_world::general_free_share_world(
+                true,
+                ">= rational(1, 10)",
+                "<= rational(3, 4)",
+            ),
+            true,
+            [zero(), one()],
+        );
+    }
+
+    fn check_original_shares(
+        world: crate::timed_world::World,
+        residual: bool,
+        values: [Rational; 2],
+    ) {
         let original = world.system();
         let cancel = Cancel::new();
         let work = filament_exact::WorkScope::new(original.meter_limits());
@@ -260,9 +287,9 @@ mod tests {
             admission,
         )
         .unwrap();
-        assert!(
-            !source.residual_choice,
-            "Given laws leave no original scheduler choice"
+        assert_eq!(
+            source.residual_choice, residual,
+            "original proposal freedom determines the objective"
         );
         assert!(
             source.dead.is_empty(),
@@ -308,10 +335,13 @@ mod tests {
             .iter()
             .map(|labels| labels[0])
             .collect::<Vec<_>>();
-        for objective in [
+        for (objective, value) in [
             crate::exact_probabilistic::UnboundedObjective::Min,
             crate::exact_probabilistic::UnboundedObjective::Max,
-        ] {
+        ]
+        .into_iter()
+        .zip(values)
+        {
             let solution = crate::exact_probabilistic::decide_general_delay_long_run_mdp(
                 &source.product,
                 &predicate,
@@ -324,9 +354,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 solution.values[source.product.initial[0].2.index()],
-                crate::exact_probabilistic::ExtRational::Finite(
-                    Rational::new(1_u64.into(), 6_u64.into()).unwrap()
-                )
+                crate::exact_probabilistic::ExtRational::Finite(value)
             );
         }
     }

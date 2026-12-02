@@ -23,6 +23,119 @@ pub(super) struct Proposal<'a> {
     pub(super) given: Option<u64>,
 }
 
+/// Two independent legal proposal times share the same original Ready
+/// valuation. Only equality throughout every nonempty joint cell establishes
+/// uniqueness; disjoint Ready domains introduce no scheduler choice.
+#[implements("FR-204-AC-10", "FR-204-AC-11", "FR-204-AC-45")]
+pub(super) fn has_distinct_proposals(
+    ready: &Geometry,
+    windows: &[Region],
+    scalar_bits: u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    let count = ready.live.len();
+    if ready.region.caps().len() != count {
+        return Err(ProbabilityDocumentError::MalformedMember("clocks"));
+    }
+    let first = count
+        .checked_add(2)
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    let second = first
+        .checked_add(1)
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    let dimensions = second
+        .checked_add(1)
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    for (index, left) in windows.iter().enumerate() {
+        for right in &windows[index..] {
+            reserve_relation(dimensions, scalar_bits, admission)?;
+            let mut origins = Vec::with_capacity(count + 1);
+            origins.extend((0..count).map(|at| Some(at + 2)));
+            let mut joint = Dbm::universe(dimensions);
+            intersect_actual_region(
+                &mut joint,
+                &ready.region,
+                1,
+                &origins,
+                scalar_bits,
+                admission,
+            )?;
+            for now in [first, second] {
+                intersect_bound(
+                    &mut joint,
+                    1,
+                    now,
+                    Bound::le(0.into()),
+                    scalar_bits,
+                    admission,
+                )?;
+            }
+            intersect_proposal_region(
+                &mut joint,
+                left,
+                first,
+                1,
+                &mut origins,
+                scalar_bits,
+                admission,
+            )?;
+            intersect_proposal_region(
+                &mut joint,
+                right,
+                second,
+                1,
+                &mut origins,
+                scalar_bits,
+                admission,
+            )?;
+            if joint.is_empty() {
+                continue;
+            }
+            admission
+                .work(2)
+                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            let equal = [(first, second), (second, first)]
+                .into_iter()
+                .all(|(from, to)| {
+                    matches!(joint.bound(from, to), Ok(Bound::Finite { value, strict: false })
+                    if value.sign() == num_bigint::Sign::NoSign)
+                });
+            if !equal {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
+fn reserve_relation(
+    dimensions: usize,
+    scalar_bits: u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    let bytes_per_bound = usize::try_from(scalar_bits.div_ceil(8))
+        .ok()
+        .and_then(|value| value.checked_add(std::mem::size_of::<Bound>()))
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    let bytes = dimensions
+        .checked_mul(dimensions)
+        .and_then(|value| value.checked_mul(bytes_per_bound))
+        .and_then(|value| value.checked_mul(3))
+        .and_then(|value| {
+            dimensions
+                .checked_mul(std::mem::size_of::<Option<usize>>())?
+                .checked_add(value)
+        })
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    admission
+        .work(u64::try_from(dimensions).unwrap_or(u64::MAX))
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+    admission
+        .reserve(bytes)
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))
+}
+
 /// Establish one joint strict assignment cell. The original source and all
 /// proposal regions use the same unchanged physical origin family. COMMIT,
 /// when present, has the source timestamp as its origin.
@@ -51,26 +164,7 @@ pub(super) fn strict(
     // The original DBM, its closure and its endpoint intersection coexist.
     // Reserve before constructing any of them, using the caller's existing
     // storage prefix and scalar ceiling.
-    let bytes_per_bound = usize::try_from(scalar_bits.div_ceil(8))
-        .ok()
-        .and_then(|value| value.checked_add(std::mem::size_of::<Bound>()))
-        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-    let bytes = dimensions
-        .checked_mul(dimensions)
-        .and_then(|value| value.checked_mul(bytes_per_bound))
-        .and_then(|value| value.checked_mul(3))
-        .and_then(|value| {
-            dimensions
-                .checked_mul(std::mem::size_of::<Option<usize>>())?
-                .checked_add(value)
-        })
-        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-    admission
-        .work(u64::try_from(dimensions).unwrap_or(u64::MAX))
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-    admission
-        .reserve(bytes)
-        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+    reserve_relation(dimensions, scalar_bits, admission)?;
     let GeneralLongRunControl::Fire { given, tie, .. } = fire else {
         return Err(ProbabilityDocumentError::MalformedMember("state"));
     };
