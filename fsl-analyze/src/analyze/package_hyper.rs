@@ -82,7 +82,7 @@ impl<'a> PackageHyperSubject<'a> {
         }
     }
 
-    #[implements("FR-940-AC-17", "FR-173-AC-6")]
+    #[implements("FR-940-AC-17", "FR-173-AC-6", "FR-621-AC-25")]
     fn run(&self, cancel: &Cancel) -> EngineReport {
         let form = &self.form;
         let limits = self.limits;
@@ -327,6 +327,7 @@ impl<'a> PackageHyperSubject<'a> {
             limits: budgets,
             max_depth,
             seed: run.seed,
+            state_constraint: form.reductions.constraint.is_some(),
         };
         let mut reports = Vec::with_capacity(run.instances.len());
         for instance in &run.instances {
