@@ -6154,7 +6154,7 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
 /// with its declared key type and bound. A native `Text` key, bare or through
 /// an alias, is keyed as a `String` is; a `Float32` or `Float64` key draws the
 /// floating-type refusal a floating member does; a map with a bound carries it.
-#[trace("FSpec-FR-154-AC-48", "FR-230-AC-19")]
+#[trace("FSpec-FR-154-AC-48", "FR-230-AC-19", "FR-056-AC-63")]
 #[test]
 fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
     let map = |name: &str, keys: ValueTypeRef, upper: Option<u64>| {
