@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Test-only serialization of the multi-gigabyte deep-input tests.
 //!
 //! Several tests build 100,000-deep inputs and each peaks above 2 GB. Under
