@@ -2049,6 +2049,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// Record what a refinement step verdict says about the rule (FSpec
     /// FR-485 "Simulation": a violation is `refuted`, never `inconclusive`;
     /// a row that is undefined or undetermined is a violation).
+    #[implements("FSpec-FR-485-AC-9")]
     fn judge(
         &self,
         verdict: StepVerdict,
