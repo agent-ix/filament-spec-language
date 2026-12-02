@@ -1332,6 +1332,7 @@ fn analyzed_with_reference_budget(
 
 #[test]
 #[trace("FR-940-AC-61", "FR-277-AC-14", "FR-430-AC-1")]
+#[trace("FSpec-FR-181-AC-21")]
 fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     use filament_semantic_value::identity_limits::IdentityLimits;
     let body = refinement("self.inflight").replace("-> A::Call::send(self)", "-> stutter");
@@ -1358,8 +1359,10 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     let wire = found.wire.as_ref().expect("backend trace");
     let prefix = wire["prefix"].as_array().expect("prefix");
     assert!(!prefix.is_empty(), "{wire}");
-    assert!(
-        prefix[0]["transition"]["receiver"]["object_type"]["path"].is_array(),
+    assert_eq!(
+        prefix[0]["transition"]["receiver"]["object_type"],
+        json!({"owner_effective_type": null, "original": {
+            "package": "test/timed", "node": "ix://test/timed/Call"}}),
         "{wire}"
     );
     let budget = std::sync::Arc::new(std::sync::Mutex::new(
