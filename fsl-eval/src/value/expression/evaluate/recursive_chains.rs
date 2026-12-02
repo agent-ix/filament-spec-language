@@ -61,7 +61,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::s6a::separation::ObservationIdentity;
     use super::super::node_source::Callee;
+    use super::super::{InvocationBinding, Trail, ValuePathSubject};
     use super::super::{Location, ObjectEnvironment};
     use super::*;
     use filament_checked::node::CheckedLiteral;
@@ -168,6 +170,34 @@ mod tests {
                 );
             }
         }
+        let observation = ObservationIdentity {
+            authority: "test".into(),
+            identity: "chain".into(),
+        };
+        let mut trail = Trail::new(observation.clone(), None);
+        trail.read(
+            &location,
+            Some(RuntimeValuePath {
+                observation: observation.clone(),
+                subject: ValuePathSubject::Invocation {
+                    invocation: observation,
+                    binding: InvocationBinding::Receiver,
+                },
+                steps: Vec::new(),
+            }),
+        );
+        machine.trail = Some(trail);
+        let located = machine
+            .located(root)
+            .expect("the attribute has a read path");
+        assert_eq!(located.steps.len(), depth);
+        assert!(located
+            .steps
+            .iter()
+            .all(|step| matches!(step, ValuePathStep::OptionValue)));
+        if compare {
+            assert_eq!(Some(located), machine.located_recursive(root));
+        }
         // A non-attribute leaf must stay false, even at a witnessed location.
         let root = Chain {
             nodes: &non_attribute,
@@ -182,7 +212,7 @@ mod tests {
 
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
-    fn stack_safe_reads_witnessed_matches_recursive() {
+    fn stack_safe_reads_witnessed_and_located_match_recursive() {
         for depth in 0..40 {
             witnessed(depth, true);
         }
@@ -190,7 +220,7 @@ mod tests {
 
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
-    fn stack_safe_reads_witnessed_deep() {
+    fn stack_safe_reads_witnessed_and_located_deep() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| witnessed(100_000, false))
