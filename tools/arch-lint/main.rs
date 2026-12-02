@@ -296,6 +296,7 @@ fn run_trusted_base(mut args: Vec<String>) -> Result<(String, bool)> {
     Ok((outcome.report(), outcome.passed()))
 }
 
+#[implements("FR-059-AC-12")]
 fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     let mut args: Vec<String> = arguments
         .iter()
