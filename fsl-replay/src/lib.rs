@@ -50,6 +50,12 @@ extern crate self as fsl_replay;
 #[path = "../../fsl-analyze/tests/it/timed_world.rs"]
 mod timed_world;
 
+// ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
+// module that reads it.
+#[cfg(test)]
+#[path = "../../tests/support/refinement_cas.rs"]
+mod refinement_cas;
+
 #[cfg(test)]
 #[allow(
     dead_code,
