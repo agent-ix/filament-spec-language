@@ -45,11 +45,19 @@ fn protocol_deadlock_agrees_with_projection() {
 #[test]
 fn refuted_realizability_agrees_with_projection_and_deadlock() {
     let mut protocols = Vec::new();
-    for (name, receive) in [("complete", true), ("stuck", false)] {
+    let complete = order_protocol(true);
+    let blocked = complete.replace(
+        "receive Got via Order of Placed as (got: Ack) { true }",
+        "receive Got via Order of Placed as (got: Ack) { false }",
+    );
+    for (name, protocol, realizable) in [("complete", complete, true), ("blocked", blocked, false)]
+    {
         for capacity in [1, 2, 4, 8] {
-            let protocol =
-                order_protocol(receive).replace("capacity 4", &format!("capacity {capacity}"));
-            protocols.push((format!("{name}-capacity-{capacity}"), protocol, receive));
+            protocols.push((
+                format!("{name}-capacity-{capacity}"),
+                protocol.replace("capacity 4", &format!("capacity {capacity}")),
+                realizable,
+            ));
         }
     }
 
