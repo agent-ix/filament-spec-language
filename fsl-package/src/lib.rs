@@ -604,31 +604,31 @@ mod package_admission_test_api {
     }
 
     /// Admit a fixture package with dependency evidence. Test-only.
-    pub fn admit_checked_package_with_dependencies(
+    pub fn admit_checked_package_with_dependencies<D: PackageDocumentSource + ?Sized>(
         bytes: &[u8],
-        documents: &BTreeMap<String, Vec<u8>>,
+        documents: &D,
         dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
         limits: V2ReadLimits,
     ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
         crate::package_admission::admit_checked_package_with_dependencies(
             bytes,
-            documents,
+            &documents.package_documents(),
             dependencies,
             limits,
         )
     }
 
     /// Admit a fixture package against evidence and a shared read budget. Test-only.
-    pub fn admit_checked_package_with_budget(
+    pub fn admit_checked_package_with_budget<D: PackageDocumentSource + ?Sized>(
         bytes: &[u8],
-        documents: &BTreeMap<String, Vec<u8>>,
+        documents: &D,
         dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
         limits: V2ReadLimits,
         budget: &mut NativeJoinBudget,
     ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
         crate::package_admission::admit_checked_package_with_budget(
             bytes,
-            documents,
+            &documents.package_documents(),
             dependencies,
             limits,
             budget,
