@@ -1066,6 +1066,7 @@ fn deep_projection(
                 diagnostics: u64::MAX,
                 work: u64::MAX,
                 storage: 1 << 30,
+                read_storage_bytes: u64::MAX,
             };
             let read = crate::read_evaluation_emission(
                 &package,

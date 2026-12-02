@@ -648,11 +648,11 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
     assert_eq!(replayed.exit_code, 0, "{}", replayed.value);
 }
 
-/// FR-255-AC-51: a native replay opens no refinement system, so a caller
+/// FR-255-AC-52: a native replay opens no refinement system, so a caller
 /// override or a request `stage_limits` entry `analysis.retained_bytes` is
 /// refused naming it, and the request without it replays.
 #[test]
-#[trace("FR-255-AC-51")]
+#[trace("FR-255-AC-52")]
 fn a_replay_run_refuses_analysis_retained_bytes() {
     use fsl_command::command::{run_with_overrides, RequestOverrides};
     use fsl_foundation::Setting;

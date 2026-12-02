@@ -867,10 +867,7 @@ pub(super) fn run_bytes(
                 )
             })?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = read_limits
-        .native_join_limits()
-        .budget()
-        .with_read_storage_limit(u64::MAX);
+    let mut budget = read_limits.native_join_budget();
     let admitted = fsl_package::admit_checked_package_with_catalog(
         compiled.emitted.package().bytes(),
         &evidence,
@@ -1048,7 +1045,7 @@ impl CandidateEvaluator for SourceEvaluator<'_> {
     }
 }
 
-#[implements("FR-255-AC-32", "FR-255-AC-33")]
+#[implements("FR-255-AC-32", "FR-255-AC-33", "FR-255-AC-51")]
 fn run_package_synthesis(
     directory: &Path,
     request: &super::wire::Request,
@@ -1490,7 +1487,7 @@ fn exclusive_member(request: &super::wire::Request) -> super::Result<()> {
 
 /// Whether the one synthesis `declaration` names, or the only synthesis when
 /// no declaration is named, is a value synthesis.
-#[implements("FR-255-AC-52")]
+#[implements("FR-255-AC-53")]
 fn names_one_value_synthesis(
     syntheses: &[fsl_semantics::check::CheckedSynthesis],
     declaration: Option<&str>,

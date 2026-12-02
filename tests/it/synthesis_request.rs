@@ -1019,12 +1019,12 @@ fn a_synthesis_run_refuses_the_requests_clocks() {
     names(&found["message"], "reads no clocks selection");
 }
 
-/// FR-255-AC-52: a value synthesis given an observation setting is refused
+/// FR-255-AC-53: a value synthesis given an observation setting is refused
 /// naming it before package admission: the same run also given `i2.nodes=1`,
 /// which alone fails the package admission, is refused naming the observation
 /// setting and not the admission failure.
 #[test]
-#[trace("FR-255-AC-52")]
+#[trace("FR-255-AC-53")]
 fn a_value_synthesis_refuses_an_observation_override_before_admission() {
     let unit = pick("Pick = 7", "");
     let members = || json!({"synthesis": {"declaration": "Pick"}});
@@ -1057,11 +1057,11 @@ fn a_value_synthesis_refuses_an_observation_override_before_admission() {
     names(&found["message"], "observation.input_bytes override");
 }
 
-/// FR-255-AC-53: two synthesis claim bodies that each fit under `s3.nodes`
+/// FR-255-AC-54: two synthesis claim bodies that each fit under `s3.nodes`
 /// but together exceed it are refused naming `s3.nodes`, as one body over the
 /// bound is; the bound is the package's, not each body's.
 #[test]
-#[trace("FR-255-AC-53")]
+#[trace("FR-255-AC-54")]
 fn synthesis_claim_bodies_share_the_packages_s3_nodes_bound() {
     let one = pick("Pick = 7", "");
     let two = format!(

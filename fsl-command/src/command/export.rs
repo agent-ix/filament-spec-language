@@ -540,6 +540,7 @@ fn target_path(
     Ok(path)
 }
 
+#[implements("FR-255-AC-51")]
 fn compile_and_map(
     directory: &Path,
     compile: &wire::CompileRequest,
@@ -630,11 +631,7 @@ fn compile_and_map(
                 &std::collections::BTreeMap::new(),
             )
             .map_err(admission_cause)?;
-            let mut budget = spine_limits
-                .imports
-                .native_join_limits()
-                .budget()
-                .with_read_storage_limit(u64::MAX);
+            let mut budget = spine_limits.imports.native_join_budget();
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 emitted.package().bytes(),
                 &evidence,
@@ -891,6 +888,17 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             cause: Some("operation-catalog-unavailable".to_owned()),
             pointer: None,
             message: format!("operation-catalog-unavailable: {error}"),
+        };
+    }
+    if let Some(limit) = refusal.limit {
+        let pointer = refusal.pointer;
+        let location = pointer.as_deref().unwrap_or("the emitted package");
+        return RunCause::PackageReadLimit {
+            message: format!(
+                "the package the run compiled is not admitted: stage_limit_exceeded at {location}: {limit}"
+            ),
+            limit,
+            pointer,
         };
     }
     let cause = refusal.reader_cause();

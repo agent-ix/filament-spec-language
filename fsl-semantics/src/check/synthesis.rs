@@ -166,7 +166,7 @@ pub(crate) struct SynthesisCheckContext<'a> {
 /// checked package).
 pub(crate) type CheckedForms = (Vec<CheckedSynthesis>, u64);
 
-#[implements("FR-255-AC-53")]
+#[implements("FR-255-AC-54")]
 pub(crate) fn check_forms(
     forms: &[fsl_forms::SynthesisForm],
     context: SynthesisCheckContext<'_>,
@@ -375,7 +375,7 @@ fn is_numeric(value_type: &ValueType) -> bool {
     )
 }
 
-#[implements("FR-255-AC-41", "FR-255-AC-53")]
+#[implements("FR-255-AC-41", "FR-255-AC-54")]
 fn check_expression(
     scope: &Scope,
     signatures: &Signatures,

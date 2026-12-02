@@ -22,6 +22,9 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, Rational};
+use fsl_foundation::walk::{
+    debug_tree, drop_children, fold as fold_tree, DebugField, DebugNode, Entered, Flow, Fold, Kids,
+};
 use fsl_replay::ClockPlace;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -120,7 +123,11 @@ impl Window {
 
 /// The checked formula as its nodes give it, before negation normal form;
 /// the product maps the checked formula's nodes onto it one to one.
-#[derive(Clone, Debug)]
+///
+/// Its nesting is the formula's, so it is as deep as the claim's author wrote
+/// it. `Clone`, `Debug` and `Drop` walk it on a heap stack, so a source of any
+/// depth uses a small fixed native stack; `Debug` writes the text the derived
+/// form would.
 pub(super) enum Source {
     Constant(bool),
     /// A state predicate; `clocked` when it reads a clock atom.
@@ -137,9 +144,162 @@ pub(super) enum Source {
     Until(Window, Box<Source>, Box<Source>),
 }
 
+/// How a [`Source`] node is rebuilt over its operands' copies.
+#[derive(Clone, Copy)]
+enum SourceOp {
+    Not,
+    And,
+    Or,
+    Implies,
+    Eventually(Window),
+    Always(Window),
+    Until(Window),
+}
+
+impl Source {
+    /// The operator of a compound node and its operands in order; `None` for
+    /// a leaf.
+    fn compound(&self) -> Option<(SourceOp, &Self, Option<&Self>)> {
+        match self {
+            Self::Not(operand) => Some((SourceOp::Not, operand, None)),
+            Self::And(left, right) => Some((SourceOp::And, left, Some(right))),
+            Self::Or(left, right) => Some((SourceOp::Or, left, Some(right))),
+            Self::Implies(left, right) => Some((SourceOp::Implies, left, Some(right))),
+            Self::Eventually(window, operand) => {
+                Some((SourceOp::Eventually(*window), operand, None))
+            }
+            Self::Always(window, operand) => Some((SourceOp::Always(*window), operand, None)),
+            Self::Until(window, left, right) => Some((SourceOp::Until(*window), left, Some(right))),
+            Self::Constant(_) | Self::Atom { .. } => None,
+        }
+    }
+}
+
+/// The copy [`Source::clone`] builds, bottom-up.
+struct SourceCopy<'s>(std::marker::PhantomData<&'s Source>);
+
+impl<'s> Fold for SourceCopy<'s> {
+    type Node = &'s Source;
+    type Frame = SourceOp;
+    type Out = Source;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        source: &'s Source,
+        kids: &mut Kids<'_, '_, &'s Source>,
+    ) -> Result<Entered<SourceOp, Source>, Self::Err> {
+        Ok(match source.compound() {
+            Some((op, first, second)) => {
+                kids.push(first);
+                kids.extend(second);
+                Entered::Open(op)
+            }
+            None => Entered::Done(match source {
+                Source::Atom { atom, clocked } => Source::Atom {
+                    atom: *atom,
+                    clocked: *clocked,
+                },
+                Source::Constant(value) => Source::Constant(*value),
+                _ => unreachable!("a node with no operand is a constant or an atom"),
+            }),
+        })
+    }
+
+    fn exit(&mut self, op: SourceOp, kids: &mut [Source]) -> Result<Source, Self::Err> {
+        let mut take =
+            |at: usize| Box::new(std::mem::replace(&mut kids[at], Source::Constant(false)));
+        Ok(match op {
+            SourceOp::Not => Source::Not(take(0)),
+            SourceOp::And => Source::And(take(0), take(1)),
+            SourceOp::Or => Source::Or(take(0), take(1)),
+            SourceOp::Implies => Source::Implies(take(0), take(1)),
+            SourceOp::Eventually(window) => Source::Eventually(window, take(0)),
+            SourceOp::Always(window) => Source::Always(window, take(0)),
+            SourceOp::Until(window) => Source::Until(window, take(0), take(1)),
+        })
+    }
+}
+
+impl Clone for Source {
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold_tree(&mut SourceCopy(std::marker::PhantomData), self);
+        copy
+    }
+}
+
+impl std::fmt::Debug for Source {
+    /// The derived form, written from a heap stack.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_tree(f, self, |source| match source {
+            Self::Constant(value) => DebugNode::tuple("Constant", [DebugField::Value(value)]),
+            Self::Atom { atom, clocked } => DebugNode::record(
+                "Atom",
+                [
+                    ("atom", DebugField::Value(atom)),
+                    ("clocked", DebugField::Value(clocked)),
+                ],
+            ),
+            Self::Not(operand) => DebugNode::tuple("Not", [DebugField::Node(&**operand)]),
+            Self::And(left, right) => DebugNode::tuple(
+                "And",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Or(left, right) => DebugNode::tuple(
+                "Or",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Implies(left, right) => DebugNode::tuple(
+                "Implies",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Eventually(window, operand) => DebugNode::tuple(
+                "Eventually",
+                [DebugField::Value(window), DebugField::Node(&**operand)],
+            ),
+            Self::Always(window, operand) => DebugNode::tuple(
+                "Always",
+                [DebugField::Value(window), DebugField::Node(&**operand)],
+            ),
+            Self::Until(window, left, right) => DebugNode::tuple(
+                "Until",
+                [
+                    DebugField::Value(window),
+                    DebugField::Node(&**left),
+                    DebugField::Node(&**right),
+                ],
+            ),
+        })
+    }
+}
+
+impl Drop for Source {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |source, out| {
+            let mut take = |child: &mut Box<Self>| {
+                out.push(std::mem::replace(&mut **child, Self::Constant(false)));
+            };
+            match source {
+                Self::Constant(_) | Self::Atom { .. } => {}
+                Self::Not(operand) | Self::Eventually(_, operand) | Self::Always(_, operand) => {
+                    take(operand);
+                }
+                Self::And(left, right)
+                | Self::Or(left, right)
+                | Self::Implies(left, right)
+                | Self::Until(_, left, right) => {
+                    take(left);
+                    take(right);
+                }
+            }
+        });
+    }
+}
+
 /// A formula in negation normal form; interval operators are named by their
-/// occurrence.
-#[derive(Clone, Debug)]
+/// occurrence. `Clone`, `Debug` and `Drop` walk it on a heap stack, as
+/// [`Source`]'s do.
 pub(super) enum Nnf {
     Constant(bool),
     Atom {
@@ -150,6 +310,121 @@ pub(super) enum Nnf {
     And(Box<Nnf>, Box<Nnf>),
     Or(Box<Nnf>, Box<Nnf>),
     Operator(usize),
+}
+
+impl Nnf {
+    /// The connective of a compound node and its operands; `None` for a leaf.
+    fn connective(&self) -> Option<(bool, &Self, &Self)> {
+        match self {
+            Self::And(left, right) => Some((true, left, right)),
+            Self::Or(left, right) => Some((false, left, right)),
+            Self::Constant(_) | Self::Atom { .. } | Self::Operator(_) => None,
+        }
+    }
+
+    /// A node with no operand, copied.
+    fn leaf(&self) -> Self {
+        match self {
+            Self::Constant(value) => Self::Constant(*value),
+            Self::Atom {
+                atom,
+                clocked,
+                negated,
+            } => Self::Atom {
+                atom: *atom,
+                clocked: *clocked,
+                negated: *negated,
+            },
+            Self::Operator(occurrence) => Self::Operator(*occurrence),
+            Self::And(..) | Self::Or(..) => unreachable!("a connective has operands"),
+        }
+    }
+}
+
+/// The copy [`Nnf::clone`] builds, bottom-up; the frame is whether the node
+/// is a conjunction.
+struct NnfCopy<'n>(std::marker::PhantomData<&'n Nnf>);
+
+impl<'n> Fold for NnfCopy<'n> {
+    type Node = &'n Nnf;
+    type Frame = bool;
+    type Out = Nnf;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'n Nnf,
+        kids: &mut Kids<'_, '_, &'n Nnf>,
+    ) -> Result<Entered<bool, Nnf>, Self::Err> {
+        Ok(match node.connective() {
+            Some((conjunction, left, right)) => {
+                kids.extend([left, right]);
+                Entered::Open(conjunction)
+            }
+            None => Entered::Done(node.leaf()),
+        })
+    }
+
+    fn exit(&mut self, conjunction: bool, kids: &mut [Nnf]) -> Result<Nnf, Self::Err> {
+        let left = Box::new(std::mem::replace(&mut kids[0], Nnf::Constant(false)));
+        let right = Box::new(std::mem::replace(&mut kids[1], Nnf::Constant(false)));
+        Ok(if conjunction {
+            Nnf::And(left, right)
+        } else {
+            Nnf::Or(left, right)
+        })
+    }
+}
+
+impl Clone for Nnf {
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold_tree(&mut NnfCopy(std::marker::PhantomData), self);
+        copy
+    }
+}
+
+impl std::fmt::Debug for Nnf {
+    /// The derived form, written from a heap stack.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_tree(f, self, |node| match node {
+            Self::Constant(value) => DebugNode::tuple("Constant", [DebugField::Value(value)]),
+            Self::Atom {
+                atom,
+                clocked,
+                negated,
+            } => DebugNode::record(
+                "Atom",
+                [
+                    ("atom", DebugField::Value(atom)),
+                    ("clocked", DebugField::Value(clocked)),
+                    ("negated", DebugField::Value(negated)),
+                ],
+            ),
+            Self::And(left, right) => DebugNode::tuple(
+                "And",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Or(left, right) => DebugNode::tuple(
+                "Or",
+                [DebugField::Node(&**left), DebugField::Node(&**right)],
+            ),
+            Self::Operator(occurrence) => {
+                DebugNode::tuple("Operator", [DebugField::Value(occurrence)])
+            }
+        })
+    }
+}
+
+impl Drop for Nnf {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |node, out| {
+            if let Self::And(left, right) | Self::Or(left, right) = node {
+                out.push(std::mem::replace(&mut **left, Self::Constant(false)));
+                out.push(std::mem::replace(&mut **right, Self::Constant(false)));
+            }
+        });
+    }
 }
 
 /// One interval operator occurrence in negation normal form.
@@ -212,125 +487,255 @@ impl Formula {
     }
 }
 
-fn nnf(source: &Source, negated: bool, operators: &mut Vec<Option<Operator>>) -> Nnf {
-    let pair = |left: &Source,
-                right: &Source,
-                left_negated: bool,
-                right_negated: bool,
-                operators: &mut Vec<Option<Operator>>| {
-        let left = Box::new(nnf(left, left_negated, operators));
-        let right = Box::new(nnf(right, right_negated, operators));
-        (left, right)
-    };
-    match source {
-        Source::Constant(value) => Nnf::Constant(*value != negated),
-        Source::Atom { atom, clocked } => Nnf::Atom {
-            atom: *atom,
-            clocked: *clocked,
-            negated,
-        },
-        Source::Not(operand) => nnf(operand, !negated, operators),
-        Source::And(left, right) => {
-            let (left, right) = pair(left, right, negated, negated, operators);
-            if negated {
-                Nnf::Or(left, right)
-            } else {
-                Nnf::And(left, right)
+/// [`Formula::of`]'s walk on an explicit heap stack, so a source of any depth
+/// is read in constant native stack. An interval operator reserves its
+/// occurrence on entry, so the occurrences keep the source's pre-order, and
+/// fills it on exit.
+struct ToNnf<'o, 's> {
+    sources: std::marker::PhantomData<&'s Source>,
+    operators: &'o mut Vec<Option<Operator>>,
+}
+
+/// What a [`Source`] node becomes over its operands' normal forms.
+enum Build {
+    /// The operand's own form (a negation moves to its operand).
+    Same,
+    Join {
+        conjunction: bool,
+    },
+    Interval {
+        occurrence: usize,
+        kind: Kind,
+        window: Window,
+        has_left: bool,
+    },
+}
+
+impl<'s> Fold for ToNnf<'_, 's> {
+    /// A source node and whether an odd number of `not` encloses it.
+    type Node = (&'s Source, bool);
+    type Frame = Build;
+    type Out = Nnf;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        (source, negated): (&'s Source, bool),
+        kids: &mut Kids<'_, '_, (&'s Source, bool)>,
+    ) -> Result<Entered<Build, Nnf>, Self::Err> {
+        let build = match source {
+            Source::Constant(value) => return Ok(Entered::Done(Nnf::Constant(*value != negated))),
+            Source::Atom { atom, clocked } => {
+                return Ok(Entered::Done(Nnf::Atom {
+                    atom: *atom,
+                    clocked: *clocked,
+                    negated,
+                }))
             }
-        }
-        Source::Or(left, right) => {
-            let (left, right) = pair(left, right, negated, negated, operators);
-            if negated {
-                Nnf::And(left, right)
-            } else {
-                Nnf::Or(left, right)
+            Source::Not(operand) => {
+                kids.push((operand, !negated));
+                Build::Same
             }
-        }
-        Source::Implies(left, right) => {
-            // `p implies q` is `(not p) or q`; its negation `p and not q`.
-            let (left, right) = pair(left, right, !negated, negated, operators);
-            if negated {
-                Nnf::And(left, right)
-            } else {
-                Nnf::Or(left, right)
+            Source::And(left, right) | Source::Or(left, right) => {
+                kids.extend([(&**left, negated), (&**right, negated)]);
+                Build::Join {
+                    conjunction: matches!(source, Source::And(..)) != negated,
+                }
             }
-        }
-        Source::Eventually(window, body) | Source::Always(window, body) => {
-            let occurrence = operators.len();
-            operators.push(None);
-            let body = nnf(body, negated, operators);
-            let eventually = matches!(source, Source::Eventually(..));
-            let kind = if eventually != negated {
-                Kind::Eventually
-            } else {
-                Kind::Always
-            };
-            operators[occurrence] = Some(Operator {
+            Source::Implies(left, right) => {
+                // `p implies q` is `(not p) or q`; its negation `p and not q`.
+                kids.extend([(&**left, !negated), (&**right, negated)]);
+                Build::Join {
+                    conjunction: negated,
+                }
+            }
+            Source::Eventually(window, body) | Source::Always(window, body) => {
+                let occurrence = self.operators.len();
+                self.operators.push(None);
+                kids.push((body, negated));
+                let eventually = matches!(source, Source::Eventually(..));
+                Build::Interval {
+                    occurrence,
+                    kind: if eventually != negated {
+                        Kind::Eventually
+                    } else {
+                        Kind::Always
+                    },
+                    window: *window,
+                    has_left: false,
+                }
+            }
+            Source::Until(window, left, right) => {
+                let occurrence = self.operators.len();
+                self.operators.push(None);
+                kids.extend([(&**left, negated), (&**right, negated)]);
+                Build::Interval {
+                    occurrence,
+                    kind: if negated { Kind::Release } else { Kind::Until },
+                    window: *window,
+                    has_left: true,
+                }
+            }
+        };
+        Ok(Entered::Open(build))
+    }
+
+    fn exit(&mut self, build: Build, kids: &mut [Nnf]) -> Result<Nnf, Self::Err> {
+        let mut take = |at: usize| std::mem::replace(&mut kids[at], Nnf::Constant(false));
+        Ok(match build {
+            Build::Same => take(0),
+            Build::Join { conjunction } => {
+                let (left, right) = (Box::new(take(0)), Box::new(take(1)));
+                if conjunction {
+                    Nnf::And(left, right)
+                } else {
+                    Nnf::Or(left, right)
+                }
+            }
+            Build::Interval {
+                occurrence,
                 kind,
-                window: *window,
-                left: None,
-                body,
-            });
-            Nnf::Operator(occurrence)
+                window,
+                has_left,
+            } => {
+                let left = has_left.then(|| take(0));
+                let body = take(usize::from(has_left));
+                self.operators[occurrence] = Some(Operator {
+                    kind,
+                    window,
+                    left,
+                    body,
+                });
+                Nnf::Operator(occurrence)
+            }
+        })
+    }
+}
+
+fn nnf(source: &Source, negated: bool, operators: &mut Vec<Option<Operator>>) -> Nnf {
+    let Ok(form) = fold_tree(
+        &mut ToNnf {
+            sources: std::marker::PhantomData,
+            operators,
+        },
+        (source, negated),
+    );
+    form
+}
+
+/// What a read of the normal form joins at an open node.
+#[derive(Clone, Copy)]
+enum Join<'f> {
+    And,
+    Or,
+    /// An interval operator: its left operand (if any) then its body.
+    Operator(&'f Operator),
+}
+
+/// Name the operands of `node` for a read of the normal form, left operand
+/// first, and say how they join; `None` for a leaf. A read follows an
+/// `Operator` node into its operator's operands.
+fn operands<'f>(
+    formula: &'f Formula,
+    node: &'f Nnf,
+    kids: &mut Kids<'_, '_, &'f Nnf>,
+) -> Option<Join<'f>> {
+    match node {
+        Nnf::And(left, right) => {
+            kids.extend([&**left, &**right]);
+            Some(Join::And)
         }
-        Source::Until(window, left, right) => {
-            let occurrence = operators.len();
-            operators.push(None);
-            let left = nnf(left, negated, operators);
-            let body = nnf(right, negated, operators);
-            operators[occurrence] = Some(Operator {
-                kind: if negated { Kind::Release } else { Kind::Until },
-                window: *window,
-                left: Some(left),
-                body,
-            });
-            Nnf::Operator(occurrence)
+        Nnf::Or(left, right) => {
+            kids.extend([&**left, &**right]);
+            Some(Join::Or)
         }
+        Nnf::Operator(occurrence) => {
+            let operator = &formula.operators[*occurrence];
+            kids.extend(operator.left.as_ref());
+            kids.push(&operator.body);
+            Some(Join::Operator(operator))
+        }
+        Nnf::Constant(_) | Nnf::Atom { .. } => None,
     }
 }
 
 fn has_operator(node: &Nnf) -> bool {
-    match node {
-        Nnf::Constant(_) | Nnf::Atom { .. } => false,
-        Nnf::And(left, right) | Nnf::Or(left, right) => has_operator(left) || has_operator(right),
-        Nnf::Operator(_) => true,
+    // An operator node is found before any operand is read, so no operator
+    // table is needed: a connective is searched through its operands only.
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        match node {
+            Nnf::Constant(_) | Nnf::Atom { .. } => {}
+            Nnf::And(left, right) | Nnf::Or(left, right) => pending.extend([&**right, &**left]),
+            Nnf::Operator(_) => return true,
+        }
+    }
+    false
+}
+
+/// [`has_clock_atom`] on a heap stack: the first clocked atom ends the read.
+struct ClockAtom<'f>(&'f Formula);
+
+impl<'f> Fold for ClockAtom<'f> {
+    type Node = &'f Nnf;
+    type Frame = ();
+    type Out = bool;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'f Nnf,
+        kids: &mut Kids<'_, '_, &'f Nnf>,
+    ) -> Result<Entered<(), bool>, Self::Err> {
+        Ok(match operands(self.0, node, kids) {
+            Some(_) => Entered::Open(()),
+            None => Entered::Done(matches!(node, Nnf::Atom { clocked: true, .. })),
+        })
+    }
+
+    fn after_child(&mut self, (): &mut (), child: &bool) -> Result<Flow, Self::Err> {
+        Ok(if *child { Flow::Skip } else { Flow::Continue })
+    }
+
+    fn exit(&mut self, (): (), kids: &mut [bool]) -> Result<bool, Self::Err> {
+        Ok(kids.iter().any(|clocked| *clocked))
     }
 }
 
 fn has_clock_atom(node: &Nnf, formula: &Formula) -> bool {
-    match node {
-        Nnf::Constant(_) => false,
-        Nnf::Atom { clocked, .. } => *clocked,
-        Nnf::And(left, right) | Nnf::Or(left, right) => {
-            has_clock_atom(left, formula) || has_clock_atom(right, formula)
-        }
-        Nnf::Operator(occurrence) => {
-            let operator = &formula.operators[*occurrence];
-            has_clock_atom(&operator.body, formula)
-                || operator
-                    .left
-                    .as_ref()
-                    .is_some_and(|left| has_clock_atom(left, formula))
-        }
+    let Ok(found) = fold_tree(&mut ClockAtom(formula), node);
+    found
+}
+
+/// [`chain_sum`] on a heap stack.
+struct ChainSum<'f>(&'f Formula);
+
+impl<'f> Fold for ChainSum<'f> {
+    type Node = &'f Nnf;
+    type Frame = u64;
+    type Out = u64;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'f Nnf,
+        kids: &mut Kids<'_, '_, &'f Nnf>,
+    ) -> Result<Entered<u64, u64>, Self::Err> {
+        Ok(match operands(self.0, node, kids) {
+            Some(Join::Operator(operator)) => Entered::Open(operator.window.upper),
+            Some(_) => Entered::Open(0),
+            None => Entered::Done(0),
+        })
+    }
+
+    fn exit(&mut self, upper: u64, kids: &mut [u64]) -> Result<u64, Self::Err> {
+        Ok(upper.saturating_add(kids.iter().copied().max().unwrap_or(0)))
     }
 }
 
 fn chain_sum(node: &Nnf, formula: &Formula) -> u64 {
-    match node {
-        Nnf::Constant(_) | Nnf::Atom { .. } => 0,
-        Nnf::And(left, right) | Nnf::Or(left, right) => {
-            chain_sum(left, formula).max(chain_sum(right, formula))
-        }
-        Nnf::Operator(occurrence) => {
-            let operator = &formula.operators[*occurrence];
-            let below = operator
-                .left
-                .as_ref()
-                .map_or(0, |left| chain_sum(left, formula))
-                .max(chain_sum(&operator.body, formula));
-            operator.window.upper.saturating_add(below)
-        }
-    }
+    let Ok(sum) = fold_tree(&mut ChainSum(formula), node);
+    sum
 }
 
 /// Where an obligation clock lies: its integer part and fraction class.
@@ -1000,47 +1405,82 @@ impl TailState {
 
 /// Item 3's tail truth of `node` at `q`'s letter: `None` where it has none.
 fn tail_truth(formula: &Formula, node: &Nnf, letter: &dyn Fn(usize) -> bool) -> Option<bool> {
-    match node {
-        Nnf::Constant(value) => Some(*value),
-        Nnf::Atom {
-            atom,
-            clocked,
-            negated,
-        } => (!clocked).then(|| letter(*atom) != *negated),
-        Nnf::And(left, right) => {
-            let (left, right) = (
-                tail_truth(formula, left, letter),
-                tail_truth(formula, right, letter),
-            );
-            if left == Some(false) || right == Some(false) {
-                Some(false)
-            } else if left == Some(true) && right == Some(true) {
-                Some(true)
-            } else {
-                None
+    let Ok(truth) = fold_tree(&mut TailTruth { formula, letter }, node);
+    truth
+}
+
+/// [`tail_truth`] on a heap stack. An interval operator reads its body only.
+struct TailTruth<'f, 'l> {
+    formula: &'f Formula,
+    letter: &'l dyn Fn(usize) -> bool,
+}
+
+/// What [`TailTruth`] joins at an open node.
+enum Tail {
+    And,
+    Or,
+    Operator(Kind),
+}
+
+impl<'f> Fold for TailTruth<'f, '_> {
+    type Node = &'f Nnf;
+    type Frame = Tail;
+    type Out = Option<bool>;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'f Nnf,
+        kids: &mut Kids<'_, '_, &'f Nnf>,
+    ) -> Result<Entered<Tail, Option<bool>>, Self::Err> {
+        Ok(match node {
+            Nnf::Constant(value) => Entered::Done(Some(*value)),
+            Nnf::Atom {
+                atom,
+                clocked,
+                negated,
+            } => Entered::Done((!clocked).then(|| (self.letter)(*atom) != *negated)),
+            Nnf::And(left, right) => {
+                kids.extend([&**left, &**right]);
+                Entered::Open(Tail::And)
             }
-        }
-        Nnf::Or(left, right) => {
-            let (left, right) = (
-                tail_truth(formula, left, letter),
-                tail_truth(formula, right, letter),
-            );
-            if left == Some(true) || right == Some(true) {
-                Some(true)
-            } else if left == Some(false) && right == Some(false) {
-                Some(false)
-            } else {
-                None
+            Nnf::Or(left, right) => {
+                kids.extend([&**left, &**right]);
+                Entered::Open(Tail::Or)
             }
-        }
-        Nnf::Operator(occurrence) => {
-            let operator = &formula.operators[*occurrence];
-            let body = tail_truth(formula, &operator.body, letter);
-            match operator.kind {
-                Kind::Eventually | Kind::Until => (body == Some(false)).then_some(false),
-                Kind::Always | Kind::Release => (body == Some(true)).then_some(true),
+            Nnf::Operator(occurrence) => {
+                let operator = &self.formula.operators[*occurrence];
+                kids.push(&operator.body);
+                Entered::Open(Tail::Operator(operator.kind))
             }
-        }
+        })
+    }
+
+    fn exit(&mut self, tail: Tail, kids: &mut [Option<bool>]) -> Result<Option<bool>, Self::Err> {
+        Ok(match tail {
+            Tail::And => {
+                if kids[0] == Some(false) || kids[1] == Some(false) {
+                    Some(false)
+                } else if kids[0] == Some(true) && kids[1] == Some(true) {
+                    Some(true)
+                } else {
+                    None
+                }
+            }
+            Tail::Or => {
+                if kids[0] == Some(true) || kids[1] == Some(true) {
+                    Some(true)
+                } else if kids[0] == Some(false) && kids[1] == Some(false) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Tail::Operator(Kind::Eventually | Kind::Until) => {
+                (kids[0] == Some(false)).then_some(false)
+            }
+            Tail::Operator(Kind::Always | Kind::Release) => (kids[0] == Some(true)).then_some(true),
+        })
     }
 }
 
@@ -1557,6 +1997,9 @@ impl ConcreteRun {
         }
     }
 }
+
+#[cfg(test)]
+mod stack_tests;
 
 #[cfg(test)]
 mod tests {

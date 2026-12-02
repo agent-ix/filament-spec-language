@@ -895,6 +895,62 @@ mod simulation {
         assert!(execution["operation"].is_object() || execution["operation"].is_string());
         assert!(execution["abstract_arguments"].is_array(), "{execution}");
     }
+
+    /// FSpec FR-485-AC-21: when the first concrete pre-state does not map,
+    /// an open object argument is selected from the concrete objects lifted
+    /// through the refinement's same-key object row.
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-21")]
+    #[test]
+    fn a_simulation_step_document_lifts_an_open_object_argument_without_an_abstract_pre_state() {
+        let refinement = "refinement OpenObjectArgument using inf abstract Spec concrete Impl {\n\
+             population Spec::counters from Impl::counters;\n\
+             object Spec::Counter from Impl::Counter { value = self.value mod self.value; }\n\
+             step Impl::Counter::ping -> Spec::Counter::visit(self, _);\n\
+             }";
+        let world = Cas::with(Variant::OBJECT_ARGUMENT, refinement);
+        let claim = item(&world, Some("ping"));
+        let record = run(&world, &claim);
+        assert!(
+            matches!(terminal(&record), TerminalValue::Refuted),
+            "expected a refuted simulation-step with a spelled document, got {:?}; wire: {:?}; diagnostic: {:?}",
+            terminal(&record),
+            record
+                .contract_check
+                .as_ref()
+                .map(|counterexample| &counterexample.wire),
+            record
+                .terminal()
+                .map(|terminal| (terminal.diagnostic(), terminal.diagnostic_detail())),
+        );
+        let counterexample = record
+            .contract_check
+            .as_deref()
+            .expect("the refuted item keeps its counterexample");
+        assert_eq!(
+            counterexample.obligation,
+            ContractObligation::SimulationStep
+        );
+        let counterexample_wire = record
+            .contract_check
+            .as_ref()
+            .map(|spelled| format!("{:?}", spelled.wire));
+        let (terminals, counterexamples) =
+            fsl_analyze::analyze::split_records(vec![record], world.package());
+        let [found] = counterexamples.as_slice() else {
+            panic!(
+                "one refuted item; terminals: {terminals:#?}; counterexample wire: {counterexample_wire:#?}"
+            );
+        };
+        let execution = &found.wire.as_ref().expect("the violation is spelled")["executions"][0];
+        let arguments = execution["abstract_arguments"]
+            .as_array()
+            .expect("the open abstract argument is recorded");
+        assert_eq!(arguments.len(), 1, "one open object argument: {execution}");
+        assert_eq!(
+            arguments[0]["value"]["identity"], execution["context_object"]["identity"],
+            "the abstract target argument is the same-key lift of the receiver: {execution}"
+        );
+    }
 }
 
 // ---- implementation bindings (FR-353) ----

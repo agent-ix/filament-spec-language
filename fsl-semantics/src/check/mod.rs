@@ -2462,7 +2462,7 @@ fn temporal_declaration_index(origin: &str) -> Option<usize> {
 /// The package-wide `s3.nodes` running total the declarations start from: the
 /// units the synthesis claim bodies already used (NFR-011: the bound is per
 /// checked package).
-#[implements("FR-255-AC-53")]
+#[implements("FR-255-AC-54")]
 const fn seed_nodes_used(synthesis_nodes: u64) -> u64 {
     synthesis_nodes
 }
@@ -3916,7 +3916,7 @@ impl PackageDeclarations {
         // bound (see `check::family::check_declaration_body`'s own doc for
         // why this, not a `Cell` or a second call, is the mechanism).
         // The synthesis claim bodies are checked first and count against the
-        // same package-wide bound (FR-255-AC-53).
+        // same package-wide bound (FR-255-AC-54).
         let mut nodes_used = seed_nodes_used(synthesis_nodes);
         // FR-218 "Requirements": each function's name and keyword, which a
         // `requires temporal` name that resolves to it names.

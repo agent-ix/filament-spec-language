@@ -71,6 +71,7 @@ pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
 pub use setting::{
     AccountingSetting, CountKind, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
+    DEFAULT_I2_READ_STORAGE_BYTES,
 };
 pub use source::{
     LocatedSpan, Position, Source, SourceCoordinates, SourceIdentity, SourceLabel, SourcePoint,

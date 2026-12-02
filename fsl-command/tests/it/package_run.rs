@@ -95,6 +95,110 @@ fn run(directory: &Path, request: Value) -> (u8, Value) {
     }
 }
 
+fn run_with_read_storage_limit(
+    directory: &Path,
+    request: Value,
+    bound: u64,
+) -> (u8, Value, Option<Value>) {
+    use std::collections::BTreeMap;
+
+    let path = directory.join("read-storage-request.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
+    )
+    .unwrap();
+    let limits = BTreeMap::from([(fsl_foundation::Setting::I2ReadStorageBytes, bound)]);
+    let overrides = fsl_command::command::RequestOverrides {
+        limits: Some(&limits),
+        ..Default::default()
+    };
+    match fsl_command::command::run_with_overrides(&path, &overrides, &crate::negotiation::Fr290) {
+        Ok(result) => (result.exit_code, result.value.as_value().clone(), None),
+        Err(error) => {
+            let outcome =
+                serde_json::to_value(error.outcome_document(fsl_replay::Operation::Execute))
+                    .unwrap();
+            (
+                error.category().exit_code(),
+                error.value().unwrap(),
+                Some(outcome),
+            )
+        }
+    }
+}
+
+fn has_read_storage_refusal(value: &Value) -> bool {
+    value["details"]["setting"] == "i2.read_storage_bytes"
+        || value["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|diagnostic| diagnostic["details"]["setting"] == "i2.read_storage_bytes")
+}
+
+fn read_storage_details(value: &Value) -> &Value {
+    if value["details"]["setting"] == "i2.read_storage_bytes" {
+        &value["details"]
+    } else {
+        &value["diagnostics"][0]["details"]
+    }
+}
+
+fn minimum_read_storage_bound(mut is_refused: impl FnMut(u64) -> bool) -> u64 {
+    let mut high = 1_u64;
+    while is_refused(high) {
+        assert!(
+            high < 16_777_216,
+            "fixture exceeds the published byte default"
+        );
+        high *= 2;
+    }
+    let mut low = 0;
+    while low + 1 < high {
+        let middle = low + (high - low) / 2;
+        if is_refused(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    high
+}
+
+fn assert_read_storage_bound_results(
+    directory: &Path,
+    request: Value,
+    minimum: u64,
+    expect_admitted: impl Fn(u8, &Value),
+) {
+    for bound in [0, minimum - 1] {
+        let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
+        assert_eq!(exit, 22, "{value}");
+        let details = read_storage_details(&value);
+        assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
+        assert_eq!(details["bound"], bound.to_string(), "{value}");
+        assert!(details["actual"].as_str().is_some(), "{value}");
+        assert_eq!(details["kind"], "input-bytes-exceeded", "{value}");
+        let outcome = outcome.expect("strict-read refusal outcome document");
+        super::cli_contract::assert_outcome_schema(&outcome);
+        let diagnostic_details = &outcome["diagnostics"][0]["details"];
+        assert_eq!(diagnostic_details, details, "{outcome}");
+        if let Some(path) = details.get("path") {
+            assert!(
+                path.as_str().is_some_and(|path| path.starts_with('/')),
+                "package pointer must remain an RFC 6901 path: {value}"
+            );
+        }
+    }
+    let (exit, value, _) = run_with_read_storage_limit(directory, request, minimum);
+    assert!(
+        !has_read_storage_refusal(&value),
+        "exact byte bound: {value}"
+    );
+    expect_admitted(exit, &value);
+}
+
 fn names(value: &Value, text: &str) {
     assert!(value.to_string().contains(text), "names {text}: {value}");
 }
@@ -161,6 +265,47 @@ fn a_package_only_call_runs_under_the_recorded_law_without_source() {
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["stage"], "request", "{value}");
     names(&value, "program");
+}
+
+/// FR-255-AC-51: package-run and package synthesis each charge the checked
+/// package's measured strict-read heap bytes to the caller's named setting.
+#[test]
+#[trace("TC-721", "TC-3300", "FR-255-AC-51", "FR-286-AC-42")]
+fn package_run_and_synthesis_honor_exact_strict_read_storage_bounds() {
+    let directory = tempfile::tempdir().unwrap();
+    compile(directory.path(), FLOOR_HALF);
+
+    let package_run = json!({"models": [], "package": {"file": "package.json"},
+        "call": {"function": "half", "arguments": []}});
+    let run_minimum = minimum_read_storage_bound(|bound| {
+        let (_, value, _) =
+            run_with_read_storage_limit(directory.path(), package_run.clone(), bound);
+        has_read_storage_refusal(&value)
+    });
+    assert!(run_minimum > 0);
+    assert_read_storage_bound_results(directory.path(), package_run, run_minimum, |exit, value| {
+        assert_eq!(exit, 0, "{value}");
+        assert_eq!(value["outcome"]["value"]["value"], "-4", "{value}");
+    });
+
+    let synthesis = json!({"models": [], "package": {"file": "package.json"},
+        "synthesis": {"declaration": "missing"}});
+    let synthesis_minimum = minimum_read_storage_bound(|bound| {
+        let (_, value, _) = run_with_read_storage_limit(directory.path(), synthesis.clone(), bound);
+        has_read_storage_refusal(&value)
+    });
+    assert!(synthesis_minimum > 0);
+    assert_read_storage_bound_results(
+        directory.path(),
+        synthesis,
+        synthesis_minimum,
+        |exit, value| {
+            assert_ne!(
+                exit, 22,
+                "the strict read was admitted before synthesis validation: {value}"
+            );
+        },
+    );
 }
 
 /// FR-110-AC-16: analyze package admission uses the request catalog when it
