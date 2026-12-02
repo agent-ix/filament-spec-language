@@ -47,6 +47,7 @@ mod integer_division_check;
 mod item_evidence_read;
 mod large_check_node_limit;
 mod native_fence_failure;
+mod native_result_v2_contract;
 mod native_run_result_reader;
 mod outcome_facade;
 mod parse_outcome_facade;
