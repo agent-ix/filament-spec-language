@@ -10,6 +10,9 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 use xtask::qualify::{self, QualifyInputs};
 
+#[path = "common/qualification_corpus.rs"]
+mod qualification_corpus;
+
 fn fspec_dir() -> TempDir {
     xtask::published_fspec::directory("proposals/")
 }
@@ -25,6 +28,8 @@ fn inputs<'a>() -> (TempDir, QualifyInputs<'a>) {
     let fixtures = fspec
         .path()
         .join("proposals/conformance-corpus-v1/fixtures");
+    qualification_corpus::retain_formatter_case(&fixtures);
+
     let inputs = QualifyInputs {
         fspec: fspec.path().to_path_buf(),
         operands: vec!["--corpus".into(), fixtures.into_os_string()],
