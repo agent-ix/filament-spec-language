@@ -55,17 +55,41 @@ fn body(reset: bool) -> String {
 #[trace("FR-1051-AC-11", "FR-1051-AC-13")]
 #[test]
 fn r27_always_possible_zone_certificate_rejects_single_mutations() {
-    check_fixture("BackToIdle", "R-27 always possible");
+    check_fixture("BackToIdle", "R-27 always possible", Run::Mutations);
 }
 
 /// Trace: FR-1051-AC-11, FR-1051-AC-13.
 #[trace("FR-1051-AC-11", "FR-1051-AC-13")]
 #[test]
 fn r28_unique_path_zone_certificate_rejects_single_mutations() {
-    check_fixture("OneReply", "R-28 unique path");
+    check_fixture("OneReply", "R-28 unique path", Run::Mutations);
 }
 
-fn check_fixture(claim_name: &str, route: &str) {
+/// A state-graph zone certificate of each form, written and read back without
+/// its package so that each edge's operation reads as its node URI's name, is
+/// accepted: the checker compares the read transition with its own by wire
+/// spelling.
+#[trace("TC-471", "FR-120-AC-40")]
+#[test]
+fn state_graph_zone_certificate_read_back_from_its_wire_is_accepted() {
+    for (claim_name, route) in [
+        ("ReplyPossible", "possible"),
+        ("BackToIdle", "R-27 always possible"),
+        ("OneReply", "R-28 unique path"),
+    ] {
+        check_fixture(claim_name, route, Run::ReadBack);
+    }
+}
+
+/// What [`check_fixture`] runs over the fixture's certificate.
+enum Run {
+    /// The FR-1051 single-mutation registration.
+    Mutations,
+    /// The unmutated certificate's wire round trip and check.
+    ReadBack,
+}
+
+fn check_fixture(claim_name: &str, route: &str, run: Run) {
     let document = crate::timed_world::document(
         &["x"],
         &[
@@ -161,77 +185,95 @@ fn check_fixture(claim_name: &str, route: &str) {
         reason: "This fixture duplicates its last reachable node row at the same index; existing numeric edges still point to an identical node, and the shifted extra copy is unreferenced, so reachability and unique transition-word counts are unchanged.".into(),
     });
 
+    let to_document = |adapter: &AdapterCertificate| {
+        let mut base = adapter.certificate.clone();
+        let state_graph = base.state_graph.take();
+        let mut document = base.to_wire_with_source(identity.clone(), &timed).ok()?;
+        if let Some(part) = state_graph {
+            document.as_object_mut()?.insert(
+                "state_graph".into(),
+                json!({
+                    "form": part.form.as_str(),
+                    "ef_nodes": part.ef_nodes,
+                }),
+            );
+        }
+        Some(document)
+    };
+    let from_document = |document: &Value| {
+        let decoded = (|| {
+            let mut base = document.clone();
+            let state_graph = match base.as_object_mut()?.remove("state_graph") {
+                Some(value) => Some(read_state_graph(value)?),
+                None => None,
+            };
+            let (mut certificate, found_identity) =
+                ZoneCertificate::from_wire_with_source(&base, obligation.clone(), &timed).ok()?;
+            if found_identity != identity {
+                return None;
+            }
+            certificate.state_graph = state_graph;
+            Some(certificate)
+        })();
+        Some(match decoded {
+            Some(certificate) => AdapterCertificate {
+                certificate,
+                malformed: false,
+            },
+            None => AdapterCertificate {
+                certificate: fixture.certificate.clone(),
+                malformed: true,
+            },
+        })
+    };
+    let check = |mutated: &AdapterCertificate| {
+        if mutated.malformed {
+            return Verdict::Rejected;
+        }
+        match check_zone_certificate(
+            ZoneCertificateRequest {
+                simulation: world.request(),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::StateGraph {
+                    claim,
+                    over: Some(&over),
+                },
+            },
+            &obligation,
+            crate::zone_check::certificate_item,
+            &mutated.certificate,
+            CertificateCheckLimits::default(),
+            &Cancel::new(),
+        ) {
+            Ok(ZoneCertificateVerdict::Accepted) => Verdict::Accepted,
+            _ => Verdict::Rejected,
+        }
+    };
+
+    if let Run::ReadBack = run {
+        let read = to_document(&fixture)
+            .and_then(|document| from_document(&document))
+            .expect("the certificate is written and read back");
+        assert!(
+            !read.malformed,
+            "{claim_name}: the written certificate reads back"
+        );
+        assert_eq!(
+            check(&read),
+            Verdict::Accepted,
+            "{claim_name}: the certificate read back from its wire, its operations read as names, is accepted"
+        );
+        return;
+    }
     let mutations = check_typed_with_adapter(
         route,
         claim_name,
         &fixture,
         allowed,
-        |adapter| {
-            let mut base = adapter.certificate.clone();
-            let state_graph = base.state_graph.take();
-            let mut document = base.to_wire_with_source(identity.clone(), &timed).ok()?;
-            if let Some(part) = state_graph {
-                document.as_object_mut()?.insert(
-                    "state_graph".into(),
-                    json!({
-                        "form": part.form.as_str(),
-                        "ef_nodes": part.ef_nodes,
-                    }),
-                );
-            }
-            Some(document)
-        },
-        |document| {
-            let decoded = (|| {
-                let mut base = document.clone();
-                let state_graph = match base.as_object_mut()?.remove("state_graph") {
-                    Some(value) => Some(read_state_graph(value)?),
-                    None => None,
-                };
-                let (mut certificate, found_identity) =
-                    ZoneCertificate::from_wire_with_source(&base, obligation.clone(), &timed)
-                        .ok()?;
-                if found_identity != identity {
-                    return None;
-                }
-                certificate.state_graph = state_graph;
-                Some(certificate)
-            })();
-            Some(match decoded {
-                Some(certificate) => AdapterCertificate {
-                    certificate,
-                    malformed: false,
-                },
-                None => AdapterCertificate {
-                    certificate: fixture.certificate.clone(),
-                    malformed: true,
-                },
-            })
-        },
-        |mutated| {
-            if mutated.malformed {
-                return Verdict::Rejected;
-            }
-            match check_zone_certificate(
-                ZoneCertificateRequest {
-                    simulation: world.request(),
-                    model: "M",
-                    max_clocks: DEFAULT_MAX_CLOCKS,
-                    item: CertifiedItem::StateGraph {
-                        claim,
-                        over: Some(&over),
-                    },
-                },
-                &obligation,
-                crate::zone_check::certificate_item,
-                &mutated.certificate,
-                CertificateCheckLimits::default(),
-                &Cancel::new(),
-            ) {
-                Ok(ZoneCertificateVerdict::Accepted) => Verdict::Accepted,
-                _ => Verdict::Rejected,
-            }
-        },
+        to_document,
+        from_document,
+        check,
     )
     .expect("all unlisted typed mutations reject through check_zone_certificate");
     assert!(
