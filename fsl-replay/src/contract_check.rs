@@ -5,7 +5,7 @@
 //!
 //! The arm decides a claim over a checked package's model by evaluating its
 //! form at every *case*: an initial state for the initial-state obligations,
-//! and a pre-state of the declared types for the                                 models: std::iter::once(context).chain(others).collect(),s (FR-485 "Common
+//! and a pre-state of the declared types for the others (FR-485 "Common
 //! premises"). This module owns that evaluation, so the arm in `fsl-analyze`
 //! and the replay of the arm's counterexample run one code path:
 //!
