@@ -1537,7 +1537,8 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
 fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_selection() {
     let model = crate::support::plan_model::document();
     let unit = format!(
-        "{MODEL_HEADER}verify Release using v {{\n\
+        "{MODEL_HEADER}post Updates using v on Config::ConfigVersion::attemptUpdate {{ true }}\n\
+         verify Release using v {{\n\
            check tested claim Config::ConfigVersion::attemptUpdate method model_based_test domain Config::ConfigVersion bound 20;\n\
          }}\n"
     );
@@ -1555,7 +1556,9 @@ fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_sel
     assert!(node_id.is_object(), "{emitted}");
 
     let (exit, direct) = run_with_model(
-        &format!("{MODEL_HEADER}"),
+        &format!(
+            "{MODEL_HEADER}post Updates using v on Config::ConfigVersion::attemptUpdate {{ true }}\n"
+        ),
         true,
         vec![(
             "model_based_test",
