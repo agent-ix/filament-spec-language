@@ -1813,7 +1813,8 @@ fn bound_failure(
                         key.clone(),
                     )));
                 }
-                if needs_progress && !progresses(state, index, rank, successor, values, ranks, cx)? {
+                if needs_progress && !progresses(state, index, rank, successor, values, ranks, cx)?
+                {
                     return Ok(Err((ProbabilityCertificateRule::RankBroken, key.clone())));
                 }
             }

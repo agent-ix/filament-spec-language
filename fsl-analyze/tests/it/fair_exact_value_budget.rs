@@ -3,9 +3,14 @@
 //! budget; only values past it take FR-1042's interval route.
 
 use filament_exact::{Cancel, Rational};
-use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, AnalyzeRecord, Engines};
+use fsl_analyze::analyze::{
+    analyze_items, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
+};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_replay::{IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProofBasis, TerminalValue};
+use fsl_replay::{
+    ExactProbabilityCertificateCheck, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
+    ProbabilityCertificateRule, ProofBasis, TerminalValue,
+};
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
@@ -298,6 +303,7 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
             request.limits.max_rational_bits = 1;
             request.limits.max_precision_bits = 16;
             request.limits.model.limits.max_states = max_states;
+            let request_limits = request.limits;
             let record = analyze_items(
                 &Engines::fsl().expect("the linked engines are admitted"),
                 vec![exact_probabilistic_item(
@@ -325,6 +331,55 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                 "{claim}: {lower:?} {upper:?}"
             );
             assert!(lower >= &threshold, "{claim}: {lower:?}");
+
+            // The same `upper` with `s` and `t` lowered to value and rank 0 meets
+            // `Q_σ(y) <= y` under `wait` at `s` and `back` at `t`, but `s`
+            // lies outside `U` and below 1, and `wait` loops at `s`, so it
+            // cannot progress: a bound below the fair minimum is rejected.
+            let mut forged: serde_json::Value = serde_json::from_slice(
+                terminal
+                    .exact_counterpart_document()
+                    .expect("upper value-bound document"),
+            )
+            .expect("canonical JSON");
+            let one = serde_json::json!({"numerator": "1", "denominator": "1"});
+            let mut lowered = Vec::new();
+            for row in forged["values"].as_array_mut().expect("value rows") {
+                if row["value"] != one {
+                    row["value"] = serde_json::json!({"numerator": "0", "denominator": "1"});
+                    lowered.push(row["state"].clone());
+                }
+            }
+            for row in forged["ranking"]
+                .as_array_mut()
+                .expect("upper ranking rows")
+            {
+                if lowered.contains(&row["state"]) {
+                    row["rank"] = serde_json::json!(0);
+                }
+            }
+            let checked = world
+                .checker()
+                .check_document_as(
+                    world.package.graph().probabilistic_model().claims(),
+                    &claim_identity(world.claim(claim)).expect("claim identity"),
+                    &serde_json::to_vec(&forged).expect("JSON"),
+                    fsl_replay::CertificateRole::Counterpart,
+                    fsl_replay::ProbabilityDocumentLimits::for_interval(
+                        &request_limits,
+                        prob_world::UNLIMITED,
+                    ),
+                    &Cancel::new(),
+                )
+                .expect("the forged upper is checked");
+            assert!(
+                matches!(
+                    &checked,
+                    ExactProbabilityCertificateCheck::Rejected(rejection)
+                        if rejection.rule == ProbabilityCertificateRule::RankBroken
+                ),
+                "{claim}: {checked:?}"
+            );
         }
     }
 }
