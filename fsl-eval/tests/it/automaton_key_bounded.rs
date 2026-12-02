@@ -670,7 +670,7 @@ fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation
 /// The compact source monitor is an ordered vector of eventuality states;
 /// its framing and every state tag are strictly admitted.
 #[test]
-#[trace("FR-1011-AC-2", "FR-1012-AC-1", "FSpec-FR-803-AC-2")]
+#[trace("FR-1012-AC-1", "FSpec-FR-803-AC-2")]
 fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
     use filament_exact::Meter;
     use fsl_eval::automaton::{PolicyState, PolicyStateError, StepPolicy};
