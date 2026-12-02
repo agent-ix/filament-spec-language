@@ -628,11 +628,11 @@ where
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn identity(
         &mut self,
-        law: &Law,
+        identity: &fsl_eval::simulation::model::ScheduledIdentity,
     ) -> Result<fsl_eval::simulation::model::ScheduledIdentity, Error> {
         self.system
             .clone_scheduled_identity_with_budget(
-                &law.identity,
+                identity,
                 IdentityLimits::default(),
                 &mut self.admission,
                 self.cancel,
@@ -817,7 +817,9 @@ where
                     selected: Some(law.selected.clone()),
                     pending: Some((draw.random.clone(), pending)),
                 };
-                let choice = ProductAction::Identity(self.identity(representative.unwrap_or(law))?);
+                let choice = ProductAction::Identity(
+                    self.identity(&representative.unwrap_or(law).identity)?,
+                );
                 let probability = if let Some(weights) = &weights {
                     self.arithmetic(filament_exact::RationalArithmetic::Multiply(
                         &draw.probability,
@@ -908,7 +910,7 @@ where
                         remaining: remaining.clone(),
                     };
                 }
-                let identity = self.identity(&law)?;
+                let identity = self.identity(&law.identity)?;
                 self.post_action(at, post, zero(), true, Some(identity))?;
             }
             return Ok(());
@@ -1174,7 +1176,7 @@ where
                         return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
                             fsl_eval::simulation::model::NotMarkov {
                                 state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
-                                transition: action.identity.clone(),
+                                transition: self.identity(&action.identity)?,
                                 drawn_transition: draw.transition.clone(),
                                 random: draw.random.clone(),
                                 post_states: u64::try_from(physical_classes.len())
@@ -1212,7 +1214,7 @@ where
                     return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
                         fsl_eval::simulation::model::NotMarkov {
                             state,
-                            transition: action.identity.clone(),
+                            transition: self.identity(&action.identity)?,
                             drawn_transition: blocked.transition.clone(),
                             random: blocked.random.clone(),
                             post_states: 0,
@@ -1222,7 +1224,7 @@ where
                 }
                 self.reserve(std::mem::size_of::<Law>() + selected.retained_bytes())?;
                 laws.push(Law {
-                    identity: action.identity.clone(),
+                    identity: self.identity(&action.identity)?,
                     selected,
                     schedule,
                     draws,
