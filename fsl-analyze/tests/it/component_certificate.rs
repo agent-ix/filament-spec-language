@@ -92,16 +92,16 @@ fn config_request<'a>(
     meter: ScalarLimits,
 ) -> CertificateRequest<'a> {
     fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&world.subject(meter),
-&[],
-&ModelCheckItem::Clause {
+        &world.subject(meter),
+        &[],
+        &ModelCheckItem::Clause {
             clause: &world.clauses[0],
             letters,
         },
-Some(claim),
-SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause")
+        Some(claim),
+        SmtEncodingLimits::default(),
+    )
+    .expect("the certificate request names the subject's package and clause")
 }
 
 /// The weak `each` proof of the example unit, FR-126-AC-1's claim.
@@ -647,16 +647,19 @@ fn unit_check(
     subject.simulation.meter = meter;
     check(
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&subject,
-&[],
-&ModelCheckItem::Clause {
+            &subject,
+            &[],
+            &ModelCheckItem::Clause {
                 clause: fixture.clause(0),
                 letters: &letters,
             },
-Some(&ModelCheckRequest::clause_claim(&subject, fixture.clause(0)).expect("the package lists the clause")),
-SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause"),
+            Some(
+                &ModelCheckRequest::clause_claim(&subject, fixture.clause(0))
+                    .expect("the package lists the clause"),
+            ),
+            SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         certificate,
         limits,
         cancel,
@@ -979,16 +982,16 @@ impl<'p> Production<'p> {
     /// The checker's request for the clause read through `letters`.
     fn request(&self, letters: &'p dyn ModelLetters) -> CertificateRequest<'p> {
         fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&self.world.unlimited(),
-&[],
-&ModelCheckItem::Clause {
+            &self.world.unlimited(),
+            &[],
+            &ModelCheckItem::Clause {
                 clause: self.node.clause(),
                 letters,
             },
-Some(self.claim),
-SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause")
+            Some(self.claim),
+            SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause")
     }
 
     fn check(&self, certificate: &ComponentCertificate) -> TemporalCertificateCheck {

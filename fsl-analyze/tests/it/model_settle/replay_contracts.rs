@@ -48,8 +48,7 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
             let witness = counterexample(&case);
             assert_eq!(witness.kind, CounterexampleKind::Deadlock);
             assert_eq!(witness.prefix.len(), 1);
-            let system =
-                ModelSystem::new(case.subject().simulation).expect("the model admits");
+            let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
             let expansion = system
                 .successors(&system.initial()[0])
                 .expect("the enabled state expands");

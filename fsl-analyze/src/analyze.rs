@@ -760,7 +760,6 @@ pub fn subject_bindings<'a>(
 }
 
 /// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
-#[cfg(any(test, feature = "test-support"))]
 pub fn checked_model_subject<'a>(
     subject: &fsl_eval::model_subject::ModelSubject<'a>,
 ) -> Option<fsl_replay::CheckedSubject<'a>> {

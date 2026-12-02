@@ -653,18 +653,20 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 .prefix
                 .iter()
                 .any(|step| step.transition.business_effect().is_some()));
-            let certificate = ProtocolCertificateRequest {
-                temporal_clock_selections: if route.model.simulation.source_package().is_some() {
+            let certificate = fsl_analyze::model_check::protocol_certificate_request(
+                copied_subject(route),
+                if route.model.simulation.source_package().is_some() {
                     clocks
                 } else {
                     &[]
                 },
-                subject: copied_subject(route),
-                item: ModelCheckItem::DeadlockFreedom,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            };
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package");
             let failed = settle_protocol_check(&outcome, &limits, &certificate, &cancel, |_| {
                 Err(ReplayRefusal::Fault(InternalFault::new(
                     "test",
@@ -678,7 +680,10 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             let safe = check(copied_subject(&sibling));
             assert!(matches!(safe, ModelCheckOutcome::Holds { .. }));
             let sibling_certificate = ProtocolCertificateRequest {
-                subject: sibling,
+                subject: fsl_replay::ProtocolCheckSubject {
+                    protocol: sibling.protocol,
+                    ..certificate.subject.clone()
+                },
                 ..certificate
             };
             let normal =

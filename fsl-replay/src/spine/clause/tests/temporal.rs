@@ -5613,10 +5613,10 @@ fn closure_path_reemits_in(library: &str) {
     use crate::certificate::closure::{
         check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal,
     };
-    use crate::model_check::identity::ClauseRootRefusal;
     use crate::certificate::subject::{
         CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     };
+    use crate::model_check::identity::ClauseRootRefusal;
     use crate::model_check::item::{CheckItem, ItemRefusal};
 
     let MixedUnitClock {
@@ -5654,7 +5654,9 @@ fn closure_path_reemits_in(library: &str) {
             proof_bounds: Vec::new(),
         },
         temporal_clock_selections: selections,
-        item: CheckItem::Clause { claim: &claim },
+        item: CheckItem::Clause {
+            claim: (&claim).clone(),
+        },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
     };
     let certificate = ClosureCertificate { states: Vec::new() };

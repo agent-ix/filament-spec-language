@@ -31,11 +31,11 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
-    settle_model_check, AppliedReduction, Certification, CounterexampleKind,
-    IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit,
-    ReductionCause, ResultLabel, RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal,
-    TerminalValue, UnavailabilityCause, UndefinedLocus,
+    settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
+    InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
+    ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit, ReductionCause, ResultLabel,
+    RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal, TerminalValue,
+    UnavailabilityCause, UndefinedLocus,
 };
 use fsl_route::model_request::ModelRequest;
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -1563,13 +1563,13 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
         outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&world.subject(),
-&[],
-&ModelCheckItem::DeadlockFreedom,
-None,
-fsl_replay::SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause"),
+            &world.subject(),
+            &[],
+            &ModelCheckItem::DeadlockFreedom,
+            None,
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |_| panic!("a reduced outcome settles without a replay"),
     )

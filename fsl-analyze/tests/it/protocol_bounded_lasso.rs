@@ -1039,17 +1039,19 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
         stats.product_states < 100,
         "the unread delivery history is finite: {stats:?}"
     );
-    let request = ProtocolCertificateRequest {
-        temporal_clock_selections: &case.temporal_clock_selections,
-        subject: case.subject("Echo"),
-        item: ModelCheckItem::Clause {
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Echo"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &CellV(is_zero),
         },
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    };
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
     let check = |certificate: &fsl_replay::ClosureCertificate| {
         check_protocol_closure(
             &request,
@@ -1106,17 +1108,19 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
         matches!(certificate, fsl_replay::ProofCertificate::Component(_)),
         "{certificate:?}"
     );
-    let request = fsl_replay::ProtocolCertificateRequest {
-        temporal_clock_selections: &case.temporal_clock_selections,
-        subject: case.subject("Echo"),
-        item: fsl_replay::ModelCheckItem::Clause {
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Echo"),
+        &case.temporal_clock_selections,
+        fsl_replay::ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &CellV(is_zero),
         },
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    };
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
     let fsl_replay::ProofCertificate::Component(certificate) = certificate else {
         unreachable!()
     };
@@ -1528,17 +1532,19 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     limits.limits.max_states = certificate.states.len() - 1;
     assert_eq!(
         fsl_replay::check_protocol_closure(
-            &fsl_replay::ProtocolCertificateRequest {
-                temporal_clock_selections: &fair.temporal_clock_selections,
-                subject: fair.subject("Echo"),
-                item: fsl_replay::ModelCheckItem::Clause {
+            &fsl_analyze::model_check::protocol_certificate_request(
+                fair.subject("Echo"),
+                &fair.temporal_clock_selections,
+                fsl_replay::ModelCheckItem::Clause {
                     clause: fair.clause(),
                     letters: &letters,
                 },
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+                None,
+                None,
+                None,
+                None
+            )
+            .expect("the protocol item names its package"),
             certificate,
             &limits,
             &filament_exact::Cancel::new(),

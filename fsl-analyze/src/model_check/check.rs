@@ -250,14 +250,16 @@ impl<'a> ModelCheckRequest<'a> {
     pub fn check_item<'i>(
         item: &ModelCheckItem<'i>,
         claim: Option<&'i OccurrenceKey>,
-    ) -> Option<fsl_replay::CheckItem<'i>> {
+    ) -> Option<fsl_replay::CheckItem> {
         Some(match *item {
-            ModelCheckItem::Clause { .. } => fsl_replay::CheckItem::Clause { claim: claim? },
+            ModelCheckItem::Clause { .. } => fsl_replay::CheckItem::Clause {
+                claim: (claim?).clone(),
+            },
             ModelCheckItem::DeadlockFreedom => fsl_replay::CheckItem::DeadlockFreedom,
             ModelCheckItem::RaceFreedom => fsl_replay::CheckItem::RaceFreedom,
             ModelCheckItem::Invariant { clause } => fsl_replay::CheckItem::Invariant {
-                node: clause.node,
-                claim: clause.claim,
+                node: clause.node.clone(),
+                claim: clause.claim.clone(),
             },
             ModelCheckItem::LoopInvariant { repeat } => {
                 fsl_replay::CheckItem::LoopInvariant { repeat }
@@ -1315,6 +1317,43 @@ pub struct ProtocolCheckRequest<'a> {
     pub max_live_instances: Option<u64>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+}
+
+/// Build a protocol certificate request from the run's plain subject data.
+/// A package-route clause supplies its claim occurrence; a source-route
+/// clause can be located in its checked package. No letters or evaluator
+/// from the run are retained in the request.
+pub fn protocol_certificate_request<'a>(
+    subject: ProtocolSubject<'a>,
+    temporal_clock_selections: &'a [TemporalClockSelection],
+    item: ModelCheckItem<'_>,
+    max_store_buffer: Option<u64>,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    claim: Option<&OccurrenceKey>,
+) -> Option<fsl_replay::ProtocolCertificateRequest<'a>> {
+    let source_claim = match item {
+        ModelCheckItem::Clause { clause, .. } => {
+            ModelCheckRequest::clause_claim(&subject.model, clause)
+        }
+        _ => None,
+    };
+    let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?;
+    Some(fsl_replay::ProtocolCertificateRequest {
+        subject: fsl_replay::ProtocolCheckSubject {
+            model: crate::analyze::checked_model_subject(&subject.model)?,
+            protocol: subject.protocol,
+            over: subject.over,
+            roles: subject.roles,
+            capacities: subject.capacities,
+            memory: subject.memory,
+        },
+        temporal_clock_selections,
+        item,
+        max_store_buffer,
+        max_messages,
+        max_live_instances,
+    })
 }
 
 /// FR-215 (ADR-027 TS-5, TS-6): decide `request`'s item over every

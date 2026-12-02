@@ -11,10 +11,10 @@ use filament_exact::Cancel;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
-    replay_model_trace, settle_model_check, CounterexampleKind, ModelCheckItem,
-    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ReplayLimits, ResultLabel, StrongFairnessHint,
-    TemporalCounterexample, TerminalValue,
+    replay_model_trace, settle_model_check, CounterexampleKind, ModelCheckItem, ModelCheckLimits,
+    ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult, ModelTraceSettlement,
+    ModelTraceSubject, ReplayLimits, ResultLabel, StrongFairnessHint, TemporalCounterexample,
+    TerminalValue,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use ix_trace_rs::trace;
@@ -76,16 +76,22 @@ fn settled(
         outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&world.unlimited(),
-&[],
-&ModelCheckItem::Clause {
+            &world.unlimited(),
+            &[],
+            &ModelCheckItem::Clause {
                 clause: &world.clauses[0],
                 letters: &letters,
             },
-Some(&fsl_analyze::model_check::ModelCheckRequest::clause_claim(&world.unlimited(), &world.clauses[0]).expect("the package lists the clause")),
-fsl_replay::SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause"),
+            Some(
+                &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+                    &world.unlimited(),
+                    &world.clauses[0],
+                )
+                .expect("the package lists the clause"),
+            ),
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         replay,
     );

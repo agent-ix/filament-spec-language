@@ -902,7 +902,7 @@ mod tp4 {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
             item: fsl_replay::CheckItem::Clause {
-                claim: world.temporal_claim(),
+                claim: (world.temporal_claim()).clone(),
             },
             smt_encoding: Default::default(),
         }
@@ -1053,10 +1053,7 @@ mod tp4 {
     fn an_inductive_temporal_smt_certificate_settles_certified() {
         let world = infinite_world();
         let request = temporal_request(&world);
-        let clause = world
-            .temporal_clause
-            .as_ref()
-            .expect("fixture is a clause");
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let base_query = encode_smt_query(
             &world.subject(),
             SmtItem::Clause(clause),
@@ -1166,10 +1163,7 @@ mod tp4 {
     fn an_smt_result_settles_beside_its_cross_check_by_the_table() {
         let world = tp2_world();
         let request = tp2_request(&world);
-        let clause = world
-            .temporal_clause
-            .as_ref()
-            .expect("fixture is a clause");
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let query = encode_smt_query(
             &world.subject(),
             SmtItem::Clause(clause),
@@ -1422,10 +1416,7 @@ mod tp4 {
     fn the_smt_handoff_settles_its_cross_check_into_the_terminal_record() {
         let world = tp2_world();
         let request = tp2_request(&world);
-        let clause = world
-            .temporal_clause
-            .as_ref()
-            .expect("fixture is a clause");
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let query = encode_smt_query(
             &world.subject(),
             SmtItem::Clause(clause),
@@ -1968,10 +1959,7 @@ mod tp4 {
     fn temporal_smt_certificate_rebuilds_with_recorded_encoding_limits() {
         let world = tp2_world();
         let mut request = tp2_request(&world);
-        let clause = world
-            .temporal_clause
-            .as_ref()
-            .expect("fixture is a clause");
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let query = encode_smt_query(
             &world.subject(),
             SmtItem::Clause(clause),
@@ -2011,10 +1999,7 @@ mod tp4 {
     fn temporal_smt_certificate_names_the_first_invalid_flattened_command() {
         let world = tp2_world();
         let request = tp2_request(&world);
-        let clause = world
-            .temporal_clause
-            .as_ref()
-            .expect("fixture is a clause");
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let query = encode_smt_query(
             &world.subject(),
             SmtItem::Clause(clause),
@@ -2100,10 +2085,7 @@ mod tp4 {
     fn temporal_smt_unverifiable_proof_settles_uncertified() {
         let world = tp2_world();
         let request = tp2_request(&world);
-        let clause = world
-            .temporal_clause
-            .as_ref()
-            .expect("fixture is a clause");
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let query = encode_smt_query(
             &world.subject(),
             SmtItem::Clause(clause),
@@ -2173,7 +2155,7 @@ mod tp4 {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
             item: fsl_replay::CheckItem::Clause {
-                claim: world.temporal_claim(),
+                claim: (world.temporal_claim()).clone(),
             },
             smt_encoding: Default::default(),
         };
@@ -2251,7 +2233,7 @@ mod tp4 {
                 temporal_clock_selections: &[],
                 subject: self.world.checked_subject(),
                 item: fsl_replay::CheckItem::Clause {
-                    claim: self.world.temporal_claim(),
+                    claim: (self.world.temporal_claim()).clone(),
                 },
                 smt_encoding: Default::default(),
             }
@@ -2565,7 +2547,7 @@ mod en1_closure_certificate {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
             item: fsl_replay::CheckItem::Clause {
-                claim: world.temporal_claim(),
+                claim: (world.temporal_claim()).clone(),
             },
             smt_encoding: Default::default(),
         }

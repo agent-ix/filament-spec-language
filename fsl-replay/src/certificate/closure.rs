@@ -104,7 +104,9 @@ use crate::certificate::check::{
 };
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
-use crate::certificate::subject::{own_item, own_item_clause, CheckedSubject};
+use crate::certificate::subject::{
+    own_item, own_item_clause, CheckedSubject, ProtocolCheckSubject,
+};
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::identity::ClauseRootRefusal;
 use crate::model_check::item::{
@@ -207,7 +209,7 @@ pub struct CertificateRequest<'a> {
     pub temporal_clock_selections: &'a [TemporalClockSelection],
     /// The item, by its claim occurrence: the checker reads the clause or
     /// the invariant's name and builds the letters itself.
-    pub item: CheckItem<'a>,
+    pub item: CheckItem,
     /// The encoding limits used by the backend for this item's queries
     /// (FR-315); certificate checks rebuild queries under these same limits.
     pub smt_encoding: SmtEncodingLimits,
@@ -430,13 +432,13 @@ fn check_model(
 /// item.
 pub struct ProtocolCertificateRequest<'a> {
     /// The protocol subject (FR-205).
-    pub subject: ProtocolSubject<'a>,
+    pub subject: ProtocolCheckSubject<'a>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
     pub temporal_clock_selections: &'a [TemporalClockSelection],
     /// The item.
-    pub item: ModelCheckItem<'a>,
+    pub item: CheckItem,
     /// The `max_store_buffer` the run used; `None` for the default 4
     /// (FR-225).
     pub max_store_buffer: Option<u64>,
@@ -492,11 +494,12 @@ fn check_protocol(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
+    let subject = request.subject.protocol_subject();
     let model = admit(
-        request.subject.model.simulation.clone(),
-        &request.subject.model.proof_bounds,
+        subject.model.simulation.clone(),
+        &subject.model.proof_bounds,
     )?;
-    let input = &request.subject.model.simulation.input;
+    let input = &subject.model.simulation.input;
     let definition = input
         .protocol_definition(&request.subject.protocol)
         .ok_or_else(|| {
@@ -520,7 +523,7 @@ fn check_protocol(
         )
         .map_err(ClosureRefusal::from_not_simulated)?;
     }
-    let subject = &request.subject;
+    let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
     let instance = source
         .is_some_and(activates_on_each)
@@ -533,7 +536,7 @@ fn check_protocol(
         request.max_messages,
     ) {
         SubjectMemory::Sc => {
-            let system = new_protocol_system(model, subject, Sc, loop_proof_target(request.item))
+            let system = new_protocol_system(model, subject, Sc, loop_proof_target(&request.item))
                 .map_err(ClosureRefusal::Protocol)?
                 .with_max_live_instances(live_instances)
                 .with_cycle_keys(BTreeSet::new());
@@ -545,6 +548,7 @@ fn check_protocol(
                     instance,
                 },
                 request,
+                subject,
                 proof,
                 limits,
                 cancel,
@@ -555,7 +559,7 @@ fn check_protocol(
                 member: MemoryBoundMember::MaxStoreBuffer,
                 value: tso.max_store_buffer(),
             };
-            let system = new_protocol_system(model, subject, tso, loop_proof_target(request.item))
+            let system = new_protocol_system(model, subject, tso, loop_proof_target(&request.item))
                 .map_err(ClosureRefusal::Protocol)?
                 .with_max_live_instances(live_instances)
                 .with_cycle_keys(BTreeSet::new());
@@ -567,6 +571,7 @@ fn check_protocol(
                     instance,
                 },
                 request,
+                subject,
                 proof,
                 limits,
                 cancel,
@@ -577,7 +582,7 @@ fn check_protocol(
                 member: MemoryBoundMember::MaxMessages,
                 value: ra.max_messages(),
             };
-            let system = new_protocol_system(model, subject, ra, loop_proof_target(request.item))
+            let system = new_protocol_system(model, subject, ra, loop_proof_target(&request.item))
                 .map_err(ClosureRefusal::Protocol)?
                 .with_max_live_instances(live_instances)
                 .with_cycle_keys(BTreeSet::new());
@@ -589,6 +594,7 @@ fn check_protocol(
                     instance,
                 },
                 request,
+                subject,
                 proof,
                 limits,
                 cancel,
@@ -622,14 +628,14 @@ fn new_protocol_system<'a, M: MemoryModel>(
     }
 }
 
-fn loop_proof_target(item: ModelCheckItem<'_>) -> Option<ProtocolLoopProofTarget> {
+fn loop_proof_target(item: &CheckItem) -> Option<ProtocolLoopProofTarget> {
     match item {
-        ModelCheckItem::LoopInvariant { repeat } => Some(ProtocolLoopProofTarget {
-            repeat,
+        CheckItem::LoopInvariant { repeat } => Some(ProtocolLoopProofTarget {
+            repeat: *repeat,
             kind: ProtocolLoopProofKind::Invariant,
         }),
-        ModelCheckItem::LoopTermination { repeat } => Some(ProtocolLoopProofTarget {
-            repeat,
+        CheckItem::LoopTermination { repeat } => Some(ProtocolLoopProofTarget {
+            repeat: *repeat,
             kind: ProtocolLoopProofKind::Termination,
         }),
         _ => None,
@@ -644,17 +650,32 @@ fn check_protocol_system<S: SubjectSystem>(
     model: &ModelSystem<'_>,
     bounds: Bounds,
     request: &ProtocolCertificateRequest<'_>,
+    subject: &ProtocolSubject<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
+    let clause = own_item_clause(&request.subject.model.package, &request.item)?;
+    let letters = clause
+        .as_ref()
+        .map(|clause| clause.letters(model))
+        .transpose()
+        .map_err(|_| fault("the-checked-clause-has-letters"))?;
+    let item = own_item(
+        &request.item,
+        clause
+            .as_ref()
+            .zip(letters.as_ref())
+            .map(|(clause, letters)| (clause.clause(), letters as &dyn ModelLetters)),
+        &subject.model.simulation.input,
+    )?;
     check_system(
         system,
         model,
         bounds,
         SubjectKind::Protocol,
-        &request.subject.model,
-        &request.item,
+        &subject.model,
+        &item,
         request.temporal_clock_selections,
         proof,
         limits,
@@ -2391,21 +2412,21 @@ fn fault(invariant: &'static str) -> ClosureRefusal {
 #[cfg(test)]
 mod tests {
     use super::{loop_proof_target, ProtocolLoopProofKind, ProtocolLoopProofTarget};
-    use crate::ModelCheckItem;
+    use crate::CheckItem;
     use fsl_semantics::check::ProtocolNodeId;
 
     #[test]
     fn closure_requests_retain_the_repeat_and_obligation_kind() {
         let repeat = ProtocolNodeId(7);
         assert_eq!(
-            loop_proof_target(ModelCheckItem::LoopInvariant { repeat }),
+            loop_proof_target(&CheckItem::LoopInvariant { repeat }),
             Some(ProtocolLoopProofTarget {
                 repeat,
                 kind: ProtocolLoopProofKind::Invariant,
             })
         );
         assert_eq!(
-            loop_proof_target(ModelCheckItem::LoopTermination { repeat }),
+            loop_proof_target(&CheckItem::LoopTermination { repeat }),
             Some(ProtocolLoopProofTarget {
                 repeat,
                 kind: ProtocolLoopProofKind::Termination,

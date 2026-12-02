@@ -433,16 +433,18 @@ impl World {
         let letters = Constant(true);
         check_closure(
             &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&self.subject(&package, universes),
-&[],
-&ModelCheckItem::Clause {
+                &self.subject(&package, universes),
+                &[],
+                &ModelCheckItem::Clause {
                     clause: &clause,
                     letters: &letters,
                 },
-Some(&fsl_replay::node_occurrence(&package.graph().temporal_clauses()[0])),
-fsl_replay::SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause"),
+                Some(&fsl_replay::node_occurrence(
+                    &package.graph().temporal_clauses()[0],
+                )),
+                fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
             &Cancel::new(),

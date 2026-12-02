@@ -162,6 +162,19 @@ pub struct ProtocolCheckSubject<'a> {
     pub memory: ResolvedMemory,
 }
 
+impl<'a> ProtocolCheckSubject<'a> {
+    /// The protocol subject rebuilt over the checked package's own model input.
+    pub(crate) fn protocol_subject(&self) -> fsl_eval::model_subject::ProtocolSubject<'a> {
+        fsl_eval::model_subject::ProtocolSubject {
+            model: self.model.model_subject(),
+            protocol: self.protocol.clone(),
+            over: self.over.clone(),
+            roles: self.roles.clone(),
+            capacities: self.capacities.clone(),
+            memory: self.memory.clone(),
+        }
+    }
+}
 
 /// The temporal clause a [`CheckItem::Clause`] names, read by the checker
 /// from its own package: the source graph's listed node, or the package
@@ -241,9 +254,9 @@ pub(crate) fn own_clause<'p>(
 /// As [`own_clause`].
 pub(crate) fn own_item_clause<'p>(
     package: &SubjectPackage<'p>,
-    item: &CheckItem<'_>,
+    item: &CheckItem,
 ) -> Result<Option<OwnClause<'p>>, ItemRefusal> {
-    match *item {
+    match item {
         CheckItem::Clause { claim } => own_clause(package, claim).map(Some),
         _ => Ok(None),
     }
@@ -292,11 +305,11 @@ pub(crate) fn own_invariant<'i>(
 /// As [`own_invariant`], or a fault when a clause item comes without its
 /// clause.
 pub(crate) fn own_item<'s>(
-    item: &CheckItem<'_>,
+    item: &CheckItem,
     clause: Option<(&'s CheckedTemporalClause, &'s dyn ModelLetters)>,
     input: &'s ModelCheckInput<'_>,
 ) -> Result<ModelCheckItem<'s>, ItemRefusal> {
-    Ok(match *item {
+    Ok(match item {
         CheckItem::Clause { .. } => {
             let (clause, letters) = clause.ok_or_else(|| {
                 ItemRefusal::Fault(InternalFault::new(
@@ -311,8 +324,10 @@ pub(crate) fn own_item<'s>(
         CheckItem::Invariant { node, claim } => ModelCheckItem::Invariant {
             clause: own_invariant(input, node, claim)?,
         },
-        CheckItem::LoopInvariant { repeat } => ModelCheckItem::LoopInvariant { repeat },
-        CheckItem::LoopTermination { repeat } => ModelCheckItem::LoopTermination { repeat },
+        CheckItem::LoopInvariant { repeat } => ModelCheckItem::LoopInvariant { repeat: *repeat },
+        CheckItem::LoopTermination { repeat } => {
+            ModelCheckItem::LoopTermination { repeat: *repeat }
+        }
     })
 }
 
@@ -470,7 +485,7 @@ mod tests {
             None,
             &input,
         )
-            .expect("the item is the checker's");
+        .expect("the item is the checker's");
         assert!(matches!(
             item,
             ModelCheckItem::Invariant { clause } if clause.name == "A" && *clause.node == node("nA")
@@ -507,7 +522,12 @@ mod tests {
             ))
         ));
         assert!(matches!(
-            own_item_clause(&handle, &CheckItem::Clause { claim: &claim }),
+            own_item_clause(
+                &handle,
+                &CheckItem::Clause {
+                    claim: (&claim).clone()
+                }
+            ),
             Err(ItemRefusal::ClauseRoot(
                 ClauseRootRefusal::Undeclared { .. }
             ))

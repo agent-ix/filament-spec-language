@@ -32,10 +32,11 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_eval::temporal::{AtomReading, LetterStop, TemporalPosition};
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceSettlement, ModelTraceSubject,
-    ModelTraceValue, ReachedLimit, ReplayLimits, SmtEncodingLimits, TemporalCounterexample,
-    TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    replay_model_trace_with_temporal_selections, settle_model_check, CounterexampleKind,
+    DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
+    ModelCheckOutcome, ModelStep, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
+    ReachedLimit, ReplayLimits, SmtEncodingLimits, TemporalCounterexample, TerminalValue,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -295,16 +296,16 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         },
         stutter_closure: false,
         certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&world.subject(&["a", "b"], UNLIMITED),
-&temporal_clock_selections,
-&ModelCheckItem::Clause {
+            &world.subject(&["a", "b"], UNLIMITED),
+            &temporal_clock_selections,
+            &ModelCheckItem::Clause {
                 clause: &world.clauses[0],
                 letters: &letters,
             },
-Some(&claim),
-Default::default(),
-)
-.expect("the certificate request names the subject's package and clause"),
+            Some(&claim),
+            Default::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
         replay: Box::new(|_| panic!("a budget-stopped run has no counterexample")),
     };
@@ -1577,16 +1578,16 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&world.subject(&["c"], UNLIMITED),
-&temporal_clock_selections,
-&ModelCheckItem::Clause {
+        &world.subject(&["c"], UNLIMITED),
+        &temporal_clock_selections,
+        &ModelCheckItem::Clause {
             clause: &world.clauses[0],
             letters: &letters,
         },
-Some(&claim),
-SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause");
+        Some(&claim),
+        SmtEncodingLimits::default(),
+    )
+    .expect("the certificate request names the subject's package and clause");
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),

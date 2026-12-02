@@ -121,7 +121,8 @@ pub(super) fn digital_clause_item<'a>(
                 };
                 // The closure checker reads no digital-clock product: the
                 // proof settles `uncertified` with no certificate (FR-625).
-                let Some(subject) = super::checked_subject(&simulation(), form.proof_bounds.clone())
+                let Some(subject) =
+                    super::checked_subject(&simulation(), form.proof_bounds.clone())
                 else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
@@ -130,7 +131,7 @@ pub(super) fn digital_clause_item<'a>(
                     temporal_clock_selections: &[],
                     subject,
                     item: fsl_replay::CheckItem::Clause {
-                        claim: &claim,
+                        claim: (&claim).clone(),
                     },
                     smt_encoding: form.smt_encoding.unwrap_or_default(),
                 };

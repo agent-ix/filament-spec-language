@@ -51,17 +51,17 @@ impl<'i> SmtQuerySubject<ModelCheckItem<'i>> for ModelSubject<'_> {
     }
 }
 
-impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
+impl SmtQuerySubject<CheckItem> for CheckedSubject<'_> {
     fn encode_query(
         &self,
-        item: CheckItem<'i>,
+        item: CheckItem,
         kind: SmtQueryKind,
         limits: &SmtEncodingLimits,
     ) -> Result<Vec<u8>, SmtEncodingRefusal> {
         let subject = self.model_subject();
         match item {
             CheckItem::Clause { claim } => {
-                let clause = own_clause(&self.package, claim).map_err(|_| {
+                let clause = own_clause(&self.package, &claim).map_err(|_| {
                     SmtEncodingRefusal::from(Refusal::ItemForm {
                         form: "a clause its package does not list",
                     })

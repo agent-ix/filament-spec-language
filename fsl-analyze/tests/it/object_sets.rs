@@ -51,11 +51,11 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
-    encode_temporal_smt_query, ClosureCertificate, ComponentCertificate,
-    HyperQueryRequest, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure,
-    ProductClosureCertificate, ProductClosureClause, ProductClosureRequest, ProofCertificate,
-    Refusal as SmtRefusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind,
-    StateGraphCertificate, StateGraphCertificateRequest, StateGraphOutcome,
+    encode_temporal_smt_query, ClosureCertificate, ComponentCertificate, HyperQueryRequest,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure, ProductClosureCertificate,
+    ProductClosureClause, ProductClosureRequest, ProofCertificate, Refusal as SmtRefusal,
+    SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind, StateGraphCertificate,
+    StateGraphCertificateRequest, StateGraphOutcome,
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, HyperForm};
 use fsl_semantics::model::intake::package_input;
@@ -958,13 +958,13 @@ fn prove_and_check(
     );
     let claim = fsl_replay::node_occurrence(node);
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&subject.subject(),
-&[],
-&item(),
-Some(&claim),
-Default::default(),
-)
-.expect("the certificate request names the subject's package and clause");
+        &subject.subject(),
+        &[],
+        &item(),
+        Some(&claim),
+        Default::default(),
+    )
+    .expect("the certificate request names the subject's package and clause");
     let checked = match offered {
         Some(ProofCertificate::Component(proof)) => {
             check_components(&request, proof, &limits, &Cancel::new())

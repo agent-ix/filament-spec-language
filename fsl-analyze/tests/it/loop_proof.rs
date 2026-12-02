@@ -316,14 +316,16 @@ fn analyze_case_items(
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: case.subject("P"),
-                item: check_item,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            certificate: fsl_analyze::model_check::protocol_certificate_request(
+                case.subject("P"),
+                &[],
+                check_item,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             engines: Default::default(),
             replay: Box::new(move |payload| {
                 let CounterexampleKind::LoopProof(proof) = &payload.kind else {

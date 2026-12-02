@@ -369,7 +369,9 @@ pub(crate) fn validate_smt_proof_basis(
     let SmtProofBasis::BoundedComplete { .. } = basis else {
         return Ok(());
     };
-    let clause = own_item_clause(&request.subject.package, &request.item).ok().flatten();
+    let clause = own_item_clause(&request.subject.package, &request.item)
+        .ok()
+        .flatten();
     validate_basis(clause.as_ref().map(OwnClause::clause), basis)
 }
 

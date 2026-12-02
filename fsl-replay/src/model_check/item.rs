@@ -71,12 +71,12 @@ pub enum ModelCheckItem<'a> {
 /// invariant is named by its claim occurrence alone; the checker reads the
 /// clause, builds its letters and reads the invariant's name from the
 /// checked package with its own code.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CheckItem<'a> {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CheckItem {
     /// An authored temporal clause, by its `claim` occurrence.
     Clause {
         /// The clause node's `claim` occurrence.
-        claim: &'a filament_semantic_value::provenance::OccurrenceKey,
+        claim: filament_semantic_value::provenance::OccurrenceKey,
     },
     /// FR-124's derived deadlock-freedom item.
     DeadlockFreedom,
@@ -86,9 +86,9 @@ pub enum CheckItem<'a> {
     /// occurrence.
     Invariant {
         /// The `invariant` state clause's `state_clause` node.
-        node: &'a filament_exact::NodeKey,
+        node: filament_exact::NodeKey,
         /// The declaration's `claim` occurrence of the node.
-        claim: &'a filament_exact::Origin,
+        claim: filament_exact::Origin,
     },
     /// FR-730's invariant obligation for one checked protocol repeat.
     LoopInvariant {

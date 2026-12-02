@@ -126,10 +126,7 @@ fn f4_invariant_named_by_a_weaker_invariant_is_rejected() {
     let mut states = forged.states.clone();
     states.sort();
     assert_eq!(states, expected, "keyed by AtMostTwo's root");
-    assert_eq!(
-        check(&world.request(forged_item, UNLIMITED), &forged),
-        bad
-    );
+    assert_eq!(check(&world.request(forged_item, UNLIMITED), &forged), bad);
 
     assert_eq!(
         check(

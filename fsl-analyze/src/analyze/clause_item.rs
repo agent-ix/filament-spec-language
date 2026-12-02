@@ -250,7 +250,8 @@ impl<'a> ClauseSubject<'a> {
                     clause: subject.node.clause(),
                     letters: &letters,
                 };
-                let Some(certificate_subject) = super::checked_model_subject(&subject.model_subject())
+                let Some(certificate_subject) =
+                    super::checked_model_subject(&subject.model_subject())
                 else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
@@ -288,7 +289,7 @@ impl<'a> ClauseSubject<'a> {
                             temporal_clock_selections: &subject.selections,
                             subject: certificate_subject,
                             item: fsl_replay::CheckItem::Clause {
-                                claim: &certificate_claim,
+                                claim: (&certificate_claim).clone(),
                             },
                             smt_encoding: subject
                                 .temporal
@@ -1005,7 +1006,8 @@ impl<'a> PackageClauseSubject<'a> {
                     clause: &subject.source_clause,
                     letters: &letters,
                 };
-                let Some(certificate_subject) = super::checked_model_subject(&subject.model_subject())
+                let Some(certificate_subject) =
+                    super::checked_model_subject(&subject.model_subject())
                 else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
@@ -1042,7 +1044,7 @@ impl<'a> PackageClauseSubject<'a> {
                             temporal_clock_selections: &[],
                             subject: certificate_subject,
                             item: fsl_replay::CheckItem::Clause {
-                                claim: &subject.occurrence,
+                                claim: (&subject.occurrence).clone(),
                             },
                             smt_encoding: subject
                                 .temporal
@@ -1476,14 +1478,7 @@ impl<'a> PackageProtocolWork<'a> {
                     max_live_instances: self.form.max_live_instances,
                     limits: self.form.limits,
                 };
-                let certificate = ProtocolCertificateRequest {
-                    temporal_clock_selections: &[],
-                    subject: certificate_subject,
-                    item: make_item(),
-                    max_store_buffer: self.form.max_store_buffer,
-                    max_messages: self.form.max_messages,
-                    max_live_instances: self.form.max_live_instances,
-                };
+                let certificate = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)).unwrap_or_else(|| unreachable!("the admitted protocol item names its package"));
                 let trace = ProtocolTraceSubject {
                     model: ModelTraceSubject {
                         timed: None,

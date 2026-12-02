@@ -31,11 +31,11 @@ use fsl_package::CheckedPackage;
 use fsl_package::EmitLimits;
 use fsl_replay::{
     check_closure, settle_model_check, CertificateLocus, CertificateRejection, CertificateRequest,
-    CertificateRule, Certification, CheckItem, ClauseIdentity, ClauseRootRefusal, ClosureCertificate,
-    ClosureRefusal, Execution, IncompleteCause, InconclusiveCause, ItemRefusal, ModelCheckItem,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProductStateRef, ProofBasis,
-    ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis, TemporalCertificateCheck,
-    TerminalValue, Translation, UndecidedCause,
+    CertificateRule, Certification, CheckItem, ClauseIdentity, ClauseRootRefusal,
+    ClosureCertificate, ClosureRefusal, Execution, IncompleteCause, InconclusiveCause, ItemRefusal,
+    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProductStateRef,
+    ProofBasis, ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis,
+    TemporalCertificateCheck, TerminalValue, Translation, UndecidedCause,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::observation::DocumentRef;
@@ -175,7 +175,7 @@ impl World {
     fn request_for<'w>(
         &'w self,
         package: &'w CheckedPackage,
-        item: CheckItem<'w>,
+        item: CheckItem,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
         CertificateRequest {
@@ -319,7 +319,7 @@ impl Invariant {
         world.request_for(
             &self.package,
             CheckItem::Clause {
-                claim: self.identity.occurrence(),
+                claim: (self.identity.occurrence()).clone(),
             },
             meter,
         )
@@ -329,7 +329,7 @@ impl Invariant {
     pub(crate) fn request_with<'w>(
         &'w self,
         world: &'w World,
-        item: CheckItem<'w>,
+        item: CheckItem,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
         world.request_for(&self.package, item, meter)
@@ -767,7 +767,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     let foreign_occurrence =
         fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
     let foreign_claim = CheckItem::Clause {
-        claim: &foreign_occurrence,
+        claim: (&foreign_occurrence).clone(),
     };
     let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let unresolved = ClauseRootRefusal::Undeclared {
@@ -1385,9 +1385,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     let request = invariant.request(&world, UNLIMITED);
-    let clock_selections = tcb_01_event_position_selection(
-        &invariant.package,
-    );
+    let clock_selections = tcb_01_event_position_selection(&invariant.package);
     let settle = |cancel: &Cancel| {
         settle_model_check(
             &outcome,

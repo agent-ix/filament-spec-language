@@ -970,14 +970,16 @@ impl Run<'_, '_> {
             },
             _ => ModelCheckItem::DeadlockFreedom,
         };
-        let certificate = ProtocolCertificateRequest {
-            subject: self.subject.subject(over.clone())?,
-            temporal_clock_selections: &[],
+        let certificate = crate::model_check::protocol_certificate_request(
+            self.subject.subject(over.clone())?,
+            &[],
             item,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        };
+            None,
+            None,
+            None,
+            None,
+        )
+        .ok_or(ReplayFault::Broken)?;
         let shape = match clause {
             Some(node) => {
                 let name = QualifiedName::new(vec![

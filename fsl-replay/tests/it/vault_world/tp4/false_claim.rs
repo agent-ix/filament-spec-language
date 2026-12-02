@@ -29,10 +29,7 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
     let temporal = "temporal Bounded using ep over (v: V::Vault) clock \"model-steps\" on origin { always[0,3] holds(v.l = 0) }";
     let world = World::new(&["v"], false, &format!("{FORALL_EXISTS}\n{temporal}"));
     let request = tp2_request(&world);
-    let clause = world
-        .temporal_clause
-        .as_ref()
-        .expect("fixture is a clause");
+    let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
     let query = encode_smt_query(
         &world.subject(),
         SmtItem::Clause(clause),

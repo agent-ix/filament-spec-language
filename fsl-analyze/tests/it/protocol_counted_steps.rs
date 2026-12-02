@@ -181,17 +181,19 @@ impl Case {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &self.temporal_clock_selections,
-                subject: self.subject(protocol),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(protocol),
+                &self.temporal_clock_selections,
+                ModelCheckItem::Clause {
                     clause: self.clause(),
                     letters,
                 },
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             replay,
         )
@@ -223,14 +225,16 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: ProtocolCertificateRequest {
-                temporal_clock_selections: &self.temporal_clock_selections,
-                subject: self.subject(protocol),
-                item: item(),
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            certificate: fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(protocol),
+                &self.temporal_clock_selections,
+                item(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             engines: Default::default(),
             replay: Box::new(|_| panic!("a claim that holds has no counterexample")),
         }
@@ -932,17 +936,19 @@ fn closure_check_bounded(
     (max_store_buffer, max_messages, max_live_instances): (Option<u64>, Option<u64>, Option<u64>),
 ) -> TemporalCertificateCheck {
     check_protocol_closure(
-        &ProtocolCertificateRequest {
-            temporal_clock_selections: &case.temporal_clock_selections,
-            subject: case.subject(protocol),
-            item: ModelCheckItem::Clause {
+        &fsl_analyze::model_check::protocol_certificate_request(
+            case.subject(protocol),
+            &case.temporal_clock_selections,
+            ModelCheckItem::Clause {
                 clause: case.clause(),
                 letters,
             },
             max_store_buffer,
             max_messages,
             max_live_instances,
-        },
+            None,
+        )
+        .expect("the protocol item names its package"),
         certificate,
         limits,
         &Cancel::new(),
@@ -1064,17 +1070,19 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
     };
     let components = |case: &Case| {
         check_protocol_components(
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &case.temporal_clock_selections,
-                subject: case.subject("P"),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::protocol_certificate_request(
+                case.subject("P"),
+                &case.temporal_clock_selections,
+                ModelCheckItem::Clause {
                     clause: case.clause(),
                     letters: &letters,
                 },
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &certificate,
             &ModelCheckLimits::default(),
             &Cancel::new(),
@@ -1231,17 +1239,19 @@ fn a_protocol_subject_certificate_with_the_bounded_each_translation_is_refused()
                on each (q: M::Cell) { always[0,1] holds(k.v >= 0) }\n"),
     );
     let letters = CellV(|_| true);
-    let request = ProtocolCertificateRequest {
-        temporal_clock_selections: &case.temporal_clock_selections,
-        subject: case.subject("Fill"),
-        item: ModelCheckItem::Clause {
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Fill"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &letters,
         },
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    };
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
     let refused = check_protocol_closure(
         &request,
         &fsl_replay::ClosureCertificate { states: Vec::new() },

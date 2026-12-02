@@ -20,10 +20,11 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, DisagreementCause, InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
-    ModelTraceValue, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
-    TerminalValue, UndefinedEvaluation, UndefinedLocus,
+    replay_model_trace_with_temporal_selections, settle_model_check, DisagreementCause,
+    InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal,
+    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, ReplayLimits,
+    ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedEvaluation,
+    UndefinedLocus,
 };
 use ix_trace_rs::trace;
 
@@ -455,22 +456,24 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         &outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&subject(
+            &subject(
                 &fixture.package,
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
                 UNLIMITED,
             ),
-&fixture.temporal_clock_selections,
-&ModelCheckItem::Clause {
+            &fixture.temporal_clock_selections,
+            &ModelCheckItem::Clause {
                 clause: &fixture.clauses[0],
                 letters: &letters,
             },
-Some(&fsl_replay::node_occurrence(&fixture.package.graph().temporal_clauses()[0])),
-fsl_replay::SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause"),
+            Some(&fsl_replay::node_occurrence(
+                &fixture.package.graph().temporal_clauses()[0],
+            )),
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |counterexample| {
             replay_model_trace_with_temporal_selections(
@@ -497,22 +500,24 @@ fsl_replay::SmtEncodingLimits::default(),
         &outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-&subject(
+            &subject(
                 &fixture.package,
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
                 UNLIMITED,
             ),
-&fixture.temporal_clock_selections,
-&ModelCheckItem::Clause {
+            &fixture.temporal_clock_selections,
+            &ModelCheckItem::Clause {
                 clause: &fixture.clauses[0],
                 letters: &letters,
             },
-Some(&fsl_replay::node_occurrence(&fixture.package.graph().temporal_clauses()[0])),
-fsl_replay::SmtEncodingLimits::default(),
-)
-.expect("the certificate request names the subject's package and clause"),
+            Some(&fsl_replay::node_occurrence(
+                &fixture.package.graph().temporal_clauses()[0],
+            )),
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |counterexample| {
             let mut open = counterexample.clone();

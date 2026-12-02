@@ -525,7 +525,7 @@ pub fn settle_protocol_check(
         SubjectMemory::Sc => certificate
             .subject
             .model
-            .simulation
+            .simulation()
             .input
             .protocol_definition(&certificate.subject.protocol)
             .is_some_and(|definition| match definition {
@@ -547,7 +547,7 @@ pub fn settle_protocol_check(
             value: ra.max_messages(),
         }),
     };
-    match load_buffering_warnings(&certificate.subject) {
+    match load_buffering_warnings(&certificate.subject.protocol_subject()) {
         Ok(warnings) => record.warnings = warnings,
         // FR-220, FR-126: the pre-check stopped on the budget the run's own
         // construction stopped on, before any state was explored. It decided
@@ -585,7 +585,7 @@ pub fn settle_protocol_check(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let input = &certificate.subject.model.simulation.input;
+    let input = &certificate.subject.model.simulation().input;
     let on_each = input
         .protocol_definition(&certificate.subject.protocol)
         .is_some_and(|definition| input.protocol_activates_on_each(&definition));

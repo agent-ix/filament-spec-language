@@ -1500,14 +1500,16 @@ fn every_behavior_result(
         max_live_instances: form.max_live_instances,
         limits: form.limits,
     };
-    let certificate = fsl_replay::ProtocolCertificateRequest {
-        subject: certificate_subject,
-        temporal_clock_selections: &[],
+    let certificate = crate::model_check::protocol_certificate_request(
+        certificate_subject,
+        &[],
         item,
-        max_store_buffer: form.max_store_buffer,
-        max_messages: form.max_messages,
-        max_live_instances: form.max_live_instances,
-    };
+        form.max_store_buffer,
+        form.max_messages,
+        form.max_live_instances,
+        None,
+    )
+    .expect("the admitted protocol item names its package");
     let outcome = match crate::model_check::check_protocol(request, cancel) {
         Ok(outcome) => outcome,
         Err(_) => return internal_fault(),

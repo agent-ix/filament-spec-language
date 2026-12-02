@@ -28,9 +28,9 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     settle_model_check, CertificateRule, Certification, CounterexampleKind, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceSettlement, ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample,
-    TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
+    ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample, TerminalValue,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_route::{request::ExtentClassification, routing::Disposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
@@ -491,7 +491,8 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         site: UndefinedSite {
             position: last,
             state_key: {
-                let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
+                let system =
+                    fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
                         .expect("the model admits");
                 let (bytes, _) = system
                     .state_key(

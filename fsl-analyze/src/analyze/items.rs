@@ -862,7 +862,10 @@ pub fn derived_model_item<'a>(
     };
     let checked = crate::model_check::smt::certificate_model_subject(&item.certificate.subject);
     if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
-        || !matches!(item.certificate.item, fsl_replay::CheckItem::DeadlockFreedom)
+        || !matches!(
+            item.certificate.item,
+            fsl_replay::CheckItem::DeadlockFreedom
+        )
         || obligation.kind != ObligationKind::DeadlockFreedom
         || !over(&item.request.subject)
         || !over(&checked)
