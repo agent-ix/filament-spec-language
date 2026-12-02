@@ -1322,6 +1322,7 @@ fn apply(
 /// Every state `step` can reach from `from` that its post-key holds: the
 /// stated delay, then the operations its choice takes at that instant.
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
 fn follow(
     subject: &RunSubject<'_, '_, '_>,
     before: &Keyed,

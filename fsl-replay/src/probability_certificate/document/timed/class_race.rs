@@ -22,6 +22,7 @@ pub(super) struct Race<'a, 'm> {
 
 impl Race<'_, '_> {
     /// The clock cells, including active monitor clocks, before a fresh race.
+    #[implements("FR-204-AC-11")]
     fn coordinates(
         &self,
         state: &RegionState,
@@ -47,6 +48,7 @@ impl Race<'_, '_> {
     }
 
     /// Place a symbolic cell in the graph's representation, after dropping w.
+    #[implements("FR-204-AC-11")]
     fn state_in(
         &self,
         start: &RegionState,
@@ -222,6 +224,7 @@ impl Race<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-923-AC-3", "FR-920-AC-4")]
     fn choices_inner(
         &self,
         current: &RegionState,
@@ -497,6 +500,7 @@ impl Race<'_, '_> {
         )
     }
 
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
     fn outcomes(
         &self,
         state: &RegionState,
