@@ -193,7 +193,10 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             .expect("the clock remains in dense time");
         assert_eq!(source_delayed.clocks(), package_delayed.clocks());
         if should_enable {
-            assert_eq!(source_delayed.clocks().values(), &[delay.clone()]);
+            assert_eq!(
+                source_delayed.clocks().values(),
+                std::slice::from_ref(&delay)
+            );
         }
 
         let arm = |timed: &TimedSystem<'_, '_>,

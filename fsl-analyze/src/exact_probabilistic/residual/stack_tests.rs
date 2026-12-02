@@ -346,18 +346,15 @@ fn the_walks_match_the_recursive_bodies_on_generated_sources() {
         for (formula, node) in [(&formula, &formula.root), (&negated, &negated.root)] {
             assert_eq!(has_operator(node), has_operator_recursive(node));
             assert_eq!(
-                has_clock_atom(node, &formula),
-                has_clock_atom_recursive(node, &formula)
+                has_clock_atom(node, formula),
+                has_clock_atom_recursive(node, formula)
             );
-            assert_eq!(
-                chain_sum(node, &formula),
-                chain_sum_recursive(node, &formula)
-            );
+            assert_eq!(chain_sum(node, formula), chain_sum_recursive(node, formula));
             for letters in 0..8_u32 {
                 let letter = |atom: usize| letters >> atom & 1 == 1;
                 assert_eq!(
-                    tail_truth(&formula, node, &letter),
-                    tail_truth_recursive(&formula, node, &letter)
+                    tail_truth(formula, node, &letter),
+                    tail_truth_recursive(formula, node, &letter)
                 );
             }
         }
@@ -959,7 +956,7 @@ fn the_residual_walks_match_the_recursive_bodies_on_generated_inputs() {
                 json!(["window", encode_recursive(&residual)])
             );
             let change = |o: Obligation<()>| {
-                if o.occurrence % 2 == 0 {
+                if o.occurrence.is_multiple_of(2) {
                     Residual::constant(o.place.integer == 0)
                 } else {
                     Residual::And(Operands(vec![
