@@ -92,8 +92,7 @@ pub(super) fn has_rows(product: &ProbProduct, state: ProbStateId) -> bool {
 pub(super) fn ordinary_choices(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
     let mut choices = Vec::new();
     for edge in product.outgoing(state) {
-        if !matches!(edge.choice, ProductAction::FreeDelays(_))
-            && !choices.iter().any(|known| *known == &edge.choice)
+        if !matches!(edge.choice, ProductAction::FreeDelays(_)) && !choices.contains(&&edge.choice)
         {
             choices.push(&edge.choice);
         }
