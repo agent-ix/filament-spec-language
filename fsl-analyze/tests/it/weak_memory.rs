@@ -225,8 +225,8 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
 
 /// TC-664 step 5: default SC is explicit in the resolved request. Changing
 /// source memory or an attempt name changes the checked package value,
-/// while the native package name and lock stay the same.
-#[trace("TC-664")]
+/// while the native package name and complete lock stay the same.
+#[trace("TC-664", "FR-219-AC-5")]
 #[test]
 fn source_memory_and_attempt_names_change_the_checked_package_value() {
     let body = sb_unit(&sb_run("", "release", "acquire"));
