@@ -46,6 +46,36 @@ fn copy_fixture(temp: &TempDir) -> PathBuf {
         root.join("inputs/native.native"),
     )
     .unwrap();
+    let corpus_path = root.join("complete-v1.json");
+    let mut corpus: Value = serde_json::from_slice(&fs::read(&corpus_path).unwrap()).unwrap();
+
+    // Keep the published formatter case used by these CLI tests. The pinned
+    // FSpec corpus now contains the full language-vector inventory and
+    // recorded results; synthetic tests below deliberately exercise a small
+    // corpus and must not retain results for vectors they remove.
+    let formatter = corpus["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["id"] == "V1-TOOL-004-positive-format")
+        .expect("the pinned corpus has the formatter vector")
+        .clone();
+    let capability = corpus["coverage"]["primary"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|capability| capability["capability_id"] == "V1-TOOL-004")
+        .expect("the pinned corpus has formatter coverage")
+        .clone();
+    corpus["vectors"] = serde_json::json!([formatter]);
+    corpus["coverage"]["primary"] = serde_json::json!([capability]);
+    corpus["coverage"]["consumer_rollups"] = serde_json::json!([{
+        "consumer_type": "tool",
+        "capability_ids": ["V1-TOOL-004"]
+    }]);
+    corpus["coverage"]["criteria_rollups"] = serde_json::json!([]);
+    corpus["results"] = serde_json::json!([]);
+    write_canonical(&corpus_path, &corpus);
     root.to_path_buf()
 }
 
@@ -130,8 +160,9 @@ fn write_canonical(path: &Path, value: &Value) {
 #[test]
 #[trace("TC-880", "FR-353-AC-1")]
 fn qualify_runs_fspec_formatter_fixture_and_reports_a_qualified_scope() {
-    let (_fspec, fixture) = fixture_dir();
-    let output = run(&["qualify", "--corpus", fixture.to_str().unwrap()]);
+    let temp = tempfile::tempdir().unwrap();
+    let corpus = copy_fixture(&temp);
+    let output = run(&["qualify", "--corpus", corpus.to_str().unwrap()]);
 
     assert_eq!(output.status.code(), Some(0), "{}", utf8(&output.stderr));
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
