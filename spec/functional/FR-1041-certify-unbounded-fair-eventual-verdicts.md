@@ -154,6 +154,13 @@ action `go`, and rejects a document that states 0 there.
   objective as its base. A refutation SHALL keep FR-202's fair witness
   evidence, a randomized fair scheduler checked against FR-200's
   fair-end-component condition.
+- The exact fair values SHALL decide the verdict also past the budget. A
+  bound they fail SHALL settle `refuted` with FR-202's fair witness, which
+  replays under the request's limits; a witness or document whose rationals
+  exceed those limits SHALL stop `Incomplete(LimitReached{…})`. Values that
+  meet the bound while their bounds at `max_precision_bits` contain the
+  threshold, an end point equal to it included, SHALL settle
+  `Incomplete(PrecisionBudget{lower, upper})` with those initial-state bounds.
 - EN-5 SHALL emit `ranking` as, at each state outside the rank-0 set, the
   shortest number of steps to that set through tight actions, which its
   values determine; the checker requires only the progress property.
@@ -169,6 +176,8 @@ action `go`, and rejects a document that states 0 there.
 | FR-1041-AC-5 | FR-201-AC-51's unbounded fair eventual item, `probability >= rational(1,2) [eventually holds(m.delivered)]` over the cyclic `link` model under `every scheduler fair strong Msg::send_a`, settles `proved`, `ExactValue{1/2}`, with values `1/2` at the undelivered state, 1 at delivered and 0 at the stopped terminal, which `fsl-probability-check` accepts from the emitted package and rejects with one value altered. | Test (TC-2065) |
 | FR-1041-AC-6 | Pre-cancellation, cancellation during refinement, and exhaustion of the state, edge, work or arithmetic limit during end-component refinement or progress checking settle `incomplete` with the actual limit and no truth value; a fairness constraint whose operation is never enabled is retained in the objective and changes no value. | Test (TC-3150) |
 | FR-1041-AC-7 | A maximum takes FR-201's cyclic maximum conditions unchanged. Where `{u}` is a fair end component from which the target is reached with probability 1 (`return`, then a retried `go`), the maximum document with value 1 at `u` passes every condition but a missed threshold, and the same document with `u` at 0 is rejected `InequalityFails`. Where `i` begins into `s`, whose actions are a self-loop and `fail` into a non-target terminal, and no target is reachable (maximum 0), the document with `i` and `s` at `1/3`, ranks 2, 1, 0 and a `policy` naming only `i` is rejected `RankBroken` at `s`, since no tight action at `s` descends, both when `{s}` is a fair end component and when it is not. | Test (TC-3150) |
+| FR-1041-AC-8 | A model `R` whose live state `s` has `wait` (back to `s`) and `go` (to delivered `g` with `1/8`, to `t` with `7/8`), where `t`'s only action reaches `s` with `1/3` and the undelivered terminal `f` with `2/3`, has fair minimum `3/17` at `s` under `fair strong go`. With `max_rational_bits` 4 (17 takes five bits) and `max_precision_bits` 16, `probability >= rational(1,2) [eventually holds(delivered)]` settles `refuted` by FR-202's fair evidence, whose replayed scheduler takes `go` at `s` (the path `s`, `t`, `f` has mass `7/12`, within the budget), not `Incomplete(LimitReached{max_rational_bits})`. | Test (TC-3150) |
+| FR-1041-AC-9 | Over `W` with `go` reaching `g` with `1/3` and `f` with `2/3` (fair minimum `1/3`), `max_rational_bits` 1 and `max_precision_bits` 16, `probability >= rational(1,3)` holds exactly, but its bounds rounded at 16 bits contain `1/3`: it settles `Incomplete(PrecisionBudget{lower, upper})` with `lower < 1/3 < upper` one 16-bit step apart and no certificate. Over AC-8's `R` with `max_rational_bits` 2, the fair witness's own mass `7/12` exceeds the budget, so `>= rational(1,2)` settles `Incomplete(LimitReached{MaxRationalBits, 2, exact_prob.max_rational_bits})` with no counterexample. | Test (TC-3150) |
 
 ## Dependencies
 
