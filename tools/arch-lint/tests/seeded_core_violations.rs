@@ -267,3 +267,27 @@ fn every_seeded_ambient_category_fails_and_exclusions_pass() {
     let output = qualified_core(&root(&dir));
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
 }
+
+#[trace("FR-059-AC-12", "FR-284-AC-1")]
+#[test]
+fn qualified_core_membership_is_read_from_the_runtime_policy() {
+    let dir = stub_workspace(&[("fsl-eval", "fsl-analyze")]);
+    let root = root(&dir);
+    let denied = qualified_core(&root);
+    assert_eq!(denied.status.code(), Some(1), "{}", stdout(&denied));
+    assert!(stdout(&denied).contains("fsl-eval -> fsl-analyze"));
+    let path = root.join("spec/architecture/layering.toml");
+    let policy = fs::read_to_string(&path).unwrap();
+    let changed = policy.replace(
+        "name = \"fsl-analyze\"\nlayer = \"A\"\ncore = false",
+        "name = \"fsl-analyze\"\nlayer = \"A\"\ncore = true",
+    );
+    assert_ne!(
+        policy, changed,
+        "fixture must change qualified-core membership"
+    );
+    fs::write(path, changed).unwrap();
+    let admitted = qualified_core(&root);
+    assert_eq!(admitted.status.code(), Some(0), "{}", stdout(&admitted));
+    assert!(stdout(&admitted).contains("Direction: PASS"));
+}
