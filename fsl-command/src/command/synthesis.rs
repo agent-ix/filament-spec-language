@@ -714,11 +714,13 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 
 /// Run the native-run/1 synthesis selection when present.
 #[implements("FR-255-AC-32", "FR-255-AC-33")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
     run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
+    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
     let started = Instant::now();
     let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
@@ -906,6 +908,8 @@ pub(super) fn run_bytes(
             },
             overrides,
             requested.started,
+            #[cfg(feature = "test-support")]
+            plan_fault,
         )?;
         return Ok(Some(super::RunResult {
             exit_code,

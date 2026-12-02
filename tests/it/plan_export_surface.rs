@@ -1653,25 +1653,16 @@ fn fixture_request(
 }
 
 fn run_plan_path(path: &Path) -> (u8, Value) {
-    match fsl_command::command::run(path, &crate::negotiation::Fr290) {
-        Ok(result) => (
-            result.exit_code,
-            serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
-        ),
-        Err(error) => (error.category().exit_code(), error.value().unwrap()),
-    }
+    run_result(fsl_command::command::run(path, &crate::negotiation::Fr290))
 }
 
-/// FR-755's `run_with_plan_fault`; see [`PlanFault`].
-fn run_with_plan_fault(path: &Path, fault: &PlanFault) -> (u8, Value) {
-    match fsl_command::command::run_with_overrides(
-        path,
-        &fsl_command::command::RequestOverrides {
-            plan_fault: Some(fault),
-            ..fsl_command::command::RequestOverrides::default()
-        },
-        &crate::negotiation::Fr290,
-    ) {
+fn run_result(
+    result: std::result::Result<
+        fsl_command::command::RunResult,
+        Box<fsl_command::command::RunError>,
+    >,
+) -> (u8, Value) {
+    match result {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
@@ -1772,13 +1763,14 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
     );
 
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (_, value) = run_with_plan_fault(
+    let (_, value) = run_result(fsl_command::command::run_with_plan_fault(
         &path,
+        &crate::negotiation::Fr290,
         &PlanFault::DropSuccessor {
             entry: 0,
             successor: 1,
         },
-    );
+    ));
     let outcome = &value["synthesis"];
     assert_eq!(outcome["status"], "feasible", "{value}");
     assert_eq!(operations(outcome), ["inc", "double", "double"], "{value}");
@@ -1792,13 +1784,14 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
         &counter_goal("Reach.final.value = 21"),
         json!({}),
     );
-    let (exit, value) = run_with_plan_fault(
+    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
         &path,
+        &crate::negotiation::Fr290,
         &PlanFault::DropSuccessor {
             entry: 0,
             successor: 0,
         },
-    );
+    ));
     let outcome = &value["synthesis"];
     assert_eq!(outcome["status"], "incomplete", "{value}");
     names(&outcome["cause"], "certificate-rejected");
@@ -1813,8 +1806,11 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-6")]
 fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (exit, value) =
-        run_with_plan_fault(&path, &PlanFault::ReportPlan(vec!["double".to_owned(); 5]));
+    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
+        &path,
+        &crate::negotiation::Fr290,
+        &PlanFault::ReportPlan(vec!["double".to_owned(); 5]),
+    ));
     assert_eq!(exit, 30, "{value}");
     names(&value, "double");
     names(&value, "4");

@@ -316,13 +316,7 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
         clocks,
         output,
         limits,
-        #[cfg(feature = "test-support")]
-        plan_fault,
     } = *overrides;
-    #[cfg(feature = "test-support")]
-    if plan_fault.is_some() && !matches!(route, RunRoute::Synthesis | RunRoute::PlanSynthesis) {
-        return Err(unapplied(route, "plan_fault"));
-    }
     let reads = route.reads();
     if output.is_some() && !reads.output {
         return Err(unapplied(route, "output"));
