@@ -129,7 +129,17 @@ impl Geometry {
             admission
                 .work(1)
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            if !timed.live(place, step.post()) {
+            let cancel = admission.cancel();
+            if !timed
+                .live_with_budget(
+                    place,
+                    step.post(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    admission,
+                    cancel,
+                )
+                .map_err(|error| admission.refusal(error))?
+            {
                 continue;
             }
             let target = live.len();

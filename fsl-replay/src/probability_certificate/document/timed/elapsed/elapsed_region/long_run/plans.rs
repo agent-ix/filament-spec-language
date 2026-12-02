@@ -27,18 +27,9 @@ pub(super) fn windows(
     budget: &mut Budget<'_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
     let super::SourceContext { timed, scale, .. } = *source;
-    let invariants = timed
-        .invariants(&ready.state)
-        .map_err(super::reset_long_run::timed_stop)?;
-    let urgent = timed
-        .is_urgent(&ready.state)
-        .map_err(super::reset_long_run::timed_stop)?;
-    let live = timed
-        .places()
-        .iter()
-        .map(|place| timed.live(place, &ready.state))
-        .collect::<Vec<_>>();
-    budget.retain(live.len())?;
+    let invariants = budget.invariants(timed, &ready.state)?;
+    let urgent = budget.urgent(timed, &ready.state)?;
+    let live = budget.live_places(timed, &ready.state)?;
     let mut first = initial.fork(budget)?;
     if urgent {
         first.given(racer, 0, budget)?;
@@ -55,9 +46,7 @@ pub(super) fn windows(
         for before in cells {
             for post in &draw.posts {
                 let after = law_cell::post_ages(timed, &live, ages, post, scale, budget)?;
-                let post_invariants = timed
-                    .invariants(post.post())
-                    .map_err(super::reset_long_run::timed_stop)?;
+                let post_invariants = budget.invariants(timed, post.post())?;
                 for part in post.parts() {
                     budget.work(1)?;
                     let mut branch = before.fork(budget)?;

@@ -56,6 +56,120 @@ impl Budget<'_> {
         )
     }
 
+    #[implements("FR-204-AC-45")]
+    pub(super) fn invariants(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        state: &fsl_eval::simulation::model::ModelSimState,
+    ) -> Result<Vec<PlaceConstraint>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        timed
+            .invariants_with_budget(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))?
+            .map_err(super::reset_long_run::timed_stop)
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn urgent(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        state: &fsl_eval::simulation::model::ModelSimState,
+    ) -> Result<bool, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        timed
+            .is_urgent_with_budget(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))?
+            .map_err(super::reset_long_run::timed_stop)
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn quiescent(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        state: &fsl_eval::simulation::model::ModelSimState,
+    ) -> Result<bool, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        timed
+            .is_quiescent_with_budget(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))?
+            .map_err(super::reset_long_run::timed_stop)
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn live(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        place: &fsl_eval::simulation::model::ClockPlace,
+        state: &fsl_eval::simulation::model::ModelSimState,
+    ) -> Result<bool, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        timed
+            .live_with_budget(
+                place,
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
+    pub(super) fn live_places(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        state: &fsl_eval::simulation::model::ModelSimState,
+    ) -> Result<Vec<bool>, Error> {
+        let len = timed.places().len();
+        self.retain(
+            len.checked_mul(std::mem::size_of::<bool>())
+                .ok_or(Error::KeySizeOverflow)?,
+        )?;
+        let mut live = Vec::new();
+        live.try_reserve_exact(len).map_err(|_| {
+            Error::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested: len })
+        })?;
+        for place in timed.places() {
+            live.push(self.live(timed, place, state)?);
+        }
+        Ok(live)
+    }
+
     fn integer(&self, value: &Integer) -> Result<(), Error> {
         if value.magnitude_bits() > self.limits.scalar_bits {
             return Err(crate::probability_certificate::document::exceeded(

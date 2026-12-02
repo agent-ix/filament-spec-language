@@ -8,7 +8,7 @@ use fsl_replay::{ClockPlace, DigitalTail, GeneralLongRunControl};
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
-use super::{one, zero, Builder, Error, Position};
+use super::{admitted_urgent, one, zero, Builder, Error, Position};
 use crate::exact_probabilistic::region::Region;
 use crate::exact_probabilistic::{ProbEdge, ProbStateId, ProductAction};
 
@@ -391,7 +391,7 @@ where
                 })?;
                 complete = true;
             }
-            if self.timed.is_urgent(&model)? {
+            if admitted_urgent(self.timed, &model, &mut self.admission)? {
                 break;
             }
             self.reserve_region(&geometry.region)?;
@@ -436,7 +436,11 @@ where
             };
             return self.post_action(at, target, zero(), false, None);
         }
-        if self.timed.is_urgent(&self.source.positions[at].model)? {
+        if admitted_urgent(
+            self.timed,
+            &self.source.positions[at].model,
+            &mut self.admission,
+        )? {
             return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
         }
         let mut geometry = self.cloned_geometry(at)?;

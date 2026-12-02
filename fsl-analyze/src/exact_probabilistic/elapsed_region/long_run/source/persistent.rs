@@ -25,7 +25,7 @@ impl Source {
             admission
                 .work(u64::try_from(count).unwrap_or(u64::MAX))
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            let invariants = timed.invariants(&position.model)?;
+            let invariants = admitted_invariants(timed, &position.model, admission)?;
             for (place, eligible) in persistent.iter_mut().enumerate() {
                 admission
                     .work(
@@ -81,7 +81,7 @@ impl Source {
                         )
                         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
                     *eligible &= step.task_releases().is_empty()
-                        && timed.live(&timed.places()[place], step.post())
+                        && admitted_live(timed, &timed.places()[place], step.post(), admission)?
                         && !step.resets().iter().any(|(to, _)| *to == place)
                         && !step
                             .carries()

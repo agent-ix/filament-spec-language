@@ -36,9 +36,7 @@ pub(super) fn derive(
         // These are the original timed invariant/liveness owners. Their
         // observation leaf admission is a separate provider obligation; this
         // proof does not replace that owner with a local predicate evaluator.
-        let bounds = timed
-            .invariants(&node.frame.state)
-            .map_err(reset_long_run::timed_stop)?;
+        let bounds = budget.invariants(timed, &node.frame.state)?;
         for (slot, candidate) in candidates.iter_mut().enumerate() {
             budget.work(
                 node.frame
@@ -48,7 +46,7 @@ pub(super) fn derive(
                     .saturating_add(1),
             )?;
             *candidate &= node.frame.live_slots.contains(&slot)
-                && timed.live(&timed.places()[slot], &node.frame.state)
+                && budget.live(timed, &timed.places()[slot], &node.frame.state)?
                 && bounds.iter().any(|bound| {
                     bound.place() == slot
                         && matches!(
@@ -93,7 +91,7 @@ pub(super) fn derive(
                         .saturating_add(1),
                 )?;
                 *candidate &= step.task_releases().is_empty()
-                    && timed.live(&timed.places()[slot], step.post())
+                    && budget.live(timed, &timed.places()[slot], step.post())?
                     && !step.resets().iter().any(|(target, _)| *target == slot)
                     && !step
                         .carries()

@@ -823,12 +823,7 @@ pub(super) fn ordered_tree(
     while let Some((frame, before, remaining)) = pending.pop() {
         budget.work(1)?;
         let point = frame.physical(timed, scale, budget)?;
-        let pre_live = timed
-            .places()
-            .iter()
-            .map(|place| timed.live(place, &frame.state))
-            .collect::<Vec<_>>();
-        budget.retain(pre_live.len())?;
+        let pre_live = budget.live_places(timed, &frame.state)?;
         let mut choices = physical_choices(&frame, timed, scale, budget)?;
         choices.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
         // Identities disabled by a previous actual operation are discarded;
@@ -860,9 +855,7 @@ pub(super) fn ordered_tree(
                     }
                     let after =
                         law_cell::post_ages(timed, &pre_live, &before, &post, scale, budget)?;
-                    let invariants = timed
-                        .invariants(post.post())
-                        .map_err(super::reset_long_run::timed_stop)?;
+                    let invariants = budget.invariants(timed, post.post())?;
                     if !cell.constraints(None, &after, &invariants, scale, budget)? {
                         return Ok(false);
                     }

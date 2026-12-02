@@ -62,6 +62,55 @@ mod continuation;
 #[path = "source/persistent.rs"]
 mod persistent;
 
+#[implements("FR-204-AC-45")]
+fn admitted_invariants(
+    timed: &TimedSystem<'_, '_>,
+    state: &ModelSimState,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<Vec<fsl_eval::simulation::model::PlaceConstraint>, Error> {
+    let cancel = admission.cancel();
+    Ok(timed
+        .invariants_with_budget(state, IdentityLimits::default(), admission, cancel)
+        .map_err(|error| Error::Document(admission.refusal(error)))??)
+}
+
+#[implements("FR-204-AC-45")]
+fn admitted_urgent(
+    timed: &TimedSystem<'_, '_>,
+    state: &ModelSimState,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<bool, Error> {
+    let cancel = admission.cancel();
+    Ok(timed
+        .is_urgent_with_budget(state, IdentityLimits::default(), admission, cancel)
+        .map_err(|error| Error::Document(admission.refusal(error)))??)
+}
+
+#[implements("FR-204-AC-45")]
+fn admitted_quiescent(
+    timed: &TimedSystem<'_, '_>,
+    state: &ModelSimState,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<bool, Error> {
+    let cancel = admission.cancel();
+    Ok(timed
+        .is_quiescent_with_budget(state, IdentityLimits::default(), admission, cancel)
+        .map_err(|error| Error::Document(admission.refusal(error)))??)
+}
+
+#[implements("FR-204-AC-45")]
+fn admitted_live(
+    timed: &TimedSystem<'_, '_>,
+    place: &fsl_eval::simulation::model::ClockPlace,
+    state: &ModelSimState,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<bool, Error> {
+    let cancel = admission.cancel();
+    timed
+        .live_with_budget(place, state, IdentityLimits::default(), admission, cancel)
+        .map_err(|error| Error::Document(admission.refusal(error)))
+}
+
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
@@ -602,7 +651,11 @@ where
         }
         if self.source.positions[at].tail == DigitalTail::Running {
             self.start_free(at, DigitalTail::Running, None)?;
-            if self.timed.is_quiescent(&self.source.positions[at].model)? {
+            if admitted_quiescent(
+                self.timed,
+                &self.source.positions[at].model,
+                &mut self.admission,
+            )? {
                 let geometry = self.cloned_geometry(at)?;
                 let held = self.source.positions[at].control.held();
                 self.edge(
@@ -639,7 +692,11 @@ where
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
         if self.source.positions[at].tail == DigitalTail::Running {
-            if self.timed.is_quiescent(&self.source.positions[at].model)? {
+            if admitted_quiescent(
+                self.timed,
+                &self.source.positions[at].model,
+                &mut self.admission,
+            )? {
                 let geometry = self.cloned_geometry(at)?;
                 let ready = self.ready_reference(at)?;
                 let held = self.source.positions[at].control.held();
@@ -1347,7 +1404,11 @@ where
 
     #[implements("FR-922-AC-13", "FR-196-AC-30")]
     fn free_waits(&mut self, at: usize) -> Result<(), Error> {
-        if self.timed.is_urgent(&self.source.positions[at].model)? {
+        if admitted_urgent(
+            self.timed,
+            &self.source.positions[at].model,
+            &mut self.admission,
+        )? {
             return Ok(());
         }
         let geometry = &self.source.positions[at].geometry;
@@ -1437,10 +1498,13 @@ where
             return Ok(false);
         }
         let model = Rc::clone(&self.source.positions[at].model);
-        if self.timed.is_quiescent(&model)? || !self.laws(at)?.is_empty() {
+        if admitted_quiescent(self.timed, &model, &mut self.admission)?
+            || !self.laws(at)?.is_empty()
+        {
             return Ok(false);
         }
-        Ok(self.timed.is_urgent(&model)? || !self.timed.invariants(&model)?.is_empty())
+        Ok(admitted_urgent(self.timed, &model, &mut self.admission)?
+            || !admitted_invariants(self.timed, &model, &mut self.admission)?.is_empty())
     }
 }
 
@@ -1566,7 +1630,7 @@ where
         )?;
         let mut live = Vec::with_capacity(timed.places().len());
         for (at, place) in timed.places().iter().enumerate() {
-            if timed.live(place, initial.discrete()) {
+            if admitted_live(timed, place, initial.discrete(), &mut builder.admission)? {
                 live.push(at);
             }
         }

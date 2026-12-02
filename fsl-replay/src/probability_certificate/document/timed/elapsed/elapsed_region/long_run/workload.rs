@@ -49,11 +49,7 @@ pub(super) fn note_choices(
         return Ok(());
     }
     let given = given::conditioned_racers(&current.frame, timed, scale, caps, budget)?;
-    if given.is_empty()
-        && timed
-            .is_quiescent(&current.frame.state)
-            .map_err(reset_long_run::timed_stop)?
-    {
+    if given.is_empty() && budget.quiescent(timed, &current.frame.state)? {
         graph.residual_choice = true;
         return Ok(());
     }
@@ -106,7 +102,7 @@ fn same_effect(
     }
     for (slot, place) in timed.places().iter().enumerate() {
         budget.work(1)?;
-        if !timed.live(place, left.post()) {
+        if !budget.live(timed, place, left.post())? {
             continue;
         }
         let l = left

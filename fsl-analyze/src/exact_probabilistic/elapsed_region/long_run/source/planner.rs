@@ -10,7 +10,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
-use super::{law_cell, Builder, Error, Position};
+use super::{admitted_urgent, law_cell, Builder, Error, Position};
 use crate::exact_probabilistic::region::Region;
 
 /// Legal proposal regions of one original full Schedule. Each region was
@@ -161,7 +161,7 @@ where
         if geometry.region.caps().len() != geometry.live.len() {
             return Err(ProbabilityDocumentError::MalformedMember("clocks").into());
         }
-        let urgent = self.timed.is_urgent(&model)?;
+        let urgent = admitted_urgent(self.timed, &model, &mut self.admission)?;
         let mut windows: Vec<Window> = Vec::new();
         loop {
             self.work(1)?;

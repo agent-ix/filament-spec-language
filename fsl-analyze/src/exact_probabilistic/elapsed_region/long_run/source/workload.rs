@@ -70,8 +70,8 @@ where
                 )
                 .unwrap_or(u64::MAX),
             )?;
-            let live = self.timed.live(place, left.post());
-            if live != self.timed.live(place, right.post()) {
+            let live = admitted_live(self.timed, place, left.post(), &mut self.admission)?;
+            if live != admitted_live(self.timed, place, right.post(), &mut self.admission)? {
                 return Ok(Some(false));
             }
             if !live {
@@ -166,8 +166,8 @@ where
         let windows = self.current_windows(ready)?;
         let model = Rc::clone(&self.source.positions[ready].model);
         let geometry = self.cloned_geometry(ready)?;
-        let urgent = self.timed.is_urgent(&model)?;
-        let idle = !has_given && self.timed.is_quiescent(&model)?;
+        let urgent = admitted_urgent(self.timed, &model, &mut self.admission)?;
+        let idle = !has_given && admitted_quiescent(self.timed, &model, &mut self.admission)?;
         for window in windows {
             self.work(1)?;
             if self.given_operation(&window.identity.operation)? {

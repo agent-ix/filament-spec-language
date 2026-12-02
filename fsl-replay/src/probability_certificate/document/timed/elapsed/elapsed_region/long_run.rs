@@ -9,8 +9,8 @@ mod free;
 mod given;
 mod grid;
 mod law_cell;
-mod plans;
 mod persistent_source;
+mod plans;
 mod realization;
 mod source_locks;
 mod workload;
@@ -135,9 +135,7 @@ impl Frame {
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
         let point = self.physical(timed, scale, budget)?;
-        let bounds = timed
-            .invariants(&self.state)
-            .map_err(reset_long_run::timed_stop)?;
+        let bounds = budget.invariants(timed, &self.state)?;
         for bound in bounds {
             budget.work(1)?;
             if !bound.holds(point.clocks()) {
@@ -156,11 +154,7 @@ impl Frame {
         scale: u64,
         budget: &mut Budget<'_>,
     ) -> Result<Option<(Self, Rational)>, Error> {
-        if !self.lawful_region(timed, scale, budget)?
-            || timed
-                .is_urgent(&self.state)
-                .map_err(reset_long_run::timed_stop)?
-        {
+        if !self.lawful_region(timed, scale, budget)? || budget.urgent(timed, &self.state)? {
             return Ok(None);
         }
         budget.work(self.live_slots.len().saturating_add(1))?;
@@ -212,7 +206,7 @@ impl Frame {
         let mut values = Vec::new();
         for (slot, place) in timed.places().iter().enumerate() {
             budget.work(1)?;
-            if timed.live(place, state.discrete()) {
+            if budget.live(timed, place, state.discrete())? {
                 let value = state.clocks().get(slot).ok_or_else(unavailable)?;
                 if !value.is_zero() {
                     return Err(unavailable());
@@ -252,10 +246,11 @@ impl Frame {
         let values = self.region.representative(scale).ok_or_else(unavailable)?;
         let mut clocks = vec![Rational::from_integer(Integer::from(0_u64)); timed.places().len()];
         for (slot, value) in self.live_slots.iter().zip(&values) {
-            if !timed.live(
+            if !budget.live(
+                timed,
                 timed.places().get(*slot).ok_or_else(unavailable)?,
                 &self.state,
-            ) {
+            )? {
                 return Err(unavailable());
             }
             *clocks.get_mut(*slot).ok_or_else(unavailable)? = value.clone();
@@ -337,7 +332,7 @@ impl Frame {
         let mut resets = Vec::new();
         for (slot, place) in timed.places().iter().enumerate() {
             budget.work(1)?;
-            if !timed.live(place, step.post()) {
+            if !budget.live(timed, place, step.post())? {
                 continue;
             }
             let old_slot = carried.get(&slot).copied().unwrap_or(slot);
@@ -449,7 +444,7 @@ impl Frame {
                     .map_err(|error| admission.refusal(error))?
             };
             identities.push(identity);
-            let (place, corner) = if timed.live(source_place, &self.state) {
+            let (place, corner) = if budget.live(timed, source_place, &self.state)? {
                 let index = self
                     .live_slots
                     .binary_search(&slot)
@@ -731,9 +726,7 @@ impl SourceGraph {
         // time-lock evidence.
         if node.tail != DigitalTail::Running
             || !node.frame.lawful_region(timed, scale, budget)?
-            || timed
-                .is_quiescent(&node.frame.state)
-                .map_err(reset_long_run::timed_stop)?
+            || budget.quiescent(timed, &node.frame.state)?
             || node.frame.wait_successor(timed, scale, budget)?.is_some()
             || !physical_choices(&node.frame, timed, scale, budget)?.is_empty()
         {
@@ -742,12 +735,8 @@ impl SourceGraph {
         // The original law proves operation-free bounded flow. Retain the
         // local lawful endpoint checks; an unreachable strict invariant
         // boundary is still not fabricated as a terminal state.
-        let urgent = timed
-            .is_urgent(&node.frame.state)
-            .map_err(reset_long_run::timed_stop)?;
-        let invariants = timed
-            .invariants(&node.frame.state)
-            .map_err(reset_long_run::timed_stop)?;
+        let urgent = budget.urgent(timed, &node.frame.state)?;
+        let invariants = budget.invariants(timed, &node.frame.state)?;
         budget.work(invariants.len())?;
         if !urgent && invariants.is_empty() {
             return Ok(false);
@@ -1654,9 +1643,7 @@ fn enumerate_stages(
                     budget,
                 )?;
                 if current.tail == DigitalTail::Running
-                    && timed_system
-                        .is_quiescent(&current.frame.state)
-                        .map_err(reset_long_run::timed_stop)?
+                    && budget.quiescent(timed_system, &current.frame.state)?
                 {
                     let target = graph.admit(
                         timed_system,
@@ -1725,9 +1712,7 @@ fn enumerate_stages(
                     )?;
                 }
                 if current.tail == DigitalTail::Running
-                    && timed_system
-                        .is_quiescent(&current.frame.state)
-                        .map_err(reset_long_run::timed_stop)?
+                    && budget.quiescent(timed_system, &current.frame.state)?
                 {
                     // The wait has made no new position. Selecting the idle
                     // continuation preserves its ORIGINAL Ready and COMMIT;
