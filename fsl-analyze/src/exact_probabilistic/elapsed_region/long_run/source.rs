@@ -961,7 +961,8 @@ where
                     self.reserve(expansion.steps.len().saturating_mul(std::mem::size_of::<
                         &fsl_eval::simulation::model::GuardedStep,
                     >()))?;
-                    let mut physical_classes = Vec::with_capacity(expansion.steps.len());
+                    let mut physical_classes: Vec<&fsl_eval::simulation::model::GuardedStep> =
+                        Vec::with_capacity(expansion.steps.len());
                     for step in expansion
                         .steps
                         .iter()
