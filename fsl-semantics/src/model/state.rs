@@ -805,9 +805,10 @@ impl StateModel {
         Ok(&self.types)
     }
 
-    /// Reconstruct a clause-free dense timed model from the selected domain
-    /// package whose actual object node is `node`. Returns no model for an
-    /// ambiguous selection or a clock place outside required direct fields.
+    /// Reconstruct a dense timed model from the selected domain package whose
+    /// actual object node is `node`. Returns no model for an ambiguous
+    /// selection or a clock place inside a collection slot.
+    #[implements("FR-940-AC-29")]
     pub fn direct_dense_model(
         &self,
         node: &filament_exact::NodeKey,

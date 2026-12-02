@@ -5851,7 +5851,7 @@ fn region_key(
                 .collect(),
             claim_clocks: Vec::new(),
             tail: state.tail,
-            monitor: Some(json!(["window", member])),
+            monitor: Some(json!(["window", member]).into()),
             accumulator: None,
             pending: tied_pending_member(system, &state.tied)
                 .map_err(ProbabilityDocumentError::Graph)?,
@@ -5918,10 +5918,13 @@ fn region_key(
             .collect(),
         claim_clocks: vec![claim_clock],
         tail: state.tail,
-        monitor: Some(match measure {
-            Some((name, _)) => json!(["measure", null, name]),
-            None => monitor,
-        }),
+        monitor: Some(
+            match measure {
+                Some((name, _)) => json!(["measure", null, name]),
+                None => monitor,
+            }
+            .into(),
+        ),
         accumulator: None,
         pending: None,
         corner: None,
@@ -6006,7 +6009,7 @@ fn digital_key(
             clocks,
             deadline: None,
             tail: state.tail,
-            monitor: started.then(|| keyed.monitor_json()),
+            monitor: started.then(|| keyed.monitor_json().into()),
             accumulator: started.then(|| keyed.accumulator_json()).transpose()?,
             pending: tied_pending_member(system, &state.tied)
                 .map_err(ProbabilityDocumentError::Graph)?,
@@ -6031,9 +6034,9 @@ fn digital_key(
     );
     let monitor = match (&state.phase, measure) {
         (Phase::Unmeasured | Phase::Reached, _) => None,
-        (Phase::Passed, _) => Some(json!(["until", "passed"])),
-        (_, Some((name, _))) => Some(json!(["measure", null, name])),
-        (phase, None) => Some(monitor_json(phase)),
+        (Phase::Passed, _) => Some(json!(["until", "passed"]).into()),
+        (_, Some((name, _))) => Some(json!(["measure", null, name]).into()),
+        (phase, None) => Some(monitor_json(phase).into()),
     };
     digital_probability_product_key(DigitalProductKeyInput {
         binding,

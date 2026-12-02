@@ -4104,14 +4104,22 @@ fn equality_producer_emission_rows(
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
 ) -> Result<Vec<EqualityProducerEmissionRow>, EmitRefusal> {
-    equality_producer_emission_rows_excluding(graph, emitted_node_ids, source_map, &HashSet::new())
+    equality_producer_emission_rows_excluding(
+        graph,
+        emitted_node_ids,
+        source_map,
+        &HashSet::new(),
+        &BTreeSet::new(),
+    )
 }
 
+#[implements("FR-940-AC-29")]
 fn equality_producer_emission_rows_excluding(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
     omitted_nodes: &HashSet<NodeKey>,
+    reset_equality_nodes: &BTreeSet<NodeKey>,
 ) -> Result<Vec<EqualityProducerEmissionRow>, EmitRefusal> {
     let producer_data = graph.equality_producer_data();
     let producer_identities = graph.equality_producer_identities();
@@ -4129,7 +4137,9 @@ fn equality_producer_emission_rows_excluding(
     graph
         .equality_producer_identities()
         .iter()
-        .filter(|((application, _), _)| !omitted_nodes.contains(application))
+        .filter(|((application, _), _)| {
+            !omitted_nodes.contains(application) && !reset_equality_nodes.contains(application)
+        })
         .map(|((application, expression_location), producer_identity)| {
             let Some(checked_node) = emitted_node_ids.get(application).cloned() else {
                 return Err(EmitRefusal::MissingEqualityIdentityContext {
@@ -5145,6 +5155,414 @@ fn rewrite_source_keys_in_clock_place(
     Ok(())
 }
 
+/// Replace a clock-bearing union reset equality in its ordinary postcondition
+/// projection with the Boolean identity. The timed model carries the reset
+/// itself as a separate checked node; retaining the structural equality would
+/// make a package reader interpret it as a forbidden clock-bearing value read.
+struct ClockUnionResetProjection {
+    equality_keys: BTreeSet<NodeKey>,
+    use_regions: Vec<CheckedSourceRegion>,
+}
+
+#[implements("FR-940-AC-29")]
+fn project_clock_union_resets(
+    graph: &CheckedGraph,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &[CheckedSourceMapEntry],
+    order: &[&Candidate<'_>],
+    budget: &mut UseEmissionBudget<'_>,
+) -> Result<ClockUnionResetProjection, EmitRefusal> {
+    let mut reset_regions = BTreeSet::new();
+    for source in graph.time_sources() {
+        for timed in timed_models_of(graph, source) {
+            let Some(clauses) = timed.clause_nodes() else {
+                continue;
+            };
+            for reset in &clauses.resets {
+                fsl_semantics::check::SourceUseBudget::charge(
+                    budget,
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    1,
+                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
+                )?;
+                let source = source
+                    .declared_in
+                    .as_ref()
+                    .unwrap_or_else(|| graph.source());
+                budget.text_copy(
+                    source.authority(),
+                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
+                )?;
+                budget.text_copy(
+                    source.identity(),
+                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
+                )?;
+                fsl_semantics::check::SourceUseBudget::charge(
+                    budget,
+                    filament_contract_model::NativeJoinChargeKind::Storage,
+                    1,
+                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
+                )?;
+                reset_regions.insert((
+                    source_artifact(source),
+                    u64::try_from(reset.span.start).map_err(encoding)?,
+                    u64::try_from(reset.span.end).map_err(encoding)?,
+                ));
+            }
+        }
+    }
+    if reset_regions.is_empty() {
+        return Ok(ClockUnionResetProjection {
+            equality_keys: BTreeSet::new(),
+            use_regions: Vec::new(),
+        });
+    }
+
+    let mut identity_index = None;
+    for (index, node) in nodes.iter().enumerate() {
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            fsl_semantics::check::SourceUseLocus::CanonicalNode(index),
+        )?;
+        if matches!(
+            &node.body,
+            CheckedTerm::Literal {
+                value_kind: LiteralKind::Boolean,
+                value,
+                ..
+            } if value.as_bool() == Some(true)
+        ) {
+            identity_index = Some(index);
+            break;
+        }
+    }
+    let Some(identity_index) = identity_index else {
+        return Err(EmitRefusal::TimedModelWriterInvariant(
+            "a clock reset has no Boolean identity term",
+        ));
+    };
+    let identity = &nodes[identity_index];
+
+    let mut variant_types = BTreeSet::new();
+    let mut node_types = BTreeMap::new();
+    for (index, node) in nodes.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        if node.semantic_form.as_ref() == "variant_type" {
+            budget.node_copy(&node.node_id, locus)?;
+            variant_types.insert(node.node_id.clone());
+        }
+        node_types.insert(&node.node_id, node);
+    }
+    let mut source_map_by_node: BTreeMap<CheckedNodeId, Vec<usize>> = BTreeMap::new();
+    for (index, entry) in source_map.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        budget.node_copy(&entry.node_id, locus)?;
+        source_map_by_node
+            .entry(entry.node_id.clone())
+            .or_default()
+            .push(index);
+    }
+    let is_clock_union_reset = |node: &CheckedSemanticNodeV2| {
+        if node.semantic_form.as_ref() != "binary" {
+            return false;
+        }
+        let CheckedTerm::Application {
+            operation,
+            arguments,
+            ..
+        } = &node.body
+        else {
+            return false;
+        };
+        if operation.identity() != Some("filament.op.structural.eq") {
+            return false;
+        }
+        let Some(CheckedTerm::Reference { target }) = arguments.first() else {
+            return false;
+        };
+        node_types
+            .get(target)
+            .is_some_and(|operand| variant_types.contains(&operand.semantic_type))
+    };
+
+    let mut reset_equalities = BTreeSet::new();
+    for (index, node) in nodes.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        if !is_clock_union_reset(node) {
+            continue;
+        }
+        let Some(indices) = source_map_by_node.get(&node.node_id) else {
+            continue;
+        };
+        let mut has_regions = false;
+        let mut all_regions_are_resets = true;
+        for source_index in indices {
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
+            )?;
+            for region in &source_map[*source_index].regions {
+                fsl_semantics::check::SourceUseBudget::charge(
+                    budget,
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    1,
+                    fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
+                )?;
+                budget.text_copy(
+                    &region.source.authority,
+                    fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
+                )?;
+                budget.text_copy(
+                    &region.source.identity,
+                    fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
+                )?;
+                has_regions = true;
+                all_regions_are_resets &=
+                    reset_regions.contains(&(region.source.clone(), region.start, region.end));
+            }
+        }
+        if has_regions && all_regions_are_resets {
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Storage,
+                1,
+                locus,
+            )?;
+            budget.node_copy(&node.node_id, locus)?;
+            reset_equalities.insert(node.node_id.clone());
+        }
+    }
+    let identity_form = identity.semantic_form.clone();
+    let identity_tag = identity.node_tag.clone();
+    let identity_type = identity.semantic_type.clone();
+    let identity_body = identity.body.clone();
+    fsl_semantics::check::SourceUseBudget::charge(
+        budget,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        1,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    fsl_semantics::check::SourceUseBudget::charge(
+        budget,
+        filament_contract_model::NativeJoinChargeKind::Storage,
+        1,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    budget.text_copy(
+        &identity_tag,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    budget.text_copy(
+        &identity_form,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    budget.node_copy(
+        &identity_type,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    let mut identity_dependencies = Vec::new();
+    for dependency in &identity.dependencies {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        budget.node_copy(dependency, locus)?;
+        identity_dependencies.push(dependency.clone());
+    }
+    for (index, node) in nodes.iter_mut().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        if reset_equalities.contains(&node.node_id) {
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1_u128.saturating_add(identity_dependencies.len() as u128),
+                locus,
+            )?;
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Storage,
+                1_u128.saturating_add(identity_dependencies.len() as u128),
+                locus,
+            )?;
+            budget.text_copy(&identity_tag, locus)?;
+            budget.text_copy(&identity_form, locus)?;
+            budget.node_copy(&identity_type, locus)?;
+            for dependency in &identity_dependencies {
+                budget.node_copy(dependency, locus)?;
+            }
+            node.node_tag = identity_tag.clone();
+            node.semantic_form = identity_form.clone();
+            node.semantic_type = identity_type.clone();
+            node.dependencies = identity_dependencies.clone();
+            node.body = identity_body.clone();
+        }
+    }
+    let mut key_by_id = BTreeMap::new();
+    for (index, candidate) in order.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        budget.node_copy(&candidate.id, locus)?;
+        key_by_id.insert(candidate.id.clone(), candidate.key.clone());
+    }
+    let mut equality_keys = BTreeSet::new();
+    for (index, id) in reset_equalities.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::Root(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        let key = key_by_id
+            .get(id)
+            .cloned()
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        equality_keys.insert(key);
+    }
+    let mut use_regions = Vec::new();
+    for (index, entry) in source_map.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        if !reset_equalities.contains(&entry.node_id) {
+            continue;
+        }
+        for region in &entry.regions {
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                locus,
+            )?;
+            budget.text_copy(&region.source.authority, locus)?;
+            budget.text_copy(&region.source.identity, locus)?;
+            if reset_regions.contains(&(region.source.clone(), region.start, region.end)) {
+                budget.text_copy(region.source.authority.as_ref(), locus)?;
+                budget.text_copy(region.source.identity.as_ref(), locus)?;
+                fsl_semantics::check::SourceUseBudget::charge(
+                    budget,
+                    filament_contract_model::NativeJoinChargeKind::Storage,
+                    1,
+                    locus,
+                )?;
+                use_regions.push(region.clone());
+            }
+        }
+    }
+    let sort_work = (use_regions.len() as u128)
+        .saturating_mul(usize::BITS.saturating_sub(use_regions.len().leading_zeros()) as u128);
+    fsl_semantics::check::SourceUseBudget::charge(
+        budget,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        sort_work,
+        fsl_semantics::check::SourceUseLocus::Root(0),
+    )?;
+    use_regions.sort_by(|left, right| {
+        left.source
+            .cmp(&right.source)
+            .then(left.start.cmp(&right.start))
+            .then(left.end.cmp(&right.end))
+    });
+    let mut merged_regions: Vec<CheckedSourceRegion> = Vec::new();
+    for region in use_regions {
+        let locus = fsl_semantics::check::SourceUseLocus::Root(merged_regions.len());
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        if let Some(previous) = merged_regions
+            .last_mut()
+            .filter(|previous| previous.source == region.source && region.start <= previous.end)
+        {
+            previous.end = previous.end.max(region.end);
+        } else {
+            merged_regions.push(region);
+        }
+    }
+    Ok(ClockUnionResetProjection {
+        equality_keys,
+        use_regions: merged_regions,
+    })
+}
+
 /// Emit exact dispatch decisions retained while lowering each typed dispatch
 /// application. The only joins here are producer keys to their emitted ids
 /// and occurrence records.
@@ -5248,7 +5666,12 @@ fn checked_dispatch_tables(
     clippy::too_many_arguments,
     reason = "one internal combinator of the independently retained producer decision families"
 )]
-#[implements("FR-383-AC-38", "FR-531-AC-65", "FR-531-AC-68")]
+#[implements(
+    "FR-383-AC-38",
+    "FR-531-AC-65",
+    "FR-531-AC-68",
+    "FR-940-AC-29"
+)]
 fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -5259,6 +5682,7 @@ fn checked_term_data(
         filament_contract_model::SelectedModelEnumMemberRow,
     )],
     equality_rows: &[EqualityProducerEmissionRow],
+    excluded_use_regions: &[CheckedSourceRegion],
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
@@ -5300,6 +5724,7 @@ fn checked_term_data(
             nodes,
             canonical_keys,
             source_map,
+            excluded_regions: excluded_use_regions,
         },
         regions,
         meter,
@@ -8560,7 +8985,7 @@ pub(crate) fn emitted_document_nodes(
     "FR-277-AC-16"
 )]
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-940-AC-58")]
+#[implements("FR-940-AC-58", "FR-940-AC-29")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8767,6 +9192,8 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
+    let clock_union_reset_projection =
+        project_clock_union_resets(graph, &mut nodes, &mut source_map, &order, &mut use_budget)?;
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
@@ -9331,6 +9758,7 @@ fn emit_package_nodes(
         &producer_node_ids,
         &source_map,
         &omitted_keys,
+        &clock_union_reset_projection.equality_keys,
     )?;
     let mut equality_fact_witness_rows = equality_fact_witness_rows(
         graph,
@@ -9344,6 +9772,7 @@ fn emit_package_nodes(
         &producer_node_ids,
         &selected_model_enum_member_rows,
         &equality_producer_identity_rows,
+        &clock_union_reset_projection.use_regions,
         &nodes,
         &source_map,
         &source_keys,

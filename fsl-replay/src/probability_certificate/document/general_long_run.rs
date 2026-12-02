@@ -677,7 +677,7 @@ mod tests {
             clocks: Vec::new(),
             claim_clocks: Vec::new(),
             tail: DigitalTail::Running,
-            monitor: Some(control.to_json().unwrap()),
+            monitor: Some(control.to_json().unwrap().into()),
             accumulator: None,
             pending: None,
             corner: Some(Corner {
