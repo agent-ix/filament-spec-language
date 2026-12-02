@@ -85,3 +85,43 @@ pub(super) fn jobs(
     }
     Ok(Jobs::Met(met))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schedulability::test_support::{burns_table_one, n};
+    use filament_exact::Cancel;
+    use ix_trace_rs::trace;
+
+    // Burns, Wellings and Zhang (2009), Table 1 and Section 4, p. 8:
+    // https://www.cs.york.ac.uk/rts/static/papers/R%3ABurns%3A2009.pdf
+    // Published synchronous busy period LB=988 for the ten literal tasks.
+    // tau10 contributes C=80 once: LB<T10=1500; the other nine recur.
+    // Bound 1500 measures the window; it does not assert FP meets D10=900.
+    #[trace("TC-702", "FR-247-AC-9")]
+    #[test]
+    fn burns_ten_task_synchronous_busy_period_is_988() {
+        let tasks = burns_table_one();
+        let (own, others) = tasks.split_last().expect("ten literal tasks");
+        let level = Level {
+            own: own.wcet.hi(),
+            blocking: &own.blocking,
+            constant: n(0),
+            terms: others
+                .iter()
+                .map(|other| Term {
+                    period: other.arrival.interval(),
+                    jitter: &other.jitter,
+                    budget: other.wcet.hi(),
+                })
+                .collect(),
+        };
+        let cancel = Cancel::new();
+        let mut pace = Pace::new(&cancel, super::super::DEFAULT_MAX_DEMAND_POINTS);
+        let Ok(Jobs::Met(windows)) = jobs(own, &level, &n(1500), &mut pace) else {
+            panic!("published busy window must close below the measurement bound");
+        };
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].last(), Some(&n(988)));
+    }
+}

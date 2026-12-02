@@ -130,3 +130,98 @@ pub(super) fn analyse(
         },
     )))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schedulability::test_support::{assert_responses, id, n, run, subject, task};
+    use fsl_replay::{Arrival, SchedulingPolicy, Wcet};
+    use ix_trace_rs::trace;
+
+    fn hi_task(name: &str, lo: i64, hi: i64, period: i64, deadline: i64, priority: u64) -> Task {
+        Task {
+            wcet: Wcet::Dual {
+                lo: n(lo),
+                hi: n(hi),
+            },
+            criticality: Criticality::Hi,
+            ..task(name, lo, period, deadline, priority)
+        }
+    }
+
+    fn sporadic(tasks: Vec<Task>) -> Vec<Task> {
+        tasks
+            .into_iter()
+            .map(|task| Task {
+                arrival: Arrival::Sporadic {
+                    min_interarrival: task.arrival.interval().clone(),
+                },
+                ..task
+            })
+            .collect()
+    }
+
+    // Baruah, Burns and Davis, RTSS 2011, Example 2 modified in Section IV:
+    // https://www-users.york.ac.uk/~rd17/papers/MC_RTSS2011.pdf
+    // (criticality,CLO,CHI,T=D): (LO,1,-,2),(HI,1,5,10),(HI,20,20,100).
+    // Published low R=(1,2,50); Section IV.B Eq. 7 gives AMC-rtb R3*=85.
+    // R2*=6 for the identical prefix is published in Bate/Burns/Davis (2022),
+    // Appendix A, https://eprints.whiterose.ac.uk/186541/1/AMCR_RTAS.pdf .
+    // It includes LO carry-in: 5+ceil(2/2)*1=6, unlike steady-high-mode R2=5.
+    #[trace("TC-702", "FR-247-AC-12")]
+    #[test]
+    fn baruah_burns_davis_example_two_has_amc_rtb_bound_85() {
+        let claim = subject(
+            "BaruahExampleTwo",
+            sporadic(vec![
+                task("tau1", 1, 2, 2, 1),
+                hi_task("tau2", 1, 5, 10, 10, 2),
+                hi_task("tau3", 20, 20, 100, 100, 3),
+            ]),
+            SchedulingPolicy::Amc,
+        );
+        let outcome = run(&claim);
+        let ClosedFormOutcome::Schedulable(ClosedFormEvidence::Amc(evidence)) = outcome else {
+            panic!("expected published AMC-rtb acceptance: {outcome:?}");
+        };
+        assert_responses(&evidence.low, &[("tau1", 1), ("tau2", 2), ("tau3", 50)]);
+        assert_responses(&evidence.high, &[("tau2", 6), ("tau3", 85)]);
+        assert_eq!(evidence.failing, None);
+    }
+
+    // Bate, Burns and Davis, RTAS 2022, Appendix A, pp. 12-13 of the PDF:
+    // https://eprints.whiterose.ac.uk/186541/1/AMCR_RTAS.pdf
+    // (criticality,CLO,CHI,T,D): (LO,1,-,2,2),(HI,1,5,10,10),(HI,4,4,100,18).
+    // Published R3LO=10, R2HI=6, AMC-rtb R3HI=19>D3=18. This feasible set
+    // fails the sufficient test; it is not a proven deadline miss.
+    // R1LO=1/R2LO=2 share the 2011 prefix above. High task 3's working:
+    // LO carry=ceil(10/2)*1=5; w0=4+5=9; w1=9+ceil(9/10)*5=14;
+    // w2=9+ceil(14/10)*5=19, the first iterate beyond deadline 18.
+    #[trace("TC-702", "FR-247-AC-13")]
+    #[test]
+    fn bate_burns_davis_appendix_a_conservatively_rejects_bound_19() {
+        let claim = subject(
+            "BateAppendixA",
+            sporadic(vec![
+                task("tau1", 1, 2, 2, 1),
+                hi_task("tau2", 1, 5, 10, 10, 2),
+                hi_task("tau3", 4, 4, 100, 18, 3),
+            ]),
+            SchedulingPolicy::Amc,
+        );
+        let outcome = run(&claim);
+        let ClosedFormOutcome::SufficientTestFailed(ClosedFormEvidence::Amc(evidence)) = outcome
+        else {
+            panic!("expected conservative AMC-rtb failure, not Miss: {outcome:?}");
+        };
+        assert_responses(&evidence.low, &[("tau1", 1), ("tau2", 2), ("tau3", 10)]);
+        assert_responses(&evidence.high, &[("tau2", 6)]);
+        assert_eq!(
+            evidence.failing,
+            Some(HighModeMiss {
+                task: id("tau3"),
+                iterates: vec![n(9), n(14), n(19)],
+            })
+        );
+    }
+}
