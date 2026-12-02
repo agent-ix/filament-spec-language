@@ -221,11 +221,45 @@ where
             .known
             .get(ready_key.as_bytes())
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
-        let windows = self.current_windows(ready)?;
+        let geometry = self.cloned_geometry(at)?;
+        self.complete_ties_in(ready, &geometry, &[])
+    }
+
+    /// Given outcomes are public before this whole-assignment choice. An
+    /// original Given identity with no conditioned mass is absent, never
+    /// silently turned into a free racer.
+    #[implements("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-45")]
+    pub(super) fn complete_ties_in(
+        &mut self,
+        ready: usize,
+        geometry: &Geometry,
+        given: &[(Schedule, u64)],
+    ) -> Result<Vec<Vec<Schedule>>, Error> {
+        let ready_key = self.key_at(ready)?;
+        let mut windows = self.current_windows(ready)?;
+        windows.retain(|window| {
+            let declared = self
+                .system
+                .input()
+                .probabilistic
+                .delays()
+                .iter()
+                .any(|declaration| {
+                    let operation = declaration.operation();
+                    self.system
+                        .operation_text(operation.declaring().clone(), operation.name())
+                        == Some(window.identity.operation.as_str())
+                });
+            !declared
+                || given
+                    .iter()
+                    .any(|(schedule, _)| schedule == &window.schedule)
+        });
         if windows.is_empty() {
             return Ok(Vec::new());
         }
-        let actual = self.laws(at)?;
+        let model = std::rc::Rc::clone(&self.source.positions[ready].model);
+        let actual = self.laws_in(&model, geometry)?;
         self.reserve(windows.len().saturating_mul(std::mem::size_of::<bool>()))?;
         let mut tied = vec![false; windows.len()];
         let mut result = Vec::new();
@@ -237,7 +271,7 @@ where
                 })
             {
                 if let Some(tie) =
-                    self.complete_free_assignment(at, ready, &ready_key, &windows, &tied)?
+                    self.complete_assignment(ready, geometry, &ready_key, &windows, &tied, given)?
                 {
                     self.reserve(std::mem::size_of::<Vec<Schedule>>())?;
                     result.push(tie);
@@ -259,16 +293,16 @@ where
     }
 
     #[implements("FR-196-AC-29", "FR-204-AC-45")]
-    fn complete_free_assignment(
+    fn complete_assignment(
         &mut self,
-        at: usize,
         ready: usize,
+        fire_geometry: &Geometry,
         ready_key: &ProbabilityProductKey,
         windows: &[Window],
         tied: &[bool],
+        given: &[(Schedule, u64)],
     ) -> Result<Option<Vec<Schedule>>, Error> {
         let ready_geometry = self.cloned_geometry(ready)?;
-        let fire_geometry = self.cloned_geometry(at)?;
         self.reserve(windows.len().saturating_mul(
             std::mem::size_of::<usize>()
                 + std::mem::size_of::<law_cell::Proposal<'_>>()
@@ -302,36 +336,45 @@ where
                         .get(*index)
                         .ok_or(ProbabilityDocumentError::MalformedMember("state"))?,
                     tied: *due,
-                    given: None,
+                    given: given
+                        .iter()
+                        .find(|(schedule, _)| schedule == &window.schedule)
+                        .map(|(_, ticks)| *ticks),
                 });
             }
             self.reserve(
                 ready_key.as_bytes().len()
+                    + given
+                        .iter()
+                        .map(|(schedule, _)| {
+                            schedule.as_bytes().len() + std::mem::size_of::<(Schedule, u64)>()
+                        })
+                        .sum::<usize>()
                     + tie
                         .iter()
                         .map(|schedule| schedule.as_bytes().len() + std::mem::size_of::<Schedule>())
                         .sum::<usize>(),
             )?;
             let fire = GeneralLongRunControl::Fire {
-                held: self.source.positions[at].control.held(),
+                held: self.source.positions[ready].control.held(),
                 ready: ready_key.clone(),
-                given: Vec::new(),
+                given: given.to_vec(),
                 tie: tie.clone(),
             };
             if let Some(original) = law_cell::strict(
                 &ready_geometry,
-                &fire_geometry,
+                fire_geometry,
                 &racers,
                 &proposals,
                 &fire,
                 self.limits.scalar_bits,
                 &mut self.admission,
             )? {
-                self.complete_tied_law(at, &tie)?;
+                self.complete_tied_law_in(ready, fire_geometry, &tie)?;
                 if law_cell::finish(
                     &original,
                     &ready_geometry,
-                    &fire_geometry,
+                    fire_geometry,
                     fire,
                     self.limits.scalar_bits,
                     &mut self.admission,
@@ -360,17 +403,28 @@ where
     /// original tie order, every positive current argument outcome and every
     /// feasible post. No post is selected to make an assignment feasible.
     #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-45")]
-    pub(super) fn complete_tied_law(&mut self, at: usize, tie: &[Schedule]) -> Result<(), Error> {
-        let geometry = self.cloned_geometry(at)?;
+    fn complete_tied_law_in(
+        &mut self,
+        ready: usize,
+        geometry: &Geometry,
+        tie: &[Schedule],
+    ) -> Result<(), Error> {
+        self.reserve_region(&geometry.region)?;
+        self.reserve_corners(&geometry.region)?;
+        let geometry = Geometry {
+            live: geometry.live.clone(),
+            region: geometry.region.clone(),
+            corner: geometry.corner.clone(),
+        };
         self.reserve_due(tie)?;
         self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
         let initial = Position {
-            model: std::rc::Rc::clone(&self.source.positions[at].model),
+            model: std::rc::Rc::clone(&self.source.positions[ready].model),
             geometry,
             control: GeneralLongRunControl::Ready {
-                held: self.source.positions[at].control.held(),
+                held: self.source.positions[ready].control.held(),
             },
-            tail: self.source.positions[at].tail,
+            tail: self.source.positions[ready].tail,
             selected: None,
             pending: None,
         };

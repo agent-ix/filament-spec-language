@@ -272,6 +272,8 @@ where
 
     #[implements("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-45")]
     pub(super) fn commit_given(&mut self, at: usize) -> Result<(), Error> {
+        let laws = self.laws(at)?;
+        self.enabled(at, &laws)?;
         let GeneralLongRunControl::Given { held, ready, given } =
             &self.source.positions[at].control
         else {
@@ -311,125 +313,102 @@ where
             ))?;
         geometry.region = region;
         geometry.corner = corner;
-        let fire_geometry = self
-            .after_given(at, &geometry, bound)?
-            .ok_or(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?;
-        let tie = given
-            .iter()
-            .filter(|(_, delay)| *delay == bound)
-            .map(|(schedule, _)| schedule.clone())
-            .collect::<Vec<_>>();
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
-        let laws = self.laws_in(&model, &fire_geometry)?;
-        if tie
-            .iter()
-            .any(|schedule| !laws.iter().any(|law| &law.schedule == schedule))
-        {
-            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
-        }
         let ready_at = *self.known.get(ready.as_bytes()).ok_or(
             fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
         )?;
-        let ready_geometry = self.cloned_geometry(ready_at)?;
-        self.reserve(given.len().saturating_mul(std::mem::size_of::<Geometry>()))?;
-        let mut proposal_regions = Vec::new();
-        for (_, ticks) in &given {
-            proposal_regions.push(
-                self.after_given(ready_at, &ready_geometry, *ticks)?
-                    .ok_or(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)?,
-            );
+        self.reserve_region(&geometry.region)?;
+        self.reserve_corners(&geometry.region)?;
+        let waiting = geometry.clone();
+        let mut complete = false;
+        loop {
+            self.work(1)?;
+            if geometry.region.places().last() == Some(&ClockPlace::Saturated) {
+                break;
+            }
+            let physical = self.representative_of(&model, &geometry)?;
+            if self.timed.broken_invariant(&physical)?.is_some() {
+                break;
+            }
+            for tie in self.complete_ties_in(ready_at, &geometry, &given)? {
+                self.reserve_region(&geometry.region)?;
+                self.reserve_corners(&geometry.region)?;
+                self.reserve(
+                    ready.as_bytes().len()
+                        + given
+                            .iter()
+                            .map(|(schedule, _)| {
+                                schedule.as_bytes().len()
+                                    + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
+                            })
+                            .sum::<usize>(),
+                )?;
+                let fire = Position {
+                    model: std::rc::Rc::clone(&model),
+                    geometry: geometry.clone(),
+                    control: GeneralLongRunControl::Fire {
+                        held,
+                        ready: ready.clone(),
+                        given: given.clone(),
+                        tie,
+                    },
+                    tail: DigitalTail::Running,
+                    selected: None,
+                    pending: None,
+                };
+                let fire_at = self.intern(fire)?;
+                let fire_key = self.key_at(fire_at)?;
+                self.reserve_region(&waiting.region)?;
+                self.reserve_corners(&waiting.region)?;
+                let target = Position {
+                    model: std::rc::Rc::clone(&model),
+                    geometry: waiting.clone(),
+                    control: GeneralLongRunControl::Wait {
+                        held,
+                        fire: fire_key,
+                    },
+                    tail: DigitalTail::Running,
+                    selected: None,
+                    pending: None,
+                };
+                let action =
+                    ProductAction::PostState(Box::new(self.source.product.states[fire_at].clone()));
+                self.edge(target, false, |to| ProbEdge {
+                    from: ProbStateId(at),
+                    to,
+                    choice: action,
+                    action: None,
+                    draw: None,
+                    probability: one(),
+                    elapsed: zero(),
+                    rewards: Vec::new(),
+                })?;
+                complete = true;
+            }
+            if self.timed.is_urgent(&model)? {
+                break;
+            }
+            self.reserve_region(&geometry.region)?;
+            self.reserve_corners(&geometry.region)?;
+            if let Some(corner) = geometry.region.unit_corner(&geometry.corner) {
+                geometry.corner = corner;
+            } else if let Some(region) = geometry.region.successor_at_corner(&geometry.corner) {
+                geometry.region = region;
+            } else {
+                break;
+            }
         }
-        self.reserve(given.len().saturating_mul(
-            std::mem::size_of::<super::law_cell::Proposal<'_>>()
-                + std::mem::size_of::<fsl_replay::Schedule>(),
-        ))?;
-        let racers = given
-            .iter()
-            .map(|(schedule, _)| schedule.clone())
-            .collect::<Vec<_>>();
-        let proposals = given
-            .iter()
-            .zip(&proposal_regions)
-            .map(|((schedule, ticks), geometry)| super::law_cell::Proposal {
-                schedule,
-                region: &geometry.region,
-                tied: *ticks == bound,
-                given: Some(*ticks),
-            })
-            .collect::<Vec<_>>();
-        let control = GeneralLongRunControl::Fire {
-            held,
-            ready,
-            given: given.clone(),
-            tie,
-        };
-        let Some(original) = super::law_cell::strict(
-            &ready_geometry,
-            &fire_geometry,
-            &racers,
-            &proposals,
-            &control,
-            self.limits.scalar_bits,
-            &mut self.admission,
-        )?
-        else {
-            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
-        };
-        if super::law_cell::finish(
-            &original,
-            &ready_geometry,
-            &fire_geometry,
-            control.clone(),
-            self.limits.scalar_bits,
-            &mut self.admission,
-        )?
-        .is_none()
-        {
-            return Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into());
+        if complete {
+            Ok(())
+        } else {
+            Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch.into())
         }
-        let fire = Position {
-            model: std::rc::Rc::clone(&model),
-            geometry: fire_geometry,
-            control,
-            tail: DigitalTail::Running,
-            selected: None,
-            pending: None,
-        };
-        let fire_at = self.intern(fire)?;
-        let GeneralLongRunControl::Fire { tie, .. } = &self.source.positions[fire_at].control
-        else {
-            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
-        };
-        let tie = tie.clone();
-        self.complete_tied_law(fire_at, &tie)?;
-        let fire_key = self.key_at(fire_at)?;
-        let target = Position {
-            model,
-            geometry,
-            control: GeneralLongRunControl::Wait {
-                held,
-                fire: fire_key.clone(),
-            },
-            tail: DigitalTail::Running,
-            selected: None,
-            pending: None,
-        };
-        let action =
-            ProductAction::PostState(Box::new(self.source.product.states[fire_at].clone()));
-        self.edge(target, false, |to| ProbEdge {
-            from: ProbStateId(at),
-            to,
-            choice: action,
-            action: None,
-            draw: None,
-            probability: one(),
-            elapsed: zero(),
-            rewards: Vec::new(),
-        })
     }
 
     #[implements("FR-196-AC-28", "FR-196-AC-31", "FR-922-AC-13")]
     pub(super) fn wait_given(&mut self, at: usize) -> Result<(), Error> {
+        let laws = self.laws(at)?;
+        self.enabled(at, &laws)?;
         let GeneralLongRunControl::Wait { fire, .. } = &self.source.positions[at].control else {
             return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
         };

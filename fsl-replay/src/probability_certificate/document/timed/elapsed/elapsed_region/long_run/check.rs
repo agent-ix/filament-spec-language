@@ -58,12 +58,6 @@ fn checked_subject(
         return Err(unavailable());
     }
     let timed = TimedSystem::for_subject(&worker, &original.subject).map_err(|_| unavailable())?;
-    if matches!(
-        timed::admission::delays_of(&worker, original)?,
-        fsl_eval::simulation::model::DelayClass::Mixed
-    ) {
-        return Err(unavailable());
-    }
     let grid = grid::reconstruct(&timed, original, budget)?;
     let minimum = matches!(bound, Bound::AtLeast(_));
     let expected_optimization = if minimum {
