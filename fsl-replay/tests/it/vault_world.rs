@@ -868,29 +868,24 @@ mod tp4 {
 
     use std::collections::{BTreeMap, BTreeSet};
 
-    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::ValueType;
-    use filament_exact::{Cancel, Meter, Origin, Role};
+    use filament_exact::{Cancel, Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::automaton::{
         translate, BuchiState, BuchiStates, ContextBinding, Letter, StateContext, SubjectKind,
     };
-    use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-    use fsl_eval::simulation::model::ModelSimState;
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::smt::{encode_smt_query, SmtItem, SmtQueryKind};
-    use fsl_eval::temporal::AtomReading;
     use fsl_replay::ClauseIdentity;
     use fsl_replay::{
         check_components, check_smt_proof, settle_smt_proof, settle_smt_proof_with_evidence,
         BackendId, CertificateCheckLimits, CertificateLocus, CertificateRequest, CertificateRule,
         ClosureCertificate, ComponentCertificate, CrossCheck, CrossCheckRefusal, CrossCheckRun,
-        CrossCheckVerdict, InconclusiveCause, ModelCheckItem, ModelCheckLimits, OutcomeItem,
-        ProofBasis, ProofFormat, RecordedWarning, RefutedQuery, ReplayResult, RequestIndex,
-        SmtProofBasis, SmtProofCertificate, SmtProofOutcome, TemporalCertificateCheck,
-        TerminalRecord, TerminalValue, WitnessArmResult,
+        CrossCheckVerdict, InconclusiveCause, ModelCheckLimits, OutcomeItem, ProofBasis,
+        ProofFormat, RecordedWarning, RefutedQuery, ReplayResult, RequestIndex, SmtProofBasis,
+        SmtProofCertificate, SmtProofOutcome, TemporalCertificateCheck, TerminalRecord,
+        TerminalValue, WitnessArmResult,
     };
-    use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
     use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
     use ix_trace_rs::trace;
     use serde_json::json;
@@ -2521,18 +2516,12 @@ mod tp4 {
 }
 
 mod en1_closure_certificate {
-    use std::collections::BTreeSet;
 
-    use filament_checked::model::temporal::FormulaNodeId;
-    use filament_exact::{Cancel, Meter};
-    use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-    use fsl_eval::simulation::model::ModelSimState;
-    use fsl_eval::temporal::AtomReading;
+    use filament_exact::Cancel;
     use fsl_replay::{
         check_closure, CertificateLocus, CertificateRequest, CertificateRule, ClosureCertificate,
-        ModelCheckItem, ModelCheckLimits, ProductStateRef, TemporalCertificateCheck,
+        ModelCheckLimits, ProductStateRef, TemporalCertificateCheck,
     };
-    use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
     use ix_trace_rs::trace;
 
     use super::{World, FORALL_EXISTS};
