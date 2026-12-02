@@ -14,7 +14,7 @@ use crate::provider_schema_support::{assert_valid, provider_definition};
 use filament_exact::{Cancel, Integer, LimitKind, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_work_checkpoints, reset_exact_work_checkpoints,
-    Engines,
+    Engines, ExactWorkPhase,
 };
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_reachability, ExactProbLimits, ExtRational, ProbBuild, UnboundedObjective,
@@ -1393,10 +1393,12 @@ fn every_scheduler_always_without_random_is_refuted() {
 /// A bounded `always` refutation needs enough independently replayed failure
 /// mass; one false path does not decide a probability threshold.
 #[trace("FR-203-AC-40")]
-#[ignore = "QSL-3913: bounded-always early path-set refutation is not implemented yet"]
 #[test]
 fn bounded_always_early_refutation_requires_replayed_path_mass() {
     const SINGLE_FAILURE: &str = "probabilistic Single using ev on M over (n: M::Node) \
+         under Steady on origin { probability >= rational(9, 10) \
+         [ always[0,1] holds(n.healthy) ] }";
+    const SINGLE_PARTIAL_FAILURE: &str = "probabilistic Single using ev on M over (n: M::Node) \
          under Steady on origin { probability >= rational(9, 10) \
          [ always[0,1] holds(n.healthy) ] }";
     const MANY_FAILURES: &str = "probabilistic Many using ev on M over (n: M::Node) \
@@ -1436,6 +1438,43 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     );
     assert!(single_record.probabilistic_counterexample.is_none());
 
+    let partial_single = World::new(&prob_world::health(
+        "self.healthy = (not fault)",
+        "true: 1, false: 19",
+        false,
+        SINGLE_PARTIAL_FAILURE,
+    ));
+    let mut partial_single_limits = ModelCheckLimits::default();
+    partial_single_limits.limits.max_states = 2;
+    reset_exact_work_checkpoints();
+    let partial_single_record = analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            partial_single.request("Single", partial_single_limits),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert!(matches!(
+        partial_single_record
+            .terminal()
+            .expect("the state-limited item settles")
+            .value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxStates,
+            ..
+        })
+    ));
+    assert!(
+        exact_work_checkpoints().iter().any(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && checkpoint.completed
+        }),
+        "the insufficient 1/20 candidate reaches and completes the partial-product search"
+    );
+    assert!(partial_single_record.probabilistic_counterexample.is_none());
+
     let many = World::new(&prob_world::health(
         "self.healthy = (not fault)",
         "true: 3, false: 47",
@@ -1444,16 +1483,31 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     ));
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 8;
+    reset_exact_work_checkpoints();
     let many_record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            many.request("Many", limits),
+            many.request("Many", limits.clone()),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
+    let search_checkpoints = exact_work_checkpoints();
+    let search_started = search_checkpoints
+        .iter()
+        .find(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && !checkpoint.completed
+        })
+        .expect("the multi-path claim reaches the partial-product search");
+    let search_completed = search_checkpoints
+        .iter()
+        .find(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && checkpoint.completed
+        })
+        .expect("the multi-path search produces a candidate");
+    assert!(search_completed.consumed > search_started.consumed);
     assert_eq!(
         many_record
             .terminal()
@@ -1478,6 +1532,50 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
         witness.mass().expect("replay recomputes path-set mass") > &one_tenth,
         "the two disjoint early failure paths have mass 3/50 + 141/2500 = 291/2500"
     );
+
+    let mut limited_after_search_start = many.request("Many", limits);
+    limited_after_search_start
+        .subject
+        .simulation
+        .meter
+        .work_units = search_completed.consumed.saturating_sub(1);
+    reset_exact_work_checkpoints();
+    let budgeted = analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            limited_after_search_start,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let budgeted_checkpoints = exact_work_checkpoints();
+    assert!(
+        budgeted_checkpoints.iter().any(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && !checkpoint.completed
+        }),
+        "the work-limited request must enter the partial-product search"
+    );
+    assert!(
+        !budgeted_checkpoints.iter().any(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && checkpoint.completed
+        }),
+        "the candidate search must stop before producing accepted replay evidence"
+    );
+    assert!(matches!(
+        budgeted
+            .terminal()
+            .expect("the work-limited item settles")
+            .value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::WorkUnits
+            },
+            ..
+        })
+    ));
+    assert!(budgeted.probabilistic_counterexample.is_none());
 
     let mut no_work = many.request("Many", ModelCheckLimits::default());
     no_work.subject.simulation.meter.work_units = 0;
