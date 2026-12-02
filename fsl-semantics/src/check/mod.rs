@@ -2570,6 +2570,7 @@ impl PackageDeclarations {
         reason = "one internal pipeline entry whose callers pass the stage flags; a parameter struct is a separate refactor"
     )]
     #[implements("FR-503-AC-5", "FR-503-AC-6")]
+    #[implements("FR-230-AC-73", "FR-230-AC-74")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -2687,20 +2688,50 @@ impl PackageDeclarations {
                             }
                             seen_time_sources.insert(key, source.span);
                             if let Some(model) = timed {
-                                let model_nodes = model.source_object_time_node(alias).map_or_else(
-                                    || model.object_type_model_node_keys(),
-                                    |node| vec![node],
-                                );
+                                let model_nodes = if let Some(owner) = &source.owner {
+                                    model.object_type_model_node_keys_named(&owner.name)
+                                } else {
+                                    model.source_object_time_node(alias).map_or_else(
+                                        || model.object_type_model_node_keys(),
+                                        |node| vec![node],
+                                    )
+                                };
+                                let owner_name = source
+                                    .owner
+                                    .as_ref()
+                                    .map_or(source.model.name.as_str(), |owner| {
+                                        owner.name.as_str()
+                                    });
+                                let owner_span = source
+                                    .owner
+                                    .as_ref()
+                                    .map_or(source.model.span, |owner| owner.span);
                                 let [model_node] = model_nodes.as_slice() else {
                                     let cause = if model_nodes.is_empty() {
-                                        TemporalCause::MissingTimedModel {
-                                            name: source.model.name.clone(),
-                                            span: source.model.span,
+                                        let exists_as_type =
+                                            source.owner.as_ref().is_some_and(|owner| {
+                                                model.declares_type_named(&owner.name)
+                                                    || self.models.iter().any(|other| {
+                                                        other.alias() != Some(alias)
+                                                            && other
+                                                                .declares_type_named(&owner.name)
+                                                    })
+                                            });
+                                        if exists_as_type {
+                                            TemporalCause::TimedOwnerNotObjectType {
+                                                name: owner_name.to_owned(),
+                                                span: owner_span,
+                                            }
+                                        } else {
+                                            TemporalCause::MissingTimedModel {
+                                                name: owner_name.to_owned(),
+                                                span: owner_span,
+                                            }
                                         }
                                     } else {
                                         TemporalCause::AmbiguousTimedModel {
-                                            name: source.model.name.clone(),
-                                            span: source.model.span,
+                                            name: owner_name.to_owned(),
+                                            span: owner_span,
                                         }
                                     };
                                     return Some(SemanticCheckRefusal {
@@ -2738,7 +2769,15 @@ impl PackageDeclarations {
                                 let source_kind = match &source.source {
                                     fsl_forms::TimeSourceSyntax::Dense => TimeSourceKind::Dense,
                                     fsl_forms::TimeSourceSyntax::Tick { operation, period } => {
-                                        let operations = model.tick_operation_keys(operation);
+                                        let operations: Vec<_> = model
+                                            .tick_operation_keys(operation)
+                                            .into_iter()
+                                            .filter(|operation| {
+                                                model.tick_operation_owned_by_model_node(
+                                                    operation, model_node,
+                                                )
+                                            })
+                                            .collect();
                                         let [resolved] = operations.as_slice() else {
                                             let cause = if operations.is_empty() {
                                                 TemporalCause::MissingTickOperation {

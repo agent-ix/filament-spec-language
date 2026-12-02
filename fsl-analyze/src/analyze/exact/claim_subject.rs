@@ -88,6 +88,37 @@ pub fn claim_binding(
     }))
 }
 
+/// The `over` binding associated with one exact product initial root.
+///
+/// Timed products can carry one root per population member. A selected root
+/// is used only for witness replay and legacy record metadata; the checker
+/// validates the certificate at every root independently.
+#[implements("FR-125-AC-9", "FR-204-AC-19")]
+pub(super) fn claim_binding_at_initial(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    product: &crate::exact_probabilistic::ProbProduct,
+    start: crate::exact_probabilistic::ProbStateId,
+) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
+    let Some(over) = &claim.over else {
+        return Ok(None);
+    };
+    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+        return Err(ExactProbabilityGraphError::UnsupportedBinding);
+    };
+    let Some((_, Some(instance), _)) = product.initial.iter().find(|(_, _, state)| *state == start)
+    else {
+        return Err(ExactProbabilityGraphError::UnsupportedBinding);
+    };
+    let reference = system
+        .written_reference(object.clone(), instance)
+        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+    Ok(Some(ClaimBinding {
+        instance: instance.clone(),
+        reference,
+    }))
+}
+
 /// The workload a claim's scheduler names in `system`, or `None` for every
 /// scheduler.
 ///

@@ -976,7 +976,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=6a44f10655e7705b18639a87db700bd75fe8642e#6a44f10655e7705b18639a87db700bd75fe8642e"
+source = "git+https://github.com/agent-ix/filament-specification?rev=5f4e9379368b0174c60b95d1d376353d62f3df43#5f4e9379368b0174c60b95d1d376353d62f3df43"
 
 [[package]]
 name = "filament-verification-contracts"

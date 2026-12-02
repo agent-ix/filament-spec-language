@@ -1477,6 +1477,14 @@ pub enum TemporalCause {
         /// The alias name's span.
         span: Span,
     },
+    /// FR-415 / FR-230: an explicit timed-root owner names a type, but that
+    /// type is not an object type in the authenticated selected model.
+    TimedOwnerNotObjectType {
+        /// The owner segment as written.
+        name: String,
+        /// The owner segment's span.
+        span: Span,
+    },
     /// FR-230: `urgent when` has no timed model to bind its predicate.
     UrgencyWithoutTimeSource {
         /// The urgency declaration's span.
@@ -2262,6 +2270,7 @@ impl TemporalCause {
             | Self::DuplicateTimeSource { span, .. }
             | Self::MissingTimedModel { span, .. }
             | Self::AmbiguousTimedModel { span, .. }
+            | Self::TimedOwnerNotObjectType { span, .. }
             | Self::UrgencyWithoutTimeSource { span }
             | Self::TimeInvariantWithoutTimeSource { span }
             | Self::AmbiguousTimedDeclaration { span }
@@ -2352,6 +2361,7 @@ impl TemporalCause {
             Self::DuplicateTimeSource { .. } => Code::InvalidTimedModel,
             Self::MissingTimedModel { .. } => Code::MissingDeclaration,
             Self::AmbiguousTimedModel { .. } => Code::AmbiguousDeclaration,
+            Self::TimedOwnerNotObjectType { .. } => Code::IllTyped,
             Self::UrgencyWithoutTimeSource { .. }
             | Self::TimeInvariantWithoutTimeSource { .. }
             | Self::UnknownClock { .. } => Code::MissingDeclaration,
@@ -2442,6 +2452,7 @@ impl TemporalCause {
             Self::DuplicateTimeSource { .. } => "duplicate-time-source",
             Self::MissingTimedModel { .. } => "missing-name",
             Self::AmbiguousTimedModel { .. } => "ambiguous-name",
+            Self::TimedOwnerNotObjectType { .. } => "type-mismatch",
             Self::UrgencyWithoutTimeSource { .. }
             | Self::TimeInvariantWithoutTimeSource { .. }
             | Self::UnknownClock { .. } => "missing-name",

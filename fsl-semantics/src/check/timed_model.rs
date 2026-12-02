@@ -5229,13 +5229,18 @@ fn read_clause(
 
 /// The state object of `model` and its population, which a time invariant
 /// or `urgent when` predicate reads as `self`.
+#[implements("FR-230-AC-75")]
 fn state_object(
     model: &AdmittedModel,
     models: &[AdmittedModel],
     types: &TypeEnvironment,
+    root_node: Option<&filament_exact::NodeKey>,
     span: Span,
 ) -> Result<(EffectiveId, Option<PopulationDomain>), TemporalCause> {
-    let objects: Vec<EffectiveId> = model.population_objects().into_iter().collect();
+    let objects: Vec<EffectiveId> = match root_node {
+        Some(node) => model.object_type_for_model_node(node).into_iter().collect(),
+        None => model.population_objects().into_iter().collect(),
+    };
     let [context] = objects.as_slice() else {
         return Err(TemporalCause::TimedStateObject {
             ambiguous: !objects.is_empty(),
@@ -5699,7 +5704,7 @@ fn timed_declaration_owner(
                         .collect();
                     let owners = timed_models
                         .iter()
-                        .filter(|(_, model)| {
+                        .filter(|(candidate, model)| {
                             let clock_path = clock_fields(model).iter().any(|clock| {
                                 clock
                                     .path
@@ -5715,6 +5720,13 @@ fn timed_declaration_owner(
                                     model,
                                     inputs.models,
                                     inputs.types,
+                                    inputs
+                                        .time_sources
+                                        .iter()
+                                        .find(|source| {
+                                            source.model == *candidate && source.times(model)
+                                        })
+                                        .map(|source| &source.model_node),
                                     declaration_span,
                                 )
                                 .ok()
@@ -6089,7 +6101,15 @@ fn prepare_models(
                 TimedDeclaration::Urgent(form) => form.span,
                 TimedDeclaration::TimeSource { .. } | TimedDeclaration::ClockType(_) => continue,
             };
-            let state = || state_object(model, inputs.models, inputs.types, span);
+            let state = || {
+                state_object(
+                    model,
+                    inputs.models,
+                    inputs.types,
+                    Some(&source.model_node),
+                    span,
+                )
+            };
             match form {
                 TimedDeclaration::TimeInvariant(form) => {
                     let (context, population) = state().map_err(timed)?;

@@ -2,6 +2,7 @@
 //! FR-204 (TC-639, TC-642): EN-5's digital-clock product over ADR-028
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
+use filament_contract_model::{ExecutionPoint, ExecutionPointName};
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
@@ -24,6 +25,7 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::trace;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 use crate::timed_world::{self, World};
 
@@ -2129,7 +2131,10 @@ fn settle_trio(
 }
 
 fn exact_value(record: &fsl_analyze::analyze::AnalyzeRecord) -> Rational {
-    match record.terminal().expect("a terminal record").value() {
+    let Some(terminal) = record.terminal() else {
+        panic!("expected an exact terminal record, got {record:#?}");
+    };
+    match terminal.value() {
         fsl_replay::TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::ExactValue { value, .. },
             ..
@@ -2216,12 +2221,14 @@ fn assert_forged_initial_values_rejected(
         json!({"numerator": value.numerator().to_string(),
                "denominator": value.denominator().to_string()})
     };
-    let initial_row = document["values"]
+    let initial_rows: Vec<usize> = document["values"]
         .as_array()
         .expect("rows")
         .iter()
-        .position(|row| row["value"] == text(&exact))
-        .expect("the initial state's value");
+        .enumerate()
+        .filter_map(|(index, row)| (row["value"] == text(&exact)).then_some(index))
+        .collect();
+    assert!(!initial_rows.is_empty(), "the exact value has initial rows");
     let identity = claim_identity(
         world
             .package
@@ -2231,45 +2238,48 @@ fn assert_forged_initial_values_rejected(
             .expect("the claim checks"),
     )
     .expect("an identity");
-    for value in forged {
-        let mut altered = document.clone();
-        altered["values"][initial_row]["value"] = text(value);
-        let checked = world.checker().check_document(
-            world.package.graph().probabilistic_model().claims(),
-            &identity,
-            &serde_json::to_vec(&altered).expect("serializes"),
-            fsl_replay::ProbabilityDocumentLimits {
-                states: 4096,
-                edges: 65_536,
-                ..crate::long_run_support::limits()
-            },
-            &Cancel::new(),
-        );
-        let Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(rejection)) = checked else {
-            panic!("{value:?}: expected a rejection, got {checked:?}");
-        };
-        assert_eq!(
-            rejection.rule,
-            fsl_replay::ProbabilityCertificateRule::InequalityFails,
-            "{value:?}"
-        );
-        let key = {
-            use base64::Engine as _;
-            base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(
-                    altered["values"][initial_row]["state"]
-                        .as_str()
-                        .expect("a state key"),
-                )
-                .expect("base64")
-        };
-        assert_eq!(
-            rejection.at,
-            fsl_replay::ProbabilityCertificateLocus::ProductState(
-                fsl_replay::ProbabilityProductKey::from_canonical_bytes(key)
-            ),
-            "{value:?}"
-        );
+    for initial_row in initial_rows {
+        for value in forged {
+            let mut altered = document.clone();
+            altered["values"][initial_row]["value"] = text(value);
+            let checked = world.checker().check_document(
+                world.package.graph().probabilistic_model().claims(),
+                &identity,
+                &serde_json::to_vec(&altered).expect("serializes"),
+                fsl_replay::ProbabilityDocumentLimits {
+                    states: 4096,
+                    edges: 65_536,
+                    ..crate::long_run_support::limits()
+                },
+                &Cancel::new(),
+            );
+            let Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(rejection)) = checked
+            else {
+                panic!("{value:?}: expected a rejection, got {checked:?}");
+            };
+            assert_eq!(
+                rejection.rule,
+                fsl_replay::ProbabilityCertificateRule::InequalityFails,
+                "{value:?}"
+            );
+            let key = {
+                use base64::Engine as _;
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(
+                        altered["values"][initial_row]["state"]
+                            .as_str()
+                            .expect("a state key"),
+                    )
+                    .expect("base64")
+            };
+            assert_eq!(
+                rejection.at,
+                fsl_replay::ProbabilityCertificateLocus::ProductState(
+                    fsl_replay::ProbabilityProductKey::from_canonical_bytes(key)
+                ),
+                "{value:?}"
+            );
+        }
     }
 }
 
@@ -2361,13 +2371,8 @@ fn tied_operations_are_ordered_without_replacement() {
     );
 }
 
-/// `Pair` of FR-204's worked example over the timed fixture's `Call`. The
-/// operation `fire(which: Boolean)` has the two identities `F1` (`which`
-/// true) and `F2` (`which` false), both guarded by `phase = 0` (`Idle`); `F1`
-/// sets `late` (the hit of the first identity, read as `n1.hit`) and `F2`
-/// `retried`, each setting `phase` 1 (`Done`). `G` sets `inflight` (the flag
-/// `g`) and `phase` 1. `fire` takes `discrete { 2 ms: 1 }` and `G`
-/// `discrete { 2 ms: 1, 3 ms: 1 }` under `Share` (`fire` 4, `G` 1).
+/// Existing single-object form of FR-204's worked example, using a Boolean
+/// operation argument to create two tied fire identities on one receiver.
 fn pair(claims: &str) -> World {
     let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
         &["x"],
@@ -2408,7 +2413,6 @@ fn pair(claims: &str) -> World {
     )
 }
 
-/// A claim `name` under `Share` that the first identity's hit (`late`) holds.
 fn pair_claim(name: &str, bound: &str) -> String {
     format!(
         "probabilistic {name} using ev on M over (c: M::Call) under Share on origin \
@@ -2416,49 +2420,305 @@ fn pair_claim(name: &str, bound: &str) -> String {
     )
 }
 
-/// FR-204-AC-19's literal population shape: two `Node` objects, each with a
-/// `fire` identity, and `G` enabled only for `n1`.
+/// FR-204-AC-19's literal Pair shape: a shared Pair state with one clock and
+/// G flag, and two Node objects whose fire identities share that state.
 fn pair_population(claims: &str) -> World {
-    let document = String::from_utf8(timed_world::scoped_document(
+    pair_population_with_node_clock(claims, false)
+}
+
+fn pair_population_with_node_clock(claims: &str, node_clock: bool) -> World {
+    let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
         &["x"],
-        &[("fire", &["phase", "late"]), ("G", &["phase", "inflight"])],
+        &[("fire", &["phase", "hit"]), ("G", &["phase", "inflight"])],
     ))
-    .expect("the timed fixture is UTF-8")
-    .replace("Call", "Node")
-    .into_bytes();
-    timed_world::world_armed(
-        &document,
+    .expect("the timed fixture is JSON");
+    let pair = timed_world::ident("Pair");
+    let node = timed_world::ident("Node");
+    let calls = timed_world::ident("calls");
+    let pairs = timed_world::ident("pairs");
+
+    // Keep the existing operation declarations, then assign the shared G
+    // operation and its state to Pair. `fire` moves to Node and takes the one
+    // Pair object as an argument, so both fired identities update the same
+    // phase while setting their own Node's hit bit.
+    document["types"][1]["identity"] = json!(pair);
+    document["types"][1]["displayName"] = json!("Pair");
+    let mut pair_fields = document["types"][1]["fields"]
+        .as_array()
+        .expect("Pair fields")
+        .clone();
+    pair_fields.retain(|field| !matches!(field["name"].as_str(), Some("late" | "retried")));
+    if let Some(inflight) = pair_fields
+        .iter_mut()
+        .find(|field| field["name"] == "inflight")
+    {
+        inflight["name"] = json!("g");
+        inflight["identity"] = json!(format!("{pair}/g"));
+    }
+    for field in &mut pair_fields {
+        if field["name"] == "phase" || field["name"] == "x" {
+            field["identity"] = json!(format!("{pair}/{}", field["name"].as_str().unwrap()));
+        }
+    }
+    document["types"][1]["fields"] = json!(pair_fields);
+    let mut operations = document["types"][1]["operations"]
+        .as_array()
+        .expect("Pair operations")
+        .clone();
+    let mut fire = operations.remove(0);
+    fire["identity"] = json!(format!("{node}/fire"));
+    for field in fire["frame"]["modifies"]
+        .as_array_mut()
+        .expect("fire frame")
+    {
+        *field = match field.as_str().expect("a modified field") {
+            "ix://test/timed/Call/phase" => json!(format!("{pair}/phase")),
+            "ix://test/timed/Call/hit" => json!(format!("{node}/hit")),
+            "ix://test/timed/Call/y" if node_clock => json!(format!("{node}/y")),
+            other => panic!("unexpected fire frame member {other}"),
+        };
+    }
+    fire["params"] = json!([{
+        "identity": format!("{node}/fire/p"), "name": "p", "typeRef": pair,
+        "presence": "required", "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let mut g = operations.pop().expect("Pair G operation");
+    g["identity"] = json!(format!("{pair}/G"));
+    for field in g["frame"]["modifies"].as_array_mut().expect("G frame") {
+        *field = match field.as_str().expect("a modified field") {
+            "ix://test/timed/Call/phase" => json!(format!("{pair}/phase")),
+            "ix://test/timed/Call/inflight" => json!(format!("{pair}/g")),
+            other => panic!("unexpected G frame member {other}"),
+        };
+    }
+    document["types"][1]["operations"] = json!([g]);
+    let mut node_fields = vec![
+        timed_world::wire_field("pair", &pair),
+        timed_world::wire_field("hit", "ix://filament/native/Boolean"),
+    ];
+    let mut node_operations = vec![fire.clone()];
+    if node_clock {
+        let mut clock = timed_world::wire_field("y", "ix://filament/native/Clock");
+        clock["multiplicity"]["unique"] = json!(false);
+        node_fields.push(clock);
+        let mut beat = fire.clone();
+        beat["identity"] = json!(format!("{node}/beat"));
+        beat["name"] = json!("beat");
+        beat["params"] = json!([]);
+        beat["frame"]["modifies"] = json!([]);
+        beat["frame"]["creates"] = json!([]);
+        beat["frame"]["deletes"] = json!([]);
+        fire["frame"]["modifies"]
+            .as_array_mut()
+            .expect("fire frame")
+            .push(json!(format!("{node}/y")));
+        node_operations = vec![fire.clone(), beat];
+    }
+    for field in &mut node_fields {
+        field["identity"] = json!(format!("{node}/{}", field["name"].as_str().unwrap()));
+    }
+    document["types"]
+        .as_array_mut()
+        .expect("model types")
+        .push(timed_world::wire_type(
+            &node,
+            "object_type",
+            json!({"supertypes": [], "fields": node_fields, "operations": node_operations,
+                "relationships": []}),
+        ));
+    let mut calls_population = document["populations"][0].clone();
+    calls_population["identity"] = json!(calls);
+    calls_population["displayName"] = json!("calls");
+    calls_population["members"] = json!([node]);
+    calls_population["origin"]["generated"]["generatorIdentity"] = json!(calls);
+    calls_population["origin"]["generated"]["inputIdentities"] = json!([calls]);
+    let pairs_population = json!({
+        "identity": pairs, "displayName": "pairs",
+        "kind": {"module": "test/timed", "name": "population"},
+        "members": [pair], "extent": "closed",
+        "origin": {"generated": {"generatorIdentity": pairs, "generatorVersion": "1.0.0",
+            "inputIdentities": [pairs]}},
+        "symmetric": false,
+    });
+    document["populations"] = json!([calls_population, pairs_population]);
+    let document_bytes = serde_json::to_vec(&document).expect("serializes");
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "s0"},
+        "observation": "current", "model": {"identity": "test/timed"},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [
+            {"population": calls, "complete": true, "objects": [
+                {"key": "n1", "type": node,
+                    "fields": {"hit": {"boolean": false},
+                        "pair": {"reference": {"population": pairs, "key": "p"}}}},
+                {"key": "n2", "type": node,
+                    "fields": {"hit": {"boolean": false},
+                        "pair": {"reference": {"population": pairs, "key": "p"}}}},
+            ]},
+            {"population": pairs, "complete": true, "objects": [
+                {"key": "p", "type": pair,
+                    "fields": {"phase": {"integer": "0"}, "g": {"boolean": false}}},
+            ]},
+        ],
+    });
+    let node_clock_clauses = if node_clock {
+        "pre NodeClockGuard using v on M::Node::fire { self.y >= 1 ms }\n\
+         post NodeClockReset using v on M::Node::fire { self.y = 0 ms }\n\
+         urgent NodeUrgent M::Node::beat;\n"
+    } else {
+        ""
+    };
+    let workload = if node_clock {
+        "weight Node::fire = 4; weight Node::beat = 1; weight Pair::G = 1;"
+    } else {
+        "weight Node::fire = 4; weight Pair::G = 1;"
+    };
+    let execution_points = if node_clock {
+        BTreeMap::from([
+            (
+                "NodeClockGuard".to_owned(),
+                ExecutionPoint::Pre {
+                    operation: ExecutionPointName::new("fire").expect("operation name"),
+                },
+            ),
+            (
+                "NodeClockReset".to_owned(),
+                ExecutionPoint::Post {
+                    operation: ExecutionPointName::new("fire").expect("operation name"),
+                },
+            ),
+        ])
+    } else {
+        BTreeMap::new()
+    };
+    timed_world::world_built_with_snapshot_and_execution_points(
+        &document_bytes,
         PROFILES,
         &format!(
             "{}\
-             pre Gfire using v on M::Node::fire {{ self.phase = 0 }}\n\
-             post Pfire using v on M::Node::fire {{ self.phase = 1 and self.late = true }}\n\
-             pre GG using v on M::Node::G {{ self.phase = 0 and self.inflight }}\n\
-             post PG using v on M::Node::G {{ self.phase = 1 and self.inflight = false }}\n\
+             pre Gfire using v on M::Node::fire {{ p.phase = 0 }}\n\
+             post Pfire using v on M::Node::fire {{ p.phase = 1 and self.hit = true and \
+                 forall(o in allInstances<M::Node>(M::calls) : o = self or not o.hit) }}\n\
+             pre GG using v on M::Pair::G {{ self.phase = 0 }}\n\
+             post PG using v on M::Pair::G {{ self.phase = 1 and self.g = true }}\n\
              time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+             {node_clock_clauses}\
              delay M::Node::fire ~ discrete {{ 2 ms: 1 }};\n\
-             delay M::Node::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
-             workload Share on M {{ weight Node::fire = 4; weight Node::G = 1; }}\n\
+             delay M::Pair::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
+             workload Share on M {{ {workload} }}\n\
              {claims}",
-            timed_world::DENSE,
+            timed_world::DENSE.replace("time M dense unit ms;", "time M::Pair dense unit ms;"),
         ),
-        &["n1", "n2"],
-        &["n1"],
+        &snapshot,
+        vec![
+            fsl_eval::simulation::model::PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "test/timed".to_owned(),
+                    node: calls.clone(),
+                },
+                keys: vec!["n1".to_owned(), "n2".to_owned()],
+            },
+            fsl_eval::simulation::model::PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "test/timed".to_owned(),
+                    node: pairs.clone(),
+                },
+                keys: vec!["p".to_owned()],
+            },
+        ],
+        execution_points,
     )
+}
+
+/// FR-415-AC-32: a Pair timed root retains Node clock places, Node-owned
+/// pre/post anchors, and Node urgency identities from the shared model world.
+#[trace("FR-415-AC-32", "FR-322-AC-131")]
+#[test]
+fn pair_root_keeps_node_clock_places_and_exact_operation_anchors() {
+    let world = pair_population_with_node_clock("", true);
+    let model = world
+        .package
+        .graph()
+        .timed_model("M")
+        .expect("the selected Pair timed root keeps its checked model");
+    let node_clock = model
+        .clocks()
+        .iter()
+        .find(|clock| clock.name() == "y")
+        .expect("Node.y remains a clock place under the Pair root");
+    assert!(node_clock
+        .resolved_path()
+        .iter()
+        .any(|row| row.member_identity.ends_with("/Node/y")));
+
+    let [guard] = model
+        .guards()
+        .iter()
+        .filter(|guard| guard.clause() == "NodeClockGuard")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("Node clock guard is retained: {:?}", model.guards());
+    };
+    assert_eq!(guard.operation().declaring, node_clock.owner());
+    assert_eq!(guard.operation().declaration.name(), "fire");
+    assert!(matches!(
+        guard.point().expect("pre anchor is point-qualified").point(),
+        ExecutionPoint::Pre { operation } if operation.as_str() == "fire"
+    ));
+
+    let [reset] = model
+        .resets()
+        .iter()
+        .filter(|reset| reset.clause() == "NodeClockReset")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("Node clock reset is retained: {:?}", model.resets());
+    };
+    assert_eq!(reset.operation().declaring, node_clock.owner());
+    assert_eq!(reset.operation().declaration.name(), "fire");
+    assert!(matches!(
+        reset.point().expect("post anchor is point-qualified").point(),
+        ExecutionPoint::Post { operation } if operation.as_str() == "fire"
+    ));
+
+    let Some(fsl_semantics::check::Urgency::Operation {
+        operation,
+        operation_name,
+        ..
+    }) = model.urgency().iter().find(|urgency| {
+        matches!(
+            urgency,
+            fsl_semantics::check::Urgency::Operation { operation_name, .. }
+                if operation_name == "beat"
+        )
+    })
+    else {
+        panic!(
+            "Node urgency keeps its base operation identity: {:?}",
+            model.urgency()
+        );
+    };
+    assert_eq!(operation_name, "beat");
+    assert_eq!(operation.package, "test/timed");
+    assert_eq!(operation.node, "ix://test/timed/Node/beat");
 }
 
 /// FR-204-AC-19 reads the named population without binding one of its members.
 fn pair_population_claim(name: &str, bound: &str) -> String {
     format!(
         "probabilistic {name} using ev on M under Share on origin {{ probability {bound} [ \
-         eventually[0 ms, 3 ms] holds(exists(o in allInstances<M::Node>(M::calls) : o.late)) ] }}\n"
+         eventually[0 ms, 3 ms] holds(exists(o in allInstances<M::Node>(M::calls) : o.hit)) ] }}\n"
     )
 }
 
 fn pair_bound_claim(name: &str, bound: &str) -> String {
     format!(
         "probabilistic {name} using ev on M over (c: M::Node) under Share on origin {{ \
-         probability {bound} [ eventually[0 ms, 3 ms] holds(c.late) ] }}\n"
+         probability {bound} [ eventually[0 ms, 3 ms] holds(c.hit) ] }}\n"
     )
 }
 
@@ -2469,7 +2729,7 @@ fn no_over_population_predicate_is_admitted() {
     let claim = pair_population_claim("AnyFire", ">= 0.9");
     let world = pair_population(&claim);
     let record = settle_trio(&world, "AnyFire", None);
-    assert_eq!(exact_value(&record), ratio(1, 1));
+    assert_eq!(exact_value(&record), ratio(9, 10));
 }
 
 /// FR-204-AC-19 binds one of the two live objects without collapsing its
@@ -2493,14 +2753,8 @@ fn over_claim_builds_one_root_per_population_instance() {
     assert_ne!(product.initial[0].2, product.initial[1].2);
 }
 
-/// FR-204-AC-19 (TC-3205): the weight of an operation is divided among its
-/// tied identities. Under `Share` the initial state has exactly three race
-/// edges at 2 ms and no other action, with masses `9/20`, `9/20` and `1/10`
-/// (`fire`'s identities carry 2 each against `G`'s 1 when all three tie, 2
-/// each between themselves when `G` draws 3 ms); both claims settle
-/// `proved` at `9/20`, and the certificates of the undivided weight (`17/36`)
-/// and of even ties (`5/12`) are rejected at the initial state.
-#[trace("TC-3205", "FR-204-AC-19")]
+/// FR-204-AC-19 (TC-3205): the single-object Boolean-parameter fixture has
+/// three race edges and the exact shared-weight probability.
 #[test]
 fn operation_weight_is_shared_among_tied_identities() {
     let world = pair(&format!(
@@ -2508,6 +2762,12 @@ fn operation_weight_is_shared_among_tied_identities() {
         pair_claim("AtLeast", ">= 0.45"),
         pair_claim("AtMost", "<= 0.45")
     ));
+    let system = world.system();
+    let enabled = system
+        .actions(&system.initial_states()[0])
+        .expect("the single-object Pair initial state expands")
+        .expect("the single-object Pair initial state is decided");
+    assert_eq!(enabled.len(), 3);
     let built = product(&world, "AtLeast");
     let start = built.initial[0].2;
     let mut edges: Vec<(u64, Rational)> = Vec::new();
@@ -2535,6 +2795,145 @@ fn operation_weight_is_shared_among_tied_identities() {
     for claim in ["AtLeast", "AtMost"] {
         let record = settle_trio(&world, claim, None);
         assert_eq!(exact_value(&record), ratio(9, 20), "{claim}");
+    }
+    assert_forged_initial_values_rejected(
+        &world,
+        "AtLeast",
+        ratio(9, 20),
+        &[ratio(17, 36), ratio(5, 12)],
+    );
+}
+
+/// The literal two-object form checks per-object operation identities, edge
+/// masses, both exact bounds and checker rejection for every bound root.
+#[trace("TC-3205", "FR-204-AC-19", "FR-230-AC-73", "FSpec-FR-415-AC-29")]
+#[test]
+fn pair_population_weight_is_shared_across_all_binding_roots() {
+    let world = pair_population(&format!(
+        "{}{}",
+        pair_bound_claim("AtLeast", ">= 0.45"),
+        pair_bound_claim("AtMost", "<= 0.45")
+    ));
+    let system = world.system();
+    let enabled = system
+        .actions(&system.initial_states()[0])
+        .expect("the Pair initial state expands")
+        .expect("the Pair initial state is decided");
+    let mut enabled_identities: Vec<(String, String)> = enabled
+        .iter()
+        .map(|action| {
+            let operation: serde_json::Value =
+                serde_json::from_str(&action.identity.operation).expect("an operation identity");
+            (
+                operation["node"]
+                    .as_str()
+                    .expect("an operation node")
+                    .to_owned(),
+                action.identity.receiver.object().as_str().to_owned(),
+            )
+        })
+        .collect();
+    enabled_identities.sort();
+    assert_eq!(
+        enabled_identities,
+        vec![
+            ("ix://test/timed/Node/fire".to_owned(), "n1".to_owned()),
+            ("ix://test/timed/Node/fire".to_owned(), "n2".to_owned()),
+            ("ix://test/timed/Pair/G".to_owned(), "p".to_owned()),
+        ],
+        "the literal Pair model has F1, F2, and G enabled"
+    );
+
+    let built = product(&world, "AtLeast");
+    assert_eq!(built.initial.len(), 2, "one product root per Node binding");
+    for (_, _, start) in &built.initial {
+        // `choice` labels the race; the edge's `action` is the identity that
+        // fires. Different draws can give that action distinct target states,
+        // so assert the total mass per identity.
+        let mut edges: Vec<(String, String, u64, Rational)> = Vec::new();
+        for edge in built.edges.iter().filter(|edge| edge.from == *start) {
+            let identity = edge
+                .action
+                .as_ref()
+                .expect("a race outcome applies one operation identity");
+            let operation: serde_json::Value =
+                serde_json::from_str(&identity.operation).expect("an operation identity");
+            let operation = operation["node"].as_str().expect("an operation node");
+            let (clocks, _) = digital_clocks_of(&built.states[edge.to.index()]);
+            let object = identity.receiver.object().as_str().to_owned();
+            if let Some((_, _, _, probability)) =
+                edges
+                    .iter_mut()
+                    .find(|(seen_operation, seen_object, delay, _)| {
+                        seen_operation == operation && seen_object == &object && *delay == clocks[0]
+                    })
+            {
+                *probability = probability.add(&edge.probability);
+            } else {
+                edges.push((
+                    operation.to_owned(),
+                    object,
+                    clocks[0],
+                    edge.probability.clone(),
+                ));
+            }
+        }
+        edges.sort();
+        assert_eq!(
+            edges,
+            vec![
+                (
+                    "ix://test/timed/Node/fire".to_owned(),
+                    "n1".to_owned(),
+                    2,
+                    ratio(9, 20),
+                ),
+                (
+                    "ix://test/timed/Node/fire".to_owned(),
+                    "n2".to_owned(),
+                    2,
+                    ratio(9, 20),
+                ),
+                (
+                    "ix://test/timed/Pair/G".to_owned(),
+                    "p".to_owned(),
+                    2,
+                    ratio(1, 10),
+                ),
+            ]
+        );
+    }
+    for claim in ["AtLeast", "AtMost"] {
+        assert_eq!(
+            exact_value(&settle_trio(&world, claim, None)),
+            ratio(9, 20),
+            "{claim}"
+        );
+    }
+    let proof = settle_trio(&world, "AtLeast", None);
+    let document: serde_json::Value = serde_json::from_slice(
+        proof
+            .terminal()
+            .and_then(|terminal| terminal.exact_certificate_document())
+            .expect("the checked proof retains its certificate"),
+    )
+    .expect("a JSON proof document");
+    let exact = json!({"numerator": "9", "denominator": "20"});
+    let values = document["values"].as_array().expect("certificate rows");
+    for (_, _, root) in &built.initial {
+        let key = built.states[root.index()]
+            .certificate_state
+            .as_ref()
+            .expect("a timed root has its canonical certificate key");
+        let encoded = {
+            use base64::Engine as _;
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.as_bytes())
+        };
+        let row = values
+            .iter()
+            .find(|row| row["state"] == encoded)
+            .expect("the proof contains every binding root");
+        assert_eq!(row["value"], exact, "binding root {encoded}");
     }
     assert_forged_initial_values_rejected(
         &world,

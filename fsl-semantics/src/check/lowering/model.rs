@@ -1636,6 +1636,22 @@ impl AdmittedModel {
             .collect()
     }
 
+    /// Whether a resolved tick operation is declared by the checked type
+    /// selected as the timed root, rather than merely sharing its model.
+    #[implements("FR-230-AC-76")]
+    pub(crate) fn tick_operation_owned_by_model_node(
+        &self,
+        operation: &DeclarationKey,
+        model_node: &NodeKey,
+    ) -> bool {
+        match self.records.get(operation) {
+            Some(DomainPackageRecord::OperationMember(member)) => {
+                self.model_node_key(&member.owner).as_ref() == Some(model_node)
+            }
+            _ => false,
+        }
+    }
+
     /// The domain package's model selection.
     pub fn selection(&self) -> &DomainPackageRef {
         &self.selection
@@ -1743,6 +1759,58 @@ impl AdmittedModel {
         self.object_types()
             .filter_map(|(declaration, _)| self.model_node_key(declaration))
             .collect()
+    }
+
+    /// The checked model-node keys for one authored object-type identity.
+    /// This selects the timed root owner without narrowing the admitted model
+    /// or its state world.
+    #[implements("FR-230-AC-73", "FR-230-AC-74")]
+    pub(crate) fn object_type_model_node_keys_named(&self, name: &str) -> Vec<NodeKey> {
+        self.object_types()
+            .filter(|(declaration, _)| {
+                crate::model::intake::type_identity_segment(&declaration.package, &declaration.node)
+                    == Some(name)
+            })
+            .filter_map(|(declaration, _)| self.model_node_key(declaration))
+            .collect()
+    }
+
+    /// Whether this selected package declares a type with the given source
+    /// identity segment, including non-object value types.
+    #[implements("FR-230-AC-74")]
+    pub(crate) fn declares_type_named(&self, name: &str) -> bool {
+        self.records.values().any(|record| {
+            let is_type = matches!(
+                record,
+                DomainPackageRecord::Enum(_)
+                    | DomainPackageRecord::Variant(_)
+                    | DomainPackageRecord::ObjectType(_)
+                    | DomainPackageRecord::RecordValueType(_)
+                    | DomainPackageRecord::TupleValueType(_)
+                    | DomainPackageRecord::EventType(_)
+                    | DomainPackageRecord::StateMachine(_)
+                    | DomainPackageRecord::Process(_)
+                    | DomainPackageRecord::ScalarType(_)
+                    | DomainPackageRecord::SequenceType(_)
+                    | DomainPackageRecord::OptionType(_)
+                    | DomainPackageRecord::MapType(_)
+                    | DomainPackageRecord::AliasType(_)
+            );
+            let declaration = record.key();
+            is_type
+                && crate::model::intake::type_identity_segment(
+                    &declaration.package,
+                    &declaration.node,
+                ) == Some(name)
+        })
+    }
+
+    /// Resolve a checked timed-root node to its effective object type.
+    #[implements("FR-230-AC-75")]
+    pub(crate) fn object_type_for_model_node(&self, node: &NodeKey) -> Option<EffectiveId> {
+        self.object_types().find_map(|(declaration, effective)| {
+            (self.model_node_key(declaration).as_ref() == Some(node)).then_some(effective)
+        })
     }
 
     /// The key of `declaration`'s model node, minted by the same recipe

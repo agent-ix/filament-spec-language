@@ -2593,6 +2593,9 @@ fn check_message_one(first: &SemanticCheckRefusal) -> String {
                         "{message}: the time source names more than one admitted model `{name}`"
                     )
                 }
+                TemporalCause::TimedOwnerNotObjectType { name, .. } => format!(
+                    "{message}: timed-root owner `{name}` is not an object type of the selected model"
+                ),
                 TemporalCause::UrgencyWithoutTimeSource { .. } => {
                     format!("{message}: `urgent when` needs a model with a time source")
                 }

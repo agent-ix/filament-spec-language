@@ -10,6 +10,7 @@
 //! under every facet selection, none included.
 
 use fsl_cst::{CstNode, LosslessCst, Production, TokenKind};
+use ix_trace_rs::implements;
 
 use super::dispatch::{Construct, FormsRefusal};
 use super::syntax::{
@@ -36,19 +37,47 @@ pub(crate) fn time_member(construct: Construct<'_>) -> Result<DeclarationForm, F
 }
 
 /// `time Model (dense | tick O period p) unit u;`.
+#[implements("FSpec-FR-415-AC-29", "FSpec-FR-415-AC-30", "FSpec-FR-415-AC-31")]
 fn time_declaration(cst: &LosslessCst, node: &CstNode) -> Result<DeclarationForm, FormsRefusal> {
     let declaration_items = items(cst, node);
-    // `time Model dense ...` or `time Model tick ... period ...`: the
-    // contextual words are identifier tokens, so the model alias is the
-    // second identifier and the source word the third, whatever the alias
-    // is spelled.
-    let identifiers = tokens_of(&declaration_items, TokenKind::Identifier);
-    let (Some(model), Some(word)) = (identifiers.get(1), identifiers.get(2)) else {
+    // `time Model[::Owner] dense ...` or `time Model[::Owner] tick ...`:
+    // contextual source words remain identifiers, so the source kind is the
+    // third direct identifier. The selected model is the first qualified
+    // name, with an optional second segment naming its timed-root owner.
+    let word = declaration_items.iter().find_map(|item| match item {
+        Item::Token(token)
+            if token.kind() == TokenKind::Identifier
+                && matches!(token.spelling(), b"dense" | b"tick") =>
+        {
+            Some(*token)
+        }
+        Item::Token(_) | Item::Node(_) => None,
+    });
+    let Some((word, model_node)) = word.zip(
+        nodes_of(&declaration_items, Production::QualifiedName)
+            .first()
+            .copied(),
+    ) else {
         return Err(unexpected(node));
     };
+    let model_form = name_form(cst, model_node)?;
+    let model_segments = model_form.segments.as_ref();
+    let (Some(alias), owner_name) = (model_segments.first(), model_segments.get(1)) else {
+        return Err(unexpected(model_node));
+    };
+    if model_segments.len() > 2 {
+        return Err(unexpected(model_node));
+    }
+    let model_tokens = tokens_of(&items(cst, model_node), TokenKind::Identifier);
+    let owner = owner_name.map(|name| DeclaredName {
+        name: name.clone(),
+        span: model_tokens
+            .get(1)
+            .map_or(model_node.span(), |token| token.span()),
+    });
     let names = nodes_of(&declaration_items, Production::QualifiedName);
     let (source, unit) = if word.spelling() == b"tick" {
-        let [operation, unit] = names[..] else {
+        let [_, operation, unit] = names[..] else {
             return Err(unexpected(node));
         };
         let period = only(&declaration_items, Production::QuantityLiteral, node)?;
@@ -60,7 +89,7 @@ fn time_declaration(cst: &LosslessCst, node: &CstNode) -> Result<DeclarationForm
             unit,
         )
     } else if word.spelling() == b"dense" {
-        let [unit] = names[..] else {
+        let [_, unit] = names[..] else {
             return Err(unexpected(node));
         };
         (TimeSourceSyntax::Dense, unit)
@@ -69,9 +98,12 @@ fn time_declaration(cst: &LosslessCst, node: &CstNode) -> Result<DeclarationForm
     };
     Ok(DeclarationForm::TimeSource(Box::new(TimeSourceForm {
         model: DeclaredName {
-            name: text(model, node)?,
-            span: model.span(),
+            name: alias.clone(),
+            span: model_tokens
+                .first()
+                .map_or(model_node.span(), |token| token.span()),
         },
+        owner,
         source,
         unit: name_form(cst, unit)?,
         span: node.span(),
