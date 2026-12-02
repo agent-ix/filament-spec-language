@@ -110,6 +110,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         "record Pair { x: Int[0, 9]; }\n\
          function half using v(a: Rational[-9, 9; 1, 9], h: Rational[1, 1; 2, 2]): Rational[-9, 9; 1, 18] pure { a * h }\n\
          function integerEqualsRational using v(a: Int[0, 9], b: Rational[0, 9; 1, 1]): Boolean pure { convert<Rational[0, 9; 1, 1]>(a) = b }\n\
+         function rationalToInteger using v(a: Rational[0, 9; 1, 1]): Int[0, 9] pure { convert<Int[0, 9]>(a) }\n\
          function text using v(x: Text[0, 8; nfc]): Text[0, 8; nfc] pure { x }\n\
          function before using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a < b }\n\
          function textSize using v(x: Text[0, 8; nfc]): Integer pure { size(x) }\n\
@@ -128,6 +129,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         &[
             "half",
             "integerEqualsRational",
+            "rationalToInteger",
             "text",
             "before",
             "textSize",
@@ -177,6 +179,17 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
         ),
         "{integer_equals_rational:?}"
+    );
+    let rational_to_integer = jitted_call(
+        &prepared,
+        "rationalToInteger",
+        &[Value::Rational(
+            Rational::new(3_i64.into(), 1_i64.into()).expect("rational"),
+        )],
+    )
+    .expect("rational-to-integer conversion completes");
+    assert!(
+        matches!(rational_to_integer.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(3))
     );
 
     let text = filament_exact::admit_text(
