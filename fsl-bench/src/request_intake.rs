@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Request-file bytes through the public command entries (FR-1047).
-//! Each process owns a scratch directory with one fixed model and source;
-//! only its request file changes between inputs. No subprocess driver or
+//! Each prepared context owns a scratch directory with one fixed model and
+//! source; only its request file changes between inputs. No subprocess driver or
 //! external provider is started.
 
 use std::path::Path;
@@ -106,7 +106,7 @@ impl Negotiate for SingleCandidate {
     }
 }
 
-/// The prepared file context shared by a process's request-intake fuzz inputs.
+/// A prepared file context for request-intake fuzz inputs.
 pub struct RequestIntake {
     directory: tempfile::TempDir,
     seeds: Vec<(Verb, Value)>,
@@ -233,11 +233,10 @@ impl RequestIntake {
 }
 
 fn error_exit(error: Box<RunError>, operation: Operation) -> u8 {
-    error
-        .outcome_document(operation)
-        .to_bytes()
-        .expect("a typed refusal encodes");
+    let document = error.outcome_document(operation);
+    document.to_bytes().expect("a typed refusal encodes");
     let exit = error.category().exit_code();
+    assert_eq!(exit, document.category().exit_code());
     assert_ne!(exit, 30, "{error:?}");
     exit
 }
@@ -245,6 +244,9 @@ fn error_exit(error: Box<RunError>, operation: Operation) -> u8 {
 fn run_exit(result: Result<RunResult, Box<RunError>>, operation: Operation) -> u8 {
     match result {
         Ok(result) => {
+            if let Some(outcome) = &result.outcome {
+                assert_eq!(result.exit_code, outcome.category().exit_code());
+            }
             result
                 .value
                 .to_bytes()
@@ -370,7 +372,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-1047-AC-1")]
+    #[trace("FR-100-AC-11")]
     #[test]
     fn a_deeply_nested_request_is_refused_not_overflowed() {
         let intake = RequestIntake::prepare().expect("scratch fixtures");
@@ -379,7 +381,7 @@ mod tests {
         assert_eq!(intake.run_bytes(Verb::Run, &bytes), 20);
     }
 
-    #[trace("FR-1047-AC-1", "FR-1047-AC-7")]
+    #[trace("FR-100-AC-11")]
     #[test]
     fn raw_and_structured_mutations_never_return_internal_failure() {
         let intake = RequestIntake::prepare().expect("scratch fixtures");
