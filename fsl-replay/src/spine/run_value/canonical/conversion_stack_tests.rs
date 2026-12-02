@@ -251,7 +251,7 @@ fn record_children_refuse_before_later_field_descriptors_are_validated() {
 }
 
 #[test]
-#[trace("FR-650-AC-11", "FR-650-AC-13", "FR-650-AC-20")]
+#[trace("FR-650-AC-11", "FR-650-AC-13")]
 fn a_later_map_refusal_releases_actual_completed_deep_conversion_children() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
         let types = TypeEnvironment::new([], []).unwrap();
