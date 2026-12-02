@@ -22,13 +22,13 @@ use std::sync::Arc;
 #[path = "domain/arrangements.rs"]
 mod arrangements_impl;
 use arrangements_impl::arrangements;
-#[cfg(any(test, kani))]
+#[cfg(kani)]
 use arrangements_impl::arrangements_multiply_step;
 #[path = "domain/gcd_step.rs"]
 mod gcd_step_impl;
 #[path = "domain/exact_division.rs"]
 mod exact_division_impl;
-#[cfg(any(test, kani))]
+#[cfg(kani)]
 use gcd_step_impl::greatest_common_divisor_step;
 #[path = "domain/combinations.rs"]
 mod combinations_impl;
