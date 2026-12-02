@@ -776,12 +776,8 @@ fn compile_and_map(
                 &cancel,
             );
             let emitted = result.map_err(failure)?.into_value();
-            let package_documents = packages
-                .iter()
-                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
-                .collect::<std::collections::BTreeMap<_, _>>();
             let evidence = fsl_package::checked_package_evidence(
-                &package_documents,
+                &packages,
                 &std::collections::BTreeMap::new(),
             )
             .map_err(admission_cause)?;
