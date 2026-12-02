@@ -208,10 +208,18 @@ pub(super) fn region(key: &RegionKey) -> EncodeResult<ProbabilityProductKey> {
     }
     classes.sort_unstable();
     classes.dedup();
-    if !classes
-        .iter()
-        .zip(1_u32..)
-        .all(|(class, expected)| *class == expected)
+    // FR-196's `["window", residual]` monitor keys several windows' clock
+    // places at once, so its open classes need not be consecutive.
+    let window = key
+        .monitor
+        .as_deref()
+        .and_then(Value::as_array)
+        .is_some_and(|parts| parts.len() == 2 && parts[0].as_str() == Some("window"));
+    if !window
+        && !classes
+            .iter()
+            .zip(1_u32..)
+            .all(|(class, expected)| *class == expected)
     {
         return Err(ExactProbabilityGraphError::InvalidDigitalKey);
     }
