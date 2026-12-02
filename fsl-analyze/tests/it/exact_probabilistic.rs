@@ -4684,7 +4684,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
 
 /// FR-203-AC-24: a finite minimum root can prove a lower expected-reward
 /// bound even when another admitted root has positive-infinite expectation.
-#[trace("FR-203-AC-24")]
+#[trace("FR-203-AC-24", "FR-201-AC-45", "FSpec-FR-412-AC-45")]
 #[test]
 fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
     let claim = "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin { expected accumulate cost until holds(p.done) >= rational(0, 1) }";
