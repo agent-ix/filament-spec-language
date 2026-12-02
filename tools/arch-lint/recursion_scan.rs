@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-356-AC-12: detect direct and mutual function recursion and owning type
+//! Detect direct and mutual function recursion and owning type
 //! cycles in production Rust source, then compare the candidates with an
 //! explicitly justified allowlist.
 
