@@ -185,6 +185,44 @@ pub proof fn binomial_transition(n: int, k: int)
     }
 }
 
+pub proof fn binomial_complement_symmetry(n: int, k: int)
+    requires 0 <= k <= n,
+    ensures binomial_count(n, k) == binomial_count(n, n - k),
+    decreases n,
+{
+    if k != 0 && k != n {
+        binomial_complement_symmetry(n - 1, k - 1);
+        binomial_complement_symmetry(n - 1, k);
+        assert(0 < k < n);
+        assert(0 < n - k < n);
+        assert(n - 1 - (k - 1) == n - k) by (nonlinear_arith);
+        assert(n - 1 - k == n - k - 1) by (nonlinear_arith);
+        assert(binomial_count(n, k)
+            == binomial_count(n - 1, k - 1) + binomial_count(n - 1, k));
+        assert(binomial_count(n, n - k)
+            == binomial_count(n - 1, n - k - 1)
+                + binomial_count(n - 1, n - k));
+        assert(binomial_count(n - 1, k - 1)
+            == binomial_count(n - 1, n - k));
+        assert(binomial_count(n - 1, k)
+            == binomial_count(n - 1, n - k - 1));
+        assert(binomial_count(n, k) == binomial_count(n, n - k))
+            by (nonlinear_arith)
+            requires
+                binomial_count(n, k)
+                    == binomial_count(n - 1, k - 1)
+                        + binomial_count(n - 1, k),
+                binomial_count(n, n - k)
+                    == binomial_count(n - 1, n - k - 1)
+                        + binomial_count(n - 1, n - k),
+                binomial_count(n - 1, k - 1)
+                    == binomial_count(n - 1, n - k),
+                binomial_count(n - 1, k)
+                    == binomial_count(n - 1, n - k - 1),
+        ;
+    }
+}
+
 }
 
 fn main() {}
