@@ -122,7 +122,7 @@ fn missing_message(missing: &[Missing], shape: Option<&str>) -> String {
 /// FR-1015: the member `export` carries.
 const ORDINARY_SHAPE: &str = "export reads a native-run/1 request whose request holds an export object with at least profile and obligations";
 /// FR-1022: the member `export_evidence` carries.
-const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export";
+const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds models, program and an export_evidence object with package, obligation, tool and artifact, and optionally trace and export";
 
 /// One missing entry: a required member, or a one-of group none of whose
 /// members is present.
@@ -203,6 +203,29 @@ const MODEL: &[Entry] = &[
     required("source", Shape::Object(SOURCE)),
 ];
 
+const EVIDENCE_PROGRAM_SOURCE: &[Entry] = &[
+    required("file", Shape::Leaf("\"unit.native\"")),
+    required("authority", Shape::Leaf("\"export-contracts\"")),
+    required("identity", Shape::Leaf("\"contracts:counter\"")),
+    required("document", Shape::Leaf("\"Counter\"")),
+    required("formal_revision", Shape::Leaf("1")),
+];
+
+const EVIDENCE_PROGRAM: &[Entry] = &[required("source", Shape::Object(EVIDENCE_PROGRAM_SOURCE))];
+
+const EVIDENCE_MODEL_SOURCE: &[Entry] = &[
+    required("file", Shape::Leaf("\"counter.json\"")),
+    required("authority", Shape::Leaf("\"contracts\"")),
+    required("identity", Shape::Leaf("\"counter-reference\"")),
+    required("document", Shape::Leaf("\"CounterInput\"")),
+    required("formal_revision", Shape::Leaf("1")),
+];
+
+const EVIDENCE_MODEL: &[Entry] = &[
+    required("format", Shape::Leaf("\"semantic-ir/2.0.0\"")),
+    required("source", Shape::Object(EVIDENCE_MODEL_SOURCE)),
+];
+
 const LIBRARY: &[Entry] = &[
     required("identity", Shape::Leaf("\"example:library\"")),
     required("source", Shape::Object(SOURCE)),
@@ -268,11 +291,12 @@ const EXPORT: &[Entry] = &[
 ];
 
 const EXPORT_EVIDENCE: &[Entry] = &[
-    models(),
+    required("models", Shape::Objects(EVIDENCE_MODEL)),
+    required("program", Shape::Object(EVIDENCE_PROGRAM)),
     required(
         "export_evidence",
         Shape::Leaf(
-            "{\"artifact\":\"proof.txt\",\"obligation\":\"Obligation\",\"package\":{},\"tool\":\"tlc\"}",
+            "{\"artifact\":\"bounded.cfg\",\"obligation\":\"Bounded\",\"package\":{\"generator\":{\"identity\":\"filament-spec-language\",\"version\":\"0.3.0\"},\"limits\":{\"export.nodes\":100000,\"export.output_bytes\":16777216,\"export.work_units\":16777216},\"source_package\":{\"identity\":\"contracts:counter\",\"version\":\"1\"},\"target_profile\":\"filament.output.tla2/v1\"},\"tool\":\"tlc\"}",
         ),
     ),
 ];

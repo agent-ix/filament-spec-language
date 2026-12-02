@@ -13,6 +13,17 @@ use serde_json::{json, Value};
 
 use crate::negotiation::Fr290;
 
+const EVIDENCE_PROGRAM: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile m = "filament.model.complete/v1";
+model Queue = "test/counter";
+pre SpaceAvailable using v on Queue::Counter::inc { self.value < 2 }
+post AppendOne using v on Queue::Counter::inc {
+  pre(self.value) < 2 and self.value = pre(self.value) + 1
+}
+invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
+"#;
+
 #[derive(Clone, Copy)]
 enum Entry {
     Run,
@@ -616,6 +627,17 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         assert_eq!(document["format"], format);
 
         let directory = tempfile::tempdir().unwrap();
+        if matches!(
+            (format, selection),
+            ("native-run/1", Some(ExportSelection::Evidence))
+        ) {
+            std::fs::write(directory.path().join("unit.native"), EVIDENCE_PROGRAM).unwrap();
+            std::fs::write(
+                directory.path().join("counter.json"),
+                include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json"),
+            )
+            .unwrap();
+        }
         let path = directory.path().join("request.json");
         std::fs::write(&path, &text).unwrap();
         match (format, selection) {
