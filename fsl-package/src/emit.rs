@@ -9196,6 +9196,7 @@ fn emit_package_nodes(
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
     let mut emitted_refinements = Vec::new();
+    let mut emitted_refinement_ids = HashMap::new();
     let mut step_rows = Vec::new();
     let mut timed_substitutions = Vec::new();
     for refinement in graph.refinements() {
@@ -9207,6 +9208,15 @@ fn emit_package_nodes(
             .filter(|region| region.start() < region.end())
             .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
         let (mut node, entries, rows) = refinement_node(ids, graph, refinement, &region)?;
+        let occurrence = refinement
+            .requirement_occurrence()
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        if emitted_refinement_ids
+            .insert(occurrence.clone(), node.node_id.clone())
+            .is_some()
+        {
+            return Err(EmitRefusal::SourceMapInvariant);
+        }
         write_external_keys(ids, package, limits, &mut node.body)?;
         step_rows.extend(rows);
         let insertion = nodes.partition_point(|existing| existing.node_id < node.node_id);
@@ -9880,7 +9890,8 @@ fn emit_package_nodes(
         source_object_rows(graph, &emitted_node_ids)?;
     let selected_source_operation_rows = source_operation_rows(graph, &emitted_node_ids)?;
     let selected_source_tuple_rows = source_tuple_rows(graph, &emitted_node_ids)?;
-    let relation_rows = model_relation_requirements::rows(graph, &emitted_node_ids)?;
+    let relation_rows =
+        model_relation_requirements::rows(graph, &emitted_node_ids, &emitted_refinement_ids)?;
     let requirement_rows = value_validity_requirements::rows(
         ids,
         graph,
@@ -13278,6 +13289,18 @@ fn write_index_segments(
     } = input;
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_operand = |segment: &Segment| matches!(segment, Segment::Node(_));
+    // `write_external_keys` has already converted foreign dependency
+    // operands to document indices. StructuralKeys only decodes source
+    // identities, so leave those complete foreign wire IDs in place; any
+    // remaining `Node` segment still follows the structural rewrite below.
+    let is_preindexed_foreign = |id: &CheckedNodeId, holder: &CheckedNodeId| {
+        id.package != holder.package
+            && id
+                .path
+                .iter()
+                .any(|segment| matches!(segment, Segment::Index(_)))
+            && !id.path.iter().any(is_operand)
+    };
     // Retain the encoder's original operand keys. Rebuilding an independent
     // key table makes every later source-key equality walk its full depth.
     let mut keys = ids.key_reader();
@@ -13353,6 +13376,9 @@ fn write_index_segments(
                     diagnostics.linear_work_units = diagnostics
                         .linear_work_units
                         .saturating_add(1 + id.path.len());
+                    if is_preindexed_foreign(id, &holder) {
+                        continue;
+                    }
                     let id_key = keys.key(id).map_err(invariant)?;
                     if holds_segment(id, is_operand) || interned_aliases.contains_key(&id_key) {
                         for operand in id.path.iter().filter_map(|segment| match segment {
@@ -13414,6 +13440,9 @@ fn write_index_segments(
                     diagnostics.linear_work_units = diagnostics
                         .linear_work_units
                         .saturating_add(1 + id.path.len());
+                }
+                if is_preindexed_foreign(id, &holder) {
+                    return None;
                 }
                 let id_key = match keys.key(id) {
                     Ok(key) => key,
