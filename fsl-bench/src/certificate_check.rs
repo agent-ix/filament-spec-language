@@ -27,6 +27,7 @@ use std::num::NonZeroU64;
 
 const INPUT_BYTES: usize = 64;
 const DOCUMENT_BYTES: u64 = 64 * 1024;
+const PACKAGE_BYTES: u64 = 1024 * 1024;
 
 fn scalar_limits() -> ScalarLimits {
     ScalarLimits {
@@ -47,7 +48,7 @@ fn simulation(world: &World) -> ModelSimulationRequest<'_> {
     let mut request = world.simulation();
     request.expansion.max_candidates = 64;
     request.meter = scalar_limits();
-    request.emit = fsl_package::EmitLimits::new(DOCUMENT_BYTES);
+    request.emit = fsl_package::EmitLimits::new(PACKAGE_BYTES);
     request
 }
 
@@ -195,6 +196,9 @@ fn zone(mutation: u8, index: usize) {
         post Sent using v on M::Call::send { self.phase = 1 and self.x = 0 ms }\n\
         time invariant Deadline when { self.phase = 0 } { self.x <= 2 ms }\n\
         temporal Safe using inf over (c: M::Call) clock \"model-steps\" on origin { always holds(c.phase <= 1) }\n");
+    model
+        .profiles
+        .push_str("profile t = \"filament.temporal.complete/v1\";\n");
     // Clocks are symbolic: current timed fixtures omit them from snapshots.
     model
         .fields
