@@ -39,6 +39,7 @@ type Row<'p> = Vec<(&'p FreeDelayRow, Vec<&'p ProbEdge>)>;
 
 /// The rows of the `FreeDelays` state whose edges are `edges`, in canonical
 /// order; `None` when the state is not a `FreeDelays` state.
+#[implements("FR-204-AC-9", "FR-877-AC-21")]
 fn rows_of(edges: &[ProbEdge]) -> Result<Option<Vec<Row<'_>>>, MalformedRows> {
     let mut rows: Vec<Row<'_>> = Vec::new();
     for edge in edges {
@@ -78,6 +79,7 @@ fn rows_of(edges: &[ProbEdge]) -> Result<Option<Vec<Row<'_>>>, MalformedRows> {
 
 /// Whether the state has unexpanded row choices, possibly beside ordinary
 /// source-control or objective-tail choices.
+#[implements("FR-877-AC-21")]
 pub(super) fn has_rows(product: &ProbProduct, state: ProbStateId) -> bool {
     product
         .outgoing(state)
@@ -86,6 +88,7 @@ pub(super) fn has_rows(product: &ProbProduct, state: ProbStateId) -> bool {
 }
 
 /// Ordinary root choices in evaluator order; its row dispatch follows them.
+#[implements("FR-877-AC-21")]
 pub(super) fn ordinary_choices(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
     let mut choices = Vec::new();
     for edge in product.outgoing(state) {
@@ -269,6 +272,7 @@ impl<'p> Evaluation<'p> {
 
 /// The index of the first evaluation node of the `FreeDelays` state `state`'s
 /// rows, and the rows; `None` when `state` is not a `FreeDelays` state.
+#[implements("FR-204-AC-9", "FR-877-AC-21")]
 fn rows_at(product: &ProbProduct, state: ProbStateId) -> Option<(usize, Vec<Row<'_>>)> {
     let mut node = product.states.len();
     for earlier in product.ids().take_while(|earlier| *earlier < state) {
