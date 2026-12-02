@@ -3354,7 +3354,11 @@ fn check_dtmc_expected_reward_exact(
             },
         ));
     }
-    check_threshold_at(&root, &values, bound, true, limits, cancel)
+    let mut check = check_threshold_at(&root, &values, bound, true, limits, cancel)?;
+    if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
+        accepted.document = Some(bytes.into());
+    }
+    Ok(check)
 }
 
 fn check_document_equalities(
