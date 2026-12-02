@@ -88,6 +88,8 @@ impl Counter {
                 },
                 max_depth: None,
                 limits: ModelCheckLimits::default(),
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
                 reductions: Default::default(),
