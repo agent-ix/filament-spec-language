@@ -819,7 +819,7 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
         .filter_map(|record| match record {
             DomainPackageRecord::Clause(clause)
                 if clause.owner == machine.key
-                    && clause.language == "quire"
+                    && clause.language == "filament"
                     && !guards.contains(&clause.key.node) =>
             {
                 Some(clause.key.node.clone())

@@ -41,12 +41,38 @@ fn non_quire_only_artifact_has_an_empty_quire_fence_list() {
 #[trace("TC-901", "FR-355-AC-7")]
 fn unavailable_quire_extraction_is_not_a_successful_empty_list() {
     let original = source(
-        "# Spec\n\n## Invariants\n\n### duplicate\n\n```quire\nx\n```\n\n### duplicate\n\n```quire\ny\n```\n",
+        "# Spec\n\n## Invariants\n\n### duplicate\n\n```filament\nx\n```\n\n### duplicate\n\n```filament\ny\n```\n",
     );
     let error = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
         .expect_err("an unavailable Quire extraction must fail as whole-input intake");
     assert_eq!(error.code(), Code::InvalidModelBinding);
     assert!(error.extraction().is_some());
+}
+
+#[test]
+#[trace("FR-030-AC-6", "FR-355-AC-10")]
+fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
+    let prefix = "# Ω original\n\n## Invariants\n\n";
+    let valid = "### authored\n\n```filament\n  true\n```\n";
+    let obsolete = "### obsolete\n\n```quire\nfalse\n```\n";
+    let original = source(&format!("{prefix}{valid}"));
+    let fences = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+        .expect("exact Filament clause selected");
+    assert_eq!(fences.len(), 1);
+    let fence = &fences[0];
+    assert_eq!(fence.clause, "authored");
+    assert_eq!(fence.map.body().text(), "  true");
+    assert_eq!(fence.map.body().identity().identity, "ix://example/runtime-rules/spec#authored");
+    assert_eq!(fence.first_line, 8);
+    for text in [format!("{prefix}{obsolete}"), format!("{prefix}{valid}\n{obsolete}")] {
+        let original = source(&text);
+        let error = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+            .expect_err("old-only and mixed obsolete tags must not produce an empty/partial success");
+        assert_eq!(error.code(), Code::InvalidModelBinding);
+        let extraction = error.extraction().expect("real Quire refusal retained");
+        assert!(extraction.diagnostics.iter().any(|diagnostic| diagnostic.code == "semantic.clause-language-invalid"));
+        assert_eq!(error.selection().body.identity, "ix://example/runtime-rules/spec#filament");
+    }
 }
 
 fn context() -> SemanticContext {

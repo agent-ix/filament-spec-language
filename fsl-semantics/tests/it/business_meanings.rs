@@ -94,7 +94,7 @@ fn operation(package: &str, owner: &str, name: &str) -> Value {
 fn clause(package: &str, owner: &str, name: &str, text: &str) -> Value {
     json!({
         "identity": identity(package, &format!("{owner}/{name}")),
-        "language": "quire", "clauseId": name, "text": text,
+        "language": "filament", "clauseId": name, "text": text,
         "origin": origin(package, &format!("{owner}/{name}")),
     })
 }
@@ -409,7 +409,7 @@ fn object_clauses_preserve_order_identity_and_effective_declarations() {
     {
         assert_eq!(clause.key, key(p, &format!("Order/{name}")));
         assert_eq!(clause.owner, key(p, "Order"));
-        assert_eq!(clause.language, "quire");
+        assert_eq!(clause.language, "filament");
         assert_eq!(clause.text, text);
         let original = package
             .original(&clause.key)
@@ -600,7 +600,7 @@ fn business_type_invariant_owner_matrix_is_admitted() {
         records.push(DomainPackageRecord::Clause(ClauseRecord {
             key: clause_key.clone(),
             owner: key(p, owner),
-            language: "quire".to_owned(),
+            language: "filament".to_owned(),
             text: "true".to_owned(),
         }));
         let package = DomainPackage::new(base.model_selection, records);
@@ -1259,7 +1259,7 @@ fn inherited_business_members_derive_the_inherit_fact_only() {
     records.push(DomainPackageRecord::Clause(ClauseRecord {
         key: key(p, "Order/Invariant"),
         owner: key(p, "Order"),
-        language: "quire".to_owned(),
+        language: "filament".to_owned(),
         text: "true".to_owned(),
     }));
     let package = DomainPackage::new(base.model_selection, records);

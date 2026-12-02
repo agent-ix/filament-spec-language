@@ -82,7 +82,7 @@ pub enum QuireFenceCheckCause {
     #[error("artifact source refused: {0}")]
     Source(#[source] Box<Diagnostic>),
     /// Quire extraction or verified source-map construction failed.
-    #[error("Quire fence extraction failed: {0}")]
+    #[error("Filament fence extraction failed: {0}")]
     Extraction(#[source] Box<fsl_source::Error>),
     /// Quire could not construct its explicit context for the supplied artifact.
     #[error("Quire context is invalid: {0}")]
@@ -212,7 +212,7 @@ pub fn check_fences(
                 );
                 let identity = SourceIdentity::new(
                     artifact.identity.authority.clone(),
-                    format!("{}#quire-{}", artifact.identity.identity, index + 1),
+                    format!("{}#filament-{}", artifact.identity.identity, index + 1),
                 );
                 let parsed = match super::parse(
                     &ParseRequest {

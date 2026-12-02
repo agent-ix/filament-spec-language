@@ -4581,7 +4581,7 @@ pub(super) fn read_persistence_interface(
     }
     for (position, clause) in ctx.array_field("clauses")?.iter().enumerate() {
         let clause_ctx = NodeCtx::new(clause, format!("{}.clauses[{position}]", ctx.at));
-        if clause_ctx.str_field("language")? == "quire" {
+        if clause_ctx.str_field("language")? == "filament" {
             return Err(unsupported_at(
                 clause,
                 &clause_ctx.at,
@@ -5410,7 +5410,7 @@ pub(super) fn read_namespace(
     }
     for (position, clause) in ctx.array_field("clauses")?.iter().enumerate() {
         let member = NodeCtx::new(clause, format!("{}.clauses[{position}]", ctx.at));
-        if member.str_field("language")? == "quire" {
+        if member.str_field("language")? == "filament" {
             return Err(unsupported_at(
                 clause,
                 &member.at,

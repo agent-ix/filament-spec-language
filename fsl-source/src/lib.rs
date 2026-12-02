@@ -431,7 +431,7 @@ pub struct QuireFence {
     pub map: SourceMap,
 }
 
-/// Extract every `quire` fence and verify its body map before returning it.
+/// Extract every `filament` fence and verify its body map before returning it.
 ///
 /// The original document is passed unchanged to Quire. Each returned map is
 /// verified against that source before a caller can translate diagnostic
@@ -449,7 +449,7 @@ pub fn extract_quire_fences(
         package: package.to_owned(),
         body: SourceIdentity::new(
             original.identity().authority.clone(),
-            format!("{}#quire", original.identity().identity),
+            format!("{}#filament", original.identity().identity),
         ),
     };
     if let Err(cause) = preflight::check(original, context, &selection, limits) {
@@ -460,9 +460,11 @@ pub fn extract_quire_fences(
             cause: Cause::Preflight(cause),
         }));
     }
-    // Other languages do not participate in Quire extraction; avoid making
-    // their clause-language diagnostics turn an empty Quire result unavailable.
-    if quire_rs::diagrams_from_content(original.text(), Some("quire")).is_empty() {
+    // Other languages do not participate. Obsolete clause tags still reach
+    // Quire so an invalid language cannot become an empty successful selection.
+    if quire_rs::diagrams_from_content(original.text(), Some("filament")).is_empty()
+        && quire_rs::diagrams_from_content(original.text(), Some("quire")).is_empty()
+    {
         return Ok(Vec::new());
     }
     let extraction = extract_clauses(original.text(), context);
@@ -480,7 +482,7 @@ pub fn extract_quire_fences(
     }
     let clauses = extraction.clauses.as_deref().unwrap_or(&[]);
     let mut fences = Vec::new();
-    for clause in clauses.iter().filter(|clause| clause.language == "quire") {
+    for clause in clauses.iter().filter(|clause| clause.language == "filament") {
         let Some(source_span) = &clause.source_span else {
             return Err(Box::new(Error {
                 original: original.clone(),
@@ -492,7 +494,7 @@ pub fn extract_quire_fences(
                 cause: Cause::Join(failure(
                     original,
                     Code::InvalidSourceMap,
-                    "extracted Quire clause has no original locus",
+                    "extracted Filament clause has no original locus",
                 )),
             }));
         };
@@ -505,7 +507,7 @@ pub fn extract_quire_fences(
             ),
         };
         let map = match body_map(original, &extraction, &body_selection) {
-            Ok((map, "quire")) => map,
+            Ok((map, "filament")) => map,
             Ok(_) => continue,
             Err(cause) => {
                 return Err(Box::new(Error {

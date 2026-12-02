@@ -4697,7 +4697,7 @@ fn select_parses_type_invariants_and_refuses_text_that_does_not_parse() {
         select(&parsed, &packages, limits.model, &live)
     };
     let models = select_unit(&[
-        ("Stable", "quire", "true"),
+        ("Stable", "filament", "true"),
         ("Foreign", "acme:rules", "not an expression((("),
     ])
     .expect("a quire invariant parses and another language is kept verbatim")
@@ -4711,7 +4711,7 @@ fn select_parses_type_invariants_and_refuses_text_that_does_not_parse() {
     assert_eq!(parsed.clause.node, "ix://acme/orders/Widget/Stable");
     assert_eq!(parsed.position, 0);
 
-    let failure = select_unit(&[("Stable", "quire", "true"), ("Broken", "quire", "true and")])
+    let failure = select_unit(&[("Stable", "filament", "true"), ("Broken", "filament", "true and")])
         .expect_err("the second clause does not parse");
     let refusal = refusal(failure);
     let CompileRefusal::TypeInvariant { clause, member, .. } = &*refusal else {
@@ -4745,7 +4745,7 @@ fn select_parses_kept_operation_clauses_and_refuses_text_that_does_not_parse() {
             .into_value();
         select(&parsed, &packages, limits.model, &live)
     };
-    let models = select_unit(&[("quire", "true"), ("acme:rules", "not an expression (((")])
+    let models = select_unit(&[("filament", "true"), ("acme:rules", "not an expression (((")])
         .expect("a quire clause parses and another language is kept verbatim")
         .into_value();
     let [model] = models.models() else {
@@ -4754,7 +4754,7 @@ fn select_parses_kept_operation_clauses_and_refuses_text_that_does_not_parse() {
     assert_eq!(model.operation_clauses.len(), 1);
     assert_eq!(model.operation_clauses[0].position, 0);
 
-    let failure = select_unit(&[("quire", "true"), ("quire", "true and")])
+    let failure = select_unit(&[("filament", "true"), ("filament", "true and")])
         .expect_err("the second clause does not parse");
     let refusal = refusal(failure);
     let CompileRefusal::OperationClause {

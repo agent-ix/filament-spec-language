@@ -62,7 +62,7 @@ impl CatalogCoded for RenderCause {
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::UnsupportedForm { .. } => {
-                CatalogCode::new("invalid_quire_context", "unsupported-render-form")
+                CatalogCode::new("invalid_render_context", "unsupported-render-form")
             }
         }
     }
@@ -2348,7 +2348,7 @@ mod tests {
             let code = cause.catalog_code();
             assert_eq!(
                 code,
-                CatalogCode::new("invalid_quire_context", "unsupported-render-form")
+                CatalogCode::new("invalid_render_context", "unsupported-render-form")
             );
             let fields = cause.catalog_fields().expect("the cause carries payload");
             assert_eq!(fields["view"], kind);
