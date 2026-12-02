@@ -165,7 +165,7 @@ enum Shape {
     /// An array of objects, each with these required members and groups.
     Objects(&'static [Entry]),
     /// An array with one concrete example object and the same required shape.
-    ObjectsExample(&'static [Entry], &'static str),
+    ObjectsExample(&'static [Entry]),
 }
 
 struct Field {
@@ -297,7 +297,6 @@ const EXPORT_EVIDENCE: &[Entry] = &[
         "models",
         Shape::ObjectsExample(
             EVIDENCE_MODEL,
-            "[{\"format\":\"semantic-ir/2.0.0\",\"source\":{\"authority\":\"contracts\",\"document\":\"CounterInput\",\"file\":\"counter.json\",\"formal_revision\":1,\"identity\":\"counter-reference\"}}]",
         ),
     ),
     required("program", Shape::Object(EVIDENCE_PROGRAM)),
@@ -446,7 +445,7 @@ fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
                 collect(entries, &members, &base, out);
             }
         }
-        Shape::Objects(entries) | Shape::ObjectsExample(entries, _) => {
+        Shape::Objects(entries) | Shape::ObjectsExample(entries) => {
             if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(raw.get()) {
                 for (index, item) in items.into_iter().enumerate() {
                     if let Some(members) = object(item) {
@@ -845,11 +844,13 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
         match field.shape {
             Shape::Object(inner) => write_object(inner, depth + 1, out),
             Shape::Objects(_) => out.push_str("[]"),
-            Shape::ObjectsExample(_, example) => {
-                let value: serde_json::Value =
-                    serde_json::from_str(example).expect("an example array is valid JSON text");
-                let pretty = serde_json::to_string_pretty(&value).expect("a JSON value serializes");
-                out.push_str(&pretty.replace('\n', &format!("\n{}", indent(depth + 1))));
+            Shape::ObjectsExample(entries) => {
+                out.push_str("[\n");
+                out.push_str(&indent(depth + 2));
+                write_object(entries, depth + 2, out);
+                out.push('\n');
+                out.push_str(&indent(depth + 1));
+                out.push(']');
             }
             Shape::Leaf(text) => {
                 let value: serde_json::Value =
@@ -955,6 +956,26 @@ mod tests {
             positions[0] < positions[1] && positions[1] < positions[2],
             "evidence member order: {text}"
         );
+        let models_start = positions[0];
+        let models_end = positions[1];
+        let model = &text[models_start..models_end];
+        let model_members = [
+            "\"models\": [",
+            "\"format\":",
+            "\"source\": {",
+            "\"file\":",
+            "\"authority\":",
+            "\"identity\":",
+            "\"document\":",
+            "\"formal_revision\":",
+        ];
+        let mut previous = 0;
+        for member in model_members {
+            let position = model[previous..]
+                .find(member)
+                .unwrap_or_else(|| panic!("evidence model member {member} missing: {model}"));
+            previous += position + member.len();
+        }
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(
             directory.path().join("unit.native"),
