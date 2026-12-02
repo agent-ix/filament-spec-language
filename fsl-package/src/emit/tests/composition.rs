@@ -1347,21 +1347,20 @@ fn a_transitive_component_operand_uses_a_local_index() {
          model M = \"test/orders\";\n\
          temporal Uses using t over (p: M::Producer) clock \"model-steps\" \
          on origin { always holds(B::positive(p.sent_count)) }\n";
-    let middle = dependency_source("test/middle", &middle_source, &[&base]);
+    let middle = dependency_source("test/middle", middle_source, &[&base]);
     let consumer = dependency("test/consumer", CONSUMER);
-    let source = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
+    let source = "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          profile q = \"filament.value.complete/v1\";\n\
          import \"test/middle\" as P;\n\
          import \"test/consumer\" as Q;\n\
-         function marker using q(): Boolean pure {{ true }}\n\
-         compose Sys rule assume-guarantee {{ \
+         function marker using q(): Boolean pure { true }\n\
+         compose Sys rule assume-guarantee { \
            component Producer from P using M; \
            component Consumer from Q using M; \
            guarantee Producer::Uses; guarantee Consumer::Done; \
-         }}\n"
-    );
+         }\n"
+    .to_owned();
     let package = compile_with(&source, &[&middle, &consumer])
         .expect("the composition over the transitive function compiles");
     let emission = emit_checked(&package).expect("the transitive operand is interned");
@@ -1466,13 +1465,15 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
         )]),
     };
     let refusal = write_index_segments(
-        &ids,
-        &mut [node],
-        &mut [],
-        &mut [],
-        &mut [],
-        &std::collections::HashMap::new(),
-        &foreign,
+        IndexSegmentInput {
+            ids: &ids,
+            nodes: &mut [node],
+            source_map: &mut [],
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &foreign,
+        },
         &mut NoopEmitProbe,
     )
     .expect_err("the missing local identity operand must not become foreign");
