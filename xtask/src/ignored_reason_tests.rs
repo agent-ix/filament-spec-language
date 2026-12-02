@@ -34,9 +34,15 @@ fn ci_targets(makefile: &str) -> BTreeSet<&str> {
 }
 
 /// A reason is owned when it starts with a ticket id of a known team followed
-/// by a one-line reason, or names a `make` target that is a real CI lane.
-/// Whether the ticket is still open is checked in the tracker, not here.
-fn owned_reason(reason: &str, ci: &BTreeSet<&str>) -> bool {
+/// by a one-line reason, names a real CI lane, or names the parent test that
+/// launches this ignored child. Whether a ticket is still open is checked in
+/// the tracker, not here.
+fn owned_reason(
+    reason: &str,
+    ci: &BTreeSet<&str>,
+    function: &str,
+    launched_children: &BTreeSet<(String, String)>,
+) -> bool {
     let words: Vec<_> = reason
         .split(|character: char| {
             !character.is_ascii_alphanumeric() && !matches!(character, '-' | '_')
@@ -57,7 +63,11 @@ fn owned_reason(reason: &str, ci: &BTreeSet<&str>) -> bool {
                 && number.bytes().all(|byte| byte.is_ascii_digit())
                 && !rest.trim().is_empty()
         });
+    let launched = reason.strip_prefix("launched by ").is_some_and(|parent| {
+        launched_children.contains(&(parent.to_owned(), function.to_owned()))
+    });
     ticket
+        || launched
         || words
             .windows(2)
             .any(|words| words[0] == "make" && ci.contains(words[1]))
@@ -71,6 +81,7 @@ struct UnownedIgnore {
 
 struct Scanner<'a> {
     ci: &'a BTreeSet<&'a str>,
+    launched_children: &'a BTreeSet<(String, String)>,
     rejected: Vec<UnownedIgnore>,
 }
 
@@ -89,7 +100,12 @@ impl Scanner<'_> {
             let owned = match meta {
                 Meta::NameValue(value) => match &value.value {
                     Expr::Lit(value) => match &value.lit {
-                        Lit::Str(reason) => owned_reason(&reason.value(), self.ci),
+                        Lit::Str(reason) => owned_reason(
+                            &reason.value(),
+                            self.ci,
+                            &function.to_string(),
+                            self.launched_children,
+                        ),
                         _ => false,
                     },
                     _ => false,
@@ -122,13 +138,77 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 }
 
-fn rejected(file: &syn::File, ci: &BTreeSet<&str>) -> Vec<UnownedIgnore> {
+#[derive(Default)]
+struct LaunchedChildren {
+    parent: Option<String>,
+    children: BTreeSet<(String, String)>,
+}
+
+impl<'ast> Visit<'ast> for LaunchedChildren {
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        let is_test = function
+            .attrs
+            .iter()
+            .any(|attribute| attribute.path().is_ident("test"));
+        let is_ignored = function
+            .attrs
+            .iter()
+            .any(|attribute| attribute.path().is_ident("ignore"));
+        let previous = self.parent.clone();
+        self.parent = (is_test && !is_ignored).then(|| function.sig.ident.to_string());
+        for statement in &function.block.stmts {
+            self.visit_stmt(statement);
+        }
+        self.parent = previous;
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        let is_child_runner = match call.func.as_ref() {
+            Expr::Path(path) => path
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "run_release_test_child"),
+            _ => false,
+        };
+        if is_child_runner {
+            if let (Some(parent), Some(Expr::Lit(argument))) =
+                (self.parent.as_ref(), call.args.first())
+            {
+                if let Lit::Str(child_path) = &argument.lit {
+                    if let Some(child) = child_path.value().rsplit("::").next() {
+                        self.children.insert((parent.clone(), child.to_owned()));
+                    }
+                }
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+}
+
+fn launched_children(file: &syn::File) -> BTreeSet<(String, String)> {
+    let mut visitor = LaunchedChildren::default();
+    visitor.visit_file(file);
+    visitor.children
+}
+
+fn rejected_with_launchers(
+    file: &syn::File,
+    ci: &BTreeSet<&str>,
+    launched_children: &BTreeSet<(String, String)>,
+) -> Vec<UnownedIgnore> {
     let mut scanner = Scanner {
         ci,
+        launched_children,
         rejected: Vec::new(),
     };
     scanner.visit_file(file);
     scanner.rejected
+}
+
+fn rejected(file: &syn::File, ci: &BTreeSet<&str>) -> Vec<UnownedIgnore> {
+    let launchers = launched_children(file);
+    rejected_with_launchers(file, ci, &launchers)
 }
 
 const MAKEFILE: &str = "CI_CHECKS := seam-probe empty\n\
@@ -161,6 +241,44 @@ fn fixtures_admit_ticket_and_ci_owned_ignore_attributes() {
         "##,
     );
     assert!(names.is_empty(), "{names:?}");
+}
+
+/// The ignored release child is owned only when its named parent test launches it.
+#[test]
+fn fixtures_admit_only_launched_child_test_ignores() {
+    let accepted = rejected_names(
+        r#"
+        #[test]
+        fn parent() { run_release_test_child("release::tests::child", &repo, &root); }
+        #[test]
+        #[ignore = "launched by parent"]
+        fn child() {}
+        "#,
+    );
+    assert!(accepted.is_empty(), "{accepted:?}");
+
+    let rejected = rejected_names(
+        r#"
+        #[test]
+        fn parent() {}
+        #[test]
+        #[ignore = "launched by parent"]
+        fn child() {}
+        "#,
+    );
+    assert_eq!(rejected, ["child"]);
+
+    let ignored_parent = rejected_names(
+        r#"
+        #[test]
+        #[ignore = "QSL-2109: not a live launcher"]
+        fn parent() { run_release_test_child("release::tests::child", &repo, &root); }
+        #[test]
+        #[ignore = "launched by parent"]
+        fn child() {}
+        "#,
+    );
+    assert_eq!(ignored_parent, ["child"]);
 }
 
 /// Provenance: QSL-2109.
@@ -203,8 +321,8 @@ fn fixtures_reject_missing_and_unowned_ignore_attributes() {
     );
 }
 
-/// Every `.rs` file in the workspace outside build output, VCS state and
-/// vendored trees, relative to the workspace root.
+/// Every `.rs` file in the workspace outside build output, VCS state,
+/// per-task Cargo homes and vendored trees, relative to the workspace root.
 fn workspace_rust_files(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -216,7 +334,13 @@ fn workspace_rust_files(root: &Path) -> Vec<String> {
                 if !name.is_some_and(|name| {
                     matches!(
                         name.as_ref(),
-                        "target" | ".git" | ".worktrees" | "node_modules" | "fuzz"
+                        "target"
+                            | ".git"
+                            | ".worktrees"
+                            | ".task-cargo"
+                            | "vendor"
+                            | "node_modules"
+                            | "fuzz"
                     )
                 }) {
                     pending.push(path);
@@ -229,6 +353,32 @@ fn workspace_rust_files(root: &Path) -> Vec<String> {
     }
     files.sort();
     files
+}
+
+#[test]
+fn workspace_scan_excludes_task_cargo_sources() {
+    let root = tempfile::tempdir().expect("temporary workspace");
+    let workspace_source = root.path().join("xtask/src/owned.rs");
+    let dependency_source = root
+        .path()
+        .join(".task-cargo/registry/src/vendor/dependency/src/ignored.rs");
+    let vendored_source = root.path().join("vendor/dependency/src/ignored.rs");
+    fs::create_dir_all(workspace_source.parent().expect("source parent"))
+        .expect("create workspace source");
+    fs::create_dir_all(dependency_source.parent().expect("dependency parent"))
+        .expect("create task cargo source");
+    fs::write(&workspace_source, "#[test] fn workspace_test() {}").expect("write workspace source");
+    fs::write(
+        &dependency_source,
+        "#[test] #[ignore] fn dependency_test() {}",
+    )
+    .expect("write task cargo source");
+    fs::create_dir_all(vendored_source.parent().expect("vendor parent"))
+        .expect("create vendor source");
+    fs::write(&vendored_source, "#[test] #[ignore] fn vendor_test() {}")
+        .expect("write vendor source");
+
+    assert_eq!(workspace_rust_files(root.path()), ["xtask/src/owned.rs"]);
 }
 
 /// Provenance: QSL-2852. Runs in the default xtask library suite in CI.
