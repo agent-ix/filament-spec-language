@@ -419,13 +419,15 @@ fn emit_monitor_plan(
         });
     }
     write_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut [],
-        &mut [],
-        &std::collections::HashMap::new(),
-        &ForeignNodes::default(),
+        super::IndexSegmentInput {
+            ids,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
         &mut probe,
     )?;
     // The generated nodes belong to the package being compiled, which the
