@@ -340,6 +340,7 @@ impl Serialize for CertificateLocus {
 }
 
 mod alethe;
+pub(crate) mod automaton;
 mod check;
 pub mod closed_form;
 pub mod closure;

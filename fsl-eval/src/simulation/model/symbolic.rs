@@ -22,28 +22,28 @@ use crate::smt::{LifecycleLocus, Refusal, SmtEncodingRefusal};
 
 /// One declared field of a universe object.
 #[derive(Clone, Debug)]
-pub(crate) struct SymbolicField {
+pub struct SymbolicField {
     /// The field's declaration key.
-    pub(crate) key: DeclarationKey,
+    pub key: DeclarationKey,
     /// The field's declared name.
-    pub(crate) name: String,
+    pub name: String,
     /// The field's declared type; an optional field's payload type.
-    pub(crate) value_type: ValueType,
+    pub value_type: ValueType,
     /// Whether the field is declared `?`.
-    pub(crate) optional: bool,
+    pub optional: bool,
     /// The position of the field among the type's declared fields.
     pub(crate) declared: usize,
     /// The number of values of the field's finite domain (absent excluded);
     /// `None` for a field with no finite domain.
-    pub(crate) domain_len: Option<u128>,
+    pub domain_len: Option<u128>,
     /// The domain's values in FR-120's order, left empty when the domain
     /// holds more than [`MAX_FIELD_VALUES`].
-    pub(crate) values: Vec<Value>,
+    pub values: Vec<Value>,
 }
 
 /// The values of one parameter or result, in FR-120's order.
 #[derive(Clone, Debug)]
-pub(crate) enum ParameterValues {
+pub enum ParameterValues {
     /// A finite domain within the encoding's limit.
     Values(Vec<Value>),
     /// A type with no finite domain.
@@ -54,7 +54,7 @@ pub(crate) enum ParameterValues {
 
 /// An operation's declared result.
 #[derive(Clone, Debug)]
-pub(crate) enum ResultValues {
+pub enum ResultValues {
     /// The operation declares no result.
     None,
     /// The result's domain.
@@ -63,27 +63,27 @@ pub(crate) enum ResultValues {
 
 /// One operation that applies to an object, with the clauses that apply to
 /// it as that object's operation.
-pub(crate) struct SymbolicOperation<'a> {
+pub struct SymbolicOperation<'a> {
     /// The operation's declared name.
-    pub(crate) name: String,
+    pub name: String,
     /// The text of the operation declaration's identity, which a transition
     /// of the operation carries (`ModelTransition::operation`).
-    pub(crate) text: String,
+    pub text: String,
     /// The declared parameters, in order.
-    pub(crate) parameters: Vec<(String, ValueType)>,
+    pub parameters: Vec<(String, ValueType)>,
     /// Each parameter's values in FR-120's domain order.
-    pub(crate) domains: Vec<ParameterValues>,
+    pub domains: Vec<ParameterValues>,
     /// The operation's declared result and its values in FR-120's result
     /// order (ascending typed canonical bytes).
-    pub(crate) result: ResultValues,
+    pub result: ResultValues,
     /// The fields the frame lets the operation write on every object.
-    pub(crate) modifies: BTreeSet<DeclarationKey>,
+    pub modifies: BTreeSet<DeclarationKey>,
     /// The fields the frame lets the operation write on its receiver alone.
-    pub(crate) receiver_modifies: BTreeSet<DeclarationKey>,
+    pub receiver_modifies: BTreeSet<DeclarationKey>,
     /// The applicable `pre` clauses, in ascending name order.
-    pub(crate) preconditions: Vec<&'a CheckedStateClause>,
+    pub preconditions: Vec<&'a CheckedStateClause>,
     /// The applicable `post` clauses, in ascending name order.
-    pub(crate) postconditions: Vec<&'a CheckedStateClause>,
+    pub postconditions: Vec<&'a CheckedStateClause>,
     /// The declarations its argument values are encoded under.
     pub(crate) typing: Typing<'a>,
 }
@@ -91,7 +91,7 @@ pub(crate) struct SymbolicOperation<'a> {
 impl SymbolicOperation<'_> {
     /// The transition FR-120 gives this operation applied to `receiver` with
     /// `arguments`, one for each declared parameter.
-    pub(crate) fn transition(
+    pub fn transition(
         &self,
         receiver: &ObjectReference,
         arguments: &[Value],
@@ -114,14 +114,14 @@ impl SymbolicOperation<'_> {
     /// Whether this is the operation `key` declares: its declaration text
     /// is the identity text of `key`, as FR-120 matches an abstract
     /// application to its operation.
-    pub(crate) fn is(&self, key: &DeclarationKey) -> bool {
+    pub fn is(&self, key: &DeclarationKey) -> bool {
         super::encode::declaration_text(key, quire_canonical::Limits::new(u64::MAX))
             .is_ok_and(|text| text == self.text)
     }
 
     /// The operation applied to `arguments` as a refusal names it:
     /// `receiver.name(a, b)`, without the receiver when `receiver` is `None`.
-    pub(crate) fn label(&self, receiver: Option<&str>, arguments: &[Value]) -> String {
+    pub fn label(&self, receiver: Option<&str>, arguments: &[Value]) -> String {
         let texts: Vec<String> = arguments
             .iter()
             .map(|value| match value {
@@ -141,35 +141,35 @@ impl SymbolicOperation<'_> {
 }
 
 /// One object of the subject's universe.
-pub(crate) struct SymbolicObject<'a> {
+pub struct SymbolicObject<'a> {
     /// The object's population.
-    pub(crate) population: DeclarationKey,
+    pub population: DeclarationKey,
     /// The object's key.
-    pub(crate) key: String,
+    pub key: String,
     /// The object's most-specific type's effective identity.
-    pub(crate) type_id: EffectiveId,
+    pub type_id: EffectiveId,
     /// The object's most-specific type's declaration key.
-    pub(crate) type_key: DeclarationKey,
+    pub type_key: DeclarationKey,
     /// The object's reference.
-    pub(crate) reference: ObjectReference,
+    pub reference: ObjectReference,
     /// The type's fields in ascending name order.
-    pub(crate) fields: Vec<SymbolicField>,
+    pub fields: Vec<SymbolicField>,
     /// The operations of the object's effective view, in ascending name
     /// order.
-    pub(crate) operations: Vec<SymbolicOperation<'a>>,
+    pub operations: Vec<SymbolicOperation<'a>>,
 }
 
 /// The subject as the encoding reads it.
-pub(crate) struct SymbolicSubject<'a> {
+pub struct SymbolicSubject<'a> {
     /// The universe objects in ascending key order.
-    pub(crate) objects: Vec<SymbolicObject<'a>>,
+    pub objects: Vec<SymbolicObject<'a>>,
     /// For each initial state, for each object, the present value of each
     /// field in [`SymbolicObject::fields`] order; `None` for an absent field.
-    pub(crate) initial: Vec<Vec<Vec<Option<Value>>>>,
+    pub initial: Vec<Vec<Vec<Option<Value>>>>,
     /// The package's type environment.
-    pub(crate) types: &'a TypeEnvironment,
+    pub types: &'a TypeEnvironment,
     /// The package.
-    pub(crate) package: &'a CheckedPackage,
+    pub package: &'a CheckedPackage,
 }
 
 /// The most values an operation parameter's domain may hold.
@@ -191,7 +191,7 @@ impl<'a> ModelSystem<'a> {
     /// universe object is not held at one type by every initial state, when
     /// two populations hold an object under one key, or when an operation
     /// creates or deletes objects.
-    pub(crate) fn symbolic(&self) -> Result<SymbolicSubject<'a>, SmtEncodingRefusal> {
+    pub fn symbolic(&self) -> Result<SymbolicSubject<'a>, SmtEncodingRefusal> {
         let package: &'a CheckedPackage = self
             .source_package()
             .ok_or_else(|| fault("smt-encoding-reads-source-forms"))?;

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checker-owned temporal translation and automaton kernels (FR-1051).
+
+mod counters;
+mod dnf;
+mod formula;
+mod gba;
+mod key;
+mod key_buchi;
+mod key_state;
+mod letter;
+mod monitor;
+mod numbering;
+mod past;
+pub(crate) mod shape;
+mod state;
+mod translate;
+
+pub(crate) mod error {
+    pub use fsl_eval::automaton::AutomatonError;
+}
+pub(crate) use error::AutomatonError;
+pub(crate) use fsl_eval::automaton::{Atom, Letter, StateId};
+pub(crate) use fsl_eval::automaton::{BoundedKind, BoundedState};
+pub(crate) use monitor::Monitor;
+pub(crate) use translate::{translate, translate_body, PropertyAutomaton};
+
+#[cfg(test)]
+mod tests;
