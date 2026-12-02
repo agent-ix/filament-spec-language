@@ -14,6 +14,7 @@ const FSPEC_ROOT: &str = "QSL_2095_FSPEC_ROOT";
 const CORPUS_ROOT: &str = "QSL_2095_CORPUS_ROOT";
 const OUTPUT_ROOT: &str = "QSL_2095_OUTPUT_ROOT";
 const CONCURRENT_CHILD: &str = "QSL_2095_CONCURRENT_CHILD";
+const TEST_SUPPORT: &str = "QSL_2095_TEST_SUPPORT";
 
 fn fspec_directory() -> tempfile::TempDir {
     xtask::published_fspec::directory("proposals/")
@@ -183,6 +184,12 @@ fn child_run(name: &str) {
     ) else {
         return;
     };
+    assert_eq!(
+        std::env::var(TEST_SUPPORT)
+            .expect("parent supplies the expected test-support feature mode"),
+        cfg!(feature = "test-support").to_string(),
+        "child Cargo test preserves the parent's test-support feature mode"
+    );
     let output = PathBuf::from(output).join(name);
     fs::create_dir_all(&output).expect("child output directory is created");
     let execution = run_sample(&PathBuf::from(fspec), &PathBuf::from(corpus));
@@ -239,6 +246,8 @@ fn cargo_child(
             "--test",
             "qualification_determinism",
         ]);
+    #[cfg(feature = "test-support")]
+    command.args(["--features", "test-support"]);
     if concurrent {
         command.args(["child_determinism", "--", "--test-threads=2"]);
     } else {
@@ -251,6 +260,7 @@ fn cargo_child(
     }
     command
         .env("RUST_TEST_THREADS", threads)
+        .env(TEST_SUPPORT, cfg!(feature = "test-support").to_string())
         .env(FSPEC_ROOT, fspec)
         .env(CORPUS_ROOT, corpus)
         .env(OUTPUT_ROOT, output)
