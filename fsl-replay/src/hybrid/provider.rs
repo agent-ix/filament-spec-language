@@ -392,7 +392,7 @@ fn check_exact_plan_certificate(
             .collect::<Vec<_>>();
     let mut mode = reader.initial_mode(certificate.initial_entry);
 
-    for (step, (&dwell, &transition)) in request
+    for (step, (dwell, &transition)) in request
         .schedule
         .dwells
         .iter()
@@ -413,7 +413,7 @@ fn check_exact_plan_certificate(
             .map(|rate| point(rate).cloned())
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
-        let tube = box_tube(&state, &dwell, &rates);
+        let tube = box_tube(&state, dwell, &rates);
         if !reader
             .flow_defined(mode, &tube)
             .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
@@ -422,7 +422,7 @@ fn check_exact_plan_certificate(
                 .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
                 != (Tri::True, true)
             || !reader
-                .picard_holds(mode, &state, &tube, &dwell)
+                .picard_holds(mode, &state, &tube, dwell)
                 .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
         {
             return Err(certificate_refusal(&format!(
@@ -430,7 +430,7 @@ fn check_exact_plan_certificate(
             )));
         }
         let before = state.clone();
-        state = box_advance(&state, &dwell, &rates);
+        state = box_advance(&state, dwell, &rates);
         for other in 0..reader.transitions(mode) {
             if other == transition {
                 continue;
@@ -446,7 +446,7 @@ fn check_exact_plan_certificate(
             }
         }
         let guard = &request.model.modes[mode].transitions[transition].guard;
-        if !mode_at_boundary(guard, &before, &state, &exact_rates, &dwell)
+        if !mode_at_boundary(guard, &before, &state, &exact_rates, dwell)
             || reader
                 .guard_reading(mode, transition, &state)
                 .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
