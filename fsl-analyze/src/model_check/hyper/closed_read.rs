@@ -73,6 +73,7 @@ pub fn read_closed_undefined(
         }
         stopped @ (ClosedVerdict::MatchUndetermined { .. }
         | ClosedVerdict::Incomplete { .. }
+        | ClosedVerdict::FamilyIncomplete(_)
         | ClosedVerdict::Fault(_)) => return ClosedRead::Stopped(stopped),
         ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => {}
     }

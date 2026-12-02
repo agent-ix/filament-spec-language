@@ -3520,6 +3520,13 @@ where
                                 Finish::Undecided(UndecidedCause::UndecidedSuccessor).into()
                             );
                         }
+                        Failure::FamilyIncomplete(cause) => {
+                            return Err(Finish::Stopped(
+                                IncompleteCause::FamilySemanticIncomplete(cause),
+                                None,
+                            )
+                            .into());
+                        }
                         Failure::EvaluationRefused => {
                             return Err(fault("a-checked-loop-proof-body-does-not-refuse").into());
                         }
@@ -4111,6 +4118,13 @@ where
                             0,
                         ));
                     }
+                    Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                        return Err(Finish::Stopped(
+                            IncompleteCause::FamilySemanticIncomplete(cause),
+                            None,
+                        )
+                        .into());
+                    }
                     Err(stop) => return Err(self.expansion_stop(stop)),
                 }
             }
@@ -4587,6 +4601,13 @@ where
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     0,
                 ))
+            }
+            Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                return Err(Finish::Stopped(
+                    IncompleteCause::FamilySemanticIncomplete(cause),
+                    None,
+                )
+                .into());
             }
             Err(stop) => return Err(self.expansion_stop(stop)),
         };

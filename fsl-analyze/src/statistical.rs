@@ -256,6 +256,8 @@ pub enum SampleHalt {
     },
     /// The expansion stopped.
     Expansion(ExpansionStop),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The sampler is not `filament.simulation.sampler/v1`.
     GeneratorMismatch {
         /// The supplied sampler.
@@ -683,6 +685,9 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
             TestEnd::Unsupported(StatisticalUnsupported::TotalAboveDrawRange { total })
         }
         SampleHalt::Expansion(stop) => TestEnd::Stopped(StatisticalStop::Expansion(stop)),
+        SampleHalt::FamilyIncomplete(cause) => {
+            TestEnd::Stopped(StatisticalStop::FamilyIncomplete(cause))
+        }
         SampleHalt::Cancelled(cause) => TestEnd::Stopped(StatisticalStop::Cancelled(cause)),
         SampleHalt::AutomatonStates { value } => {
             TestEnd::Stopped(StatisticalStop::AutomatonStates { value })

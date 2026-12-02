@@ -397,6 +397,11 @@ impl Run<'_, '_> {
                 Ok(ConstraintValue::Undefined { cause, .. }) => {
                     return Err(HyperRefusal::ConstraintUndefined { cause }.into());
                 }
+                Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                    return Ok(ConstraintReading::Stopped(ClosedVerdict::FamilyIncomplete(
+                        cause,
+                    )));
+                }
                 Err(stop) => {
                     return match self.expansion_ending(Some(component), stop)? {
                         Ending::Complete => Err(fault("a-stopped-constraint-expansion-stops")),
@@ -494,6 +499,12 @@ impl Run<'_, '_> {
                 }
                 Ok(Reading::Ended(self.meter_stop(counter, totals)))
             }
+            ClosedVerdict::FamilyIncomplete(cause) => Ok(Reading::Ended(stopped(
+                IncompleteCause::FamilySemanticIncomplete(cause),
+                None,
+                None,
+                totals,
+            ))),
             ClosedVerdict::Fault(internal) => Err(ModelCheckRefusal::Fault(internal)),
             _ => {
                 if self.cancel.poll() {

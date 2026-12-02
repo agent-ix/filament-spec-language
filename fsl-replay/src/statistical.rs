@@ -699,6 +699,8 @@ pub enum StatisticalStop {
     /// A sample's expansion stopped (ADR-024 ST-10), for example on the
     /// clause meter.
     Expansion(ExpansionStop),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The caller's `Cancel` handle was cancelled (FR-276).
     Cancelled(CancelCause),
     /// The bounded event's automaton would exceed FR-126's

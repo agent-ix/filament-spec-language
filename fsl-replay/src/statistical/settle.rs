@@ -192,6 +192,9 @@ pub fn settle_statistical(
                 required: Some(required.clone()),
             })),
             StatisticalStop::Expansion(stop) => expansion_stop(stop, subject),
+            StatisticalStop::FamilyIncomplete(cause) => StatisticalRecord::of(
+                TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause.clone())),
+            ),
             StatisticalStop::IdleTailUndecided(stop) => StatisticalRecord::of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop.clone())),
             ),

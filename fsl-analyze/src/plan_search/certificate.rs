@@ -468,6 +468,10 @@ pub(crate) fn check<R: PlanRules>(
                             });
                             Control::Stop
                         }
+                        ClauseOutcome::FamilyIncomplete(cause) => {
+                            denied = Some(PlanStopCause::FamilySemanticIncomplete(cause.clone()));
+                            Control::Stop
+                        }
                         ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)
                         | ClauseOutcome::NotBoolean

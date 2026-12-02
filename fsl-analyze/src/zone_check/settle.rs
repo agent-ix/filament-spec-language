@@ -106,6 +106,7 @@ impl ZoneCheckRecord {
             }),
             IncompleteCause::TimedOut
             | IncompleteCause::Cancelled { .. }
+            | IncompleteCause::FamilySemanticIncomplete(_)
             | IncompleteCause::ResourceExhausted
             | IncompleteCause::UnresolvedDynamics
             | IncompleteCause::CertificateUnchecked
@@ -269,6 +270,10 @@ pub fn settle_zone_check<S>(
                 value: reached.value,
                 required: None,
             }),
+            Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::FamilyIncomplete(cause),
+                ..
+            }) => ZoneCheckRecord::incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             // A fault stays a tool failure (ADR-013 C-09).
             Err(refusal) => match TerminalValue::from_replay_refusal(&refusal) {
                 TerminalValue::Inconclusive(cause) => ZoneCheckRecord::inconclusive(cause),
