@@ -15,7 +15,22 @@ impl Builder<'_, '_, '_> {
         state: &DState,
         local: &Rc<Local>,
     ) -> Step<Option<Vec<Planned>>> {
-        if self.subdivisions == 1 || !state.tied.is_empty() {
+        if self.subdivisions == 1
+            || !state.tied.is_empty()
+            || matches!(
+                self.form,
+                Form::MeanTime { .. } | Form::Elapsed { .. } | Form::Window(_)
+            )
+            || self.symbolic_elapsed
+            || !matches!(
+                self.claim.form,
+                ProbForm::Reach { .. }
+                    | ProbForm::Probability {
+                        event: Event::Formula { .. },
+                        ..
+                    }
+            )
+        {
             return Ok(None);
         }
         let mut supports = Vec::new();

@@ -243,6 +243,63 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
     }
 }
 
+#[trace("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-19")]
+#[test]
+fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
+    for (world, rows) in [
+        (
+            race(
+                "1 ms: 1, 3 ms: 1",
+                1,
+                "",
+                &["A", "B"],
+                &extrema_claims(5, "0.7", "0.3"),
+            ),
+            10_usize,
+        ),
+        (
+            race(
+                "2 ms: 1",
+                1,
+                &operation("C", "self.phase = 0 and self.x >= 1 ms", "self.phase = 2"),
+                &["A", "B", "C"],
+                &extrema_claims(5, "0.5", "0.5"),
+            ),
+            29_usize,
+        ),
+    ] {
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Max")
+            .expect("checked");
+        let build = |cap| {
+            let mut limits = ExactProbLimits::default();
+            limits.model.limits.max_states = cap;
+            fsl_analyze::exact_probabilistic::build_product_with_region_route(
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation: world.request(),
+                        proof_bounds: Vec::new(),
+                    },
+                    claim,
+                    limits,
+                },
+                &Cancel::new(),
+            )
+        };
+        assert!(
+            matches!(build(rows), Ok(ProbBuild::Built(_))),
+            "{rows} rows fit"
+        );
+        assert!(
+            matches!(build(rows - 1), Err(fsl_analyze::exact_probabilistic::ProductRefusal::Stopped(fsl_analyze::exact_probabilistic::ProductStop::Limit { limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates, value }) ) if value == (rows - 1) as u64),
+            "N-1 reports exact_prob.max_states"
+        );
+    }
+}
+
 fn row(given: &[(&str, u64)], free: &[(&str, u64)]) -> Named {
     let owned = |list: &[(&str, u64)]| {
         list.iter()
