@@ -136,6 +136,18 @@ impl Budget<'_> {
     }
 
     #[implements("FR-204-AC-45")]
+    fn zone_copy(&mut self, zone: &Zone) -> Result<Zone, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        zone.clone_with_budget(&mut admission, self.cancel)
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
     pub(super) fn vector<T>(&mut self, capacity: usize) -> Result<Vec<T>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
             self.meter,
@@ -485,6 +497,7 @@ impl LawCell {
         Ok((cell, ages))
     }
 
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     fn bound(
         &mut self,
         left: usize,
@@ -493,11 +506,16 @@ impl LawCell {
         strict: bool,
         budget: &mut Budget<'_>,
     ) -> Result<(), Error> {
+        budget.work(1)?;
         budget.integer(value)?;
-        budget.matrix(self.relation.dim())?;
-        self.relation
-            .constrain(left, right, value, strict)
-            .map_err(zone_error)
+        self.relation.constrain_with(
+            left,
+            right,
+            value,
+            strict,
+            |zone| budget.zone_copy(zone),
+            zone_error,
+        )
     }
 
     fn equal_constant(
@@ -1039,16 +1057,15 @@ pub(super) fn post_ages(
 
 impl LawCell {
     // Methods for the existing independent LawCell owner.
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FR-204-AC-45")]
     pub(super) fn fork(&self, budget: &mut Budget<'_>) -> Result<Self, Error> {
-        budget.matrix(self.relation.dim())?;
-        budget.retain(
-            self.proposals
-                .len()
-                .saturating_add(self.original_tie.len())
-                .saturating_mul(std::mem::size_of::<usize>()),
-        )?;
-        Ok(self.clone())
+        Ok(Self {
+            relation: budget.zone_copy(&self.relation)?,
+            shift: self.shift,
+            proposals: budget.copy_slice(&self.proposals)?,
+            winner: self.winner,
+            original_tie: budget.copy_slice(&self.original_tie)?,
+        })
     }
 
     /// Authenticate the actual model corner image. A saturated free COMMIT
@@ -1133,6 +1150,73 @@ impl LawCell {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_law_cell_bounds_fund_only_the_copy_the_constraint_uses() {
+        let cancel = Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.scalar_bits = 65_536;
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let relation = Zone::universe(2);
+        let array = u64::try_from(4 * std::mem::size_of::<Option<Integer>>()).unwrap();
+        let mut cell = LawCell {
+            relation,
+            shift: 0,
+            proposals: vec![1],
+            winner: 1,
+            original_tie: vec![1],
+        };
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        // Nonnegativity already implies 0-x <= 0; no matrix copy occurs.
+        budget.limits.storage_bytes = *budget.storage;
+        cell.bound(0, 1, &Integer::from(0_u64), false, &mut budget)
+            .unwrap();
+        assert_eq!(*budget.storage, 23);
+        let original = cell.relation.clone();
+        budget.limits.storage_bytes = *budget.storage + array - 1;
+        assert!(matches!(
+            cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget),
+            Err(Error::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        assert_eq!(*budget.storage, 23);
+        assert_eq!(cell.relation, original);
+        budget.limits.storage_bytes += 1;
+        cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget)
+            .unwrap();
+        assert_eq!(
+            *budget.storage,
+            23 + array,
+            "inline cells do not allocate the configured 65536-bit maximum"
+        );
+        let closed = cell.relation.clone();
+        // Repeating the same bound remains a no-copy operation at a spent ceiling.
+        cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget)
+            .unwrap();
+        assert_eq!(*budget.storage, 23 + array);
+        let fork_bytes = array + 2 * u64::try_from(std::mem::size_of::<usize>()).unwrap();
+        budget.limits.storage_bytes = *budget.storage + fork_bytes;
+        let fork = cell.fork(&mut budget).unwrap();
+        assert_eq!(fork.relation, closed);
+        assert_eq!(fork.proposals, cell.proposals);
+        assert_eq!(fork.original_tie, cell.original_tie);
+        assert_eq!(*budget.storage, 23 + array + fork_bytes);
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        assert!(matches!(
+            cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget),
+            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        ));
+        assert_eq!(cell.relation, closed);
+    }
 
     #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
     #[test]

@@ -120,6 +120,51 @@ impl Exact for i64 {
 type Cell<W> = Option<W>;
 
 impl Zone<Integer> {
+    /// Copy the existing encoded cells under the caller's original admission.
+    /// Inline integers have no heap payload; large integers reserve their actual
+    /// owned limbs before the fallible copy. This does not fund zone arithmetic.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn clone_with_budget(
+        &self,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.cells.len())?;
+        let mut cells = scope.vector(self.cells.len())?;
+        for cell in &self.cells {
+            cells.push(match cell {
+                None => None,
+                Some(value) => {
+                    scope.integer(value)?;
+                    let footprint = value.copy_footprint();
+                    scope.work(
+                        footprint
+                            .limbs
+                            .checked_add(1)
+                            .ok_or(ModelKeyError::SizeOverflow)?,
+                    )?;
+                    scope.reserve(footprint.bytes)?;
+                    Some(value.try_clone().map_err(|error| match error {
+                        filament_exact::IntegerCopyError::Allocation { requested } => {
+                            ModelKeyError::Encoding(
+                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            )
+                        }
+                    })?)
+                }
+            });
+        }
+        Ok(Self {
+            dim: self.dim,
+            cells,
+        })
+    }
     /// The existing bound decoding through reserved owner integer operations.
     pub(crate) fn bound_with<E: From<crate::ReferenceCodecError>>(
         &self,
@@ -659,6 +704,7 @@ impl<W: Exact> Zone<W> {
 
     /// Intersect a canonical zone with `x_i - x_j ≺ value` (`strict` for
     /// `<`), leaving it canonical.
+    #[implements("FR-245-AC-4")]
     pub fn constrain(
         &mut self,
         i: usize,
@@ -666,8 +712,30 @@ impl<W: Exact> Zone<W> {
         value: &W,
         strict_bound: bool,
     ) -> Result<(), ZoneError> {
-        self.check_clock(i)?;
-        self.check_clock(j)?;
+        self.constrain_with(
+            i,
+            j,
+            value,
+            strict_bound,
+            |zone| Ok(zone.clone()),
+            |error| error,
+        )
+    }
+
+    /// The same intersection, requesting a copy only when closure needs one.
+    /// Redundant or immediately inconsistent bounds do not copy the matrix.
+    #[implements("FR-245-AC-4", "FR-204-AC-45")]
+    pub(crate) fn constrain_with<E>(
+        &mut self,
+        i: usize,
+        j: usize,
+        value: &W,
+        strict_bound: bool,
+        mut fork: impl FnMut(&Self) -> Result<Self, E>,
+        shape: impl Fn(ZoneError) -> E,
+    ) -> Result<(), E> {
+        self.check_clock(i).map_err(&shape)?;
+        self.check_clock(j).map_err(&shape)?;
         let new = Some(if strict_bound {
             strict(value)
         } else {
@@ -681,7 +749,7 @@ impl<W: Exact> Zone<W> {
             return Ok(());
         }
         let dim = self.dim;
-        let previous = self.clone();
+        let previous = fork(self)?;
         for a in 0..dim {
             for b in 0..dim {
                 let via = plus(&plus(previous.cell(a, i), &new), previous.cell(j, b));

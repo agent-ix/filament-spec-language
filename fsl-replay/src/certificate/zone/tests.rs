@@ -528,3 +528,60 @@ fn down_and_minus_agree_with_point_membership() {
         Err(ZoneError::MatrixShape { cells: 1, dim: 2 })
     );
 }
+
+/// A large stored bound copies only its actual owned limb payload, while all
+/// attempts retain the same caller's consumed prefix and cancellation cause.
+#[trace("FR-204-AC-45")]
+#[test]
+fn checker_zone_copy_preserves_actual_limb_storage_and_spent_prefix() {
+    use crate::probability_certificate::document::{
+        ProbabilityDocumentError, ProbabilityDocumentLimit,
+    };
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+        .with_cancel(cancel.clone());
+    let mut zone = Zone::universe(2);
+    let large: Integer = "1361129467683753853853498429727072845824".parse().unwrap();
+    let payload = large.copy_footprint().bytes;
+    assert!(payload > 0);
+    zone.cells[2] = Some(large);
+    let original = zone.clone();
+    let array = zone.cells.len() * std::mem::size_of::<Option<Integer>>();
+    let copy_bytes = u64::try_from(array + payload).unwrap();
+    let mut storage = 17;
+    let bound = storage + copy_bytes - 1;
+    let mut admission =
+        crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+    let error = zone.clone_with_budget(&mut admission, &cancel).unwrap_err();
+    assert!(matches!(admission.refusal(error),
+        ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound: actual_bound, actual }
+        if actual_bound == bound && actual == bound + 1));
+    drop(admission);
+    assert_eq!(storage, 17 + u64::try_from(array).unwrap());
+    assert_eq!(
+        zone, original,
+        "a denied copy never mutates the original matrix"
+    );
+    let exact = storage + copy_bytes;
+    let mut admission =
+        crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, exact, &cancel);
+    assert_eq!(
+        zone.clone_with_budget(&mut admission, &cancel).unwrap(),
+        original
+    );
+    drop(admission);
+    assert_eq!(
+        storage, exact,
+        "continue from the denied prefix without refunding it"
+    );
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let mut admission =
+        crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, exact, &cancel);
+    let error = zone.clone_with_budget(&mut admission, &cancel).unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+    ));
+    drop(admission);
+    assert_eq!(storage, exact);
+}
