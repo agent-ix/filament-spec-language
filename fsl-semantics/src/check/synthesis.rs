@@ -110,19 +110,19 @@ impl CheckedSynthesis {
         else {
             return None;
         };
-        let fsl_forms::ExprNode::Field { operand, field, .. } = expression.at(left).node() else {
+        let fsl_forms::ExprNode::Field { operand, field, .. } = expression.at(*left).node() else {
             return None;
         };
         if field != "mode" {
             return None;
         }
-        let fsl_forms::ExprNode::Field { field, .. } = expression.at(operand).node() else {
+        let fsl_forms::ExprNode::Field { field, .. } = expression.at(*operand).node() else {
             return None;
         };
         if field != "final" {
             return None;
         }
-        let fsl_forms::ExprNode::Name(name) = expression.at(right).node() else {
+        let fsl_forms::ExprNode::Name(name) = expression.at(*right).node() else {
             return None;
         };
         (name.segments.len() >= 3
