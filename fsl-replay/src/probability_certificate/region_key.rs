@@ -676,6 +676,72 @@ impl RegionKey {
         budget: &mut dyn ModelKeyBudget,
         cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.encode_canonical_metadata(
+            Some(control),
+            pending,
+            model_bytes,
+            clock_identities,
+            binding,
+            unit,
+            identity,
+            budget,
+            cancel,
+        )
+    }
+
+    /// Emit the ordinary region key from original canonical model and legacy
+    /// clock-identity bytes, borrowing its native binding and declared unit.
+    /// Geometry and bytes have the same meaning as [`Self::encode_with_budget`].
+    /// Metadata Value fields must be null or absent; no General control or
+    /// additional key member is introduced.
+    ///
+    /// # Errors
+    /// Original caller admission, cancellation and canonical-key refusals.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Existing region geometry, original metadata and caller admission form one key."
+    )]
+    #[implements("FR-920-AC-11", "FR-198-AC-15")]
+    pub fn encode_from_canonical_with_budget(
+        &self,
+        model_bytes: &[u8],
+        clock_identities: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.encode_canonical_metadata(
+            None,
+            None,
+            model_bytes,
+            clock_identities,
+            binding,
+            unit,
+            identity,
+            budget,
+            cancel,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The existing canonical metadata owner serves ordinary and General keys."
+    )]
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14", "FR-198-AC-15")]
+    fn encode_canonical_metadata(
+        &self,
+        control: Option<&GeneralLongRunControl>,
+        pending: Option<&[u8]>,
+        model_bytes: &[u8],
+        clock_identities: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
         if self.binding.is_some()
             || !self.discrete.is_null()
             || !self.unit.is_null()
@@ -701,7 +767,7 @@ impl RegionKey {
         };
         let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
         self.encode_in_scope(
-            Some(control),
+            control,
             pending.as_ref().map(|doc| doc.root()),
             Some(&metadata),
             &scope,
@@ -1100,6 +1166,80 @@ mod tests {
             missing.is_err(),
             "canonical clock coverage is complete at the shared encoder boundary"
         );
+    }
+
+    #[trace("FR-920-AC-11", "FR-198-AC-15")]
+    #[test]
+    fn ordinary_canonical_metadata_preserves_exact_bytes_and_original_storage_denial() {
+        let unit = crate::fixture_node(2);
+        let binding = ObjectReference::new(
+            crate::fixture_universe(1),
+            crate::fixture_effective(2),
+            ObjectId::new("receiver").expect("object id"),
+        );
+        let object: Value = serde_json::from_str(
+            &fsl_eval::simulation::model::reference_canonical_text(&binding).expect("reference"),
+        )
+        .expect("reference JSON");
+        let mut original = native_general();
+        original.binding = Some(object);
+        original.clocks = vec![RegionClock {
+            identity: identity("x"),
+            cap: 3,
+            place: ClockPlace::Open {
+                integer: 1,
+                class: 1,
+            },
+        }];
+        original.corner = Some(Corner {
+            coordinates: vec![4],
+            ticks_per_unit: 2,
+        });
+        let model = canonical_json(&original.discrete).expect("model bytes");
+        let clocks = vec![canonical_json(&original.clocks[0].identity).expect("clock bytes")];
+        let cancel = Cancel::new();
+        let identity = IdentityLimits::default();
+        let accounting = crate::AccountingLimits::default().0;
+        let (expected, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+            original.encode_with_budget(identity, budget, &cancel)
+        });
+        let expected = expected.expect("ordinary original key");
+        let mut geometry = original;
+        geometry.binding = None;
+        geometry.discrete = Value::Null;
+        geometry.unit = Value::Null;
+        geometry.clocks[0].identity = Value::Null;
+        let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
+            geometry.encode_from_canonical_with_budget(
+                &model,
+                &clocks,
+                Some(&binding),
+                &unit,
+                identity,
+                budget,
+                &cancel,
+            )
+        });
+        assert_eq!(actual.expect("admitted ordinary key"), expected);
+        assert!(used > 0);
+        let (denied, _) = funded(used - 1, accounting, &cancel, |budget| {
+            geometry.encode_from_canonical_with_budget(
+                &model,
+                &clocks,
+                Some(&binding),
+                &unit,
+                identity,
+                budget,
+                &cancel,
+            )
+        });
+        assert!(matches!(
+            denied,
+            Err(ProbabilityDocumentError::Limit {
+                limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
     }
 
     #[trace("FR-196-AC-28", "FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
