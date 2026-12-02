@@ -33,8 +33,9 @@ Run this fixture through both the source-checker route and the package-checker
 route, each once with partial-order reduction and once without it.
 
 1. For the independent-attempt fixture, check the invariant
-   `always holds(a.v <= 1 && b.v <= 1)` on both routes and record stored
-   product states and the settled proof basis.
+   `always holds(a.v <= 1)` on both routes and record each attempt's
+   visibility, stored product states and the settled proof basis. The claim
+   reads `a.v`, so `attempt(A)` is visible and `attempt(B)` is invisible.
 2. At the initial state of the candidate-closure fixture, make `attempt(A)`
    and `attempt(B)` enabled and independent as above. Add an `attempt(C)` on
    a third branch that is disabled while `a.v = 0` and enabled when `a.v = 1`.
@@ -55,8 +56,9 @@ assertions to `FR-216` as applicable.
 
 ## Expected Results
 
-- Step 1: the hand-derived result is `Holds` on each route because each cell
-  is incremented once and the attempts affect distinct cells. Both reduced
+- Step 1: the hand-derived result is `Holds` on each route because `a.v`
+  starts at 0 and branch A increments it exactly once; the claim does not
+  read `b.v`. `attempt(A)` is visible and `attempt(B)` is invisible. Both reduced
   runs settle
   `Proved{Reduced{[PartialOrder{BreadthFirstRevisit}]}, Uncertified}`;
   both unreduced runs settle `Proved{Exhaustive, Uncertified}`. Each reduced
