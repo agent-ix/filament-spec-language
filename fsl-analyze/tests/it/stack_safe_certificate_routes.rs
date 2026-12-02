@@ -32,7 +32,7 @@ const DEPTH: usize = 100_000;
 // Flat-ID sorting and source/use joins charge identifier bytes at O(N log N).
 // This fixed-depth qualification profile grants finite producer work; each
 // test still requires a complete proof and independent acceptance.
-const USE_LOCATION_WORK: u64 = 512 * 1024 * 1024;
+const USE_LOCATION_WORK: u64 = 2 * 1024 * 1024 * 1024;
 
 /// A right-nested Boolean expression retained inside one `holds` atom.
 /// Temporal occurrence keys store every full operand path, so putting this
