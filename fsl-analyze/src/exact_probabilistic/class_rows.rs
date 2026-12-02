@@ -18,6 +18,7 @@
 )]
 
 use super::region::Region;
+use ix_trace_rs::implements;
 
 /// One class of a free identity's delay in a joint class: the number of region
 /// time successors from the state's region, and the rank among the identities
@@ -36,6 +37,99 @@ pub(super) struct Chain {
 }
 
 impl Chain {
+    /// Walk while the source invariants hold, admitting every successor
+    /// through the caller's cancellation and construction limits.
+    pub(super) fn try_walk<E>(
+        start: &Region,
+        mut next_allowed: impl FnMut(&Region, usize) -> Result<bool, E>,
+    ) -> Result<Self, E> {
+        let mut regions = vec![start.clone()];
+        let mut unbounded = false;
+        loop {
+            let last = regions.last().expect("the initial region");
+            let next = last.successor();
+            if next == *last {
+                unbounded = true;
+                break;
+            }
+            if !next_allowed(&next, regions.len())? {
+                break;
+            }
+            regions.push(next);
+        }
+        Ok(Self { regions, unbounded })
+    }
+    /// Enumerate classes with a caller's admission check before storing each
+    /// row. No cartesian intermediate is allocated.
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
+    pub(super) fn joint_bounded<E>(
+        &self,
+        per_identity: &[Vec<u32>],
+        mut admit: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<Vec<Vec<Class>>, E> {
+        let mut out = Vec::new();
+        if per_identity.iter().any(Vec::is_empty) {
+            return Ok(out);
+        }
+        let mut choices = vec![0_usize; per_identity.len()];
+        loop {
+            let steps: Vec<_> = per_identity
+                .iter()
+                .zip(&choices)
+                .map(|(set, at)| set[*at])
+                .collect();
+            let mut ranks = vec![0_u32; steps.len()];
+            loop {
+                let valid = steps.iter().enumerate().all(|(identity, step)| {
+                    let rank = ranks[identity];
+                    if self.region(*step as usize).is_some_and(Region::is_instant) {
+                        rank == 0
+                    } else {
+                        (0..rank).all(|lower| {
+                            steps
+                                .iter()
+                                .zip(&ranks)
+                                .any(|(other, r)| other == step && *r == lower)
+                        })
+                    }
+                });
+                if valid {
+                    admit(out.len())?;
+                    out.push(
+                        steps
+                            .iter()
+                            .zip(&ranks)
+                            .map(|(steps, rank)| Class {
+                                steps: *steps,
+                                rank: *rank,
+                            })
+                            .collect(),
+                    );
+                }
+                let Some(at) = (0..ranks.len()).rev().find(|at| {
+                    !self
+                        .region(steps[*at] as usize)
+                        .is_some_and(Region::is_instant)
+                        && (ranks[*at] as usize + 1)
+                            < steps.iter().filter(|step| **step == steps[*at]).count()
+                }) else {
+                    break;
+                };
+                ranks[at] += 1;
+                ranks[at + 1..].fill(0);
+            }
+            let Some(at) = (0..choices.len())
+                .rev()
+                .find(|at| choices[*at] + 1 < per_identity[*at].len())
+            else {
+                break;
+            };
+            choices[at] += 1;
+            choices[at + 1..].fill(0);
+        }
+        out.sort();
+        Ok(out)
+    }
     /// The chain from `start`: a successor joins it only when `admissible`
     /// holds of it. `limit` bounds the walk (a chain is finite: every clock
     /// saturates).

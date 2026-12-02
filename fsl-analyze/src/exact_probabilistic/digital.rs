@@ -62,6 +62,7 @@ use super::{
     ProductAction, ProductKind, ProductRefusal, ProductStop, UndefinedPath, UndefinedRead,
 };
 
+mod class_race;
 #[path = "elapsed_region.rs"]
 pub(crate) mod elapsed_region;
 
@@ -469,6 +470,7 @@ fn configured_with_starts<'s, 'a, 'c>(
         time_locked: Vec::new(),
         window_reward,
         step_weights: None,
+        race_residual: None,
         partial: false,
         omitted: Vec::new(),
         observed_goals: Vec::new(),
@@ -2533,6 +2535,9 @@ struct Builder<'r, 'a, 'c> {
     /// The window reward of each step of the chain the next `arrive` reads,
     /// one per landed model state (FR-204: each tied identity's own step).
     step_weights: Option<Vec<Rational>>,
+    /// A mixed race's monitor after its symbolic delay and before any
+    /// discrete position is read. Present only during that row's expansion.
+    race_residual: Option<Residual<()>>,
     partial: bool,
     omitted: Vec<(usize, super::build::OmittedEdge)>,
     /// Kept observation edges that hit the MeanTime goal, including no-ops.
@@ -2837,8 +2842,9 @@ impl<'c> Builder<'_, '_, 'c> {
         let formula = self.formula()?;
         let parts = self.subdivisions;
         let mut places = self.tick_places(&reached.clocks);
-        let mut residual =
-            residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
+        let mut residual = match &self.race_residual {
+            Some(delayed) => residual::normalize(&mut places, delayed.clone()),
+            None => residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
                 let ticks = obligation
                     .place
                     .integer
@@ -2849,7 +2855,8 @@ impl<'c> Builder<'_, '_, 'c> {
                     integer: ticks / parts,
                     class: u32::try_from(ticks % parts).unwrap_or(u32::MAX),
                 }
-            });
+            }),
+        };
         for truths in letters {
             let letter = |atom: usize| truths.get(atom).copied().unwrap_or(false);
             residual = residual::read(formula, &mut places, residual, &letter, &());
@@ -4529,6 +4536,13 @@ impl<'c> Builder<'_, '_, 'c> {
             return self.source_tick(at, &state);
         }
         let local = self.local(&state.model)?;
+        if state.tail == Tail::Running {
+            let race = self.class_race(at, &state, &local);
+            self.race_residual = None;
+            if let Some(planned) = race? {
+                return Ok(planned);
+            }
+        }
         let mut planned = match state.tail {
             Tail::Running => match self.workload {
                 None => self.scheduler_moves(at, &state, &local),

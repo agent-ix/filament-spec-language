@@ -397,6 +397,7 @@ impl ProductAction {
     ///
     /// [`ProductActionError::Schedule`] when an identity has no canonical
     /// schedule.
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
     pub fn free_delays(
         system: &ModelSystem<'_>,
         rows: &[FreeDelayRow],
@@ -431,6 +432,7 @@ impl ProductAction {
     ///
     /// [`ProductActionError::Canonical`] when a `PostState` key is not one JSON
     /// document or the body does not encode.
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
     pub fn to_bytes(&self) -> Result<Vec<u8>, ProductActionError> {
         let key;
         let view = match self {
@@ -461,6 +463,7 @@ impl ProductAction {
     /// delay, or a row whose `given` or `free` pairs are not in strictly
     /// ascending schedule order.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
     pub fn parse(bytes: &[u8]) -> Result<Self, ProductActionRefusal> {
         let document = read_document(bytes).ok_or(ProductActionRefusal::NotCanonical)?;
         if to_vec(&document.root(), LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?
@@ -957,6 +960,35 @@ mod tests {
 
     fn body(rows: &str) -> String {
         format!(r#"["free-delays",{rows}]"#)
+    }
+
+    #[trace("FR-204-AC-9", "FR-204-AC-11")]
+    #[test]
+    fn class_deltas_round_trip_and_refuse_unknown_or_missing_members() {
+        let text = body(&format!(
+            r#"[[[[{A},"2"]],[[{B},{{"rank":"0","steps":"3"}}]]]]"#
+        ));
+        let parsed = ProductAction::parse(text.as_bytes()).expect("a class row");
+        let ProductAction::FreeDelays(rows) = &parsed else {
+            panic!("a free-delay action")
+        };
+        assert_eq!(
+            rows[0].free[0].1,
+            FreeDelay::Class(ClassDelta { steps: 3, rank: 0 })
+        );
+        assert_eq!(parsed.to_bytes().expect("class encoding"), text.as_bytes());
+        for class in [
+            r#"{"steps":"3"}"#,
+            r#"{"rank":"0","steps":"3","typo":"0"}"#,
+            r#"{"rank":"00","steps":"3"}"#,
+            r#"{"rank":"0","steps":"4294967296"}"#,
+        ] {
+            let malformed = body(&format!(r#"[[[[{A},"2"]],[[{B},{class}]]]]"#));
+            assert!(
+                ProductAction::parse(malformed.as_bytes()).is_err(),
+                "{class}"
+            );
+        }
     }
 
     #[trace("TC-631", "FR-196-AC-14")]

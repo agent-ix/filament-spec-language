@@ -21,8 +21,8 @@ use fsl_analyze::exact_probabilistic::{
     action_steps, build_product, decide_bounded_event, decide_fair_expected_reward,
     decide_fair_reachability, decide_reachability, free_delays_choice, produce_witness,
     witness_scheduler, ActionChoice, EntryChoice, ExactProbLimits, ExtRational, FhResult,
-    FreeDelayRow, MonitorVerdict, ProbBuild, ProbProduct, ProbStateId, ProductAction, ProductKind,
-    ProductRequest, SchedulerChoice, UnboundedObjective, WitnessError, WitnessScope,
+    FreeDelay, FreeDelayRow, MonitorVerdict, ProbBuild, ProbProduct, ProbStateId, ProductAction,
+    ProductKind, ProductRequest, SchedulerChoice, UnboundedObjective, WitnessError, WitnessScope,
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ScheduledIdentity;
@@ -155,7 +155,92 @@ fn named(world: &World, row: &FreeDelayRow) -> Named {
             .map(|(identity, delay)| (short(world, &identity.operation), *delay))
             .collect()
     };
-    (names(&row.given), names(&row.free))
+    (
+        names(&row.given),
+        row.free
+            .iter()
+            .map(|(identity, delay)| (short(world, &identity.operation), tick(*delay)))
+            .collect(),
+    )
+}
+
+fn tick(delay: FreeDelay) -> u64 {
+    match delay {
+        FreeDelay::Tick(ticks) => ticks,
+        FreeDelay::Class(class) => panic!("a digital test received a region class: {class:?}"),
+    }
+}
+
+/// The same model has nine digital actions and 25 symbolic actions. This
+/// checks construction and values only; no replayed verdict is claimed.
+#[trace("FR-204-AC-9")]
+#[test]
+fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
+    let world = race(
+        "1 ms: 1, 3 ms: 1",
+        1,
+        "",
+        &["A", "B"],
+        &extrema_claims(5, "0.7", "0.3"),
+    );
+    for (name, bound, expected) in [
+        ("Max", Bound::AtMost(ratio(7, 10)), ratio(3, 4)),
+        ("Min", Bound::AtLeast(ratio(3, 10)), ratio(1, 4)),
+    ] {
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .expect("checked");
+        let result = fsl_analyze::exact_probabilistic::build_product_with_region_route(
+            ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits: ExactProbLimits::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect("a region build");
+        let ProbBuild::Built(product) = result else {
+            panic!("a built product: {result:?}")
+        };
+        let mut rows: Vec<Vec<FreeDelayRow>> = Vec::new();
+        for edge in product.outgoing(product.initial[0].2) {
+            let ProductAction::FreeDelays(body) = &edge.choice else {
+                panic!("class row")
+            };
+            let [row] = body.as_slice() else {
+                panic!("one row per edge")
+            };
+            assert!(row
+                .free
+                .iter()
+                .all(|(_, delay)| matches!(delay, FreeDelay::Class(_))));
+            if let Some(group) = rows.iter_mut().find(|group| group[0].given == row.given) {
+                if !group.contains(row) {
+                    group.push(row.clone());
+                }
+            } else {
+                rows.push(vec![row.clone()]);
+            }
+        }
+        assert_eq!(rows.iter().map(Vec::len).collect::<Vec<_>>(), [5, 5]);
+        assert_eq!(rows.iter().map(Vec::len).product::<usize>(), 25);
+        let FhResult::Exact { values, .. } = decide_bounded_event(
+            &product,
+            &bound,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("bounded values") else {
+            panic!("exact values")
+        };
+        assert_eq!(values[product.initial[0].2.index()], expected, "{name}");
+    }
 }
 
 fn row(given: &[(&str, u64)], free: &[(&str, u64)]) -> Named {
@@ -255,7 +340,7 @@ fn race_offers_three_free_delays_actions() {
         .filter(|edge| {
             edge.from == built.initial[0].2
                 && matches!(&edge.choice, ProductAction::FreeDelays(rows)
-                    if rows[0].free[0].1 == 2)
+                    if rows[0].free[0].1 == FreeDelay::Tick(2))
         })
         .map(|edge| edge.probability.clone())
         .collect();
@@ -498,7 +583,7 @@ fn detour_separates_the_post_draw_choice_from_the_pre_draw_one() {
             .filter(|edge| {
                 edge.from == start
                     && matches!(&edge.choice, ProductAction::FreeDelays(rows)
-                        if rows[0].free[0].1 == delay)
+                        if rows[0].free[0].1 == FreeDelay::Tick(delay))
             })
             .fold(ratio(0, 1), |sum, edge| {
                 sum.add(&edge.probability.mul(&values[edge.to.index()]))
@@ -714,7 +799,7 @@ fn loop_witness_takes_the_end_component_exit() {
     let returns = built.edges.iter().any(|edge| {
         edge.from == start
             && edge.to == start
-            && matches!(&edge.choice, ProductAction::FreeDelays(rows) if rows[0].free[0].1 == 1)
+            && matches!(&edge.choice, ProductAction::FreeDelays(rows) if rows[0].free[0].1 == FreeDelay::Tick(1))
     });
     assert!(returns, "`B` delay 1 wins and returns to the initial state");
     let target: Vec<bool> = built.labels.iter().map(|labels| labels[0]).collect();
@@ -726,7 +811,7 @@ fn loop_witness_takes_the_end_component_exit() {
         .iter()
         .filter(|edge| {
             edge.from == start
-                && matches!(&edge.choice, ProductAction::FreeDelays(rows) if rows[0].free[0].1 == 2)
+                && matches!(&edge.choice, ProductAction::FreeDelays(rows) if rows[0].free[0].1 == FreeDelay::Tick(2))
         })
         .collect();
     assert_eq!(tie.len(), 2, "one edge per order of the tie");
@@ -821,7 +906,7 @@ fn rows_are_in_numeric_order_and_add_no_key_member() {
             .filter(|edge| {
                 edge.from == start
                     && matches!(&edge.choice, ProductAction::FreeDelays(rows)
-                        if rows[0].given[0].1 == given && rows[0].free[0].1 == free)
+                        if rows[0].given[0].1 == given && rows[0].free[0].1 == FreeDelay::Tick(free))
             })
             .fold(ratio(0, 1), |sum, edge| sum.add(&edge.probability))
     };
@@ -840,9 +925,14 @@ fn racer(world: &World, product: &ProbProduct, name: &str) -> ScheduledIdentity 
         .find_map(|edge| match &edge.choice {
             ProductAction::FreeDelays(rows) => rows
                 .iter()
-                .flat_map(|row| row.given.iter().chain(&row.free))
-                .find(|(identity, _)| short(world, &identity.operation) == name)
-                .map(|(identity, _)| identity.clone()),
+                .flat_map(|row| {
+                    row.given
+                        .iter()
+                        .map(|(id, _)| id)
+                        .chain(row.free.iter().map(|(id, _)| id))
+                })
+                .find(|identity| short(world, &identity.operation) == name)
+                .cloned(),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no racer {name}"))
@@ -1141,11 +1231,11 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
                     && rows[0].given.len() == 1
                     && rows[0].given[0].1 == 1
                     && rows[0].free.len() == 1
-                    && rows[0].free[0].1 == 2
+                    && rows[0].free[0].1 == FreeDelay::Tick(2)
                     && rows[1].given.len() == 1
                     && rows[1].given[0].1 == 3
                     && rows[1].free.len() == 1
-                    && rows[1].free[0].1 == 1
+                    && rows[1].free[0].1 == FreeDelay::Tick(1)
             }
             _ => false,
         }));
@@ -1269,7 +1359,7 @@ fn timed_detour_scheduler_tampering_is_refused() {
         scheduler(witness).remove(1);
     }));
     refusal(tampered(|witness| {
-        scheduler(witness)[0].free[0].1 = 4;
+        scheduler(witness)[0].free[0].1 = FreeDelay::Tick(4);
     }));
     refusal(tampered(|witness| {
         let schedule = { scheduler(witness)[0].free[0].0.clone() };
@@ -1350,7 +1440,7 @@ fn detour_witness_body_admits_and_its_variants_refuse() {
     removed.truncate(1);
     refuses(&race, removed, ProductActionRefusal::RowsMissing);
     let mut late = body;
-    late[1].free[0].1 = 4;
+    late[1].free[0].1 = FreeDelay::Tick(4);
     refuses(
         &race,
         late,
@@ -1567,7 +1657,11 @@ fn loop_witness_reaches_b_through_the_exit() {
         *rows
     );
     assert_eq!(rows[0].given[0].1, 2, "the end-component exit uses A at 2");
-    assert_eq!(rows[0].free[0].1, 2, "the end-component exit uses B at 2");
+    assert_eq!(
+        rows[0].free[0].1,
+        FreeDelay::Tick(2),
+        "the end-component exit uses B at 2"
+    );
 }
 
 /// FR-196-AC-14 (TC-631 step 12): each of the four `FreeDelays` actions over
@@ -1630,8 +1724,8 @@ fn free_delays_bodies_are_in_numeric_row_order_and_malformed_ones_refuse() {
                 bytes,
                 format!(
                     r#"["free-delays",[[[[{a},"9"]],[[{b},"{}"]]],[[[{a},"10"]],[[{b},"{}"]]]]]"#,
-                    first.free[0].1,
-                    second.free[0].1,
+                    tick(first.free[0].1),
+                    tick(second.free[0].1),
                     a = text(&a),
                     b = text(&b),
                 )
@@ -1648,7 +1742,7 @@ fn free_delays_bodies_are_in_numeric_row_order_and_malformed_ones_refuse() {
     // post-state with one elapsed amount, one merged step of mass `1/2 + 1/2`.
     let b_first = |rows: &[FreeDelayRow]| {
         rows.iter()
-            .find(|row| row.free[0].1 == 1)
+            .find(|row| row.free[0].1 == FreeDelay::Tick(1))
             .cloned()
             .expect("B at delay 1")
     };
@@ -1689,7 +1783,7 @@ fn free_delays_bodies_are_in_numeric_row_order_and_malformed_ones_refuse() {
         ProductActionRefusal::FreeIdentities { row: 1 },
     );
     let mut late = body;
-    late[0].free[0].1 = 3;
+    late[0].free[0].1 = FreeDelay::Tick(3);
     refuses(
         &race,
         late,

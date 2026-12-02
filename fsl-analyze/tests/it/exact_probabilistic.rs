@@ -12,7 +12,7 @@ use fsl_analyze::exact_probabilistic::{
     backward_induction, build_product, decide_bounded_event, decide_fair_long_run_mdp,
     decide_fair_reachability, decide_fair_reachability_threshold, free_delays_choice,
     maximal_fair_end_components, Accumulator, Amount, ExactProbLimits, ExtRational, FhObjective,
-    FhResult, FormulaState, FreeDelayRow, MeasurePhase, MonitorState, MonitorVerdict,
+    FhResult, FormulaState, FreeDelay, FreeDelayRow, MeasurePhase, MonitorState, MonitorVerdict,
     PredicateRole, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction,
     ProductKind, ProductRefusal, ProductRequest, ProductStop, UnboundedObjective, UnboundedOutcome,
     UndefinedRead,
@@ -121,7 +121,7 @@ fn free_delay_edge(
         from,
         choice: ProductAction::FreeDelays(vec![FreeDelayRow {
             given: vec![(draw.clone(), draw_delay)],
-            free: vec![(action.clone(), action_delay)],
+            free: vec![(action.clone(), FreeDelay::Tick(action_delay))],
         }]),
         action: Some(action.clone()),
         draw: None,
@@ -2244,8 +2244,10 @@ fn fair_freedelays_weak_minimum_and_component_projection() {
         };
         assert_eq!(row.given, vec![(draw.clone(), 1)]);
         match row.free.as_slice() {
-            [(identity, 1)] if identity == &go => go_probability = go_probability.add(&probability),
-            [(identity, 1)] if identity == &wait => {
+            [(identity, FreeDelay::Tick(1))] if identity == &go => {
+                go_probability = go_probability.add(&probability)
+            }
+            [(identity, FreeDelay::Tick(1))] if identity == &wait => {
                 wait_probability = wait_probability.add(&probability)
             }
             other => panic!("the row policy maps to go or wait: {other:?}"),
@@ -2347,11 +2349,11 @@ fn fair_freedelays_multirow_interval_projects_bounds_and_policy() {
         Some(ProductAction::FreeDelays(vec![
             FreeDelayRow {
                 given: vec![(draw.clone(), 1)],
-                free: vec![(go.clone(), 1)],
+                free: vec![(go.clone(), FreeDelay::Tick(1))],
             },
             FreeDelayRow {
                 given: vec![(draw, 3)],
-                free: vec![(go, 1)],
+                free: vec![(go, FreeDelay::Tick(1))],
             },
         ]))
     );
