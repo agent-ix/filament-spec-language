@@ -622,7 +622,7 @@ mod tests {
     #[test]
     fn general_native_law_closure_copies_actual_bounds_from_the_original_prefix() {
         let mut original = Dbm::universe(2);
-        let large = (BigInt::from(1u8) << 200usize) + 17;
+        let large = (BigInt::from(1u8) << 200usize) + BigInt::from(17u8);
         original.constrain(1, 0, Bound::lt(large.clone())).unwrap();
         let expected = original
             .closed_nonempty(|_| Ok::<_, ()>(()))
