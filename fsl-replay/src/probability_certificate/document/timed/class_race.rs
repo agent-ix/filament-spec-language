@@ -580,7 +580,7 @@ fn enumerate_classes(
 }
 
 #[implements("FR-204-AC-9", "FR-204-AC-11")]
-fn enumerate_classes_accounted(
+pub(super) fn enumerate_classes_accounted(
     instants: &[bool],
     sets: &[Vec<u32>],
     limit: usize,

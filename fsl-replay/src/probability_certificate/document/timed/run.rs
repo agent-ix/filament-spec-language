@@ -784,6 +784,27 @@ fn class_row_operations(
     if actual.model_ranked() != expected.model_ranked() {
         return Ok(None);
     }
+    if post
+        .monitor
+        .as_ref()
+        .and_then(|monitor| monitor.get(2))
+        .and_then(JsonValue::as_str)
+        == Some("censored")
+    {
+        let Some(elapsed) = from
+            .claim
+            .as_ref()
+            .map(|elapsed| elapsed.add(&step.elapsed))
+        else {
+            return Ok(None);
+        };
+        let within = rational_units(subject.bound, subject.grid)?;
+        return Ok((elapsed > within
+            && step.action.is_none()
+            && step.transition.is_none()
+            && step.draw.is_none())
+        .then_some(Operations::None));
+    }
     let tied = draws
         .into_iter()
         .filter(|(_, class)| *class == least)

@@ -6,9 +6,11 @@ use super::super::region::CheckerRegion;
 use super::super::*;
 use super::Query;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
+use fsl_eval::simulation::model::DelayClass;
 use ix_trace_rs::{implements, string_edge};
 
 pub(in crate::probability_certificate::document) mod long_run;
+mod mixed;
 
 type Error = ProbabilityDocumentError;
 type Distribution = Vec<(usize, Rational)>;
@@ -25,7 +27,10 @@ fn objective(
         (fsl_semantics::check::ProbScheduler::Every, false) => ProbabilityObjective::Minimum,
         (fsl_semantics::check::ProbScheduler::Every, true) => ProbabilityObjective::Maximum,
         (fsl_semantics::check::ProbScheduler::Workload(_), _)
-            if graph.actions.iter().all(|actions| actions.len() <= 1) =>
+            if graph
+                .actions
+                .iter()
+                .all(|actions| !mixed::residual_choice(actions)) =>
         {
             ProbabilityObjective::Workload
         }
@@ -64,6 +69,7 @@ struct Action {
     positive_targets: BTreeSet<usize>,
 }
 
+#[derive(Clone)]
 struct Network {
     positions: Vec<Position>,
     keys: Vec<ProbabilityProductKey>,
@@ -79,7 +85,7 @@ struct Context<'a, 'm, 's> {
     binding: Option<filament_exact::ObjectReference>,
     scale: u64,
     route: TimedProbabilityRoute,
-    given: bool,
+    delays: DelayClass,
     caps: Vec<u64>,
     window: u64,
     threshold: u64,
@@ -110,7 +116,8 @@ pub(in super::super) fn eligible(
         && matches!(
             super::super::admission::delays_of(system, claim),
             Ok(fsl_eval::simulation::model::DelayClass::Free
-                | fsl_eval::simulation::model::DelayClass::Given)
+                | fsl_eval::simulation::model::DelayClass::Given
+                | fsl_eval::simulation::model::DelayClass::Mixed)
         )
 }
 
@@ -219,7 +226,7 @@ impl Context<'_, '_, '_> {
     #[implements("FR-877-AC-10")]
     fn caps_for(&self, phase: Measure, source: bool) -> Vec<u64> {
         let mut caps = self.caps.clone();
-        if source && !self.given {
+        if source && self.delays != DelayClass::Given {
             caps.push(2);
         } else if phase != Measure::Inactive {
             caps.push(self.window.saturating_add(1));
@@ -360,7 +367,7 @@ impl Context<'_, '_, '_> {
             ]),
             scale: self.scale,
             clocks,
-            claim_clocks: if source && self.given {
+            claim_clocks: if source && self.delays == DelayClass::Given {
                 Vec::new()
             } else {
                 vec![if source {
@@ -547,8 +554,9 @@ impl Context<'_, '_, '_> {
         "FR-877-AC-17"
     )]
     fn enumerate(&mut self, source: bool, locks: &BTreeSet<Vec<u8>>) -> Result<Network, Error> {
-        if self.given {
-            return self.enumerate_given(source, locks);
+        match self.delays {
+            DelayClass::Given => return self.enumerate_given(source, locks),
+            DelayClass::Free | DelayClass::Mixed => {}
         }
         let initial = self.timed.initial();
         let [initial] = initial.as_slice() else {
@@ -601,7 +609,61 @@ impl Context<'_, '_, '_> {
                 .to_vec();
             let concrete =
                 TimedState::new(current.state.clone(), ClockValuation::new(model_values));
-            if source {
+            if source && self.delays == DelayClass::Mixed {
+                let progress = current
+                    .region
+                    .places()
+                    .last()
+                    .copied()
+                    .ok_or(Error::Malformed)?;
+                if current.tail {
+                    self.push(
+                        &mut graph,
+                        at,
+                        Action {
+                            name: ProductAction::UnitDelay,
+                            edges: vec![(at, one())],
+                            tick: true,
+                            aliases: Vec::new(),
+                            positive_targets: BTreeSet::new(),
+                        },
+                    )?;
+                    at += 1;
+                    continue;
+                }
+                let crossed = match progress {
+                    ClockPlace::Integer(value) => value >= 1,
+                    ClockPlace::Open { integer, .. } => integer >= 1,
+                    ClockPlace::Saturated => true,
+                };
+                if crossed {
+                    let next = Position {
+                        region: current.region.reset(self.caps.len(), 0),
+                        ..current.clone()
+                    };
+                    let target = self.admit(&mut graph, &mut indices, next, source)?;
+                    self.push(
+                        &mut graph,
+                        at,
+                        Action {
+                            name: ProductAction::TerminalStutter,
+                            edges: vec![(target, one())],
+                            tick: true,
+                            aliases: Vec::new(),
+                            positive_targets: BTreeSet::new(),
+                        },
+                    )?;
+                    at += 1;
+                    continue;
+                }
+            }
+            if self.delays == DelayClass::Mixed
+                && self.expand_mixed(&mut graph, &mut indices, at, source, locks)?
+            {
+                at += 1;
+                continue;
+            }
+            if source && self.delays == DelayClass::Free {
                 let last = *current.region.places().last().ok_or(Error::Malformed)?;
                 if last != ClockPlace::Integer(0) {
                     let next = Position {
@@ -1407,6 +1469,9 @@ fn source_locks(
     ctx: &mut Context<'_, '_, '_>,
     source: &Network,
 ) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let evaluated = mixed::evaluation(ctx, source)?;
+    let source = evaluated.as_ref();
+    let public = mixed::public_states(source);
     let all = (0..source.positions.len()).collect::<BTreeSet<_>>();
     let adjacency = source
         .actions
@@ -1449,7 +1514,9 @@ fn source_locks(
     }
     let mut locks = BTreeSet::new();
     for (at, position) in source.positions.iter().enumerate() {
-        if (ctx.given || position.region.places().last() == Some(&ClockPlace::Integer(0)))
+        if public.contains(&at)
+            && (ctx.delays == DelayClass::Given
+                || position.region.places().last() == Some(&ClockPlace::Integer(0)))
             && !divergent.contains(&at)
         {
             locks.insert(ctx.model_projection(position)?);
@@ -1471,7 +1538,7 @@ fn inactive_stay(
     {
         return Ok(false);
     }
-    if ctx.route == TimedProbabilityRoute::Digital || ctx.given {
+    if ctx.route == TimedProbabilityRoute::Digital || ctx.delays == DelayClass::Given {
         // Every such internal edge advances a whole base unit. Mixing all
         // internal actions in this finite MEC visits it infinitely often.
         return Ok(members.iter().any(|at| {
@@ -1534,10 +1601,11 @@ fn inactive_stay(
         }
         winning = reached;
     }
-    if !winning
-        .iter()
-        .any(|at| source.positions[*at].region.places().last() == Some(&ClockPlace::Integer(0)))
-    {
+    let public = mixed::public_states(source);
+    if !winning.iter().any(|at| {
+        public.contains(at)
+            && source.positions[*at].region.places().last() == Some(&ClockPlace::Integer(0))
+    }) {
         return Ok(false);
     }
     // Construct the finite controller. Before the target, select a fully
@@ -1674,6 +1742,11 @@ fn quotient(
     graph: &Network,
     source: &Network,
 ) -> Result<Quotient, Error> {
+    let public_len = graph.positions.len();
+    let evaluated_graph = mixed::evaluation(ctx, graph)?;
+    let evaluated_source = mixed::evaluation(ctx, source)?;
+    let graph = evaluated_graph.as_ref();
+    let source = evaluated_source.as_ref();
     let components = mecs(
         ctx,
         graph,
@@ -1781,6 +1854,10 @@ fn quotient(
         return Err(Error::Unsupported);
     }
     let initial = of[0];
+    for node in &mut nodes {
+        node.members.retain(|member| *member < public_len);
+    }
+    of.truncate(public_len);
     Ok(Quotient { nodes, of, initial })
 }
 
@@ -1930,8 +2007,7 @@ fn build<'a, 'm, 's>(
         time_units(compared, scale).ok_or(Error::Unsupported)?
     };
     let binding = claim_binding(system, claim)?.map(|b| b.reference);
-    let given = super::super::admission::delays_of(system, claim)?
-        == fsl_eval::simulation::model::DelayClass::Given;
+    let delays = super::super::admission::delays_of(system, claim)?;
     let mut ctx = Context {
         system,
         timed,
@@ -1940,7 +2016,7 @@ fn build<'a, 'm, 's>(
         binding,
         scale,
         route,
-        given,
+        delays,
         caps,
         window,
         threshold,
@@ -2070,6 +2146,7 @@ pub(super) fn check(
         }
         ctx.scalar(&reduced[at])?;
     }
+    mixed::private_values(&mut ctx, &q, &mut reduced, maximum)?;
     for (at, node) in q.nodes.iter().enumerate() {
         ctx.work(node.choices.len())?;
         let expected = if let Some(reward) = &node.reward {
@@ -2126,12 +2203,16 @@ pub(super) fn check(
             }
             let mut next = BTreeSet::new();
             for at in layer {
-                for action in &graph.actions[at] {
-                    if ctx.expected(&action.edges, &full_values)? == full_values[at] {
-                        for (to, p) in &action.edges {
-                            if !p.is_zero() && reached.insert(*to) {
-                                next.insert(*to);
-                            }
+                for selected in mixed::attaining_actions(
+                    &mut ctx,
+                    &graph.actions[at],
+                    &full_values,
+                    maximum,
+                    &full_values[at],
+                )? {
+                    for (to, p) in &graph.actions[at][selected].edges {
+                        if !p.is_zero() && reached.insert(*to) {
+                            next.insert(*to);
                         }
                     }
                 }
@@ -2250,6 +2331,9 @@ pub(in super::super) fn replay_subsystem(
         || witness.initial.reached_by() != graph.positions[0].state.reached_by()
     {
         return Err(WitnessError::Refused);
+    }
+    if ctx.delays == DelayClass::Mixed {
+        return mixed::replay_policy(&mut ctx, &graph, &q, witness, &document, maximum);
     }
     let key_indices = graph
         .keys
@@ -2463,6 +2547,13 @@ fn finite_scheduler<'a>(
         if graph.rewards[owner].is_some() {
             return Err(WError::Refused);
         }
+        if ctx.delays == DelayClass::Mixed {
+            mixed::selected_action(ctx, &graph.actions[owner], action)?;
+            if scheduler.insert(owner, action).is_some() {
+                return Err(WError::Refused);
+            }
+            continue;
+        }
         let kind = match ctx.claim.scheduler {
             fsl_semantics::check::ProbScheduler::Every => matches!(
                 action,
@@ -2547,7 +2638,7 @@ pub(super) fn replay_paths(
         &mut meter,
         &mut storage,
     )?;
-    if ctx.given {
+    if ctx.delays == DelayClass::Given {
         return Ok(Replay::Parity);
     }
     let keys = graph
@@ -2576,6 +2667,9 @@ pub(super) fn replay_paths(
         || witness.initial.reached_by() != initial.discrete().reached_by()
     {
         return Ok(Replay::Parity);
+    }
+    if ctx.delays == DelayClass::Mixed {
+        return mixed::replay_paths(&mut ctx, &graph, witness, &scheduler);
     }
     let first = Thread {
         timed: initial,
