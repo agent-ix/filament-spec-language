@@ -1302,6 +1302,7 @@ fn dependency_positions_are_deterministic_and_component_context_aware() {
             key.clone(),
             vec![("test/z-owner".into(), 4), ("test/a-owner".into(), 2)],
         )]),
+        graphs: std::collections::BTreeMap::new(),
     };
     assert_eq!(
         foreign.position(&key, None),
@@ -1463,6 +1464,7 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
             operand,
             vec![("test/dependency".into(), 0)],
         )]),
+        graphs: std::collections::BTreeMap::new(),
     };
     let refusal = write_index_segments(
         IndexSegmentInput {

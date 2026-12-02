@@ -4179,8 +4179,8 @@ fn equality_producer_emission_rows_excluding(
             // A Boolean function body can also carry claim and declaration
             // occurrences at this same node and source location. Equality
             // producer identity belongs to its expression occurrence only.
-            let Some(occurrences) = occurrences_by_location
-                .get(&(application.clone(), expression_location.clone()))
+            let Some(occurrences) =
+                occurrences_by_location.get(&(application.clone(), expression_location.clone()))
             else {
                 return Err(EmitRefusal::MissingEqualityIdentityContext {
                     application: application.clone(),
@@ -4201,8 +4201,7 @@ fn equality_producer_emission_rows_excluding(
                 checked_node.clone(),
                 occurrence.role.clone(),
                 occurrence.ordinal,
-            ))
-            else {
+            )) else {
                 return Err(EmitRefusal::MissingEqualityIdentityContext {
                     application: application.clone(),
                 });
@@ -7561,10 +7560,30 @@ fn replace_term_data_node(
     changes: &[(CheckedNodeId, CheckedNodeId)],
     mut use_budget: Option<&mut UseEmissionBudget<'_>>,
 ) -> Result<(), EmitRefusal> {
-    use filament_contract_model::{
-        CheckedBodyLocationOrigin, CheckedResolvedEqualityUnitForm as UnitForm,
-    };
-    let fix = |id: &mut CheckedNodeId| {
+    if let Some(budget) = use_budget.as_deref_mut() {
+        use fsl_semantics::check::SourceUseBudget;
+        use use_locations::UseProducerBudget;
+        for (index, row) in data.use_locations.iter().flatten().enumerate() {
+            let locus = fsl_semantics::check::SourceUseLocus::OutputRow(index);
+            for _ in changes {
+                budget.charge(
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    1,
+                    locus,
+                )?;
+            }
+            for id in [&row.application, &row.root.declaration] {
+                let mut current = id.clone();
+                for (old, new) in changes {
+                    if current == *old {
+                        budget.node_copy(new, locus)?;
+                        current = new.clone();
+                    }
+                }
+            }
+        }
+    }
+    map_term_data_node_ids(data, |id| {
         // Preserve the old sequential-replacement semantics while walking
         // the sidecar only once for this rekey pass.
         for (old, new) in changes {
@@ -7573,6 +7592,7 @@ fn replace_term_data_node(
             }
         }
     });
+    Ok(())
 }
 
 /// Rewrite checked-term node ids by structural-key lookup, visiting the
@@ -7660,31 +7680,11 @@ fn map_term_data_node_ids(
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &mut row.location.origin;
         fix(function);
     }
-    for (index, row) in data.use_locations.iter_mut().flatten().enumerate() {
-        let locus = fsl_semantics::check::SourceUseLocus::OutputRow(index);
-        use fsl_semantics::check::SourceUseBudget;
-        use use_locations::UseProducerBudget;
-        if let Some(budget) = use_budget.as_deref_mut() {
-            for _ in changes {
-                budget.charge(
-                    filament_contract_model::NativeJoinChargeKind::Work,
-                    1,
-                    locus,
-                )?;
-            }
-        }
+    for row in data.use_locations.iter_mut().flatten() {
         for id in [&mut row.application, &mut row.root.declaration] {
-            for (old, new) in changes {
-                if id == old {
-                    if let Some(budget) = use_budget.as_deref_mut() {
-                        budget.node_copy(new, locus)?;
-                    }
-                    *id = new.clone();
-                }
-            }
+            fix(id);
         }
     }
-    Ok(())
 }
 
 /// Replace producer-local temporary timed identities with their structural
@@ -7794,12 +7794,10 @@ fn apply_renames(
         ));
     }
     let keyed_changes = keyed_node_replacements(&changes);
-    for (old, new) in changes {
+    for (old, new) in &changes {
         substitutions.push((
-            keys.key(&old)
-                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
-            keys.key(&new)
-                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+            keys.key(old).map_err(|_| EmitRefusal::SourceMapInvariant)?,
+            keys.key(new).map_err(|_| EmitRefusal::SourceMapInvariant)?,
         ));
     }
     for node in nodes.iter_mut() {
@@ -7811,7 +7809,11 @@ fn apply_renames(
         }
     }
     if let Some(data) = term_data.as_mut() {
-        replace_term_data_node(data, &keyed_changes, use_budget.as_deref_mut())?;
+        if let Some(budget) = use_budget.as_deref_mut() {
+            replace_term_data_node(data, &changes, Some(budget))?;
+        } else {
+            replace_term_data_nodes_by_key(data, &keyed_changes);
+        }
     }
     Ok(())
 }
@@ -7970,17 +7972,15 @@ fn with_keyed_operands(
     let path = id
         .path
         .iter()
-        .map(|segment| {
-            match segment {
-                Segment::Node(operand) => match mapped_node_id(operand, changes) {
-                    Some(replacement) => {
-                        changed = true;
-                        Segment::Node(std::sync::Arc::new(replacement))
-                    }
-                    None => segment.clone(),
-                },
-                other => other.clone(),
-            }
+        .map(|segment| match segment {
+            Segment::Node(operand) => match mapped_node_id(operand, changes) {
+                Some(replacement) => {
+                    changed = true;
+                    Segment::Node(std::sync::Arc::new(replacement))
+                }
+                None => segment.clone(),
+            },
+            other => other.clone(),
         })
         .collect();
     changed.then(|| CheckedNodeId {
@@ -9062,20 +9062,6 @@ pub(crate) fn emitted_document_nodes(
     .map(|(_, nodes)| nodes)
 }
 
-/// The checked timed models `source` times. Two units may bind one model
-/// alias to two packages (FR-480 "Selections and imports"), so a time
-/// source names its models through the model node, never the alias.
-#[cfg(test)]
-pub(crate) fn timed_models_of<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
-    source: &'g fsl_semantics::check::ModelTimeSource,
-) -> impl Iterator<Item = &'g fsl_semantics::check::TimedModel> {
-    graph
-        .timed_models()
-        .iter()
-        .filter(move |timed| timed.is_timed_by(source))
-}
-
 /// [`emit_package_inner`], also returning the typed graph nodes with
 /// document-held operand indices when `keep_nodes` is set (empty otherwise).
 /// The emission itself never holds them: a caller that reads typed nodes
@@ -9119,8 +9105,10 @@ fn emit_package_nodes(
     }
     let graph = package.graph();
     let source_keys = source_declaration_key_rewrites(graph)?;
-    let mut timed_models_by_source: BTreeMap<(String, NodeKey), Vec<&fsl_semantics::check::TimedModel>> =
-        BTreeMap::new();
+    let mut timed_models_by_source: BTreeMap<
+        (String, NodeKey),
+        Vec<&fsl_semantics::check::TimedModel>,
+    > = BTreeMap::new();
     for timed in graph.timed_models() {
         timed_models_by_source
             .entry((timed.model().to_owned(), timed.model_node().clone()))
@@ -11855,9 +11843,7 @@ fn claim_name_rows(
     // location, so each carries its name and region.
     let mut located: BTreeMap<Location, Vec<(&str, fsl_foundation::Span)>> = BTreeMap::new();
     for (occurrence, name, span) in &sites {
-        if let Some(location) =
-            graph.occurrence(occurrence.node().clone(), occurrence.origin())
-        {
+        if let Some(location) = graph.occurrence(occurrence.node().clone(), occurrence.origin()) {
             located
                 .entry(location.clone())
                 .or_default()
@@ -11944,8 +11930,7 @@ fn claim_name_rows(
         });
         Ok(())
     };
-    let mut named: BTreeSet<(CheckedNodeId, CheckedOccurrence)> =
-        BTreeSet::new();
+    let mut named: BTreeSet<(CheckedNodeId, CheckedOccurrence)> = BTreeSet::new();
     for composition in graph.compositions() {
         let declaration = producer_node_ids
             .get(composition.node())
