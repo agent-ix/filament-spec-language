@@ -424,6 +424,11 @@ fuzz-request_intake:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" request_intake -- -max_total_time=$(FUZZ_SECONDS)
 
+.PHONY: fuzz-protocol_source
+fuzz-protocol_source:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" protocol_source -- -max_total_time=$(FUZZ_SECONDS)
+
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
 # retain their existing behavior; this ordering belongs to the aggregate gate.
