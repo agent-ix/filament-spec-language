@@ -787,8 +787,8 @@ fn a_workload_alone_makes_a_mean_time_infinite() {
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
 }
 
-/// FR-921 independently derives target nonreachability for the close-window
-/// and multiple-free-delay product shapes.
+/// The all-free infinity control remains independently checked. A digital
+/// document cannot certify the mixed close-window subject.
 #[trace("TC-2490", "FR-204-AC-24", "FR-921-AC-7")]
 #[test]
 fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
@@ -950,8 +950,8 @@ fn a_workload_infinity_with_a_reachable_free_delay_target_is_not_certified() {
 }
 
 /// FR-204-AC-24: over a mixed subject (`send` given, `toggle` free) a
-/// reachable target keeps a finite, scheduler-dependent mean, so the
-/// workload `MeanTime` is not decided and settles no terminal verdict.
+/// reachable target keeps a finite, scheduler-dependent mean, so it needs
+/// the unbuilt priced mixed-region process and emits no numeric result.
 #[trace("TC-639", "FR-204-AC-24")]
 #[test]
 fn a_finite_workload_mean_time_over_mixed_delays_stays_incomplete() {
@@ -980,8 +980,8 @@ fn a_workload_infinity_with_racing_free_delays_and_no_target_is_certified() {
     is_certified_infinite(&world, "MeanTime");
 }
 
-/// FR-204-AC-24: the checker proves the target unreachable for every
-/// scheduler-chosen free delay before accepting infinity.
+/// An infinite value does not exempt a mixed subject from its required
+/// region process.
 #[trace("TC-639", "FR-204-AC-24")]
 #[trace("TC-2490", "FR-921-AC-7")]
 #[test]

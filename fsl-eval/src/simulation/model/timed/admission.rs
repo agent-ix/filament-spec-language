@@ -13,11 +13,8 @@
 use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
-/// Whether `claim` is an expected elapsed time under a workload, the one
-/// claim shape a mixed subject keeps on the product route (ADR-038
-/// "Workload-resolved infinite mean time", FR-204-AC-24). Both sides call this
-/// one function so the exemption cannot drift between producer and checker;
-/// every other condition each side still reads for itself.
+/// Whether `claim` is an expected elapsed time under a workload. Both sides
+/// read this profile fact through one function; it grants no route exemption.
 #[implements("FR-204-AC-24")]
 pub fn workload_mean_time(claim: &CheckedProbabilisticClaim) -> bool {
     matches!(claim.form(), ProbForm::MeanTime { .. })
@@ -730,7 +727,7 @@ mod tests {
         );
         assert_eq!(
             en5_route(closed(DelayClass::Mixed, F::NestedWindow, Origin), never),
-            Ok(RouteChoice::NotBuilt(RegionCause::MixedDelays))
+            Ok(RouteChoice::Region)
         );
         assert_eq!(
             en5_admission(strict(closed(
