@@ -4850,7 +4850,7 @@ impl PackageDeclarations {
 
     #[implements("FR-091-AC-44")]
     #[implements("FR-104-AC-15")]
-    #[implements("FR-276-AC-2", "FR-569-AC-11", "FR-531-AC-65")]
+    #[implements("FR-276-AC-2", "FR-569-AC-11", "FR-531-AC-65", "FSpec-FR-322-AC-52")]
     fn assemble_with_execution_points_and_cancel_and_owners(
         package_name: String,
         unit: ParsedUnit,

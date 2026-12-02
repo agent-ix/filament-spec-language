@@ -3372,7 +3372,7 @@ impl<'a> Lowering<'a> {
     /// the population `declaration`, keyed by its declaration key alone (no
     /// member type, no maximum, no clause). Every read of one population
     /// lowers to this one node.
-    #[implements("FR-391-AC-6", "FR-569-AC-11", "FR-531-AC-65")]
+    #[implements("FR-391-AC-6", "FR-569-AC-11", "FR-531-AC-65", "FSpec-FR-322-AC-51")]
     pub(super) fn population_reference_node(
         &mut self,
         declaration: &DeclarationKey,
