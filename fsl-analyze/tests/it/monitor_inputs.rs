@@ -1234,7 +1234,7 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
         .expect("the package is supplied")
         .truncate(1);
     let mut another = world.documents.packages.clone();
-    another.insert(identity, document(true));
+    another.insert(identity, document(true).into());
     for (name, packages) in [
         ("missing", missing),
         ("truncated", truncated),
