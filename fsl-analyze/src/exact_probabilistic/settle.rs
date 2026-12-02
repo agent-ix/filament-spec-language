@@ -285,6 +285,7 @@ mod tests {
             accumulator: None,
             pending: None,
             certificate_state: None,
+            activation_binding: None,
         };
         let second = super::super::ProbKey {
             binding: None,
@@ -293,6 +294,7 @@ mod tests {
             accumulator: None,
             pending: None,
             certificate_state: None,
+            activation_binding: None,
         };
         let identities = vec![
             first.digital_cycle_identity(),

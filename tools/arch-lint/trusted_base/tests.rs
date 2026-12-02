@@ -1309,7 +1309,7 @@ fn a_changed_table_is_named() {
         .replace("`timed/explore.rs`", "`timed/search.rs`")
         .replace("| module, except S-9 |", "| module |")
         .replace("| S-3 | Shared semantics |", "| S-3 | Producer object |")
-        .replace("| R-62 |", "| R-63 |")
+        .replace("| R-63 |", "| R-64 |")
         .replace("`FiniteTracePopulation`", "`FiniteTrace`")
         .replace(
             "`num_integer`, `num_traits` | whole crate |",
@@ -1330,8 +1330,8 @@ fn a_changed_table_is_named() {
         "class \"Checker code\": the data has timed/explore.rs, FR-1051 does not",
         "base row B-7 exceptions: the data has S-9, FR-1051 does not",
         "exception row S-3: rule \"Producer object\" is not the data's \"Shared semantics\"",
-        "routes: FR-1051 has R-63, the data does not",
-        "routes: the data has R-62, FR-1051 does not",
+        "routes: FR-1051 has R-64, the data does not",
+        "routes: the data has R-63, FR-1051 does not",
         "producer-built types: FR-1051 has FiniteTrace, the data does not",
         "producer-built types: the data has FiniteTracePopulation, FR-1051 does not",
         "base row B-4: extent \"type items\" is not the data's WholeCrate",

@@ -5552,8 +5552,12 @@ mod time_window_exact {
 
     const W1: &str =
         "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
+    const STEPS_12: &str =
+        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]";
     const STEPS_5: &str =
         "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
+
+    mod time_window_f3;
 
     fn request(
         world: &crate::timed_world::World,
@@ -5828,20 +5832,84 @@ mod time_window_exact {
         assert_eq!(exact_settled(&leaky(STEPS_5)), refuted(ratio(1, 4)));
     }
 
-    /// FR-204-AC-28: a window of total weight 0 has no value, and the item
-    /// settles `unsupported`, `not-yet-implemented`, with no value (pending
-    /// QSL-3683).
-    #[trace("TC-709", "FR-204-AC-28")]
+    /// FSpec FR-407-AC-28 and FR-204-AC-28: over `[0 ms, 1 ms]` the window is
+    /// the position of `phase = 0` at stamp 0 alone, and `send` (no declared
+    /// cost, so 0) leaves it, so the weighted fraction is `0/0`: undefined, a
+    /// division by zero. Every run reads it, so the claim evaluates undefined
+    /// at a state of mass 1 and settles `refuted` (FR-411 "Undefined
+    /// evaluation"), with an undefined path of mass 1 at the fraction's value.
+    #[trace("TC-709", "FR-204-AC-28", "FSpec-FR-407-AC-28")]
     #[test]
-    fn exact_zero_weight_window_is_not_decided() {
-        assert_eq!(
-            exact_settled(&send(
-                10,
-                "reward cost on M::Call::reply = 3;\n",
-                "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
-            )),
-            ("unsupported/not-yet-implemented".to_owned(), None)
+    fn exact_zero_weight_window_refutes_as_undefined() {
+        let world = send(
+            10,
+            "reward cost on M::Call::reply = 3;\n",
+            "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
         );
+        let record = settle(&world);
+        let terminal = record.terminal().expect("a refutation, not a typed stop");
+        assert_eq!(terminal.value(), &TerminalValue::Refuted);
+        let undefined = record
+            .probabilistic_counterexample
+            .as_ref()
+            .and_then(|token| token.undefined())
+            .expect("the undefined evidence");
+        assert_eq!(
+            undefined.evaluation.site.locus,
+            UndefinedLocus::FractionValue
+        );
+        assert!(matches!(
+            undefined.evaluation.cause,
+            UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+        ));
+        // One path reaches the read, and every run takes it: mass 1.
+        assert_eq!(undefined.path.paths.len(), 1);
+        assert_eq!(
+            record
+                .probabilistic_counterexample
+                .as_ref()
+                .and_then(|token| token.mass().cloned()),
+            Some(ratio(1, 1))
+        );
+    }
+
+    /// FSpec FR-407-AC-28 and FR-204-AC-28: the undefined-window replay
+    /// compares the site's clock valuation with the final product key's own
+    /// live clocks, not only its timestamp. The honest witness reproduces; one
+    /// with a forged clock valuation under the true timestamp is refused as
+    /// parity.
+    #[trace("TC-709", "FR-204-AC-28", "FSpec-FR-407-AC-28")]
+    #[test]
+    fn undefined_window_replay_rejects_a_forged_clock_valuation() {
+        let world = send(
+            10,
+            "reward cost on M::Call::reply = 3;\n",
+            "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
+        );
+        let record = settle(&world);
+        let undefined = record
+            .probabilistic_counterexample
+            .as_ref()
+            .and_then(|token| token.undefined())
+            .expect("the undefined evidence");
+        let subject = world.checker();
+        let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+        assert!(matches!(
+            subject.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new()),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ));
+        let mut forged = undefined.clone();
+        let point = forged
+            .evaluation
+            .site
+            .time
+            .as_mut()
+            .expect("the undefined site records its time");
+        point.clocks.push(ratio(7, 1));
+        assert!(matches!(
+            subject.replay_undefined(&forged.path.item, &forged, &limits, &Cancel::new()),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
+        ));
     }
 
     /// AC-27's `Send` with `reply` taking `reply` (a `discrete` support, or,
@@ -5879,7 +5947,96 @@ mod time_window_exact {
         )
     }
 
-    /// FR-204-AC-37: under a workload with a free delay, and on the region
+    /// FR-204-AC-54: over AC-27's `Send` with free delays under `Even`, the
+    /// workload names the identity and the scheduler the delay of `send`
+    /// (within or past the window), so the value is the minimum for `>=` and
+    /// the maximum for `<=`. Hand values: with `send` within 5 ms the window
+    /// holds phase 1 and `reply` leaves it at cost 3, `t/T = 3/4`; with `send`
+    /// past 5 ms the window holds phase 0 only (`send` costs 1), `t = 0`,
+    /// `T = 1`: 0. Within 12 ms `reply` completes in time (2 steps, payoff 1)
+    /// or is censored (payoff 0).
+    #[trace("TC-709", "FR-204-AC-54")]
+    #[test]
+    fn exact_free_delay_window_rows_settle_under_a_workload() {
+        let rows = [
+            (W1, "<= 0.25", "<= 0.25", refuted(ratio(3, 4))),
+            (W1, "<= 0.25", ">= 0.25", refuted(ratio(0, 1))),
+            (W1, "<= 0.25", "<= 0.8", proved(ratio(3, 4))),
+            (STEPS_12, ">= 0.5", ">= 0.5", refuted(ratio(0, 1))),
+            // A refuted event reads `1 - m`, `m` the replayed mass of the violating
+            // paths: the scheduler that makes `reply` land in time gives them
+            // mass 1, so the event probability is 1 and the helper reads 0.
+            (STEPS_12, ">= 0.5", "<= 0.5", refuted(ratio(0, 1))),
+        ];
+        for (claim, from, to, expected) in rows {
+            let claim = if claim.ends_with(from) {
+                format!("{}{to}", &claim[..claim.len() - from.len()])
+            } else {
+                claim.replace(from, to)
+            };
+            assert_eq!(
+                exact_settled(&send_under(None, "", "Even", &claim)),
+                expected,
+                "{claim}"
+            );
+        }
+        // The `<= 0.8` proof's FR-920 document states the workload maximum, the
+        // separate checker accepts it, and it refuses the same document with
+        // the certified value forged.
+        let claim = format!("{}<= 0.8", &W1[..W1.len() - "<= 0.25".len()]);
+        let world = send_under(None, "", "Even", &claim);
+        let record = settle(&world);
+        let terminal = record.terminal().expect("a proof");
+        let bytes = terminal
+            .exact_certificate_document()
+            .expect("a retained document")
+            .to_vec();
+        let document: Json = serde_json::from_slice(&bytes).expect("canonical JSON");
+        assert_eq!(document["objective"]["optimization"], "workload-maximum");
+        let probe = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Probe")
+            .expect("claim");
+        let identity = fsl_analyze::analyze::claim_identity(probe).expect("identity");
+        let limits = fsl_replay::ProbabilityDocumentLimits {
+            bytes: 1 << 20,
+            storage_bytes: 1 << 22,
+            states: 4096,
+            edges: 65_536,
+            scalar_bits: 1 << 20,
+            accounting: crate::timed_world::METER,
+        };
+        let check = |bytes: &[u8]| {
+            world.checker().check_document(
+                world.package.graph().probabilistic_model().claims(),
+                &identity,
+                bytes,
+                limits,
+                &Cancel::new(),
+            )
+        };
+        assert!(
+            matches!(
+                check(&bytes),
+                Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+            ),
+            "the honest document is accepted"
+        );
+        let text = String::from_utf8(bytes).expect("UTF-8 JSON");
+        let forged = text.replacen("\"numerator\":\"3\"", "\"numerator\":\"1\"", 1);
+        assert_ne!(forged, text, "the document names the value 3/4");
+        assert!(
+            !matches!(
+                check(forged.as_bytes()),
+                Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+            ),
+            "a forged value is not accepted"
+        );
+    }
+
+    /// FR-204-AC-37: on the region
     /// route under a workload and under every scheduler, the window claim
     /// stops typed, with no value (pending QSL-3683).
     #[trace("TC-709", "FR-204-AC-37")]
@@ -5896,9 +6053,12 @@ mod time_window_exact {
             pending,
             "region route under every scheduler"
         );
+        // Free delays under a workload are decided (FR-204-AC-54): the
+        // scheduler delays `send` within the window, so the fraction is 3/4,
+        // above 0.25.
         assert_eq!(
             exact_settled(&send_under(None, "", "Even", W1)),
-            pending,
+            ("refuted".to_owned(), Some(ratio(3, 4))),
             "free delays"
         );
         assert_eq!(

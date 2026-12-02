@@ -341,6 +341,9 @@ pub enum ProductAction {
     Identity(Schedule),
     /// `["post-state",product_key]`: the complete canonical target key.
     PostState(ProbabilityProductKey),
+    /// `["reset"]`: the conditional-reading reset process returns to its
+    /// initial product key.
+    Reset,
     /// `["terminal-stutter"]`.
     TerminalStutter,
     /// `["delay"]`: the ordinary running unit delay.
@@ -414,6 +417,7 @@ impl ProductAction {
                 key = read_document(product_key.as_bytes()).ok_or(ProductActionError::Canonical)?;
                 View::PostState(key.root())
             }
+            Self::Reset => View::Tag("reset"),
             Self::TerminalStutter => View::Tag("terminal-stutter"),
             Self::UnitDelay => View::Tag("delay"),
             Self::EnterIdleDelay => View::Tag("enter-idle-delay"),
@@ -452,6 +456,7 @@ impl ProductAction {
         Ok(match (tag, members) {
             ("identity", [schedule]) => Self::Identity(Schedule::from_node(*schedule)?),
             ("post-state", [key]) => Self::PostState(product_key(*key)?),
+            ("reset", []) => Self::Reset,
             ("terminal-stutter", []) => Self::TerminalStutter,
             ("delay", []) => Self::UnitDelay,
             ("enter-idle-delay", []) => Self::EnterIdleDelay,
