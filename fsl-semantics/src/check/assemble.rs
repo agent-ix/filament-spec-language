@@ -2726,7 +2726,7 @@ enum MappedFrame<'a> {
     Map {
         map: &'a MapTypeRecord,
         multiplicity: Multiplicity,
-        key: Option<ValueType>,
+        key: Option<Box<ValueType>>,
         bound: Option<CardinalityBound>,
         awaiting_key: bool,
     },
@@ -2894,7 +2894,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                         return Ok(Entered::Open(MappedFrame::Map {
                             map,
                             multiplicity,
-                            key: Some(ValueType::String),
+                            key: Some(Box::new(ValueType::String)),
                             bound,
                             awaiting_key: false,
                         }));
@@ -2984,7 +2984,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                 ..
             } => {
                 let key_type = match key {
-                    Some(key) => key,
+                    Some(key) => *key,
                     None => take(0),
                 };
                 let values = take(last);

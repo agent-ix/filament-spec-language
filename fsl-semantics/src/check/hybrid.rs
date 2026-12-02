@@ -561,11 +561,7 @@ impl<'a> Fold for CopyTerm<'a> {
             HybridTerm::Logic(op, ..) => HybridTerm::Logic(*op, operand(), operand()),
             HybridTerm::Conditional(..) => HybridTerm::Conditional(operand(), operand(), operand()),
             HybridTerm::Call(function, _) => {
-                let mut arguments = Vec::new();
-                while let Some(argument) = next.next() {
-                    arguments.push(argument);
-                }
-                HybridTerm::Call(function.clone(), arguments)
+                HybridTerm::Call(*function, next.collect())
             }
             HybridTerm::Variable(_)
             | HybridTerm::ActivationVariable(_)
