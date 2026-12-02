@@ -1740,12 +1740,18 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
          pre RefusedWork using v on M::Call::work { narrow(self.phase + 1) >= 0 }\n\
          urgent Prompt M::Call::work;",
     );
-    let world = world_holding(
+    let world = try_world_of_mode(
         rpc_document(true),
         "",
         &body,
-        json!({"phase": {"integer": "2"}}),
-    );
+        json!([{
+            "key": "c",
+            "type": ident("Call"),
+            "fields": initial_fields(json!({"phase": {"integer": "2"}})),
+        }]),
+        CheckMode::Kernel,
+    )
+    .unwrap_or_else(|refusals| panic!("the timed unit checks: {refusals:?}"));
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed model");
     let initial = timed.initial().remove(0);
