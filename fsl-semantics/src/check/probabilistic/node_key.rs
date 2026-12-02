@@ -566,8 +566,8 @@ impl<'a> Fold for Spell<'_, 'a> {
     }
 }
 
-#[implements("FR-356-AC-8")]
 impl Drop for Statement {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // An aggregate nests as deep as its source: drop the members from an
         // explicit stack, not one native frame per level.

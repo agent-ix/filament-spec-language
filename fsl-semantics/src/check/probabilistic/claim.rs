@@ -206,8 +206,8 @@ impl ClaimClockPart {
     }
 }
 
-#[implements("FR-356-AC-8")]
 impl Drop for CheckedPredicate {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         // A clock part's data predicate is itself a predicate with clock
         // parts: drop the nest from an explicit stack, not one native frame

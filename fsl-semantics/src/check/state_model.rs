@@ -41,48 +41,48 @@ impl StateModelRefusal {
         FamilyKind::StateModel
     }
 
+    /// The one decision table of this refusal: the code and cause tag it
+    /// decides itself, or `None` to take the wrapped cause's own.
+    fn decided(&self) -> Option<(fsl_foundation::diagnostic::Code, &'static str)> {
+        use fsl_foundation::diagnostic::Code;
+        match (&self.cause, self.absent_dereferenced_model_field) {
+            (CheckCause::UnknownField { .. }, true) => {
+                Some((Code::MissingDeclaration, "missing-name"))
+            }
+            (CheckCause::UnknownField { .. }, false) => Some((Code::IllTyped, "type-mismatch")),
+            _ => None,
+        }
+    }
+
     /// The diagnostic code for the wrapped cause and its owning model field.
     #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     pub fn code(&self) -> fsl_foundation::diagnostic::Code {
-        match (&self.cause, self.absent_dereferenced_model_field) {
-            (CheckCause::UnknownField { .. }, true) => {
-                fsl_foundation::diagnostic::Code::MissingDeclaration
-            }
-            (CheckCause::UnknownField { .. }, false) => fsl_foundation::diagnostic::Code::IllTyped,
-            (cause, _) => cause.code(),
-        }
+        self.decided().map_or_else(|| self.cause.code(), |(code, _)| code)
     }
 
     /// One hand-over of [`CheckCause::code`]: the wrapped cause, or the code
     /// this refusal decides itself.
     pub(super) fn code_step(&self) -> super::refusal::Step<'_, fsl_foundation::diagnostic::Code> {
         use super::refusal::Step;
-        use fsl_foundation::diagnostic::Code;
-        match (&self.cause, self.absent_dereferenced_model_field) {
-            (CheckCause::UnknownField { .. }, true) => Step::Done(Code::MissingDeclaration),
-            (CheckCause::UnknownField { .. }, false) => Step::Done(Code::IllTyped),
-            (cause, _) => Step::Next(cause),
+        match self.decided() {
+            Some((code, _)) => Step::Done(code),
+            None => Step::Next(&self.cause),
         }
     }
 
     /// One hand-over of [`CheckCause::cause`].
     pub(super) fn cause_step(&self) -> super::refusal::TagStep<'_> {
         use super::refusal::TagStep;
-        match (&self.cause, self.absent_dereferenced_model_field) {
-            (CheckCause::UnknownField { .. }, true) => TagStep::Done(Some("missing-name")),
-            (CheckCause::UnknownField { .. }, false) => TagStep::Done(Some("type-mismatch")),
-            (cause, _) => TagStep::Next(cause),
+        match self.decided() {
+            Some((_, tag)) => TagStep::Done(Some(tag)),
+            None => TagStep::Next(&self.cause),
         }
     }
 
     /// The diagnostic cause tag, when this refusal has one.
     #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     pub fn cause_tag(&self) -> Option<&'static str> {
-        match (&self.cause, self.absent_dereferenced_model_field) {
-            (CheckCause::UnknownField { .. }, true) => Some("missing-name"),
-            (CheckCause::UnknownField { .. }, false) => Some("type-mismatch"),
-            (cause, _) => cause.cause(),
-        }
+        self.decided().map_or_else(|| self.cause.cause(), |(_, tag)| Some(tag))
     }
 
     /// The published code and cause, attributed only when rendered.

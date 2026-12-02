@@ -4014,8 +4014,8 @@ impl<T: Hollow> Edge<T> {
     }
 }
 
-#[implements("FR-356-AC-8")]
 impl<T: Hollow> Drop for Edge<T> {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.hollow_payload(&mut pending);
