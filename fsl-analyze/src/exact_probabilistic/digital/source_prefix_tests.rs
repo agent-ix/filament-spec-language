@@ -311,15 +311,16 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
     )));
     let mut values = Vec::new();
     for value in 0_u64..64 {
-        Builder::reserve_source_capacity(Some(&admission), &mut values, 1)
-            .expect("geometric requested layouts fit the original cumulative bound");
+        Builder::reserve_source_capacity(Some(&admission), &mut values, 1).unwrap_or_else(|_| {
+            panic!("geometric requested layouts fit the original cumulative bound")
+        });
         values.push(value);
     }
     assert_eq!(values, (0_u64..64).collect::<Vec<_>>());
     drop(admission);
     assert!(storage > 11 && storage <= 4096);
     let mut legacy: Vec<u64> = Vec::new();
-    Builder::reserve_source_capacity(None, &mut legacy, 64).unwrap();
+    assert!(Builder::reserve_source_capacity(None, &mut legacy, 64).is_ok());
     assert_eq!(
         legacy.capacity(),
         0,
@@ -350,7 +351,9 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
     let (model, clocks) = initial.into_parts();
     let state = DState {
         model,
-        clocks: builder.digital(&clocks).unwrap(),
+        clocks: builder
+            .digital(&clocks)
+            .unwrap_or_else(|_| panic!("the source clocks are representable")),
         corner: None,
         deadline: Some(0),
         tail: Tail::Running,
@@ -358,7 +361,9 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
         residual: None,
         window: None,
     };
-    let key = builder.key_of(&state, 0, None, None).unwrap();
+    let key = builder
+        .key_of(&state, 0, None, None)
+        .unwrap_or_else(|_| panic!("the source state has a canonical key"));
     let target = Target {
         key,
         state,
