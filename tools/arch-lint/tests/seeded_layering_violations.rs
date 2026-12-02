@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Exercise FR-059's runtime policy against real path-only Cargo workspaces.
+
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use ix_trace_rs::trace;
+
+const POLICY: &str = r#"
+version = 1
+external = []
+governed_prefixes = ["fsl-"]
+[[packages]]
+name = "lower"
+layer = "F"
+core = true
+normal = []
+dev = ["upper"]
+build = []
+[[packages]]
+name = "upper"
+layer = "3"
+core = false
+normal = ["lower"]
+dev = []
+build = []
+"#;
+
+fn write(root: &Path, path: &str, contents: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+fn fixture() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lower\", \"upper\"]\nresolver = \"2\"\n",
+    );
+    for name in ["lower", "upper"] {
+        write(
+            dir.path(),
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        );
+        write(dir.path(), &format!("{name}/src/lib.rs"), "");
+    }
+    write(dir.path(), "spec/architecture/layering.toml", POLICY);
+    dir
+}
+
+fn edge(root: &Path, from: &str, table: &str, target: &str, declaration: &str) {
+    let path = root.join(format!("{from}/Cargo.toml"));
+    let manifest = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        format!("{manifest}\n[{table}]\n{target} = {declaration}\n"),
+    )
+    .unwrap();
+}
+
+fn run(root: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_arch-lint"))
+        .args(["layering", "--fsl"])
+        .arg(root)
+        .output()
+        .unwrap()
+}
+
+fn assert_result(output: Output, code: i32, message: &str) {
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(code), "{text}");
+    assert!(text.contains(message), "expected {message:?}: {text}");
+}
+
+#[trace("FR-059-AC-12")]
+#[test]
+fn editing_the_runtime_policy_changes_the_real_manifest_verdict() {
+    let dir = fixture();
+    edge(
+        dir.path(),
+        "upper",
+        "dependencies",
+        "lower",
+        "{ path = \"../lower\" }",
+    );
+    assert_result(run(dir.path()), 0, "PASS");
+    let edited = POLICY.replace("normal = [\"lower\"]", "normal = []");
+    write(dir.path(), "spec/architecture/layering.toml", &edited);
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> lower: forbidden normal dependency",
+    );
+    write(dir.path(), "spec/architecture/layering.toml", POLICY);
+    assert_result(run(dir.path()), 0, "PASS");
+}
+
+#[trace("FR-059-AC-12", "FR-059-AC-15")]
+#[test]
+fn dev_only_edges_cannot_be_used_as_normal_or_build_dependencies() {
+    for (table, code, message) in [
+        ("dev-dependencies", 0, "PASS"),
+        (
+            "dependencies",
+            1,
+            "lower -> upper: forbidden normal dependency",
+        ),
+        (
+            "build-dependencies",
+            1,
+            "lower -> upper: forbidden build dependency",
+        ),
+    ] {
+        let dir = fixture();
+        edge(
+            dir.path(),
+            "lower",
+            table,
+            "upper",
+            "{ path = \"../upper\" }",
+        );
+        assert_result(run(dir.path()), code, message);
+    }
+}
+
+#[trace("FR-059-AC-15")]
+#[test]
+fn optional_target_specific_and_renamed_dependencies_are_not_hidden() {
+    for (table, alias, declaration) in [
+        (
+            "dependencies",
+            "upper",
+            "{ path = \"../upper\", optional = true }",
+        ),
+        (
+            "target.'cfg(target_os = \"none\")'.dependencies",
+            "upper",
+            "{ path = \"../upper\" }",
+        ),
+        (
+            "dependencies",
+            "disguised",
+            "{ package = \"upper\", path = \"../upper\", optional = true }",
+        ),
+    ] {
+        let dir = fixture();
+        edge(dir.path(), "lower", table, alias, declaration);
+        assert_result(
+            run(dir.path()),
+            1,
+            "lower -> upper: forbidden normal dependency",
+        );
+    }
+}
+
+#[trace("FR-059-AC-13")]
+#[test]
+fn invalid_or_missing_policies_fail_instead_of_skipping_the_check() {
+    for (policy, message) in [
+        (
+            POLICY.replace("version = 1", "version = 2"),
+            "unknown layering policy version 2",
+        ),
+        (
+            format!("unexpected = true\n{POLICY}"),
+            "unknown field `unexpected`",
+        ),
+        (
+            POLICY.replace("name = \"upper\"", "name = \"lower\""),
+            "duplicate or empty package rule lower",
+        ),
+        (
+            POLICY.replace("normal = [\"lower\"]", "normal = [\"lower\", \"lower\"]"),
+            "duplicate normal policy edge lower",
+        ),
+        (
+            POLICY.replace("normal = [\"lower\"]", "normal = [\"missing\"]"),
+            "unknown normal policy target missing",
+        ),
+    ] {
+        let dir = fixture();
+        write(dir.path(), "spec/architecture/layering.toml", &policy);
+        assert_result(run(dir.path()), 2, message);
+    }
+    let dir = fixture();
+    fs::remove_file(dir.path().join("spec/architecture/layering.toml")).unwrap();
+    assert_result(run(dir.path()), 3, "layering.toml");
+}
+
+#[trace("FR-059-AC-14")]
+#[test]
+fn policy_coverage_is_exact_for_the_workspace_members() {
+    let dir = fixture();
+    let missing = POLICY
+        .split("[[packages]]")
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("[[packages]]")
+        .replace("dev = [\"upper\"]", "dev = []");
+    write(dir.path(), "spec/architecture/layering.toml", &missing);
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper: workspace package has no layering policy",
+    );
+    write(dir.path(), "spec/architecture/layering.toml", &format!("{POLICY}\n[[packages]]\nname = \"absent\"\nlayer = \"tool\"\ncore = false\nnormal = []\ndev = []\nbuild = []\n"));
+    assert_result(
+        run(dir.path()),
+        1,
+        "absent: policy package is not a workspace member",
+    );
+    write(dir.path(), "spec/architecture/layering.toml", POLICY);
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lower\", \"upper\", \"new-layer\"]\nresolver = \"2\"\n",
+    );
+    write(
+        dir.path(),
+        "new-layer/Cargo.toml",
+        "[package]\nname = \"new-layer\"\nversion = \"0.1.0\"\n",
+    );
+    write(dir.path(), "new-layer/src/lib.rs", "");
+    assert_result(
+        run(dir.path()),
+        1,
+        "new-layer: workspace package has no layering policy",
+    );
+}
+
+#[trace("FR-059-AC-12")]
+#[test]
+fn exact_tables_reject_additions_and_missing_dependencies() {
+    let dir = fixture();
+    let exact = format!("{POLICY}\nexact_normal = [\"lower\"]\n");
+    write(dir.path(), "spec/architecture/layering.toml", &exact);
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> lower: required exact normal dependency missing",
+    );
+    edge(
+        dir.path(),
+        "upper",
+        "dependencies",
+        "lower",
+        "{ path = \"../lower\" }",
+    );
+    assert_result(run(dir.path()), 0, "PASS");
+    let exact = format!("{POLICY}\nexact_normal = []\n");
+    write(dir.path(), "spec/architecture/layering.toml", &exact);
+    assert_result(
+        run(dir.path()),
+        1,
+        "upper -> lower: normal dependency outside exact policy",
+    );
+}

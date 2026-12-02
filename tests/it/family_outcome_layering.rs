@@ -15,17 +15,13 @@ use ix_trace_rs::trace;
 
 const CORE_TYPES: [&str; 3] = ["FamilyOutcome", "FamilyResult", "EvalOutcome"];
 
-const QUALIFIED_CORE_CRATES: [&str; 9] = [
-    "fsl-foundation",
-    "fsl-cst",
-    "fsl-source",
-    "fsl-forms",
-    "fsl-semantics",
-    "fsl-package",
-    "fsl-route",
-    "fsl-eval",
-    "fsl-replay",
-];
+fn qualified_core_crates() -> Vec<String> {
+    arch_lint::layering::Policy::load(&workspace_root())
+        .expect("valid repository layering policy")
+        .core_crates()
+        .map(str::to_owned)
+        .collect()
+}
 
 /// The family cause types, which the `check` core holds only through
 /// `CatalogCoded`/`UndefinedCoded`.
@@ -260,350 +256,26 @@ fn workspace_dependencies() -> Vec<PackageDependencies> {
         .collect()
 }
 
-/// Step 4 of TC-390, step 3 of TC-386 and TC-398's crate edges: each crate
-/// below layer 3 depends only on the workspace crates below it, in its
-/// `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]` alike
-/// (a build dependency on a higher layer or on this crate fails as a normal
-/// one does). `fsl-semantics`
-/// (layer 3) names exactly `fsl-forms` and `fsl-foundation` among
-/// the workspace crates in `[dependencies]`, never `fsl-cst`; production
-/// model intake reaches S1 through `fsl-forms::cst`'s non-re-exporting
-/// wrapper, and its `[dev-dependencies]` may name `fsl-cst` for tests that
-/// exercise S1 directly (FR-091-AC-20) and `fsl-proptest-policy` for property
-/// tests (ADR-011 X-6), and only
-/// `model::intake` names its FCD dependencies. `filament-exact` and
-/// `filament-semantic-value` are external git dependencies of their own
-/// repositories, so no workspace check reaches them; `fsl-foundation` may name `filament-exact`,
-/// `fsl-cst` may name
-/// `fsl-foundation` and `filament-exact`, and `fsl-forms` names exactly
-/// `ix-trace-rs`, `fsl-cst`, `fsl-foundation`, `filament-exact`,
-/// `filament-semantic-value` and `filament-walk` in `[dependencies]` (ADR-011
-/// §6.1). `fsl-package` (layer 4)
-/// names exactly `fsl-foundation`, `fsl-semantics`, `filament-exact` and
-/// `filament-semantic-value` among the workspace crates in `[dependencies]`; its
-/// `[dev-dependencies]` may also name the lower layers `fsl-forms` and
-/// `fsl-cst` (the FR-091 S1-to-S4 round trip). `fsl-route` (layer R)
-/// names exactly `fsl-foundation`, `fsl-semantics` and `thiserror`
-/// in `[dependencies]`, has no `[build-dependencies]`, and its
-/// `[dev-dependencies]` may also name layer K's `filament-exact`. `fsl-eval` (layer
-/// 5) names exactly `fsl-foundation`, `fsl-package`,
-/// `fsl-semantics`, `filament-exact`, `filament-semantic-value` and `thiserror` in
-/// `[dependencies]`, has no `[build-dependencies]`, and its `[dev-dependencies]` may also name the lower layers
-/// `fsl-forms` and `fsl-cst` (FR-091-AC-13's call of a function compiled
-/// from source; `serde_json` moved here too, once its one shipped
-/// caller -- the deleted v2 function-package codec -- was deleted). The leaf
-/// `fsl-proptest-policy` (QSL-2054; it depends on `proptest` alone) may be a
-/// dev-dependency of `fsl-foundation`, `fsl-cst`, `fsl-semantics` and `fsl-eval`
-/// for tests only (ADR-011 X-6); `fsl-cst` also names
-/// itself there for its own `test-support` feature. Every other
-/// workspace crate, `fsl-source` and this crate included, is refused. Cargo already
-/// refuses a normal-dependency cycle back to this crate, but accepts a
-/// dev-dependency one, so the dev table is checked here.
-#[trace(
-    "FR-090-AC-9",
-    "TC-390",
-    "FR-090-AC-5",
-    "TC-386",
-    "FR-091-AC-11",
-    "TC-398",
-    "FR-068-AC-3",
-    "TC-172"
-)]
+/// Crate direction and exact dependency tables are checked by
+/// `make arch-lint-layering`, using spec/architecture/layering.toml.
+/// This test retains the source-boundary and canonical-encoder checks.
+#[trace("FR-090-AC-5", "FR-090-AC-9", "FR-091-AC-11")]
 #[test]
-fn no_crate_below_layer_three_depends_on_the_check_core() {
+fn model_intake_and_identity_encoding_stay_in_the_check_core() {
     let packages = workspace_dependencies();
-    let workspace_crates: Vec<&str> = packages
+    let semantics = packages
         .iter()
-        .map(|package| package.name.as_str())
-        .collect();
-    for required in [
-        "filament-spec-language",
-        "fsl-source",
-        "fsl-cst",
-        "fsl-forms",
-        "fsl-semantics",
-        "fsl-package",
-        "fsl-route",
-        "fsl-eval",
-    ] {
-        assert!(
-            workspace_crates.contains(&required),
-            "cargo metadata lists no {required}: {workspace_crates:?}"
-        );
-    }
-    for (crate_name, allowed, dev_only) in [
-        (
-            "fsl-foundation",
-            &["filament-exact"][..],
-            &["fsl-proptest-policy"][..],
-        ),
-        (
-            "fsl-cst",
-            &["fsl-foundation", "filament-exact"][..],
-            &["fsl-cst", "fsl-proptest-policy"][..],
-        ),
-        (
-            "fsl-forms",
-            &[
-                "filament-exact",
-                "filament-semantic-value",
-                "filament-walk",
-                "fsl-cst",
-                "fsl-foundation",
-                "ix-trace-rs",
-            ][..],
-            &[][..],
-        ),
-        (
-            "fsl-semantics",
-            &["fsl-forms", "fsl-foundation"][..],
-            &["fsl-cst", "fsl-proptest-policy"][..],
-        ),
-        (
-            "fsl-package",
-            &[
-                "fsl-foundation",
-                "fsl-semantics",
-                "filament-exact",
-                "filament-semantic-value",
-            ][..],
-            &["fsl-cst", "fsl-forms"][..],
-        ),
-        (
-            "fsl-route",
-            &["fsl-foundation", "fsl-semantics"][..],
-            &["filament-exact"][..],
-        ),
-        (
-            "fsl-eval",
-            &[
-                "fsl-foundation",
-                "fsl-package",
-                "fsl-semantics",
-                "filament-exact",
-                "filament-semantic-value",
-            ][..],
-            &["fsl-cst", "fsl-forms", "fsl-proptest-policy"][..],
-        ),
-    ] {
-        let package = packages
-            .iter()
-            .find(|package| package.name == crate_name)
-            .unwrap_or_else(|| panic!("cargo metadata lists no {crate_name}"));
-        assert!(
-            !package.normal.is_empty(),
-            "{crate_name} lists no dependency"
-        );
-        if crate_name == "fsl-forms" {
-            // Layer 2's "Depends on" cell names the four layer crates, so
-            // its `[dependencies]` are exactly those plus `ix-trace-rs`
-            // (ADR-012 section 9), which owns the `#[string_edge]` marker and
-            // is exempt from the layer order (FR-064): a zero-cost attribute
-            // `xtask string-edge` reads, not a semantic dependency.
-            let mut normal: Vec<&str> = package.normal.iter().map(String::as_str).collect();
-            normal.sort_unstable();
-            assert_eq!(normal, allowed, "{crate_name}'s [dependencies]");
-        }
-        if crate_name == "fsl-semantics" {
-            // Layer 3: its workspace-crate `[dependencies]` are
-            // exactly layers 2 and F (K and SV are external) -- no `fsl-cst` (layer 1) and no
-            // root crate. Its other entries are third-party crates and the
-            // FCD crates, which `fcd_is_named_by_model_intake_only` below
-            // confines to `model::intake`.
-            let mut workspace_normal: Vec<&str> = package
-                .normal
-                .iter()
-                .map(String::as_str)
-                .filter(|dependency| workspace_crates.contains(dependency))
-                .collect();
-            workspace_normal.sort_unstable();
-            assert_eq!(workspace_normal, allowed, "{crate_name}'s [dependencies]");
-            assert!(
-                !package
-                    .normal
-                    .iter()
-                    .any(|dependency| dependency == "fsl-cst"),
-                "{crate_name} depends on layer-1 fsl-cst"
-            );
-            fcd_is_named_by_model_intake_only(&package.normal);
-            // ADR-013 §2, ADR-013:113: shipped code encodes identities
-            // through `quire-canonical`; `sha2` is no dependency of this
-            // crate, so no shipped module can hash on its own.
-            assert!(
-                package
-                    .normal
-                    .iter()
-                    .any(|dependency| dependency == "quire-canonical"),
-                "{crate_name} does not depend on quire-canonical"
-            );
-            assert!(
-                !package.normal.iter().any(|dependency| dependency == "sha2"),
-                "{crate_name} has a normal dependency on sha2"
-            );
-        }
-        if crate_name == "fsl-package" {
-            // Layer 4: "3, F, K; `filament-contract-model` for the v2
-            // wire contract" (ADR-011 X-7). The whole shipped table
-            // is fixed: layer 3, F, K (the kernel occurrence `Origin` the
-            // I2 reader keys the v2 source map by, ADR-013 O-07),
-            // the v2 wire contract, `quire-canonical` (ADR-013 §2's one
-            // RFC 8785 encoder, for the `package_id` preimage),
-            // and `thiserror`; `serde` deserializes semantic wire values
-            // built by layer 3. The wire contract, canonical encoder,
-            // `filament-exact` and `thiserror` are optional, enabled by `std`
-            // (NFR-015). `serde_json` is optional too, enabled by `std`: the
-            // hybrid reader reads a typed application operation through its
-            // public `Serialize` form.
-            // `ix-trace-rs`
-            // (ADR-012 section 9) owns the `#[string_edge]` marker and is
-            // exempt from the layer order below (FR-064): it is a
-            // zero-cost attribute `xtask string-edge` reads, not a semantic
-            // dependency.
-            let mut normal: Vec<&str> = package.normal.iter().map(String::as_str).collect();
-            normal.sort_unstable();
-            assert_eq!(
-                normal,
-                [
-                    "filament-checked",
-                    "filament-contract-model",
-                    "filament-exact",
-                    "filament-semantic-value",
-                    "fsl-foundation",
-                    "fsl-semantics",
-                    "ix-trace-rs",
-                    "quire-canonical",
-                    "serde",
-                    "serde_json",
-                    "thiserror"
-                ],
-                "{crate_name}'s [dependencies]"
-            );
-        }
-        if crate_name == "fsl-eval" {
-            // Layer 5: "4, 3, F, C, E, SV, K". The whole shipped table is
-            // fixed: those layer crates, `thiserror` for its error types,
-            // and `quire-canonical`/`serde`/`serde_json` for the FR-101 simulation state
-            // key and the pinned sampler's draw preimage (ADR-011
-            // X-8). `ix-trace-rs` (ADR-012 section 9) owns the
-            // `#[string_edge]` marker and is exempt from the layer order
-            // below (FR-064). X-8 / FR-861 adds `filament-observation` as
-            // the observation-authority owner. ADR-011 section 6.1 excludes
-            // third-party crates from layer edges; `sha2` and
-            // `unicode-normalization` are explicit members of this exact table.
-            let mut normal: Vec<&str> = package.normal.iter().map(String::as_str).collect();
-            normal.sort_unstable();
-            assert_eq!(
-                normal,
-                [
-                    "filament-checked",
-                    "filament-eval",
-                    "filament-exact",
-                    "filament-observation",
-                    "filament-semantic-value",
-                    "fsl-foundation",
-                    "fsl-package",
-                    "fsl-semantics",
-                    "ix-trace-rs",
-                    "quire-canonical",
-                    "serde",
-                    "serde_json",
-                    "sha2",
-                    "thiserror",
-                    "unicode-normalization"
-                ],
-                "{crate_name}'s [dependencies]"
-            );
-            assert!(
-                package.build.is_empty(),
-                "{crate_name}'s [build-dependencies]: {:?}",
-                package.build
-            );
-        }
-        if crate_name == "fsl-route" {
-            // Layer R (ADR-011 §6.1 row "4, 3, F, SV, K"): `route` names
-            // layer 3's `Capability`, F's `CatalogCode` and
-            // `MemoryModelName` (FR-226),
-            // SV's `PropertyForm` for the FR-124 deadlock-freedom item, and
-            // `thiserror` for `RegistrationRefusal`, `ix-trace-rs` for the
-            // required FR-064 string-edge marker, and C's `DeclarationKey`
-            // (`filament-checked`, X-9) for the population a request's symmetry
-            // declaration names (FR-159), `filament-exact`'s `NodeKey` for the
-            // structural node identity a request names; nothing of layer 4,
-            // K or the root crate. The whole `[dependencies]` table is checked, so a
-            // planted third-party crate fails it too.
-            let mut normal: Vec<&str> = package.normal.iter().map(String::as_str).collect();
-            normal.sort_unstable();
-            assert_eq!(
-                normal,
-                [
-                    "filament-checked",
-                    "filament-exact",
-                    "filament-semantic-value",
-                    "fsl-foundation",
-                    "fsl-semantics",
-                    "ix-trace-rs",
-                    "thiserror"
-                ],
-                "{crate_name}'s [dependencies]"
-            );
-            assert!(
-                package.build.is_empty(),
-                "{crate_name}'s [build-dependencies]: {:?}",
-                package.build
-            );
-        }
-        for (kind, dependencies, extra) in [
-            ("normal", &package.normal, &[][..]),
-            ("dev", &package.dev, dev_only),
-            ("build", &package.build, &[][..]),
-        ] {
-            for dependency in dependencies {
-                assert!(
-                    !workspace_crates.contains(&dependency.as_str())
-                        || allowed.contains(&dependency.as_str())
-                        || extra.contains(&dependency.as_str()),
-                    "{crate_name} has a {kind} dependency on workspace crate {dependency}"
-                );
-            }
-        }
-    }
-    // ADR-011 §7.1: no shipped root-crate module calls `route`,
-    // so the root crate names `fsl-route` as a dev dependency only. This
-    // line comes out when a shipped caller (the T-13 driver) makes the
-    // normal edge real.
-    let root = packages
+        .find(|package| package.name == "fsl-semantics")
+        .expect("workspace includes fsl-semantics");
+    fcd_is_named_by_model_intake_only(&semantics.normal);
+    assert!(semantics
+        .normal
         .iter()
-        .find(|package| package.name == "filament-spec-language")
-        .expect("cargo metadata lists the root crate");
-    for (kind, dependencies) in [("normal", &root.normal), ("build", &root.build)] {
-        assert!(
-            !dependencies
-                .iter()
-                .any(|dependency| dependency == "fsl-route"),
-            "the root crate has a {kind} dependency on fsl-route; it is a dev dependency only"
-        );
-    }
-    assert!(
-        root.dev.iter().any(|dependency| dependency == "fsl-route"),
-        "the root crate's tests name fsl-route through a dev dependency"
-    );
-    // No shipped root-crate module evaluates temporal evidence: the root
-    // crate names `fsl-eval` as a dev dependency only.
-    assert!(
-        !root
-            .normal
-            .iter()
-            .any(|dependency| dependency == "fsl-eval"),
-        "the root crate has a normal dependency on fsl-eval; it is a dev dependency only"
-    );
-    assert!(
-        root.dev.iter().any(|dependency| dependency == "fsl-eval"),
-        "the root crate's tests drive the temporal evidence call through a dev dependency"
-    );
-    assert!(
-        !root.build.iter().any(|dependency| dependency == "fsl-eval"),
-        "no build script evaluates temporal evidence"
-    );
+        .any(|dependency| dependency == "quire-canonical"));
+    assert!(!semantics
+        .normal
+        .iter()
+        .any(|dependency| dependency == "sha2"));
 }
 
 /// The FCD crates `fsl-semantics` depends on are named by
@@ -752,7 +424,10 @@ fn no_core_crate_depends_on_fsl_analyze() {
         packages.iter().any(|package| package.name == "fsl-analyze"),
         "cargo metadata lists no fsl-analyze"
     );
-    for core in QUALIFIED_CORE_CRATES.into_iter().chain(["arch-lint"]) {
+    for core in qualified_core_crates()
+        .into_iter()
+        .chain(["arch-lint".to_owned()])
+    {
         let package = packages
             .iter()
             .find(|package| package.name == core)
@@ -967,7 +642,7 @@ fn command_intake_is_a_non_core_leaf_consumer() {
         .normal
         .iter()
         .any(|name| name == "filament-spec-language"));
-    for core in QUALIFIED_CORE_CRATES {
+    for core in qualified_core_crates() {
         let package = packages
             .iter()
             .find(|package| package.name == core)

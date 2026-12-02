@@ -12,8 +12,9 @@
 #![forbid(unsafe_code)]
 
 mod api_surface;
-mod error;
+use arch_lint::error;
 mod metadata;
+use arch_lint::layering;
 mod qualified_core;
 mod recursion_scan;
 mod reference_base;
@@ -35,6 +36,7 @@ fn usage() -> Error {
         Code::Usage,
         "arch-lint direction --fsl <path> --ir <path> --rt <path> --cg <path>\n\
          arch-lint api-surface --fsl <path> [--cg <path> | --fsl-only]\n\
+         arch-lint layering --fsl <path>\n\
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
          arch-lint recursion-scan --fsl <path>",
@@ -259,8 +261,10 @@ fn run_qualified_core(mut args: Vec<String>) -> Result<(String, bool)> {
     if !args.is_empty() {
         return Err(usage());
     }
-    let direction = qualified_core::check_direction(&qualified_core::workspace_graph(&fsl)?)?;
-    let ambient = qualified_core::scan_ambient(&fsl)?;
+    let policy = layering::Policy::load(&fsl)?;
+    let direction =
+        qualified_core::check_direction(&qualified_core::workspace_graph(&fsl)?, &policy)?;
+    let ambient = qualified_core::scan_ambient(&fsl, &policy)?;
     let (mut report, mut passed) = qualified_core::report(&fsl, &direction, &ambient);
     let reference = reference_base::scan(&fsl)?;
     if reference.is_empty() {
@@ -303,6 +307,14 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     match mode.as_str() {
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
+        "layering" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            layering::run(&root)
+        }
         "qualified-core" => run_qualified_core(args),
         "trusted-base" => run_trusted_base(args),
         "recursion-scan" => {

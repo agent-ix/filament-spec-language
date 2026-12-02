@@ -698,269 +698,45 @@ its own repository, agent-ix/filament-driver.
 
 ### 6.1 Target layers
 
-The "Depends on" column is an exhaustive allow-list. A module may depend on a
-listed lower layer, or on a module earlier in its own layer's order. Every
-other edge is forbidden. The column is the exhaustive allow-list of first-party layer edges; an external third-party crate is not a layer edge and this column does not govern it (for example, `filament-driver` uses `serde_json` to read FR-331 manifest bytes as data, ADR-013 T-7), except that a cell that restricts its external crates with "only" or "without `std`" (SV, WG) is exhaustive for that crate; a per-crate exact dependency table in a layering test is a stricter gate that governs where it exists. The result is acyclic. #226 owns the drift gate that
-enforces it; before #226, §3's interim rule applies.
+The authoritative crate dependency allow-lists, layer assignments and
+qualified-core membership are in [layering.toml](../architecture/layering.toml),
+checked by `make arch-lint-layering` (FR-059-AC-12 to AC-15). This section
+records module ownership, order and rationale. Crate edges are changed in the
+policy, including exact tables and dev-only exceptions; an unclassified workspace
+package fails the check. Module ordering within a crate remains as stated here.
+The third-party dependencies outside an exact table are outside the layer graph.
 
 | Layer | Modules, in order | Stage | Depends on |
 |---|---|---|---|
-| K | `filament-exact` crate: the AD-016 Shared-type row as amended by QC-15, QC-21 and QC-22 (TK-10; ADR-013 §8) (`Value`, `ValueType`, `Outcome`, `Refusal`, `Undefined`, `BoundViolation`, `CardinalityBound`, `BoundedInteger`, `NodeKey`, `EffectiveId`, `UniverseId`, `ObjectId`, `UnitId`, `VariantId`, `MemberId`, `PopulationId`, `Origin`/`Location`, `ChargePoint`, `Meter`, `Incomplete`) and the scalar and collection operations over them | foundation | none in the ecosystem |
-| SV | `filament-semantic-value` crate: the shared `no_std` semantic-value leaf. It holds `semantic_node` (the `invalid_semantic_graph` refusal vocabulary, the `check_terms` term check, the node-id preimage member `CanonicalNodeId` and the shared `IDENTITY_LIMITS`), `stop` (the `Stop` early-exit carrier), `quantity` (FR-142 quantities, the `UnitTable`/`UnitScope` over kernel `UnitId`s and the quantity operations) and `unit`'s runtime half (`Dimension`, `Unit`, `UnitEdge`, the checked `DimensionNode`/`UnitNode`, `UnitGraph`'s topology and lookups, `CompoundUnit` and its `compound_unit_id`, `InvalidCompoundUnit`), `enumeration`'s runtime half (the structural `EnumDeclaration`, `EnumValue`, `EnumMemberIndex`, `compare_enum`), `definition` (the `SelectionRefusalCode` and the `invalid_package` `PackageRefusal` vocabulary), `declaration` (the FR-143 registry `TypeEnvironment`/`ObjectTypeDeclaration`, record and tuple construction, and the FR-149 checked equality), `containment` (the FR-143 `ValueGraph`), `checking` (`CheckMode`, `CheckingLimits` and the `DEFAULT_CHECKING_*` defaults), `location` (the expression `ExpressionOwner` and `ExpressionLocation`, FR-273), `call` (the argument-admission `InputRefusal`, with its catalog code string and cause tag, and the `wrong_snapshot` cause `WrongSnapshotCause` that checking and evaluation both raise, X-15), `loss` (`ValueLoss`, `LocatedLoss`), `catalog` (the ADR-013 O-16/O-17 catalog vocabulary every stage's cause maps into: `Category`, `CatalogCode`, `CatalogCoded`, `UndefinedCoded`, `UndefinedRecord`, `UndefinedReason` and `InternalFault`, X-14) and `supplied_stop` (the FR-277 supplied-value stop records `CallFailure` carries, X-14) | runtime semantic values and the call-surface vocabulary that S3 checking, S6a evaluation and a backend share | K; `quire-canonical`, `serde` and `thiserror`, each without `std` |
-| W | `filament-walk` crate (external, `agent-ix/filament-walk`): the shared `no_std` walker toolkit (ADR-030 FR-356): an explicit heap stack of typed frames with enter and exit callbacks, Kani-verified, with no features | walk traversal for every stage | none: `core` and `alloc` only |
-| C | `filament-checked` crate (external, in `agent-ix/filament-eval`): the shared checked-term leaf (FR-400). It holds the checked terms S3 produces and S6a reads: the expression-term arena (`Node`, `NodeId`, `NodeKind`, `CheckedBody`, `CheckedNode` and their operator and literal types), the checked `DispatchTable`, `CheckedExpression`, the evaluation-visible `CheckedGraph` with its scope view (type environment, enum member index, operation table, dispatch operations, imported graphs by `LibraryName`), clause records stripped of spans and forms, the `node_key` terms and the semantic-graph projection, model correspondence and occurrence map, `PackageId`, `AdmittedIntegerDivision`, `Capability`, `DeclarationKey`, `OperationKey` and `DomainPackageRef` as values, and the admitted-operation data. Its `construct` module is the only way to build a checked term (T12-G) | S3 output and S6a input | SV, K, W; `quire-canonical`, `serde` and `thiserror`, each without `std` |
-| WG | `fsl-walk-grow` crate: the one `maybe_grow` wrapper (ADR-030 D-1 item 6, FR-356), which grows the stack on demand and is a plain call under `cfg(kani)`; std-only, outside the qualified core (ADR-029 CB-2) | grow-on-demand recursion outside the core | `stacker` only; depended on only by FSL crates outside the core (A, P, X, tool and the root crate), never by a core crate |
-| E | `filament-eval` crate (external, in `agent-ix/filament-eval`): the shared evaluation-core leaf (FR-262, FR-401). It holds the FR-262 interface (the host-body registry and its admission result, the admitted signature, the session, its step and the body contract) and the evaluation result vocabulary: `Evaluation`, `CallFailure` and the S6a result types `FamilyOutcome`, `FamilyResult` and `EvalOutcome`. It reads a checked closure only through the contract it defines, which `fsl-eval`'s std reference adapter implements. It joins FB-05's shared-leaf class, so RT → `filament-eval` and CG → `filament-eval` are §7.1 edges. | the interface S6a, RT and CG call to evaluate checked code | C, SV, K, W; `thiserror`, without `std`; no FSL layer |
-| EC | `filament-eval-corpus` crate (external, in `agent-ix/filament-eval`): the FR-402 evaluator corpus. It holds the `filament.evaluator-case/v1` case record, the bundle loader and its refusals, the case-admission contract an implementation supplies, and the compared record built from an E `Evaluation` or `CallFailure` and a K meter. It is a `std` crate, not a `no_std` leaf; it evaluates nothing. It is in its own repository, so FR-059 classifies an edge into it as no ecosystem repository, and FSL's differential harness and CG may each take an edge to it. | the evaluator differential corpus | E, SV, K; `quire-canonical`, `serde`, `serde_json`; no FSL layer |
-| F | `absence` < `json_number` < `serde_object` < `wire_format` < `source` (with `source_map`) < `selection` < `diagnostic` | foundation | W, SV, K |
-| 1 | `token` < `lexer` < `cst` < `format` (moved from the tool layer by ADR-029 OP-1: the `format` library operation) | S1 | F, SV |
-| 2 | `fsl-forms` crate: `forms` core < family form builders | S2 | 1, F, SV, K |
-| I3 | `fsl-source` crate root < `preflight` | S0 intake adapter | F, K; quire-rs only under feature `quire-extraction` |
-| 3 | `semantic_value` < `model` (with `model::intake`) < `library` (with `ImportView`) < `check` core (`CheckContext`, family checker trait, the FR-185 `RewardEvaluator` port that layer 5's S6a evaluator implements and S3's caller supplies, the checker-side record that holds a C checked graph with its source-region table; the shared checked types are in C) < family checker modules (amended by ADR-025 §12: the protocol checker classifies accesses in a weak `parallel` and raises its refusals) (amended by ADR-020 §9: the `Relation` checker holds the refinement checker and `CheckedRefinement`) | S3, I1, I2 binding and view | 2, F, C, SV, K; FCD crates from `model::intake` only |
-| 4 | `package` | S4, I2 byte reader (verification calls `library`) | 3, F, C, SV, K; `filament-contract-model` for the v2 wire contract: the typed structs the emitter builds and the IR reader the I2 reader delegates to (X-7) |
-| 5 | `value::expression` core (S6a) < family evaluators under `value::expression`, including the state and temporal evaluators < `simulation` (amended by ADR-018 LA-2: with FR-120's `ModelSystem`, the model subject and the property-automaton translation) | S6a | 4, 3, F, C, E, SV, K |
-| R | `route` (#185 registry and router) | candidate sets over S4 before E7; after E7, the `BackendId` of each item settled `supported`, read from the FR-331 dispositions as wire. The backend is chosen only by the `BackendId` argument. | 4, 3, F, C, SV, K |
-| tool | `complete::editor`, `complete::edit` | tooling over S1 | 1, F |
-| 6 | `replay` | the CG-facing replay facade: S1 to S4 recompile, then S6a. Its public API includes the #231 envelopes. Amended by ADR-018 LA-3: also the model-check verdict types, the `replay_model_trace` arm, the proof certificate checkers and the model-check settlement map | layers 1 to 5, F, C, E, SV, K; `filament-contract-model` for `Std001Code`, the STD-001 code type `DeclineCode::Std001` carries (ADR-013 O-16); the external quire-rs, in every build, for the `semantic` result types `KindAvailability`, `AvailabilityState`, `SemanticDiagnostic`, `SemanticSeverity`, `ClauseRef` and `SourceLocus` that the extraction record of a native run result holds (FR-267); I3 under feature `quire-extraction` |
-| H | `fsl-hybrid-reference` crate: the first-party reference hybrid solver (FR-1019), an implementation of the `HybridProvider` trait that layer 6's `hybrid` module defines. Added by FR-1019, above the qualified core: its proofs are trusted only through the layer-6 certificate checker (FR-751), so the solver itself needs no qualification. Its dependents are layer A, which registers it through `Engine::hybrid` in `Engines::fsl_with_reference_hybrid()`, and the root crate; nothing in layers K to 6, R, tool or `fsl-command` depends on it. It sits below A because A builds the engine set that holds it, and the trait it implements lives in layer 6 for the same reason, so no edge points from H up into A | S6c by the reference hybrid provider | 6, 4, 3, F, C, SV, K |
-| A | `fsl-analyze` crate: `analyze` (the in-process engines, ADR-018's `model_check` among them) < `plan` (the FR-753 verification-plan coordinator) < `monitor`. Added by ADR-029 CB-3, above the qualified core. Its dependents are the root crate, `fsl-command` (which serves `native-analyze/1` and the run request's `verification_plan` member through it, FR-621, FR-1038) and the orchestrating driver; nothing in layers K to 6, R or tool depends on it | S6c; offline `monitor` | H, 6, 5, 4, 3, R, F, C, E, SV, K |
-| P | `fsl-inspect` crate: `inspect` < `render`. Added by ADR-029 §9, above the qualified core. Its dependents are the root crate and the orchestrating driver; nothing in layers K to 6, R, tool, A or `fsl-command` depends on it | typed views and their rendering | A, 6, 5, 4, 3, R, 1, F, C, E, SV, K |
-| X | `fsl-jit` crate: the JIT execution backend behind layer 5's `ExecutionBackend` seam. Added by ADR-029 EB-7, above the qualified core. Its dependents are the root crate and the orchestrating driver, which pass it to `execute`; nothing in layers K to 6, R, tool, A, P or `fsl-command` depends on it | S6a by a non-reference backend | 5, 4, 3, F, C, E, SV, K; the code-generator crate ADR-029 EB-7 selects |
-| command (outside core) | `fsl-command` crate: `formal_source` < `command`, including its one request decoder, bounded filesystem intake and native result projection | FR-027 and FR-100 request-file preparation and orchestration | 6, 3, 1, F, SV, K; `filament-contract-model` for the existing request and source-coordinate contract; `tl-syntax`, `tl-mltl` and `filament-mltl` for the temporal correspondence stage only (FR-757, FR-931); A for `analyze` and the `plan` coordinator (FR-621, FR-753); neither I3 nor quire-rs directly; never CG, P, X or the driver |
-| driver | the orchestrating driver crate that calls both FSL and CG, from S1 through the FR-331 terminal record (T-13, implemented by #248; #225 accepts its design). It is the crate `filament-driver` in its own repository, agent-ix/filament-driver, downstream of FSL and CG. Nothing depends on it, so the FSL and CG gates never build it. | orchestration across repositories | the FSL layer crates and CG; a separate crate downstream of CG, because CG → FSL is a normal edge and Cargo refuses a package cycle |
+| K | `filament-exact` crate: the AD-016 Shared-type row as amended by QC-15, QC-21 and QC-22 (TK-10; ADR-013 §8) (`Value`, `ValueType`, `Outcome`, `Refusal`, `Undefined`, `BoundViolation`, `CardinalityBound`, `BoundedInteger`, `NodeKey`, `EffectiveId`, `UniverseId`, `ObjectId`, `UnitId`, `VariantId`, `MemberId`, `PopulationId`, `Origin`/`Location`, `ChargePoint`, `Meter`, `Incomplete`) and the scalar and collection operations over them | foundation | [Policy](../architecture/layering.toml) |
+| SV | `filament-semantic-value` crate: the shared `no_std` semantic-value leaf. It holds `semantic_node` (the `invalid_semantic_graph` refusal vocabulary, the `check_terms` term check, the node-id preimage member `CanonicalNodeId` and the shared `IDENTITY_LIMITS`), `stop` (the `Stop` early-exit carrier), `quantity` (FR-142 quantities, the `UnitTable`/`UnitScope` over kernel `UnitId`s and the quantity operations) and `unit`'s runtime half (`Dimension`, `Unit`, `UnitEdge`, the checked `DimensionNode`/`UnitNode`, `UnitGraph`'s topology and lookups, `CompoundUnit` and its `compound_unit_id`, `InvalidCompoundUnit`), `enumeration`'s runtime half (the structural `EnumDeclaration`, `EnumValue`, `EnumMemberIndex`, `compare_enum`), `definition` (the `SelectionRefusalCode` and the `invalid_package` `PackageRefusal` vocabulary), `declaration` (the FR-143 registry `TypeEnvironment`/`ObjectTypeDeclaration`, record and tuple construction, and the FR-149 checked equality), `containment` (the FR-143 `ValueGraph`), `checking` (`CheckMode`, `CheckingLimits` and the `DEFAULT_CHECKING_*` defaults), `location` (the expression `ExpressionOwner` and `ExpressionLocation`, FR-273), `call` (the argument-admission `InputRefusal`, with its catalog code string and cause tag, and the `wrong_snapshot` cause `WrongSnapshotCause` that checking and evaluation both raise, X-15), `loss` (`ValueLoss`, `LocatedLoss`), `catalog` (the ADR-013 O-16/O-17 catalog vocabulary every stage's cause maps into: `Category`, `CatalogCode`, `CatalogCoded`, `UndefinedCoded`, `UndefinedRecord`, `UndefinedReason` and `InternalFault`, X-14) and `supplied_stop` (the FR-277 supplied-value stop records `CallFailure` carries, X-14) | runtime semantic values and the call-surface vocabulary that S3 checking, S6a evaluation and a backend share | [Policy](../architecture/layering.toml) |
+| W | `filament-walk` crate (external, `agent-ix/filament-walk`): the shared `no_std` walker toolkit (ADR-030 FR-356): an explicit heap stack of typed frames with enter and exit callbacks, Kani-verified, with no features | walk traversal for every stage | [Policy](../architecture/layering.toml) |
+| C | `filament-checked` crate (external, in `agent-ix/filament-eval`): the shared checked-term leaf (FR-400). It holds the checked terms S3 produces and S6a reads: the expression-term arena (`Node`, `NodeId`, `NodeKind`, `CheckedBody`, `CheckedNode` and their operator and literal types), the checked `DispatchTable`, `CheckedExpression`, the evaluation-visible `CheckedGraph` with its scope view (type environment, enum member index, operation table, dispatch operations, imported graphs by `LibraryName`), clause records stripped of spans and forms, the `node_key` terms and the semantic-graph projection, model correspondence and occurrence map, `PackageId`, `AdmittedIntegerDivision`, `Capability`, `DeclarationKey`, `OperationKey` and `DomainPackageRef` as values, and the admitted-operation data. Its `construct` module is the only way to build a checked term (T12-G) | S3 output and S6a input | [Policy](../architecture/layering.toml) |
+| WG | `fsl-walk-grow` crate: the one `maybe_grow` wrapper (ADR-030 D-1 item 6, FR-356), which grows the stack on demand and is a plain call under `cfg(kani)`; std-only, outside the qualified core (ADR-029 CB-2) | grow-on-demand recursion outside the core | [Policy](../architecture/layering.toml) |
+| E | `filament-eval` crate (external, in `agent-ix/filament-eval`): the shared evaluation-core leaf (FR-262, FR-401). It holds the FR-262 interface (the host-body registry and its admission result, the admitted signature, the session, its step and the body contract) and the evaluation result vocabulary: `Evaluation`, `CallFailure` and the S6a result types `FamilyOutcome`, `FamilyResult` and `EvalOutcome`. It reads a checked closure only through the contract it defines, which `fsl-eval`'s std reference adapter implements. It joins FB-05's shared-leaf class, so RT → `filament-eval` and CG → `filament-eval` are §7.1 edges. | the interface S6a, RT and CG call to evaluate checked code | [Policy](../architecture/layering.toml) |
+| EC | `filament-eval-corpus` crate (external, in `agent-ix/filament-eval`): the FR-402 evaluator corpus. It holds the `filament.evaluator-case/v1` case record, the bundle loader and its refusals, the case-admission contract an implementation supplies, and the compared record built from an E `Evaluation` or `CallFailure` and a K meter. It is a `std` crate, not a `no_std` leaf; it evaluates nothing. It is in its own repository, so FR-059 classifies an edge into it as no ecosystem repository, and FSL's differential harness and CG may each take an edge to it. | the evaluator differential corpus | [Policy](../architecture/layering.toml) |
+| F | `absence` < `json_number` < `serde_object` < `wire_format` < `source` (with `source_map`) < `selection` < `diagnostic` | foundation | [Policy](../architecture/layering.toml) |
+| 1 | `token` < `lexer` < `cst` < `format` (moved from the tool layer by ADR-029 OP-1: the `format` library operation) | S1 | [Policy](../architecture/layering.toml) |
+| 2 | `fsl-forms` crate: `forms` core < family form builders | S2 | [Policy](../architecture/layering.toml) |
+| I3 | `fsl-source` crate root < `preflight` | S0 intake adapter | [Policy](../architecture/layering.toml) |
+| 3 | `semantic_value` < `model` (with `model::intake`) < `library` (with `ImportView`) < `check` core (`CheckContext`, family checker trait, the FR-185 `RewardEvaluator` port that layer 5's S6a evaluator implements and S3's caller supplies, the checker-side record that holds a C checked graph with its source-region table; the shared checked types are in C) < family checker modules (amended by ADR-025 §12: the protocol checker classifies accesses in a weak `parallel` and raises its refusals) (amended by ADR-020 §9: the `Relation` checker holds the refinement checker and `CheckedRefinement`) | S3, I1, I2 binding and view | [Policy](../architecture/layering.toml) |
+| 4 | `package` | S4, I2 byte reader (verification calls `library`) | [Policy](../architecture/layering.toml) |
+| 5 | `value::expression` core (S6a) < family evaluators under `value::expression`, including the state and temporal evaluators < `simulation` (amended by ADR-018 LA-2: with FR-120's `ModelSystem`, the model subject and the property-automaton translation) | S6a | [Policy](../architecture/layering.toml) |
+| R | `route` (#185 registry and router) | candidate sets over S4 before E7; after E7, the `BackendId` of each item settled `supported`, read from the FR-331 dispositions as wire. The backend is chosen only by the `BackendId` argument. | [Policy](../architecture/layering.toml) |
+| tool | `complete::editor`, `complete::edit` | tooling over S1 | [Policy](../architecture/layering.toml) |
+| 6 | `replay` | the CG-facing replay facade: S1 to S4 recompile, then S6a. Its public API includes the #231 envelopes. Amended by ADR-018 LA-3: also the model-check verdict types, the `replay_model_trace` arm, the proof certificate checkers and the model-check settlement map | [Policy](../architecture/layering.toml) |
+| H | `fsl-hybrid-reference` crate: the first-party reference hybrid solver (FR-1019), an implementation of the `HybridProvider` trait that layer 6's `hybrid` module defines. Added by FR-1019, above the qualified core: its proofs are trusted only through the layer-6 certificate checker (FR-751), so the solver itself needs no qualification. Its dependents are layer A, which registers it through `Engine::hybrid` in `Engines::fsl_with_reference_hybrid()`, and the root crate; nothing in layers K to 6, R, tool or `fsl-command` depends on it. It sits below A because A builds the engine set that holds it, and the trait it implements lives in layer 6 for the same reason, so no edge points from H up into A | S6c by the reference hybrid provider | [Policy](../architecture/layering.toml) |
+| A | `fsl-analyze` crate: `analyze` (the in-process engines, ADR-018's `model_check` among them) < `plan` (the FR-753 verification-plan coordinator) < `monitor`. Added by ADR-029 CB-3, above the qualified core. Its dependents are the root crate, `fsl-command` (which serves `native-analyze/1` and the run request's `verification_plan` member through it, FR-621, FR-1038) and the orchestrating driver; nothing in layers K to 6, R or tool depends on it | S6c; offline `monitor` | [Policy](../architecture/layering.toml) |
+| P | `fsl-inspect` crate: `inspect` < `render`. Added by ADR-029 §9, above the qualified core. Its dependents are the root crate and the orchestrating driver; nothing in layers K to 6, R, tool, A or `fsl-command` depends on it | typed views and their rendering | [Policy](../architecture/layering.toml) |
+| X | `fsl-jit` crate: the JIT execution backend behind layer 5's `ExecutionBackend` seam. Added by ADR-029 EB-7, above the qualified core. Its dependents are the root crate and the orchestrating driver, which pass it to `execute`; nothing in layers K to 6, R, tool, A, P or `fsl-command` depends on it | S6a by a non-reference backend | [Policy](../architecture/layering.toml) |
+| command (outside core) | `fsl-command` crate: `formal_source` < `command`, including its one request decoder, bounded filesystem intake and native result projection | FR-027 and FR-100 request-file preparation and orchestration | [Policy](../architecture/layering.toml) |
+| driver | the orchestrating driver crate that calls both FSL and CG, from S1 through the FR-331 terminal record (T-13, implemented by #248; #225 accepts its design). It is the crate `filament-driver` in its own repository, agent-ix/filament-driver, downstream of FSL and CG. Nothing depends on it, so the FSL and CG gates never build it. | orchestration across repositories | [Policy](../architecture/layering.toml) |
 
-Crate map. Layers F, 1, I3, 2, 3, 4, 5, R, H, A, P, X and the layer-6 `replay` facade are
-each their own workspace crate (§7.2). K is `filament-exact` (X-1), SV is
-`filament-semantic-value` (X-11), W is `filament-walk`, an external crate in its own repository, `agent-ix/filament-walk`, C is `filament-checked`, an external crate in the repository `agent-ix/filament-eval` (X-13), and WG is `fsl-walk-grow`
-(ADR-030 FR-356). A layer
-crate's `[dependencies]` name only the layer crates and the external crates in
-its "Depends on" cell above, plus external third-party crates that §6.1 says are not layer
-edges.
-
-| Crate | Layer |
-|---|---|
-| `filament-semantic-value` | SV |
-| `filament-walk` (external) | W |
-| `filament-checked` (external, `agent-ix/filament-eval`) | C |
-| `fsl-walk-grow` | WG |
-| `filament-eval` (external, `agent-ix/filament-eval`) | E |
-| `filament-eval-corpus` (external, `agent-ix/filament-eval`) | EC |
-| `fsl-foundation` | F |
-| `fsl-cst` | 1 |
-| `fsl-source` | I3 |
-| `fsl-forms` | 2 |
-| `fsl-semantics` | 3 |
-| `fsl-package` | 4 |
-| `fsl-eval` | 5 |
-| `fsl-route` | R |
-| `fsl-replay` | 6 (`replay`) |
-| `fsl-hybrid-reference` | H |
-| `fsl-analyze` | A |
-| `fsl-inspect` | P |
-| `fsl-jit` | X |
-| `fsl-command` | command (outside core) |
-
-The root crate, `filament-spec-language`, keeps editor tooling and the remaining
-seam modules (§6.2), and builds no user binary (FR-287). `command` and
-`formal_source` live in `fsl-command`; the root defines and re-exports
-neither module. Other seam modules stay in the root crate until their
-owning change deletes them there. No core crate depends on `fsl-command`;
-the existing FR-284 direction and ambient-input rules remain unchanged.
-
-Rules that close the ADR-010 OBS-016 cycles:
-
-- **`diagnostic` is foundation.** It holds codes, typed causes and a
-  foundation-level locus. It does not embed `linking`, `runtime` or IR types.
-  `source` returns typed source errors and never constructs a `Diagnostic`. A
-  stage converts its own location into the foundation locus when it emits a
-  diagnostic. This breaks the SCC S1 two-cycles diagnostic↔linking,
-  diagnostic↔runtime and diagnostic↔source. The other S1 two-cycles,
-  checking↔linking and linking↔native_model, lie inside SEAM-1 and are removed
-  with it (M-6). The locus is ADR-013 T-5's `Locus` (`Region`, `Occurrence`,
-  `Artifact`), which uses the kernel `Location` (DA-13). The catalog
-  vocabulary a cause maps into (`Category`, `CatalogCode`, `CatalogCoded`,
-  `UndefinedCoded`, `UndefinedRecord`, `UndefinedReason`, `InternalFault`)
-  is in SV's `catalog` module (X-14), so E names it without F; `Code`,
-  `RefusalRecord`, `Locus` and the record builders stay in F.
-- **K is a leaf.** `filament-exact` depends on no FSL module and no ecosystem
-  crate, so K → `model` → K cannot exist. It is `#![no_std]` and uses only
-  `core` and `alloc`, so a no_std consumer depends on it directly. Each kernel
-  `Value` and `ValueType` payload is a kernel shape (ADR-013 T-6, against the
-  AD-016 Shared-type row as amended by QC-15, QC-21 and QC-22):
-  `Value::Quantity` carries the kernel `Quantity` (a magnitude and a
-  `UnitId`), `Value::Enum` carries an `EnumMember` (a `VariantId` and its
-  rank), `Value::Reference` carries an `ObjectReference`, and
-  `Value::Population` carries the opaque `PopulationId` structural-key newtype
-  (QC-21). `ValueType::Population` carries its count only. The
-  `PopulationBinding` a `PopulationId` names is FSL `model`'s. The kernel
-  `Refusal` carries the kernel's own typed causes; F `diagnostic`, which
-  maps each one to an SV `CatalogCode` (ADR-013 T-6, O-17).
-  Semantic values that are not kernel types live above K. The
-  `invalid_semantic_graph` refusal vocabulary, the `Stop` carrier,
-  quantities, the unit graph's runtime half, the structural enum declaration
-  and the runtime enum values, the definition refusal vocabulary and the
-  FR-143 registry (`TypeEnvironment`, `ObjectTypeDeclaration`) with its
-  FR-149 checked equality are in SV (`filament-semantic-value`), and so is
-  the call surface a backend names when it calls checked code: the checking
-  mode and limits, the expression location, the argument-admission refusal
-  and the loss records.
-- **W is a shared leaf.** `filament-walk`, in its own repository `agent-ix/filament-walk`, depends on no crate: it is
-  `#![no_std]`, uses only `core` and `alloc`, and has no features, so no
-  feature unification can bring `std` or `stacker` into it. SV, F and every FSL layer
-  may depend on it, and so may IR, RT and CG (FB-05's shared-leaf class),
-  each as a git dependency at `branch = "main"`. K stays a leaf with no dependency and keeps its
-  hand-written iterative traits (ADR-030 D-4.7).
-- **WG is outside the core and not a shared leaf.** `fsl-walk-grow` holds
-  the one `maybe_grow` wrapper and depends only on `stacker`. Only FSL crates
-  outside the qualified core may depend on it; no CB-2 crate may (ADR-029
-  CB-3), and arch-lint's direction check refuses such an edge. No backend
-  depends on it (FB-05).
-- **SV is a shared leaf.** `filament-semantic-value`, in its own repository
-  `agent-ix/filament-semantic-value` (K is `agent-ix/filament-exact`, also its own
-  repository), depends on K and on no
-  FSL layer. It is `#![no_std]` and uses only `core` and `alloc`; its
-  external dependencies are ADR-013 §2's one RFC 8785 encoder
-  (`quire-canonical`, built without its `std` feature), `serde` and
-  `thiserror`, none with `std`. A no_std backend therefore depends on it
-  directly (FB-05's shared-leaf class). FSL layers F, 3, 4, 5, R and 6 may
-  import its items by their `filament_semantic_value::` path; today
-  `fsl-semantics`, `fsl-package`, `fsl-eval`, `fsl-replay`, `fsl-bench`
-  and the root crate do. No FSL crate
-  re-exports them (§7.2). SV mints no `NodeKey`, `EffectiveId` or
-  `PopulationId`: it resolves a node id read from a preimage by lookup among
-  the admitted keys and never calls a `NodeKey` constructor (T-12 rule
-  (b) scans only the FSL repository, so it no longer reaches this crate;
-  `agent-ix/filament-semantic-value` FR-060-AC-5 replaces it with clippy
-  `disallowed-methods` on the `NodeKey` constructor that builds a key from its
-  structural fields and on `decode_admitted`, and its
-  FR-060-AC-6 does the same for the `EffectiveId` and `PopulationId`
-  constructors). It retypes an admitted enum member's key as that member's
-  `VariantId` (`EnumValue::variant`, through the `VariantId` constructor) and
-  computes nothing for it. It computes one kernel identity, a compound unit's
-  `filament.value.compound-unit/v1` `UnitId` (`compound_unit_id`), through
-  `quire-canonical`, under the shared `IDENTITY_LIMITS`, which live in SV so
-  every layer from SV up names one constant. Its unit graph checks topology
-  only: `UnitGraph::from_checked_nodes` takes nodes whose own checks their
-  constructors enforce and keys whose provenance is the caller's. The
-  compile-side half of a module whose runtime half is in SV stays at layer
-  3: for `unit` that is the preimage reading (`serde` JSON), the node keys and the per-node provenance and owner checks
-  (`admit_unit_graph`); for `enumeration` it is the preimage reading, the
-  node keys, the owner join and the stale-key and foreign-declaration
-  checks (`AdmittedEnumDeclaration`); for `definition` it is the layer table
-  and the admission that raises the refusals. SV takes enum declaration and
-  member keys as given: `EnumDeclaration` checks the member list and that a
-  case is declared, and verifies no key.
-- **C holds the checked terms.** `filament-checked`, in the repository
-  `agent-ix/filament-eval`, holds the values the checker admits and the
-  evaluator reads (FR-400). It depends on SV, K and W, `quire-canonical`,
-  `serde` and `thiserror`, and on no FSL crate, so the repository depends on
-  nothing above it and an edge into it closes no cycle; it joins FB-05's
-  shared-leaf class. It is `#![no_std]` with `alloc`, and its `std` feature
-  is on by default. Every field of a checked term is private to the crate.
-  Its `construct` module, compiled only under its `construct` feature, is
-  the only way to build one: only `fsl-semantics` enables that feature, and
-  FR-060 rule T12-G admits calls into it only from `check`, and from
-  `library` and `value::definition` for the package identity and the
-  admitted division law they mint (FB-14). It mints no kernel identity: a
-  moved method that minted one stays in its minting layer, as
-  `DeclarationKey`'s `EffectiveId` stays in `model`. A checked term carries
-  the SV `ExpressionLocation`. Every moved record leaves its F spans, `fsl-forms` spans
-  and `fsl-forms` syntax trees in a checker-side table in layer 3 keyed by
-  the record's identity, and resolving a `Location` to a source region stays
-  in layer 3. A plain value a checked term carries that sits in F or layer 2
-  moves down into SV; one that sits in layer 3 moves into C.
-- **Layer 2 holds kernel types.** `forms` depends on K and carries kernel
-  types directly as parsed-form payloads, for example
-  `filament_exact::Integer` for an integer literal and
-  `filament_exact::CollectionKind` for a collection kind. E3 reads those values
-  and never re-reads token text (FB-01). The edge admits kernel types, not
-  kernel operations: `forms` performs no evaluation. A kernel operation is
-  one of the K row's scalar and collection operations; constructing or
-  parsing a kernel value is not one. A parsed form still
-  holds no `ValueType` and no `NodeKey` (FR-091-AC-11), so S2 carries no
-  semantic identity. K is a leaf and F already depends on K, so the edge
-  closes no cycle. Owner ruling: ADR-013 OQ-A.
-- **`model` sits below `check`.** M-2 moves the two things that make `model`
-  depend on `value::expression` today: `model::checked_dispatch` moves to
-  `check`, and so does the FR-151 field-refinement obligation
-  (`model::conformance::check_field_refinement_obligation`, the only
-  `conformance` code that reads `value::expression` facts). Both moves are
-  M-2's own — moving `model` code is not M-5's job — but neither can execute
-  until M-5 relocates the `value::expression` types they depend on (§7.3).
-  Kernel types move to `filament-exact` (X-1). `model::accounting` is a
-  separate layer-3 `model` rung meter over its own disjoint counters
-  (`ModelNormalizationLimits`), not a kernel type, and stays in `model`.
-  X-1 added the kernel copy of `value::accounting`'s
-  `Meter`/`Incomplete`/`LimitKind` but left the FSL `value` copies in place,
-  unchanged; finishing that consolidation for `value::accounting`
-  alone is its own change (§7.3). FSL value modules
-  outside the kernel row move to `semantic_value`, a separate
-  change. After M-2 and
-  M-2c, `model` depends on `semantic_value`, F and K only. This breaks
-  SCC S2.
-- **The temporal evaluator, under `value::expression`, sits below orchestration
-  and never imports a wire module.** Wire emission and reading live in S4
-  `package`, and temporal evaluation lives in S6a. This breaks SCC S3.
-- **`check` never imports `filament-contract-model`.** This resolves OBS-010.
-- **`route` is not S3.** The checker never reads the registry (ADR-012 §6).
-  `route` reads the S4 capability report and computes candidate sets. It
-  negotiates nothing per item. CG's per-item negotiation at E7 stays in CG.
-- **Evaluator-path crates are `no_std`-capable behind `std`.** An FSL crate
-  that an AD-001 slice converts declares a default-on `std` feature and
-  builds with `core` and `alloc` only when it is off (NFR-015). With `std`
-  off, F's external crates are `serde` and `thiserror`, each without
-  `std`, and the `ix-trace-rs` proc macro; layer 4 names
-  `filament-contract-model` only under `std`, so its v2 emitter and I2 reader
-  are `std` items while the checked package itself is not. NFR-015's
-  per-crate table records each crate's class (closure or crate tier).
-  `make build-no-std` runs each row's tier command, one package at a time:
-  a `thumbv7em-none-eabi` build for the closure tier, a host check for the
-  crate tier. No `std` feature changes a layer edge: the "Depends on" column
-  holds in both configurations, so a layer crate reaches the closure tier
-  only when the lower layers it depends on are `no_std`-capable.
-- **Families are modules, not crates.** Every family (ADR-012 §1) is a set of
-  modules inside its layers' crates: a form builder under `forms` in
-  `fsl-forms`, a checker under `check` in `fsl-semantics`, an emission arm
-  under `package` in `fsl-package` and an evaluator under `value::expression`
-  in `fsl-eval`. A crate holds one §6.1 layer, and a family spans layers
-  (§7.2).
-- **Family modules never depend on each other.** Inside each layer the order
-  is core, then families. `CheckContext` (contents in ADR-012 §2) lives in the
-  `check` core, beside the family checker trait. Each family checker module
-  depends on the `check` core and lower layers, never on another family
-  module. The same holds for `forms`, `package` and `value::expression`: a
-  family module depends on its layer's core only. Checked types that more
-  than one family uses, including the canonical checked clause kind, live in
-  the layer-3 `check` core, not in `value::expression` or a family module.
-- **`replay` is the narrow facade.** The layer-6 `replay` library module is
-  the executor entry for TK-01 (ADR-013 O-26, C-13). It recompiles the
-  supplied source through S1 to S4, takes domain and dependency packages from
-  the QC-1 byte provision, selects the function by `QualifiedName` and calls
-  S6a. Its public API, which includes the #231 envelopes, is the only FSL
-  surface CG uses (FB-05, T-12). #243 lands it first with the skeleton spine
-  (T-2), and each family's implementation ticket widens it for that family
-  (ADR-013 TK-01).
-- **Kernel identity constructors have one caller each.** Only `check` calls
-  the kernel `NodeKey` constructor (ADR-013 O-04), and only `model` calls the
-  kernel `EffectiveId` constructor (ADR-013 O-05) and the kernel `PopulationId`
-  constructor (ADR-013 QC-21). The T-12 API-surface check enforces all three.
-- **E holds the evaluation interface.** `filament-eval`, in the repository
-  `agent-ix/filament-eval` beside C, depends on C, SV, K, W and `thiserror`,
-  and on no FSL crate, so an edge into it closes no cycle (FR-401). It is
-  `#![no_std]` with `alloc`, has no `std` feature and forbids unsafe code.
-  It may name C's checked terms and names no FSL item (`CheckedPackage`,
-  `ObjectEnvironment`, the checker-side record): it identifies a callable by
-  its kernel `NodeKey`,
-  compares admitted signatures by their parameter and result `ValueType`s,
-  and reads the checked input and object environment as types the
-  implementation supplies. The std reference adapter that implements that
-  contract over `CheckedPackage` and `ObjectEnvironment` is layer 5's.
-  `ObjectEnvironment` stays in layer-3 `model`, since its populations map
-  holds `PopulationBinding`. FSL layers 5, 6, A, P and X and the root
-  crate may depend on E; layers F to 4 and R do not.
-  E also holds the `no_std` evaluator (FR-403, X-16): it reads C's checked
-  terms and reads objects and populations through an environment contract
-  that layer 5 implements over `ObjectEnvironment`.
+The policy's `packages` entries map every workspace package to its layer;
+`external` names the shared and ecosystem packages that an allow-list may name.
+The crate graph in §7 illustrates the design; the policy is authoritative for
+allowed crate edges. Source-level construction and facade boundaries remain
+under FR-060, and qualified-core ambient-input checks remain under FR-284.
 
 ### 6.2 Current module map
 

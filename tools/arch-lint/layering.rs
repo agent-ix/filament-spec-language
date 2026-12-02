@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-059-AC-12 to AC-15: declared workspace edges checked against one policy.
+
+use std::{collections::BTreeSet, fs, path::Path, process::Command};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::error::{Code, Error, Result};
+
+/// The repository's authoritative crate rules, read on each invocation.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    version: u32,
+    external: Vec<String>,
+    governed_prefixes: Vec<String>,
+    packages: Vec<PackageRule>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackageRule {
+    name: String,
+    layer: String,
+    core: bool,
+    normal: Vec<String>,
+    dev: Vec<String>,
+    build: Vec<String>,
+    exact_normal: Option<Vec<String>>,
+    #[serde(default)]
+    no_build: bool,
+}
+
+fn invalid(message: impl Into<Box<str>>) -> Error {
+    Error::new(Code::LayeringPolicy, message)
+}
+
+impl Policy {
+    /// Parse and validate policy structure and target references.
+    pub fn parse(text: &str) -> Result<Self> {
+        let policy: Self = toml::from_str(text)
+            .map_err(|error| invalid(format!("invalid layering policy: {error}")))?;
+        if policy.version != 1 {
+            return Err(invalid(format!(
+                "unknown layering policy version {}",
+                policy.version
+            )));
+        }
+        let mut known = BTreeSet::new();
+        for name in &policy.external {
+            if name.is_empty() || !known.insert(name.as_str()) {
+                return Err(invalid(format!(
+                    "duplicate or empty external package {name}"
+                )));
+            }
+        }
+        for rule in &policy.packages {
+            if rule.name.is_empty() || !known.insert(rule.name.as_str()) {
+                return Err(invalid(format!(
+                    "duplicate or empty package rule {}",
+                    rule.name
+                )));
+            }
+            if rule.layer.is_empty() {
+                return Err(invalid(format!("missing layer for {}", rule.name)));
+            }
+        }
+        if policy.packages.is_empty() || policy.governed_prefixes.iter().any(String::is_empty) {
+            return Err(invalid(
+                "empty packages or governed prefix in layering policy",
+            ));
+        }
+        for rule in &policy.packages {
+            for (kind, edges) in [
+                ("normal", &rule.normal),
+                ("dev", &rule.dev),
+                ("build", &rule.build),
+            ] {
+                let mut seen = BTreeSet::new();
+                for edge in edges {
+                    if !known.contains(edge.as_str()) {
+                        return Err(invalid(format!(
+                            "{} has unknown {kind} policy target {edge}",
+                            rule.name
+                        )));
+                    }
+                    if !seen.insert(edge) {
+                        return Err(invalid(format!(
+                            "{} has duplicate {kind} policy edge {edge}",
+                            rule.name
+                        )));
+                    }
+                }
+            }
+            if let Some(exact) = &rule.exact_normal {
+                let unique: BTreeSet<_> = exact.iter().collect();
+                if unique.len() != exact.len() || exact.iter().any(String::is_empty) {
+                    return Err(invalid(format!(
+                        "{} has duplicate or empty exact-normal entries",
+                        rule.name
+                    )));
+                }
+                for dependency in exact {
+                    if policy.governed(dependency, &known) && !rule.normal.contains(dependency) {
+                        return Err(invalid(format!(
+                            "{} exact-normal target {dependency} is not allowed",
+                            rule.name
+                        )));
+                    }
+                }
+            }
+            if rule.no_build && !rule.build.is_empty() {
+                return Err(invalid(format!(
+                    "{} forbids build dependencies but allows build edges",
+                    rule.name
+                )));
+            }
+        }
+        Ok(policy)
+    }
+
+    /// Read the authoritative policy beneath a repository root.
+    pub fn load(root: &Path) -> Result<Self> {
+        let path = root.join("spec/architecture/layering.toml");
+        let text = fs::read_to_string(&path).map_err(|error| Error::io(&path, error))?;
+        Self::parse(&text)
+    }
+
+    /// Qualified-core package names, shared by direction and ambient checks.
+    pub fn core_crates(&self) -> impl Iterator<Item = &str> {
+        self.packages
+            .iter()
+            .filter(|rule| rule.core)
+            .map(|rule| rule.name.as_str())
+    }
+
+    fn governed(&self, name: &str, known: &BTreeSet<&str>) -> bool {
+        known.contains(name)
+            || self
+                .governed_prefixes
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+    }
+
+    fn check(&self, metadata: &Value) -> Result<Vec<String>> {
+        let malformed = || Error::new(Code::InvalidMetadata, "unexpected cargo metadata shape");
+        let packages = metadata["packages"].as_array().ok_or_else(malformed)?;
+        let members = metadata["workspace_members"]
+            .as_array()
+            .ok_or_else(malformed)?;
+        let members: BTreeSet<_> = members
+            .iter()
+            .map(|id| id.as_str().ok_or_else(malformed))
+            .collect::<Result<_>>()?;
+        let mut present = BTreeSet::new();
+        let known: BTreeSet<_> = self
+            .external
+            .iter()
+            .map(String::as_str)
+            .chain(self.packages.iter().map(|rule| rule.name.as_str()))
+            .collect();
+        let mut findings = BTreeSet::new();
+        for package in packages {
+            let id = package["id"].as_str().ok_or_else(malformed)?;
+            if !members.contains(id) {
+                continue;
+            }
+            let name = package["name"].as_str().ok_or_else(malformed)?;
+            present.insert(name);
+            let Some(rule) = self.packages.iter().find(|rule| rule.name == name) else {
+                findings.insert(format!("{name}: workspace package has no layering policy"));
+                continue;
+            };
+            let dependencies = package["dependencies"].as_array().ok_or_else(malformed)?;
+            let mut normal = BTreeSet::new();
+            for dependency in dependencies {
+                let target = dependency["name"].as_str().ok_or_else(malformed)?;
+                let (kind, permitted) = match dependency.get("kind") {
+                    Some(Value::Null) => {
+                        normal.insert(target);
+                        ("normal", rule.normal.iter().any(|name| name == target))
+                    }
+                    Some(Value::String(kind)) if kind == "dev" => (
+                        "dev",
+                        rule.normal
+                            .iter()
+                            .chain(&rule.dev)
+                            .any(|name| name == target),
+                    ),
+                    Some(Value::String(kind)) if kind == "build" => {
+                        ("build", rule.build.iter().any(|name| name == target))
+                    }
+                    _ => return Err(malformed()),
+                };
+                if (self.governed(target, &known) && !permitted)
+                    || (kind == "build" && rule.no_build)
+                {
+                    findings.insert(format!(
+                        "{name} -> {target}: forbidden {kind} dependency (layer {})",
+                        rule.layer
+                    ));
+                }
+            }
+            if let Some(exact) = &rule.exact_normal {
+                let expected: BTreeSet<_> = exact.iter().map(String::as_str).collect();
+                for extra in normal.difference(&expected) {
+                    findings.insert(format!(
+                        "{name} -> {extra}: normal dependency outside exact policy"
+                    ));
+                }
+                for missing in expected.difference(&normal) {
+                    findings.insert(format!(
+                        "{name} -> {missing}: required exact normal dependency missing"
+                    ));
+                }
+            }
+        }
+        for member in &members {
+            if !packages
+                .iter()
+                .any(|package| package["id"].as_str() == Some(member))
+            {
+                return Err(malformed());
+            }
+        }
+        for rule in &self.packages {
+            if !present.contains(rule.name.as_str()) {
+                findings.insert(format!(
+                    "{}: policy package is not a workspace member",
+                    rule.name
+                ));
+            }
+        }
+        Ok(findings.into_iter().collect())
+    }
+}
+
+/// Inspect declarations without resolving a platform or feature selection.
+pub fn run(root: &Path) -> Result<(String, bool)> {
+    let policy = Policy::load(root)?;
+    let manifest = root.join("Cargo.toml");
+    let output = Command::new("cargo")
+        .args([
+            "metadata",
+            "--format-version=1",
+            "--no-deps",
+            "--offline",
+            "--locked",
+        ])
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .output()
+        .map_err(|error| Error::io(&manifest, error))?;
+    if !output.status.success() {
+        return Err(Error::new(
+            Code::CargoMetadata,
+            format!(
+                "cargo metadata failed for {}: {}",
+                manifest.display(),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        ));
+    }
+    let metadata: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| Error::new(Code::InvalidMetadata, error.to_string()))?;
+    let findings = policy.check(&metadata)?;
+    let passed = findings.is_empty();
+    let mut report = format!(
+        "FR-059 repository layering: {} workspace package rules\n",
+        policy.packages.len()
+    );
+    for finding in findings {
+        report.push_str(&format!("FAIL {finding}\n"));
+    }
+    report.push_str(if passed { "PASS\n" } else { "FAIL\n" });
+    Ok((report, passed))
+}

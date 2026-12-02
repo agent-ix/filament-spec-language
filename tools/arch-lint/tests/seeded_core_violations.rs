@@ -11,17 +11,13 @@ use std::process::{Command, Output};
 
 use ix_trace_rs::trace;
 
-const CORE: [&str; 9] = [
-    "fsl-foundation",
-    "fsl-cst",
-    "fsl-source",
-    "fsl-forms",
-    "fsl-semantics",
-    "fsl-package",
-    "fsl-eval",
-    "fsl-route",
-    "fsl-replay",
-];
+fn core_crates() -> Vec<String> {
+    arch_lint::layering::Policy::parse(include_str!("../../../spec/architecture/layering.toml"))
+        .expect("valid repository policy")
+        .core_crates()
+        .map(str::to_owned)
+        .collect()
+}
 
 /// `(crate, dependency)` edges of a clean core, none above the core.
 const CLEAN_EDGES: [(&str, &str); 3] = [
@@ -47,7 +43,13 @@ fn stub_workspace(extra_edges: &[(&str, &str)]) -> tempfile::TempDir {
 fn stub_workspace_with(extra_crates: &[&str], extra_edges: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = dir.path().join("fsl");
-    let mut members: Vec<&str> = CORE.to_vec();
+    write(
+        &root,
+        "spec/architecture/layering.toml",
+        include_str!("../../../spec/architecture/layering.toml"),
+    );
+    let core = core_crates();
+    let mut members: Vec<&str> = core.iter().map(String::as_str).collect();
     members.push("fsl-analyze");
     let list: Vec<String> = members.iter().map(|name| format!("\"{name}\"")).collect();
     write(

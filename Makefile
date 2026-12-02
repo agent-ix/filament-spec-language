@@ -546,12 +546,15 @@ string-edge-install:
 # FSL-tree rules gate `ci:` without CG_CLONE.
 #
 # `arch-lint` runs the checks that need only this repository:
-# api-surface-fsl, qualified-core and trusted-base.
+# layering, api-surface-fsl, qualified-core and trusted-base.
 IR_CLONE ?=
 RT_CLONE ?=
 CG_CLONE ?=
 
-.PHONY: arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base
+.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base
+
+arch-lint-layering:
+	cargo run --jobs 4 --locked -p arch-lint -- layering --fsl .
 
 arch-lint-direction:
 	cargo run --locked -p arch-lint -- direction \
@@ -586,10 +589,10 @@ arch-lint-trusted-base:
 recursion-scan:
 	cargo run --jobs 4 --locked -p arch-lint -- recursion-scan --fsl .
 
-# Runs the three checks that need only this repository.
+# Runs the checks that need only this repository.
 # `arch-lint-direction` needs IR_CLONE/RT_CLONE/CG_CLONE, and
 # `arch-lint-api-surface` needs CG_CLONE (see above); each runs separately.
-arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base
+arch-lint: arch-lint-layering arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base
 
 
 # The committed performance benchmarks (`fsl-bench/`), one

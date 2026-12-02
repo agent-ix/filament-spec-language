@@ -1,0 +1,265 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Authoritative crate dependency policy: FR-059-AC-12 through AC-15.
+# ADR-011 describes stage contracts, module order and the reasons for these edges.
+# normal/build list allowed layer edges; dev adds test-only edges to normal.
+# Unlisted third-party crates are allowed, except in exact_normal/no_build rules.
+# A new workspace package or first-party edge requires an explicit policy decision.
+version = 1
+governed_prefixes = ["agent-ix-", "filament-", "fsl-", "tl-"]
+external = ["agent-ix-extraction-frontend", "agent-ix-semantic-ir", "filament-cache", "filament-checked", "filament-contract-codegen", "filament-contract-ir", "filament-contract-model", "filament-contract-runtime", "filament-driver", "filament-eval", "filament-exact", "filament-mltl", "filament-observation", "filament-plugin-host", "filament-semantic-value", "filament-specification", "filament-verification-contracts", "filament-walk", "fsl-aot", "fsl-cli", "quire-canonical", "quire-rs", "tl-mltl", "tl-syntax"]
+
+[[packages]]
+name = "filament-spec-language"
+layer = "root"
+core = false
+normal = ["filament-checked", "filament-contract-model", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-analyze", "fsl-command", "fsl-cst", "fsl-forms", "fsl-foundation", "fsl-hybrid-reference", "fsl-inspect", "fsl-jit", "fsl-package", "fsl-replay", "fsl-semantics", "fsl-walk-grow", "quire-canonical"]
+dev = ["filament-eval", "filament-observation", "filament-specification", "fsl-bench", "fsl-eval", "fsl-route", "xtask"]
+build = []
+
+[[packages]]
+name = "xtask"
+layer = "repository-tool"
+core = false
+normal = ["arch-lint", "filament-contract-model", "filament-eval", "filament-exact", "filament-semantic-value", "filament-spec-language", "filament-specification", "filament-walk", "fsl-analyze", "fsl-command", "fsl-conformance", "fsl-cst", "fsl-eval", "fsl-foundation", "fsl-jit", "fsl-package", "fsl-replay", "fsl-route", "fsl-semantics", "fsl-string-edge", "fsl-walk-grow", "quire-canonical"]
+dev = []
+build = []
+
+[[packages]]
+name = "arch-lint"
+layer = "repository-tool"
+core = false
+normal = ["filament-walk"]
+dev = []
+build = []
+
+[[packages]]
+name = "qsl3300-drop-profile"
+layer = "repository-tool"
+core = false
+normal = ["filament-exact", "fsl-foundation"]
+dev = ["filament-semantic-value", "fsl-semantics"]
+build = []
+
+[[packages]]
+name = "fsl-probability-check"
+layer = "repository-tool"
+core = false
+normal = ["filament-checked", "filament-exact", "filament-semantic-value", "fsl-cst", "fsl-eval", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-semantics"]
+dev = ["filament-specification", "fsl-analyze", "fsl-certificate-mutation", "fsl-command", "fsl-route", "quire-canonical"]
+build = []
+
+[[packages]]
+name = "fsl-hybrid-test-provider"
+layer = "repository-tool"
+core = false
+normal = ["quire-canonical"]
+dev = ["filament-exact", "fsl-analyze", "fsl-command", "fsl-foundation", "fsl-replay", "fsl-route", "fsl-semantics"]
+build = []
+
+[[packages]]
+name = "fsl-walk-grow"
+layer = "WG"
+core = false
+normal = []
+dev = []
+build = []
+exact_normal = ["stacker"]
+no_build = true
+
+[[packages]]
+name = "fsl-foundation"
+layer = "F"
+core = true
+normal = ["filament-exact", "filament-semantic-value", "filament-walk", "quire-canonical"]
+dev = ["fsl-proptest-policy"]
+build = []
+
+[[packages]]
+name = "fsl-cst"
+layer = "1"
+core = true
+normal = ["filament-exact", "filament-semantic-value", "fsl-foundation"]
+dev = ["fsl-cst", "fsl-proptest-policy"]
+build = []
+
+[[packages]]
+name = "fsl-command"
+layer = "command"
+core = false
+normal = ["filament-contract-model", "filament-exact", "filament-mltl", "filament-semantic-value", "filament-walk", "fsl-analyze", "fsl-cst", "fsl-foundation", "fsl-replay", "fsl-semantics", "quire-canonical", "tl-mltl", "tl-syntax"]
+dev = ["filament-checked", "filament-observation", "fsl-package"]
+build = []
+
+[[packages]]
+name = "fsl-conformance"
+layer = "acceptance-support"
+core = false
+normal = ["filament-checked", "filament-eval", "filament-exact", "filament-semantic-value", "filament-specification", "fsl-analyze", "fsl-eval", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-route", "fsl-semantics", "fsl-walk-grow", "quire-canonical"]
+dev = ["filament-contract-model", "filament-verification-contracts", "fsl-command", "fsl-conformance", "fsl-cst", "fsl-forms"]
+build = []
+
+[[packages]]
+name = "fsl-replay"
+layer = "6"
+core = true
+normal = ["filament-checked", "filament-contract-model", "filament-eval", "filament-exact", "filament-observation", "filament-semantic-value", "filament-specification", "filament-walk", "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package", "fsl-semantics", "fsl-source", "quire-canonical", "quire-rs"]
+dev = ["fsl-bench"]
+build = []
+
+[[packages]]
+name = "fsl-source"
+layer = "I3"
+core = true
+normal = ["filament-exact", "fsl-foundation", "quire-rs"]
+dev = []
+build = []
+
+[[packages]]
+name = "fsl-forms"
+layer = "2"
+core = true
+normal = ["filament-exact", "filament-semantic-value", "filament-walk", "fsl-cst", "fsl-foundation"]
+dev = []
+build = []
+exact_normal = ["filament-exact", "filament-semantic-value", "filament-walk", "fsl-cst", "fsl-foundation", "ix-trace-rs"]
+
+[[packages]]
+name = "fsl-semantics"
+layer = "3"
+core = true
+normal = ["agent-ix-extraction-frontend", "agent-ix-semantic-ir", "filament-checked", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-forms", "fsl-foundation", "quire-canonical"]
+dev = ["filament-specification", "fsl-cst", "fsl-proptest-policy"]
+build = []
+
+[[packages]]
+name = "fsl-package"
+layer = "4"
+core = true
+normal = ["filament-checked", "filament-contract-model", "filament-exact", "filament-semantic-value", "fsl-foundation", "fsl-semantics", "quire-canonical"]
+dev = ["filament-specification", "fsl-cst", "fsl-forms"]
+build = []
+exact_normal = ["filament-checked", "filament-contract-model", "filament-exact", "filament-semantic-value", "fsl-foundation", "fsl-semantics", "ix-trace-rs", "quire-canonical", "serde", "serde_json", "thiserror"]
+
+[[packages]]
+name = "fsl-route"
+layer = "R"
+core = true
+normal = ["filament-checked", "filament-exact", "filament-semantic-value", "fsl-foundation", "fsl-semantics"]
+dev = []
+build = []
+exact_normal = ["filament-checked", "filament-exact", "filament-semantic-value", "fsl-foundation", "fsl-semantics", "ix-trace-rs", "thiserror"]
+no_build = true
+
+[[packages]]
+name = "fsl-eval"
+layer = "5"
+core = true
+normal = ["filament-checked", "filament-eval", "filament-exact", "filament-observation", "filament-semantic-value", "fsl-foundation", "fsl-package", "fsl-semantics", "quire-canonical"]
+dev = ["filament-specification", "fsl-cst", "fsl-forms", "fsl-proptest-policy"]
+build = []
+exact_normal = ["filament-checked", "filament-eval", "filament-exact", "filament-observation", "filament-semantic-value", "fsl-foundation", "fsl-package", "fsl-semantics", "ix-trace-rs", "quire-canonical", "serde", "serde_json", "sha2", "thiserror", "unicode-normalization"]
+no_build = true
+
+[[packages]]
+name = "fsl-analyze"
+layer = "A"
+core = false
+normal = ["filament-checked", "filament-eval", "filament-exact", "filament-observation", "filament-semantic-value", "filament-walk", "fsl-eval", "fsl-foundation", "fsl-hybrid-reference", "fsl-package", "fsl-replay", "fsl-route", "fsl-semantics", "fsl-walk-grow", "quire-canonical"]
+dev = ["filament-specification", "fsl-analyze", "fsl-certificate-mutation", "fsl-command", "fsl-cst", "fsl-definitional-reference", "fsl-proptest-policy"]
+build = []
+
+[[packages]]
+name = "fsl-hybrid-reference"
+layer = "H"
+core = false
+normal = ["filament-checked", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-semantics", "quire-canonical"]
+dev = []
+build = []
+
+[[packages]]
+name = "fsl-jit"
+layer = "X"
+core = false
+normal = ["filament-checked", "filament-eval", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-eval", "fsl-foundation", "fsl-package", "fsl-semantics", "fsl-walk-grow", "quire-canonical"]
+dev = ["fsl-conformance", "fsl-cst", "fsl-forms", "fsl-jit"]
+build = []
+
+[[packages]]
+name = "fsl-inspect"
+layer = "P"
+core = false
+normal = ["filament-checked", "filament-eval", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-analyze", "fsl-cst", "fsl-eval", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-route", "fsl-semantics", "fsl-walk-grow", "quire-canonical"]
+dev = ["fsl-forms"]
+build = []
+
+[[packages]]
+name = "fsl-bench"
+layer = "acceptance-support"
+core = false
+normal = ["filament-checked", "filament-eval", "filament-exact", "filament-semantic-value", "fsl-analyze", "fsl-command", "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package", "fsl-proptest-policy", "fsl-replay", "fsl-route", "fsl-semantics", "fsl-walk-grow", "quire-canonical"]
+dev = []
+build = []
+
+[[packages]]
+name = "fsl-proptest-policy"
+layer = "test-support"
+core = false
+normal = []
+dev = []
+build = []
+
+[[packages]]
+name = "fsl-string-edge"
+layer = "repository-tool"
+core = false
+normal = ["filament-walk"]
+dev = []
+build = []
+
+[[packages]]
+name = "fsl-certificate-mutation"
+layer = "acceptance-support"
+core = false
+normal = ["quire-canonical"]
+dev = []
+build = []
+
+[[packages]]
+name = "fsl-definitional-reference"
+layer = "acceptance-support"
+core = false
+normal = ["filament-checked", "filament-contract-model", "filament-exact", "filament-semantic-value", "fsl-foundation", "fsl-semantics"]
+dev = []
+build = []
+
+[[packages]]
+name = "checked-closure-consumer"
+layer = "acceptance-support"
+core = false
+normal = ["filament-eval", "filament-exact", "filament-semantic-value", "fsl-cst", "fsl-replay"]
+dev = []
+build = []
+
+[[packages]]
+name = "hyper-query-consumer"
+layer = "acceptance-support"
+core = false
+normal = ["filament-exact", "fsl-replay"]
+dev = []
+build = []
+
+[[packages]]
+name = "facade-contract-consumer"
+layer = "acceptance-support"
+core = false
+normal = ["filament-contract-model", "filament-exact", "filament-observation", "filament-semantic-value", "fsl-analyze", "fsl-cst", "fsl-forms", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-semantics", "quire-canonical"]
+dev = ["fsl-eval"]
+build = []
+
+[[packages]]
+name = "smt-proof-consumer"
+layer = "acceptance-support"
+core = false
+normal = ["fsl-replay"]
+dev = []
+build = []
