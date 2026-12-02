@@ -33,26 +33,28 @@ fn accumulate(bound: i64) -> Row {
     )
 }
 
-fn reward_fraction() -> Row {
+fn reward_fraction(comparison: &str, bound: Rational) -> Row {
     // The window contains positions 0 and 2, whose outgoing costs are
     // respectively 1 and 3. The reply's landing at 12 is outside it.
     rewarded(
         "3447-reward-fraction",
-        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25",
+        &format!(
+            "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= {comparison}"
+        ),
         Payoff::RewardFraction("P1", "cost", 5),
-        AtMost(ratio(1, 4)),
+        AtMost(bound),
         ratio(3, 4),
     )
 }
 
-fn delay_fraction() -> Row {
+fn delay_fraction(comparison: &str, bound: Rational) -> Row {
     // Phase 0 occupies [0,2); phase 1 occupies [2,5] in this window.
     // Counting positions instead would give 1/2, not 3/5.
     rewarded(
         "3447-delay-fraction",
-        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by delay) <= 0.5",
+        &format!("mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by delay) <= {comparison}"),
         Payoff::DelayFraction("P1", 5),
-        AtMost(half()),
+        AtMost(bound),
         ratio(3, 5),
     )
 }
@@ -75,23 +77,27 @@ fn row_3447_accumulate_concrete_rewards_routes() {
 #[trace("FSpec-FR-407-AC-22")]
 #[test]
 fn row_3447_reward_fraction_concrete_rewards_hand() {
-    assert_hand(&reward_fraction());
+    assert_hand(&reward_fraction("0.25", ratio(1, 4)));
 }
 
 #[trace("FSpec-FR-421-AC-8", "FR-254-AC-5")]
 #[test]
 fn row_3447_reward_fraction_concrete_rewards_routes() {
-    assert_routes(&reward_fraction());
+    assert_routes(&reward_fraction("0.25", ratio(1, 4)));
+    // A true boundary also requires the exact proof to state 3/4;
+    // the false side alone carries no numerical proof value.
+    assert_routes(&reward_fraction("0.75", ratio(3, 4)).exact_route());
 }
 
 #[trace("FSpec-FR-407-AC-20")]
 #[test]
 fn row_3447_delay_fraction_concrete_stamps_hand() {
-    assert_hand(&delay_fraction());
+    assert_hand(&delay_fraction("0.5", half()));
 }
 
 #[trace("FSpec-FR-421-AC-8", "FSpec-FR-407-AC-20")]
 #[test]
 fn row_3447_delay_fraction_concrete_stamps_routes() {
-    assert_routes(&delay_fraction());
+    assert_routes(&delay_fraction("0.5", half()));
+    assert_routes(&delay_fraction("0.6", ratio(3, 5)).exact_route());
 }
