@@ -14,7 +14,6 @@ impl Source {
     pub(super) fn mark_ready_persistent_locks(
         &mut self,
         timed: &TimedSystem<'_, '_>,
-        needed: &[bool],
         admission: &mut ProbabilityKeyAdmission<'_>,
     ) -> Result<bool, Error> {
         let count = timed.places().len();
@@ -103,8 +102,7 @@ impl Source {
                         .saturating_add(1),
                 )
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            if !needed[at]
-                || !matches!(position.control, GeneralLongRunControl::Ready { .. })
+            if !matches!(position.control, GeneralLongRunControl::Ready { .. })
                 || position.tail != DigitalTail::Running
                 || position.selected.is_some()
                 || position.pending.is_some()

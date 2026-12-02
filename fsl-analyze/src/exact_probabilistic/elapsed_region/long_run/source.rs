@@ -1040,6 +1040,42 @@ where
                                 self.cancel,
                             )
                             .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                        self.reserve(
+                            physical_classes.len().saturating_mul(std::mem::size_of::<
+                                fsl_eval::simulation::StateKey,
+                            >()),
+                        )?;
+                        let mut examples = Vec::with_capacity(physical_classes.len());
+                        for step in &physical_classes {
+                            let bytes = self
+                                .system
+                                .state_key_bytes_with_budget(
+                                    step.post(),
+                                    IdentityLimits::default(),
+                                    &mut self.admission,
+                                    self.cancel,
+                                )
+                                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                            self.work(
+                                u64::try_from(
+                                    examples
+                                        .iter()
+                                        .map(|key: &fsl_eval::simulation::StateKey| {
+                                            key.as_bytes().len().saturating_add(bytes.len())
+                                        })
+                                        .sum::<usize>(),
+                                )
+                                .unwrap_or(u64::MAX),
+                            )?;
+                            let key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
+                            if examples.contains(&key) {
+                                // This diagnostic owner carries model-state examples.
+                                // Clock-only ambiguity needs its original timed-key receipt.
+                                return Err(Error::Kernel(crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage));
+                            }
+                            examples.push(key);
+                        }
+                        examples.truncate(2);
                         return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
                             fsl_eval::simulation::model::NotMarkov {
                                 state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
@@ -1048,7 +1084,7 @@ where
                                 random: draw.random.clone(),
                                 post_states: u64::try_from(physical_classes.len())
                                     .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-                                post_state_examples: Vec::new(),
+                                post_state_examples: examples,
                             },
                         ))));
                     }

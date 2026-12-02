@@ -42,9 +42,9 @@ fn general_each_workload_uses_original_chain_numerator_and_activation_probabilit
 #[test]
 fn general_workload_point_and_open_free_proposals_retain_their_objectives() {
     let point =
-        timed_world::general_free_share_world(false, ">= rational(1, 10)", "<= rational(1, 4)");
+        timed_world::general_free_share_world(false, ">= rational(1, 10)", "<= rational(3, 4)");
     for name in ["Lower", "Upper"] {
-        let proof = general_proof(&point, name, &ratio(1, 6));
+        let proof = general_proof(&point, name, &ratio(1, 2));
         assert_eq!(proof["objective"]["optimization"], "workload");
     }
     let open =
@@ -141,4 +141,85 @@ fn general_workload_each_rejects_crossed_roles_reweighted_pm2_and_forged_activat
         !numerically_checked(&world, "Lower", &reset_share),
         "reassigning the surviving A its whole operation weight gives the wrong1/4 envelope"
     );
+}
+
+fn filtered_post_world(unique: bool, every: bool) -> World {
+    let package = timed_world::document(&["x", "y"], &[("pulse", &["phase", "x"])]);
+    let scheduler = if every { "every scheduler" } else { "One" };
+    let bound = if unique { 1 } else { 2 };
+    timed_world::world(
+        &package,
+        PROFILES,
+        &format!(
+            "{}\
+        pre Pulse using v on M::Call::pulse {{ self.x = 1 ms }}\n\
+        post Pulsed using v on M::Call::pulse {{ self.x = 0 ms }}\n\
+        time invariant TickBound when {{ true }} {{ self.x <= 1 ms }}\n\
+        time invariant PostFilter when {{ self.phase >= {bound} }} {{ self.y <= 0 ms }}\n\
+        delay M::Call::pulse ~ discrete {{ 1 ms: 1 }};\n\
+        workload One on M {{ weight Call::pulse = 1; }}\n\
+        probabilistic Filtered using inf on M over (c: M::Call) under {scheduler} on origin {{ \
+        long_run_fraction holds(c.y >= 0 ms) weighted by delay >= rational(1,1) }}\n",
+            timed_world::DENSE
+        ),
+    )
+}
+
+/// Four bare data posts become one or two actual clock-qualified posts.
+/// Markov admission uses these actual posts, preserving the original evidence.
+#[trace("FR-187-AC-3", "FR-204-AC-20", "FR-921-AC-33")]
+#[test]
+fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
+    for unique in [true, false] {
+        let world = filtered_post_world(unique, false);
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("the timed model admits");
+        let before = wait(&timed, &initial(&timed), &ratio(1, 1));
+        let raw = system
+            .actions(before.discrete())
+            .expect("expands")
+            .expect("defined kernel");
+        assert_eq!(raw.len(), 1);
+        assert_eq!(
+            raw[0].draws[0].successors.len(),
+            4,
+            "phase is unconstrained before clock invariants"
+        );
+        let actual = timed.steps(&before).expect("actual physical posts");
+        let keys = actual
+            .iter()
+            .map(|(_, post)| {
+                system
+                    .state_key(post.discrete(), IdentityLimits::default())
+                    .unwrap()
+                    .1
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys.len(), if unique { 1 } else { 2 });
+        if unique {
+            general_proof(&world, "Filtered", &ratio(1, 1));
+        } else {
+            let record = settle(&world, "Filtered");
+            let Some(terminal) = record.terminal() else {
+                panic!("native Markov refusal: {record:#?}");
+            };
+            let TerminalValue::Unsupported(fsl_replay::UnavailabilityCause::NotMarkov(cause)) =
+                terminal.value()
+            else {
+                panic!("actual two-post Markov refusal: {record:#?}");
+            };
+            assert_eq!(cause.post_states, 2);
+            assert_eq!(
+                cause
+                    .post_state_examples
+                    .iter()
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                keys
+            );
+            assert_eq!(cause.drawn_transition, raw[0].draws[0].transition);
+            assert!(cause.random.is_empty());
+        }
+    }
+    general_proof(&filtered_post_world(false, true), "Filtered", &ratio(1, 1));
 }

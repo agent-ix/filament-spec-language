@@ -15,14 +15,6 @@ pub(super) fn derive(
     caps: &[u64],
     budget: &mut Budget<'_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
-    if timed.carries_clocks()
-        || crate::probability_certificate::document::timed::admission::delays_of(
-            timed.system(),
-            original,
-        )? != fsl_eval::simulation::model::DelayClass::Free
-    {
-        return Ok(BTreeSet::new());
-    }
     let continuation = continuation::classify(graph, budget)?;
     let mut selected = Vec::new();
     for (key, node) in &graph.nodes {
@@ -37,54 +29,69 @@ pub(super) fn derive(
         {
             continue;
         }
-        if node.frame.live_slots.len() != caps.len()
-            || node.frame.live_slots.iter().copied().ne(0..caps.len())
-            || node
-                .frame
-                .live_slots
-                .iter()
-                .any(|slot| !timed.live(&timed.places()[*slot], &node.frame.state))
-        {
-            continue;
-        }
         budget.retain(2 * std::mem::size_of::<usize>())?;
         selected.push((key, node));
     }
     if selected.is_empty() {
         return Ok(BTreeSet::new());
     }
-    budget.retain(
-        selected
-            .len()
-            .saturating_mul(2 * std::mem::size_of::<usize>()),
-    )?;
-    let queries = selected
-        .iter()
-        .map(|(_, node)| (&node.frame.state, &node.frame.region))
-        .collect::<Vec<_>>();
-    let facts = super::super::source_lock::memberships(
-        timed,
-        original,
-        scale,
-        caps,
-        &queries,
-        budget.limits,
-        budget.cancel,
-        budget.meter,
-        budget.storage,
-    )?;
+    // The full model-only source has a narrower domain. A failed domain
+    // premise supplies no fact; it does not prevent the independent theorem.
+    let model_source = !timed.carries_clocks()
+        && crate::probability_certificate::document::timed::admission::delays_of(
+            timed.system(),
+            original,
+        )? == fsl_eval::simulation::model::DelayClass::Free;
+    let mut queries = Vec::new();
+    let mut queried = Vec::new();
+    if model_source {
+        for (key, node) in &selected {
+            budget.work(node.frame.live_slots.len().saturating_add(1))?;
+            if node.frame.live_slots.len() != caps.len()
+                || node.frame.live_slots.iter().copied().ne(0..caps.len())
+                || node
+                    .frame
+                    .live_slots
+                    .iter()
+                    .any(|slot| !timed.live(&timed.places()[*slot], &node.frame.state))
+            {
+                continue;
+            }
+            budget.retain(4 * std::mem::size_of::<usize>())?;
+            queried.push(*key);
+            queries.push((&node.frame.state, &node.frame.region));
+        }
+    }
+    let facts = if queries.is_empty() {
+        None
+    } else {
+        super::super::source_lock::memberships(
+            timed,
+            original,
+            scale,
+            caps,
+            &queries,
+            budget.limits,
+            budget.cancel,
+            budget.meter,
+            budget.storage,
+        )?
+    };
     let mut locks = BTreeSet::new();
     if let Some(facts) = facts {
-        if facts.len() != selected.len() {
+        if facts.len() != queried.len() {
             return Err(unavailable());
         }
-        for ((key, _), locked) in selected.into_iter().zip(facts) {
+        for (key, locked) in queried.into_iter().zip(facts) {
             budget.work(1)?;
             if locked {
                 budget.retain(key.as_bytes().len().saturating_add(128))?;
                 locks.insert(key.clone());
             }
         }
+    }
+    if locks.is_empty() {
+        return super::persistent_source::derive(graph, timed, budget);
     }
     Ok(locks)
 }

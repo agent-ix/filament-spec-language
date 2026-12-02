@@ -88,7 +88,7 @@ impl Source {
                         storage_bound.min(limits.document.storage_bytes),
                         cancel,
                     );
-                    return self.mark_ready_persistent_locks(timed, needed, &mut admission);
+                    return self.mark_ready_persistent_locks(timed, &mut admission);
                 }
                 Err(error) => return Err(Error::Product(error)),
             };
@@ -172,7 +172,7 @@ impl Source {
         if changed {
             Ok(true)
         } else {
-            self.mark_ready_persistent_locks(timed, needed, &mut admission)
+            self.mark_ready_persistent_locks(timed, &mut admission)
         }
     }
 }

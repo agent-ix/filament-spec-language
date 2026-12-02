@@ -248,19 +248,28 @@ pub(crate) fn general_original_share_world(each: bool, lower: &str, upper: &str)
     )
 }
 
-/// The same original shares with free point proposals or a real open choice.
+/// Two original identities distinguish forced ties from free proposal order.
 pub(crate) fn general_free_share_world(open: bool, lower: &str, upper: &str) -> World {
-    general_share_world(
-        false,
-        if open {
-            "self.x > 0 ms"
-        } else {
-            "self.x = 1 ms"
-        },
-        "",
-        lower,
-        upper,
-    )
+    let package = document(
+        &["x"],
+        &[("a", &["late"]), ("b", &["phase", "inflight", "x"])],
+    );
+    let guard = if open {
+        "self.x > 0 ms"
+    } else {
+        "self.x = 1 ms"
+    };
+    world(&package, "profile inf = \"filament.temporal.infinite-trace/v1\";\n", &format!("{}\
+        pre A using v on M::Call::a {{ self.phase = 0 and {guard} }}\n\
+        post TookA using v on M::Call::a {{ self.late = true }}\n\
+        pre B using v on M::Call::b {{ self.phase = 0 and {guard} }}\n\
+        post TookB using v on M::Call::b {{ self.phase = 1 and self.inflight = self.late and self.x = 2 ms }}\n\
+        workload Shares on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+        time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+        probabilistic Lower using inf on M over (c: M::Call) under Shares on origin {{ \
+        long_run_fraction holds(c.inflight and c.x >= 1 ms) weighted by delay {lower} }}\n\
+        probabilistic Upper using inf on M over (c: M::Call) under Shares on origin {{ \
+        long_run_fraction holds(c.inflight and c.x >= 1 ms) weighted by delay {upper} }}\n", DENSE))
 }
 
 fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper: &str) -> World {

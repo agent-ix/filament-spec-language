@@ -10,6 +10,7 @@ mod given;
 mod grid;
 mod law_cell;
 mod plans;
+mod persistent_source;
 mod realization;
 mod source_locks;
 mod workload;

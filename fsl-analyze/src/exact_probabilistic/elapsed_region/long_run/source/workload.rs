@@ -353,21 +353,22 @@ mod tests {
             "<= rational(1, 4)",
         );
         let sixth = Rational::new(1_u64.into(), 6_u64.into()).unwrap();
-        check_original_shares(world, false, [sixth.clone(), sixth]);
+        check_original_shares(world, false, true, [sixth.clone(), sixth]);
     }
 
     #[trace("FR-204-AC-11", "FR-204-AC-20", "FR-921-AC-33")]
     #[test]
     fn native_workload_point_proposals_and_open_free_choices_have_distinct_objectives() {
-        let sixth = Rational::new(1_u64.into(), 6_u64.into()).unwrap();
+        let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
         check_original_shares(
             crate::timed_world::general_free_share_world(
                 false,
                 ">= rational(1, 10)",
-                "<= rational(1, 4)",
+                "<= rational(3, 4)",
             ),
             false,
-            [sixth.clone(), sixth],
+            false,
+            [half.clone(), half],
         );
         check_original_shares(
             crate::timed_world::general_free_share_world(
@@ -376,6 +377,7 @@ mod tests {
                 "<= rational(3, 4)",
             ),
             true,
+            false,
             [zero(), one()],
         );
     }
@@ -383,6 +385,7 @@ mod tests {
     fn check_original_shares(
         world: crate::timed_world::World,
         residual: bool,
+        original_shares: bool,
         values: [Rational; 2],
     ) {
         let original = world.system();
@@ -450,7 +453,7 @@ mod tests {
             let GeneralLongRunControl::Tied { remaining, .. } = &position.control else {
                 continue;
             };
-            if remaining.len() != 2 {
+            if !original_shares || remaining.len() != 2 {
                 continue;
             }
             for edge in source.product.outgoing(ProbStateId(at)) {
@@ -468,7 +471,9 @@ mod tests {
                 }
             }
         }
-        assert!(observed_second_a, "the real second A dispatch was checked");
+        if original_shares {
+            assert!(observed_second_a, "the real second A dispatch was checked");
+        }
         let accepting = source.accepting_components(&mut meter, &cancel).unwrap();
         let predicate = source
             .product
