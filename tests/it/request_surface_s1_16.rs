@@ -1498,8 +1498,7 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
         &library,
         (
             "verification_plan",
-            json!({"plan":"Release","emit":true,"execute":true,"initial":"spine-snapshot.json",
-                "seed":7,"max_trace_length":8}),
+            json!({"plan":"Release","emit":true,"execute":true,"seed":7,"max_trace_length":8}),
         ),
     );
     assert_eq!(exit, 0, "{emitted}");
