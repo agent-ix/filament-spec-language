@@ -726,6 +726,7 @@ impl<'a> PackageRelationSubject<'a> {
 }
 
 /// Preserve the invocation's native bindings, proof bounds and resource handles.
+#[implements("FR-1051-AC-4")]
 pub(super) fn checked_hyper_subjects<'a>(
     subjects: &[ModelSubject<'a>],
 ) -> Result<Vec<fsl_replay::CheckedSubject<'a>>, fsl_replay::ReplayRefusal> {

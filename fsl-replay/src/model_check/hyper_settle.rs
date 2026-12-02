@@ -544,6 +544,7 @@ fn used(limits: &ModelCheckLimits, requested: &[ModelCheckLimit]) -> [UsedLimit;
 /// [`HyperSettleRefusal::ProductMismatch`] when the outcome answers another
 /// product, or carries no identity. An internal fault in computing the
 /// item's identity settles `failed`.
+#[implements("FR-182-AC-11", "FR-182-AC-12")]
 pub fn settle_hyper_smt(
     item: &HyperQueryRequest<'_>,
     outcome: &HyperSmtOutcome,
@@ -665,6 +666,7 @@ pub fn settle_hyper_smt(
 
 /// V-3 and its guards for an `Inductive{depth}` outcome, in FR-182's order. A
 /// subject whose `ModelSystem::new` fails settles `failed`.
+#[implements("FR-182-AC-7", "FR-182-AC-10")]
 fn inductive_row(
     item: &HyperQueryRequest<'_>,
     depth: u64,
@@ -739,6 +741,7 @@ fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefu
     }
 }
 
+#[implements("FR-182-AC-12")]
 fn replay_smt_counterexample(
     item: &HyperQueryRequest<'_>,
     counterexample: &HyperCounterexample,

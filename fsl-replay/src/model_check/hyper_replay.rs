@@ -145,6 +145,7 @@ pub(crate) struct ModelRelationReplayInput<'a, 's> {
 /// Each trace establishes a reachable pre-state and ends in one transition of
 /// the execution's named operation. The relation body is then recomputed over
 /// those transitions.
+#[implements("FR-1051-AC-4", "FR-179-AC-2", "FR-183-AC-2")]
 pub fn replay_model_relation_tuple(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
@@ -159,6 +160,7 @@ pub fn replay_model_relation_tuple(
 /// # Errors
 ///
 /// Refuses malformed execution traces or inconsistent admitted inputs.
+#[implements("FR-179-AC-2", "FR-183-AC-2")]
 fn replay_model_relation_on(
     replay: &ModelRelationReplayInput<'_, '_>,
     counterexample: &HyperCounterexample,
@@ -326,6 +328,7 @@ fn replay_model_relation_on(
 /// # Errors
 ///
 /// [`ReplayRefusal`] as above.
+#[implements("FR-1051-AC-4", "FR-183-AC-1")]
 pub fn replay_hyper_trace_tuple(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
@@ -335,6 +338,7 @@ pub fn replay_hyper_trace_tuple(
     })
 }
 
+#[implements("FR-183-AC-1")]
 fn replay_hyper_trace_on(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
@@ -409,6 +413,7 @@ fn replay_hyper_trace_on(
 
 /// Check an HP-2 candidate witness using the same trace, `μ_U` and fairness
 /// checks as counterexample replay, without reading the clause body.
+#[implements("FR-1051-AC-4", "FR-183-AC-8")]
 pub fn check_match_witness(
     request: &HyperReplayRequest<'_, '_>,
     witness: &MatchWitness,
@@ -425,6 +430,7 @@ pub fn check_match_witness(
     .unwrap_or_else(MatchWitnessCheck::Refused)
 }
 
+#[implements("FR-183-AC-8")]
 fn check_match_witness_on(
     replay: &HyperReplay<'_, '_>,
     witness: &MatchWitness,

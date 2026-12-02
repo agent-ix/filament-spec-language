@@ -62,6 +62,7 @@ pub(super) fn with_replay<T>(
 }
 
 /// Reconstruct the authored clause and its alias systems before instance admission.
+#[implements("FR-1051-AC-4")]
 pub(crate) fn with_subjects<T>(
     request: &HyperReplayRequest<'_, '_>,
     read: impl FnOnce(&CheckedHyperClause, &[ModelSystem<'_>]) -> Result<T, ReplayRefusal>,
@@ -132,6 +133,7 @@ pub(crate) fn with_subjects<T>(
     read(&clause, &owned)
 }
 
+#[implements("FR-1051-AC-4", "FR-183-AC-13")]
 fn read_instance<T>(
     request: &HyperReplayRequest<'_, '_>,
     clause: &CheckedHyperClause,
