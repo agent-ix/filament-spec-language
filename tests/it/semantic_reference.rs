@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use std::collections::BTreeSet;
 
 use filament_contract_model::{ArtifactRef, LanguageRef, SemanticProfileRef, WireRef};
