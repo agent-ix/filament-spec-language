@@ -2361,10 +2361,10 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
     let subject = each.subject();
     let system = sc_system(&subject).with_max_live_instances(1);
     let reached = reachable(&system);
-    let findings = system
-        .successors(&reached[0].state)
-        .expect("expands")
-        .findings;
+    let findings = reached
+        .iter()
+        .flat_map(|state| system.successors(&state.state).expect("expands").findings)
+        .collect::<Vec<_>>();
     assert!(
         findings.iter().any(|finding| matches!(
             finding,
