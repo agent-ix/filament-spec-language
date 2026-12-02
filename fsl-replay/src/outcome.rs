@@ -581,9 +581,10 @@ pub struct ItemCause {
     /// (FR-192).
     #[serde(skip_serializing_if = "Option::is_none")]
     refusal: Option<&'static str>,
-    /// A `cross-model-state` refusal's model names (FR-485-AC-20).
+    /// A `cross-model-state` refusal's causes (FSpec FR-485-AC-20): one
+    /// `[context model, other model]` pair per other model the item reads.
     #[serde(skip_serializing_if = "Option::is_none")]
-    models: Option<Vec<String>>,
+    models: Option<Vec<[String; 2]>>,
     /// A `total-above-draw-range` cause's scaled total, as a decimal string
     /// (FR-189-AC-7).
     #[serde(skip_serializing_if = "Option::is_none")]

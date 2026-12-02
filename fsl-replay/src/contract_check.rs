@@ -36,8 +36,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::step_simulation::StepObligation;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::simulation::model::{
-    ClauseOutcome, ContractClause, ContractClauseKind, DeclaredStates, ModelFinding, ModelSimState,
-    ModelSystem, OperationCases,
+    BoundApplication, ClauseOutcome, ContractClause, ContractClauseKind, DeclaredStates,
+    ModelFinding, ModelSimState, ModelSystem, OperationCases,
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
@@ -767,29 +767,32 @@ pub enum CaseVerdict {
     Stopped(ExpansionStop),
 }
 
-/// What reading a received counterexample gave (FSpec FR-485 "Replay").
+/// What reading a received `contract-counterexample` document gave (FSpec
+/// FR-485 "Replay").
 #[derive(Clone, Debug)]
-pub enum ReadCounterexample {
+pub enum ReadDocument {
     /// The replay reproduced it.
     Reproduced(Box<ReproducedContractViolation>),
-    /// The replay did not reproduce it: `inconclusive` `replay-parity`.
-    NotReproduced,
+    /// The replay did not reproduce it; the strict reader's refusal of one of
+    /// its state records, when it gave one.
+    NotReproduced(Option<state_read::StateRecordRefusal>),
     /// It is bound and this reader holds no implementation engine:
     /// `inconclusive` `replay-refused`, never `refuted`.
     ReplayRefused,
 }
 
-impl ReadCounterexample {
+impl ReadDocument {
     /// The `inconclusive` cause a read that does not refute settles with
     /// (FSpec FR-483 "Replay before refuted", FR-485 "Replay"):
     /// `replay-refused` for a bound counterexample this reader cannot
     /// replay, `replay-parity` for one the replay did not reproduce; `None`
     /// for a reproduced violation, which settles `refuted`.
+    #[implements("FSpec-FR-485-AC-13")]
     pub fn inconclusive_cause(&self) -> Option<crate::InconclusiveCause> {
         use filament_semantic_value::catalog::Category;
         match self {
             Self::Reproduced(_) => None,
-            Self::NotReproduced => Some(crate::InconclusiveCause::ReplayParity(
+            Self::NotReproduced(_) => Some(crate::InconclusiveCause::ReplayParity(
                 crate::DisagreementCause::Verdicts {
                     proved: crate::Verdict::from_category(Category::Violation),
                     replayed: crate::Verdict::from_category(Category::Success),
@@ -802,17 +805,22 @@ impl ReadCounterexample {
     }
 }
 
-/// What reading a received `contract-counterexample` document gave (FSpec
-/// FR-485 "Replay").
-#[derive(Clone, Debug)]
-pub enum ReadDocument {
-    /// The replay reproduced it.
-    Reproduced(Box<ReproducedContractViolation>),
-    /// The replay did not reproduce it; the strict reader's refusal of one of
-    /// its state records, when it gave one.
-    NotReproduced(Option<state_read::StateRecordRefusal>),
-    /// It is bound and this reader holds no implementation engine.
-    ReplayRefused,
+/// The one application a counterexample under replay records (FSpec FR-485
+/// "Replay"): a step obligation is evaluated at it alone.
+struct Recorded {
+    /// The operation's anchor node; `None` for an initial-state violation.
+    anchor: Option<NodeKey>,
+    /// The receiver, when the execution names one.
+    receiver: Option<ObjectReference>,
+    /// The recorded arguments, in parameter order.
+    arguments: RecordedArguments,
+}
+
+/// A recorded argument vector: the arm's own typed values, or a received
+/// document's `{parameter, value}` entries, read against the operation.
+enum RecordedArguments {
+    Values(Vec<Value>),
+    Wire(Vec<(String, serde_json::Value)>),
 }
 
 /// The violations, checks and open readings of one case.
@@ -1002,7 +1010,10 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     .map_err(|error| match error {
                         ContractStateError::OtherModel { context, others } => {
                             crate::CounterexampleWireError::CrossModelState {
-                                models: std::iter::once(context).chain(others).collect(),
+                                models: others
+                                    .into_iter()
+                                    .map(|other| [context.clone(), other])
+                                    .collect(),
                             }
                         }
                         ContractStateError::Unspelled => Unspelled("contract state"),
@@ -1119,7 +1130,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     ///
     /// An [`InternalFault`] when the evaluator breaks one of its invariants.
     pub fn evaluate(&self, case: &ContractCase) -> Result<CaseVerdict, InternalFault> {
-        let evaluated = match self.violations(case) {
+        let evaluated = match self.violations(case, None) {
             Ok(evaluated) => evaluated,
             Err(Stop::Expansion(stop)) if stop.is_internal_failure() => {
                 return Err(fault("contract-evaluation-invariant"));
@@ -1175,7 +1186,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     .pre_state(execution.pre_state.clone(), self.concrete.declared_anchor()),
             ),
         };
-        let evaluated = match self.violations(&case) {
+        let recorded = Recorded {
+            anchor: execution.operation.clone(),
+            receiver: execution.subject.clone(),
+            arguments: RecordedArguments::Values(execution.arguments.clone()),
+        };
+        let evaluated = match self.violations(&case, Some(&recorded)) {
             Ok(evaluated) => evaluated,
             Err(Stop::Expansion(_)) => return Ok(None),
             Err(Stop::Fault(fault)) => return Err(fault),
@@ -1190,35 +1206,19 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         Ok(None)
     }
 
-    /// Read a received `contract-counterexample` (FSpec FR-485 "Replay"):
-    /// a bound one cannot be replayed without an implementation engine,
-    /// which this reader does not hold; an unbound one is replayed.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::replay`].
-    pub fn read(
-        &self,
-        counterexample: &ContractCounterexample,
-    ) -> Result<ReadCounterexample, InternalFault> {
-        if counterexample.bound {
-            return Ok(ReadCounterexample::ReplayRefused);
-        }
-        Ok(match self.replay(counterexample)? {
-            Some(reproduced) => ReadCounterexample::Reproduced(Box::new(reproduced)),
-            None => ReadCounterexample::NotReproduced,
-        })
-    }
-
     /// Read a received `contract-counterexample` document (FSpec FR-485
     /// "Replay"), with no reachability prefix and from its state records: the
     /// records are read under the strict rules of FR-485-AC-19, the state
     /// the pre-state's members hold is decoded, and the claim is evaluated
     /// there, at an initial state of the subject only for `initial-state` and
-    /// `simulation-initial`. The document reproduces when a violation the
+    /// `simulation-initial`. A step obligation applies the one application
+    /// the document records, its operation at the receiver `context_object`
+    /// names with the recorded arguments, and walks no other receiver or
+    /// argument vector. The document reproduces when a violation the
     /// evaluation finds on that state, with `self` bound to the receiver or
     /// the violating object `context_object` names, writes the very document
-    /// received: the same operation, arguments, result, post-state and, for
+    /// received: the same operation, arguments, result, a post-state among
+    /// the application's outcomes and, for
     /// `simulation-step`, the recorded `abstract_arguments` (FR-485-AC-21),
     /// and the context object's record is the first part of each state. A
     /// bound document is not replayed.
@@ -1290,8 +1290,28 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     .pre_state(pre, self.concrete.declared_anchor()),
             ),
         };
+        // A step obligation replays the one application the document records:
+        // its operation, its receiver and its recorded arguments.
+        let receiver = match &recorded.context_object {
+            Some(reference) => match self.concrete.contract_reference_of(reference) {
+                Some(object) => Some(object),
+                None => return Ok(ReadDocument::NotReproduced(None)),
+            },
+            None => None,
+        };
+        let application = Recorded {
+            anchor: recorded.operation.clone().map(|node| node.0),
+            receiver,
+            arguments: RecordedArguments::Wire(
+                recorded
+                    .arguments
+                    .iter()
+                    .map(|argument| (argument.parameter.clone(), argument.value.clone()))
+                    .collect(),
+            ),
+        };
         let wanted = serde_json::to_value(document).map_err(|_| fault("a-document-serializes"))?;
-        let evaluated = match self.violations(&case) {
+        let evaluated = match self.violations(&case, Some(&application)) {
             Ok(evaluated) => evaluated,
             Err(Stop::Expansion(_)) => return Ok(ReadDocument::NotReproduced(None)),
             Err(Stop::Fault(fault)) => return Err(fault),
@@ -1426,19 +1446,29 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
 
     /// Every violation at `case`, with the checks it made and whether a
     /// reading was open.
-    fn violations(&self, case: &ContractCase) -> Result<Evaluated, Stop> {
+    fn violations(
+        &self,
+        case: &ContractCase,
+        recorded: Option<&Recorded>,
+    ) -> Result<Evaluated, Stop> {
         match &self.claim.target {
             Target::Invariant { clause, context } => {
-                self.invariant(case, clause.clone(), context.clone())
+                self.invariant(case, clause.clone(), context.clone(), recorded)
             }
             Target::Precondition { clause, context } => {
-                self.precondition(case.state(), clause.clone(), context.clone())
+                self.precondition(case.state(), clause.clone(), context.clone(), recorded)
             }
             Target::Postcondition {
                 clause,
                 context,
                 operation,
-            } => self.postcondition(case.state(), clause.clone(), context.clone(), operation),
+            } => self.postcondition(
+                case.state(),
+                clause.clone(),
+                context.clone(),
+                operation,
+                recorded,
+            ),
             Target::Frame | Target::NotStepSimulable | Target::StepRelation => {
                 Err(Stop::Fault(fault("an-unsupported-item-is-not-evaluated")))
             }
@@ -1452,12 +1482,85 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         self.simulation_initial(refinement, *index, state)
                     }
                     (Some(source), ContractCase::Declared(state)) => {
-                        self.simulation_step(refinement, *source, state)
+                        self.simulation_step(refinement, *source, state, recorded)
                     }
                     _ => Ok(Evaluated::default()),
                 }
             }
         }
+    }
+
+    /// The `state`/`operation_anchor` node of the operation `name` that
+    /// `declaring` declares, where the source package names one.
+    fn anchor_of(&self, declaring: &EffectiveId, name: &str) -> Option<NodeKey> {
+        self.package
+            .and_then(|package| package.graph().operation_anchor_of(declaring.clone(), name))
+    }
+
+    /// The application of `operation` (its declaring type, name and anchor)
+    /// at `state` over receivers of the type `receiver`: every application
+    /// when nothing is replayed, else the one `recorded` names alone (FSpec
+    /// FR-485 "Replay"), and none when it records another operation or an
+    /// argument vector that is not this operation's.
+    fn operation_cases(
+        &self,
+        state: &ModelSimState,
+        (declaring, name, anchor): (&EffectiveId, &str, Option<&NodeKey>),
+        receiver: EffectiveId,
+        recorded: Option<&Recorded>,
+        select: &dyn Fn(NodeKey) -> bool,
+    ) -> Result<OperationCases, Stop> {
+        let Some(recorded) = recorded else {
+            return Ok(self.concrete.operation_cases(
+                state,
+                declaring.clone(),
+                name,
+                receiver,
+                select,
+            )?);
+        };
+        Ok(match self.bound(recorded, declaring, name, anchor) {
+            Some(bound) => self.concrete.operation_cases_bound(
+                state,
+                declaring.clone(),
+                name,
+                receiver,
+                &bound,
+                select,
+            )?,
+            None => OperationCases::default(),
+        })
+    }
+
+    /// The application `recorded` names, when it records the operation
+    /// `name` of `declaring` (whose anchor is `anchor`) and one typed value
+    /// per parameter of it.
+    #[implements("FSpec-FR-485-AC-18")]
+    fn bound(
+        &self,
+        recorded: &Recorded,
+        declaring: &EffectiveId,
+        name: &str,
+        anchor: Option<&NodeKey>,
+    ) -> Option<BoundApplication> {
+        if recorded.anchor.as_ref() != anchor {
+            return None;
+        }
+        let arguments = match &recorded.arguments {
+            RecordedArguments::Values(values) => values.clone(),
+            RecordedArguments::Wire(arguments) => {
+                let arguments: Vec<(&str, &serde_json::Value)> = arguments
+                    .iter()
+                    .map(|(parameter, value)| (parameter.as_str(), value))
+                    .collect();
+                self.concrete
+                    .contract_arguments_of(declaring, name, &arguments)?
+            }
+        };
+        Some(BoundApplication {
+            receiver: recorded.receiver.clone(),
+            arguments,
+        })
     }
 
     fn clause(&self, identity: NodeKey) -> Result<ContractClause, Stop> {
@@ -1581,11 +1684,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// `state`: each object it is false (`None`) or undefined for, in the
     /// order the evaluator finds them; `Err(())` when it fails for none and
     /// decided nothing at one.
-    fn goals(
-        &self,
-        state: &ModelSimState,
-        name: &str,
-    ) -> Result<Result<Vec<Failing>, ()>, Stop> {
+    fn goals(&self, state: &ModelSimState, name: &str) -> Result<Result<Vec<Failing>, ()>, Stop> {
         let mut open = false;
         let mut failing = Vec::new();
         for finding in self.concrete.invariant_findings_at(state)? {
@@ -1619,6 +1718,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         case: &ContractCase,
         clause: NodeKey,
         context: EffectiveId,
+        recorded: Option<&Recorded>,
     ) -> Result<Evaluated, Stop> {
         let name = self.clause(clause)?.name;
         let mut evaluated = Evaluated::default();
@@ -1661,11 +1761,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     }
                 }
                 for (declaring, operation) in self.concrete.context_operations(context.clone()) {
-                    let cases = self.concrete.operation_cases(
+                    let anchor = self.anchor_of(&declaring, &operation);
+                    let cases = self.operation_cases(
                         state,
-                        declaring.clone(),
-                        &operation,
+                        (&declaring, &operation, anchor.as_ref()),
                         context.clone(),
+                        recorded,
                         &|_| true,
                     )?;
                     open_contracts(&cases, &mut evaluated);
@@ -1700,6 +1801,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         state: &ModelSimState,
         clause: NodeKey,
         context: EffectiveId,
+        recorded: Option<&Recorded>,
     ) -> Result<Evaluated, Stop> {
         let mut evaluated = Evaluated::default();
         match self.premises(state, |premise| premise.context == context)? {
@@ -1711,7 +1813,26 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             }
         }
         let operation = self.clause(clause.clone())?.operation;
-        for case in self.concrete.precondition_cases(state, clause)? {
+        let cases = match recorded {
+            None => self.concrete.precondition_cases(state, clause)?,
+            Some(recorded) => {
+                let bound = operation.as_ref().and_then(|(declaring, name)| {
+                    self.bound(
+                        recorded,
+                        declaring,
+                        name,
+                        self.anchor_of(declaring, name).as_ref(),
+                    )
+                });
+                match bound {
+                    Some(bound) => self
+                        .concrete
+                        .precondition_cases_bound(state, clause, &bound)?,
+                    None => Vec::new(),
+                }
+            }
+        };
+        for case in cases {
             evaluated.checks += 1;
             let Some(outcome) = case.undecided else {
                 continue;
@@ -1746,6 +1867,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         clause: NodeKey,
         context: EffectiveId,
         (declaring, operation): &(EffectiveId, String),
+        recorded: Option<&Recorded>,
     ) -> Result<Evaluated, Stop> {
         let mut evaluated = Evaluated::default();
         match self.premises(state, |premise| premise.context == context)? {
@@ -1764,11 +1886,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     known.identity == identity && known.kind == ContractClauseKind::Precondition
                 })
         };
-        let cases = self.concrete.operation_cases(
+        let anchor = self.anchor_of(declaring, operation);
+        let cases = self.operation_cases(
             state,
-            declaring.clone(),
-            operation,
+            (declaring, operation, anchor.as_ref()),
             context.clone(),
+            recorded,
             &select,
         )?;
         evaluated.checks = cases.enabled;
@@ -1857,6 +1980,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         refinement: &dyn RefinementRead,
         source: usize,
         state: &ModelSimState,
+        recorded: Option<&Recorded>,
     ) -> Result<Evaluated, Stop> {
         let abstract_system = self.systems()?;
         let mut evaluated = Evaluated::default();
@@ -1872,11 +1996,15 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 return Ok(evaluated);
             }
         }
-        let cases = self.concrete.operation_cases(
+        let cases = self.operation_cases(
             state,
+            (
+                &operation.declaring,
+                &operation.name,
+                Some(&operation.anchor),
+            ),
             operation.declaring.clone(),
-            &operation.name,
-            operation.declaring.clone(),
+            recorded,
             &|_| true,
         )?;
         open_contracts(&cases, &mut evaluated);

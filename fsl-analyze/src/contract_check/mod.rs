@@ -91,10 +91,10 @@ pub enum ContractOutcome {
 pub enum ContractRefusal {
     /// The form or an element it reads lies outside what the arm decides.
     Unsupported(ContractForm, ContractCheckUnsupported),
-    /// A state the counterexample records lists the populations of a second
-    /// model, which the record does not carry (FSpec FR-485-AC-20): the
-    /// context model's name, then the other model's.
-    CrossModelState(ContractForm, Vec<String>),
+    /// The item reads the populations of another model, which the record does
+    /// not carry (FSpec FR-485-AC-20): one `[context model, other model]`
+    /// pair per other model, each one cause.
+    CrossModelState(ContractForm, Vec<[String; 2]>),
     /// The subject's model system does not admit.
     Admission,
     /// A broken invariant.
@@ -496,8 +496,9 @@ pub(crate) enum ContractReport {
     Found(ContractOutcome),
     /// An arm `unsupported` outcome.
     Unsupported(ContractForm, ContractCheckUnsupported),
-    /// An arm `unsupported` outcome: a state spans two models.
-    CrossModelState(ContractForm, Vec<String>),
+    /// An arm `unsupported` outcome: the item reads other models, one
+    /// `[context model, other model]` cause per other model.
+    CrossModelState(ContractForm, Vec<[String; 2]>),
 }
 
 fn invalid_input() -> Refusal {
@@ -722,7 +723,7 @@ pub(crate) fn settle(
             TerminalRecord::inconclusive(
                 index,
                 backend,
-                fsl_replay::contract_check::ReadCounterexample::NotReproduced
+                fsl_replay::contract_check::ReadDocument::NotReproduced(None)
                     .inconclusive_cause()
                     .unwrap_or(InconclusiveCause::MappingUndetermined),
             ),

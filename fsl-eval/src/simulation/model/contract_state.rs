@@ -578,6 +578,42 @@ impl<'a> ModelSystem<'a> {
         encode::parse_reference(&text)
     }
 
+    /// FSpec FR-485 "Replay": the typed values of the recorded `arguments`
+    /// of the operation `name` that `declaring` declares, each
+    /// `(parameter declaration identity text, FR-181 typed value)`. `None`
+    /// when the parameters are not the operation's, in declaration order,
+    /// or a value is not one of its parameter's declared type.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_arguments_of(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+        arguments: &[(&str, &Json)],
+    ) -> Option<Vec<filament_exact::Value>> {
+        let identities = self.operation_parameter_identities(declaring, name)?;
+        let application =
+            self.applications.values().flatten().find(|application| {
+                &application.declaring == declaring && application.name == name
+            })?;
+        let parameters = application.declaration.parameters();
+        if identities.len() != arguments.len() || parameters.len() != arguments.len() {
+            return None;
+        }
+        identities
+            .iter()
+            .zip(parameters)
+            .zip(arguments)
+            .map(|((identity, (_, value_type)), (parameter, value))| {
+                if identity != parameter {
+                    return None;
+                }
+                let mut value = (*value).clone();
+                unspell_references(&mut value).ok()?;
+                self.restore_typed_value(&value, value_type).ok()
+            })
+            .collect()
+    }
+
     /// FSpec FR-485 "Replay": the model state the members of `read` hold,
     /// for an execution whose context is the type `context`. Each population
     /// holds exactly the objects of its map, each with the fields of its

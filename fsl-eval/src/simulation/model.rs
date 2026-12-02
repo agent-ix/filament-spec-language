@@ -214,7 +214,7 @@ impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
 pub(crate) use application::{FirstApplication, Observed, ObservedIdentities, OperationRef};
 pub use cells::Cell;
 pub use contract::{
-    ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal, OperationCases,
+    BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal, OperationCases,
     OperationStep, PreconditionCase, UndecidedContract,
 };
 pub(crate) use contracts::{verdict, Verdict};

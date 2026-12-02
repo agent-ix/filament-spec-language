@@ -21,7 +21,7 @@ use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, Populatio
 use fsl_foundation::RequestIndex;
 use fsl_replay::contract_check::{
     select_contract, CaseVerdict, ContractCase, ContractCounterexampleDocument, ContractObligation,
-    ContractSelection, ContractTarget, ReadCounterexample, ReadDocument,
+    ContractSelection, ContractTarget, ReadDocument,
 };
 use fsl_replay::{
     Certification, IncompleteCause, InconclusiveCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
@@ -807,7 +807,9 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
         "invariant Low using v on Config::ConfigVersion at current { self.versionNumber <= 1 }\n",
         0,
     );
-    let (selected, counterexample) = target_and_violation(&world, "Low");
+    let selected = select_contract(&world.package, &clause(&world, "Low")).expect("selects");
+    let counterexample: ContractCounterexampleDocument =
+        serde_json::from_value(written(&world, "Low")).expect("a document");
     let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
@@ -815,16 +817,16 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
     let mut bound = counterexample.clone();
     bound.bound = true;
     assert!(matches!(
-        target.read(&bound).unwrap(),
-        ReadCounterexample::ReplayRefused
+        target.read_document(&bound).unwrap(),
+        ReadDocument::ReplayRefused
     ));
-    let refused = target.read(&bound).unwrap().inconclusive_cause();
+    let refused = target.read_document(&bound).unwrap().inconclusive_cause();
     assert!(
         matches!(refused, Some(InconclusiveCause::ReplayRefused(_))),
         "{refused:?}"
     );
-    let unbound = target.read(&counterexample).unwrap();
-    assert!(matches!(unbound, ReadCounterexample::Reproduced(_)));
+    let unbound = target.read_document(&counterexample).unwrap();
+    assert!(matches!(unbound, ReadDocument::Reproduced(_)));
     assert!(unbound.inconclusive_cause().is_none(), "it settles refuted");
 }
 
@@ -1058,9 +1060,9 @@ mod simulation {
     /// reads, not what the state lists. An invariant of `Impl::Counter` that
     /// ranges over `Spec::counters` and `Third::counters` is violated in the
     /// initial state, whose `Impl` system lists neither population; the item
-    /// settles `unsupported` `cross-model-state` naming the context model and
-    /// both other models, in ascending declaration key, and keeps no
-    /// counterexample.
+    /// settles `unsupported` `cross-model-state` with one cause per other
+    /// model, `[context, Spec]` then `[context, Third]` in ascending
+    /// declaration key, and keeps no counterexample.
     #[trace("FSpec-TC-974", "FSpec-FR-485-AC-20")]
     #[test]
     fn an_item_reading_two_other_models_is_refused_naming_both() {
@@ -1108,7 +1110,11 @@ mod simulation {
             panic!("expected cross-model-state: {:?}", terminal(&record));
         };
         assert_eq!(form.as_str(), "invariant");
-        assert_eq!(models, &[CAS, SPEC, THIRD]);
+        assert_eq!(
+            models,
+            &[[CAS, SPEC], [CAS, THIRD]],
+            "one cause per other model"
+        );
         assert!(
             record.contract_check.is_none(),
             "no counterexample is recorded"
@@ -1769,8 +1775,8 @@ const CROSS_MODEL_SOURCE: &str = "enum Color { red, blue }\n\
      invariant Dim using v on Zed at current \
      { not self.lit and forall(x in Config::config_history : x.versionNumber < 9) }\n";
 
-/// FSpec FR-485-AC-20: a state that lists the populations of a second model
-/// settles the item `unsupported` with `cross-model-state` and the context
+/// FSpec FR-485-AC-20: an item that reads the populations of a second model
+/// settles `unsupported` with one `cross-model-state` cause, the context
 /// model's name then the other model's, and keeps no counterexample.
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-20")]
 #[test]
@@ -1784,7 +1790,9 @@ fn a_state_listing_a_second_models_population_is_refused_as_cross_model_state() 
         panic!("expected cross-model-state: {:?}", terminal(&record));
     };
     assert_eq!(form.as_str(), "invariant");
-    assert_eq!(models.len(), 2, "{models:?}");
+    // One cause for the one other model: `[context model, Config]`.
+    assert_eq!(models.len(), 1, "{models:?}");
+    assert_ne!(models[0][0], models[0][1], "{models:?}");
     assert!(
         record.contract_check.is_none(),
         "no counterexample is recorded"
