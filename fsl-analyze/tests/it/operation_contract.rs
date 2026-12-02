@@ -1785,8 +1785,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
 
     let selected = select_contract(&world.package, &claim).expect("selects");
     let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
-    let checked =
-        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
     let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")

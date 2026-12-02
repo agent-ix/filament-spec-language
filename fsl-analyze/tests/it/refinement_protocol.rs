@@ -1185,7 +1185,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         &certificate_request,
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
-        replay_assumption,
+        &replay_assumption,
     );
     assert_eq!(settled.label, fsl_replay::ResultLabel::Inconclusive);
     assert_eq!(settled.basis, SettlementBasis::Unsettled);
@@ -1211,7 +1211,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         &certificate_request,
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
-        replay_assumption,
+        &replay_assumption,
     );
     assert!(matches!(
         parity.value,
@@ -1253,7 +1253,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         &certificate_request,
         &Cancel::new(),
         |_| unreachable!("a product limit has no counterexample"),
-        replay_assumption,
+        &replay_assumption,
     );
     assert!(matches!(
         incomplete.value,
@@ -1717,7 +1717,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         &certificate_request,
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
-        replay_assumption,
+        &replay_assumption,
     );
     assert_eq!(settled.label, fsl_replay::ResultLabel::Inconclusive);
     assert_eq!(settled.basis, SettlementBasis::Unsettled);
@@ -1743,7 +1743,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         &certificate_request,
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
-        replay_assumption,
+        &replay_assumption,
     );
     assert!(matches!(
         parity.value,
@@ -1777,7 +1777,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         &certificate_request,
         &Cancel::new(),
         |_| unreachable!("a product limit has no counterexample"),
-        replay_assumption,
+        &replay_assumption,
     );
     assert!(matches!(
         incomplete.value,
