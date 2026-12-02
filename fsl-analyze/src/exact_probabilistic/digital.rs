@@ -2018,14 +2018,13 @@ pub(crate) fn symbolic_elapsed_claim(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
-    free_elapsed_claim(system, claim)
-        || (matches!(
-            claim.form,
-            ProbForm::Quantile {
-                measure: BoundedMeasure::Elapsed { .. },
-                ..
-            }
-        ) && super::route::every_delay_given(system, claim))
+    matches!(
+        claim.form,
+        ProbForm::Quantile {
+            measure: BoundedMeasure::Elapsed { .. },
+            ..
+        }
+    ) && super::route::delay_class(system, claim).is_some()
 }
 
 #[implements("FR-877-AC-8", "FR-877-AC-15")]
@@ -4532,26 +4531,33 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17")]
     fn moves(&mut self, at: usize) -> Step<Vec<Planned>> {
         let state = self.nodes[at].state.clone();
-        if self.source_mode && !self.lattice_elapsed && state.deadline == Some(self.subdivisions) {
+        if self.source_mode
+            && !self.lattice_elapsed
+            && state
+                .deadline
+                .is_some_and(|elapsed| elapsed >= self.subdivisions)
+        {
             return self.source_tick(at, &state);
         }
         let local = self.local(&state.model)?;
-        if state.tail == Tail::Running {
-            let race = self.class_race(at, &state, &local);
-            self.race_residual = None;
-            if let Some(planned) = race? {
-                return Ok(planned);
-            }
-        }
-        let mut planned = match state.tail {
-            Tail::Running => match self.workload {
-                None => self.scheduler_moves(at, &state, &local),
-                Some(workload) => self.workload_moves(at, &state, &local, workload),
-            },
-            Tail::IdleReady | Tail::IdleDelayed => self.idle_moves(at, &state),
-            // A tail-entry state is decided and has no move.
-            Tail::IdleEntry => Ok(Vec::new()),
-        }?;
+        let race = if state.tail == Tail::Running {
+            self.class_race(at, &state, &local)
+        } else {
+            Ok(None)
+        };
+        self.race_residual = None;
+        let mut planned = match race? {
+            Some(planned) => planned,
+            None => match state.tail {
+                Tail::Running => match self.workload {
+                    None => self.scheduler_moves(at, &state, &local),
+                    Some(workload) => self.workload_moves(at, &state, &local, workload),
+                },
+                Tail::IdleReady | Tail::IdleDelayed => self.idle_moves(at, &state),
+                // A tail-entry state is decided and has no move.
+                Tail::IdleEntry => Ok(Vec::new()),
+            }?,
+        };
         if self.source_mode && !self.lattice_elapsed {
             self.source_restart(at, &state, &mut planned)?;
         } else if self.symbolic_elapsed && state.tail == Tail::Running {

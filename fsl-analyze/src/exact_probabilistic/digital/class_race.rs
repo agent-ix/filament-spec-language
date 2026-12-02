@@ -17,16 +17,16 @@ impl Builder<'_, '_, '_> {
     ) -> Step<Option<Vec<Planned>>> {
         if self.subdivisions == 1
             || !state.tied.is_empty()
-            || matches!(
-                self.form,
-                Form::MeanTime { .. } | Form::Elapsed { .. } | Form::Window(_)
-            )
-            || self.symbolic_elapsed
+            || matches!(self.form, Form::MeanTime { .. } | Form::Window(_))
             || !matches!(
                 self.claim.form,
                 ProbForm::Reach { .. }
                     | ProbForm::Probability {
                         event: Event::Formula { .. },
+                        ..
+                    }
+                    | ProbForm::Quantile {
+                        measure: BoundedMeasure::Elapsed { .. },
                         ..
                     }
             )
