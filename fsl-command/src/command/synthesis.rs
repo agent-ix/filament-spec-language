@@ -715,6 +715,7 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 /// Run the native-run/1 synthesis selection when present.
 #[implements("FR-255-AC-32", "FR-255-AC-33")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
+#[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -884,8 +885,34 @@ pub(super) fn run_bytes(
             format!("checked package admission failed: {}", failure.label()),
         )
     })?;
-    let claim = select_claim(&admitted, requested.declaration.as_deref())?;
     let graph = compiled.checked.package().graph();
+    let hybrid_selection = match requested.declaration.as_deref() {
+        Some(name) => graph
+            .hybrid_syntheses()
+            .iter()
+            .find(|synthesis| synthesis.name() == name),
+        None if graph.syntheses().len() + graph.hybrid_syntheses().len() == 1 => {
+            graph.hybrid_syntheses().first()
+        }
+        None => None,
+    };
+    if let Some(hybrid) = hybrid_selection {
+        let result =
+            super::hybrid_plan_synthesis::run(super::hybrid_plan_synthesis::HybridPlanRun {
+                directory,
+                source: &source,
+                synthesis: hybrid,
+                package: &package_name,
+                member: &requested.member,
+                models: &model_documents,
+                compiled: &compiled,
+                libraries: &library_sources,
+                spine,
+                settle,
+            })?;
+        return Ok(Some(result));
+    }
+    let claim = select_claim(&admitted, requested.declaration.as_deref())?;
     let checked = graph
         .syntheses()
         .iter()
@@ -896,19 +923,6 @@ pub(super) fn run_bytes(
                 && u64::try_from(synthesis.span().end).ok() == Some(claim.declaration_region.end)
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
-    if graph.hybrid_syntheses().iter().any(|synthesis| {
-        synthesis.name() == claim.name.as_ref()
-            && u64::try_from(synthesis.span().start).ok() == Some(claim.declaration_region.start)
-            && u64::try_from(synthesis.span().end).ok() == Some(claim.declaration_region.end)
-    }) {
-        return super::hybrid_plan_synthesis::run_unsupported_if_missing_provider(
-            package_name,
-            claim.name.as_ref(),
-            &requested.member,
-            settle,
-        )
-        .map(Some);
-    }
     if matches!(checked.grammar(), ValueType::Reference(_)) {
         let (exit_code, document) = super::plan_synthesis::run(
             super::plan_synthesis::PlanRun {
