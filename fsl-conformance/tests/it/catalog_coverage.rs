@@ -1834,9 +1834,9 @@ fn excluded_forms_remain_in_the_reader_vocabulary_but_outside_coverage() {
     let no_producer_operations = source_coverage_operations();
     let no_producer_forms = source_coverage_node_forms();
     for identity in INTENTIONALLY_NO_PRODUCER_OPERATIONS {
-        assert!(catalog_identities().contains(identity));
-        assert!(!no_producer_operations.contains(identity));
-        assert!(!published().contains(identity));
+        assert!(catalog_identities().contains(*identity));
+        assert!(!no_producer_operations.contains(*identity));
+        assert!(!published().contains(*identity));
     }
     for form in INTENTIONALLY_NO_PRODUCER_FORMS
         .iter()
@@ -2119,9 +2119,9 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
         [&[""], &["IR-"], &["ir-1491"], &["cd0c8ef67e5d"]];
     for keys in malformed {
         assert_eq!(
-            failures(&list_rekeyed(FORM, keys)),
+            failures(&list_rekeyed(OPERATION, keys)),
             [ListFailure::BadKey {
-                id: FORM,
+                id: OPERATION,
                 key: Some(keys[0])
             }]
         );
