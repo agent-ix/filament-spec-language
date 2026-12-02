@@ -106,13 +106,13 @@ pub(in crate::analyze::exact) fn run_in_scope(
     let mut parts = Vec::new();
     for (instance, reference) in bindings {
         let source = match kernel::every_free_native(
-            &system,
-            &timed,
-            claim,
-            instance,
-            reference.as_ref(),
-            &grid.caps,
-            grid.scale,
+            kernel::SourceSubject {
+                timed: &timed,
+                claim,
+                instance,
+                binding: reference.as_ref(),
+                grid: &grid,
+            },
             document_limits,
             cancel,
             candidate.admission(),
@@ -230,10 +230,12 @@ pub(in crate::analyze::exact) fn run_in_scope(
         Err(error) => return document_failure(error, subject),
     };
     let mut document = match document::document(
-        identity.clone(),
-        claim,
-        timed.source().unit_node.clone(),
-        grid.scale,
+        document::Subject {
+            identity: identity.clone(),
+            claim,
+            unit: timed.source().unit_node.clone(),
+            scale: grid.scale,
+        },
         &borrowed,
         fairness,
         &mut candidate,
@@ -254,7 +256,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 else {
                     return None;
                 };
-                (!holds(bound, &value)).then_some((part, *state))
+                (!holds(bound, value)).then_some((part, *state))
             })
     });
     let checker = match check_subject(&simulation, cancel) {
