@@ -32,28 +32,42 @@ fn timer(n: &str) -> Value {
 fn collection_source(carry: bool, divergent: bool) -> World {
     let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
         if carry { 2 } else { 1 },
-        &[("setup", &["phase", "ts"]), ("pulse", &["x"])],
+        &[
+            ("setup", &["phase", "ts"]),
+            ("pulse", &[if carry { "ts" } else { "x" }]),
+        ],
     ))
     .expect("timer package");
-    package["types"][1]["fields"]
-        .as_array_mut()
-        .expect("Call fields")
-        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    if !carry {
+        package["types"][1]["fields"]
+            .as_array_mut()
+            .expect("Call fields")
+            .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    }
     let setup = if carry {
         "self.ts = filter(e in pre(self.ts): e.n = 1)"
     } else {
         "self.ts = sequence[M::Timer { x: 0 ms, n: 1 }]"
     };
-    let pulse = if divergent { "self.x = 0 ms" } else { "true" };
+    let pulse = match (carry, divergent) {
+        (true, true) => "forall(e in self.ts: e.x = 0 ms)",
+        (false, true) => "self.x = 0 ms",
+        (_, false) => "true",
+    };
     let setup_time = if carry {
-        "self.x = rational(1, 2) ms"
+        "forall(e in self.ts: e.x = rational(1, 2) ms)"
     } else {
         "self.x > 0 ms"
     };
     let pulse_time = if carry {
-        "self.x = rational(1, 2) ms"
+        "forall(e in self.ts: e.x = rational(1, 2) ms)"
     } else {
         "self.x > 0 ms"
+    };
+    let bound = if carry {
+        "forall(e in self.ts: e.x < 1 ms)"
+    } else {
+        "self.x < 1 ms"
     };
     let body = format!(
         "{}\
@@ -63,7 +77,7 @@ fn collection_source(carry: bool, divergent: bool) -> World {
         forall(e in self.ts: e.n = 1) }}\n\
         pre Pulse using v on M::Call::pulse {{ self.phase = 1 and {pulse_time} }}\n\
         post Pulsed using v on M::Call::pulse {{ {pulse} }}\n\
-        time invariant Bound when {{ true }} {{ self.x < 1 ms }}\n\
+        time invariant Bound when {{ true }} {{ {bound} }}\n\
         {}",
         timed_world::DENSE,
         source_claim(divergent),
@@ -82,7 +96,7 @@ fn collection_source(carry: bool, divergent: bool) -> World {
 }
 
 /// Filtering moves the second timer to slot zero with its original age.
-/// Without resetting x, every complete history has elapsed time below 1,
+/// Without resetting the surviving timer, every complete history has elapsed time below 1,
 /// including a zero-time pulse loop after the carry. With the
 /// reset, setup at 1/2 and later pulses every 1/2 give unbounded elapsed time.
 /// Every divergent continuation has constant P=true and therefore ratio 1.
@@ -210,25 +224,33 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
 }
 
 fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState, divergent: bool) {
+    let bound_clock = if live_clocks(timed, start)
+        .iter()
+        .any(|(name, _, _)| name == "x")
+    {
+        "x"
+    } else {
+        "ts.[slot].x"
+    };
     if divergent {
         let mut state = start.clone();
         if live_clocks(timed, &state)
             .iter()
-            .any(|(name, _, age)| name == "x" && *age == ratio(1, 2))
+            .any(|(name, _, age)| name == bound_clock && *age == ratio(1, 2))
         {
             state = take(timed, &state, "pulse");
         }
         for _ in 0..3 {
             let x = live_clocks(timed, &state)
                 .into_iter()
-                .find(|(name, _, _)| name == "x")
+                .find(|(name, _, _)| name == bound_clock)
                 .expect("the bounding clock stays live");
             let duration = ratio(1, 2).sub(&x.2);
             assert!(duration > ratio(0, 1));
             state = take(timed, &wait(timed, &state, &duration), "pulse");
             let x = live_clocks(timed, &state)
                 .into_iter()
-                .find(|(name, _, _)| name == "x")
+                .find(|(name, _, _)| name == bound_clock)
                 .expect("the bounding clock stays live");
             assert_eq!(x.2, ratio(0, 1));
         }
@@ -238,11 +260,11 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
                 .delay(start, &ratio(1, 1))
                 .expect("the global bound is defined")
                 .is_none(),
-            "unreset x bounds every future delay and operation history"
+            "the unreset source clock bounds every future delay and operation history"
         );
         let x_before = live_clocks(timed, start)
             .into_iter()
-            .find(|(name, _, _)| name == "x")
+            .find(|(name, _, _)| name == bound_clock)
             .expect("x");
         let duration = if x_before.2 == ratio(1, 2) {
             ratio(0, 1)
@@ -256,7 +278,7 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
         };
         let x_after = live_clocks(timed, &after)
             .into_iter()
-            .find(|(name, _, _)| name == "x")
+            .find(|(name, _, _)| name == bound_clock)
             .expect("x");
         assert_eq!(x_after.2, x_before.2.add(&duration));
     }
