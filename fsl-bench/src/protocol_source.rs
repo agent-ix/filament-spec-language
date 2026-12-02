@@ -6,13 +6,17 @@
 //! successful fuzz input. Sources stay small; only the deliberate valuation
 //! explosion uses a smaller caller work budget to reach its typed stop quickly.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use filament_exact::Cancel;
 use fsl_cst::ParserContext;
 use fsl_foundation::diagnostic::Stopped;
 use fsl_foundation::{Code, Setting, SourceIdentity};
-use fsl_package::{admit_checked_package_with_catalog, read_evaluation_package, V2ReadLimits};
+use fsl_package::{
+    admit_checked_package_with_catalog, checked_package_evidence, read_evaluation_package,
+    V2ReadLimits,
+};
 use fsl_replay::spine::{
     check, package, parse_with_context, select, CheckedUnit, CompileRefusal, DependencyInput,
     FrontEndFailure, PackageLimits, ParseRequest, SpineLimits,
@@ -176,7 +180,7 @@ impl Input {
             5 => source = source.replace(&format!("{SEND}{RECEIVE}"), &format!("{RECEIVE}{SEND}")),
             6 => source = add_control(&source, "parallel Both { branch a sequence A { } branch b sequence B { } } join all [a];"),
             7 => source = source.replace("role R on M::Item;", "role R on Msg;"),
-            8 => source = source.replace("role R on M::Item;", "role R on M::Item; relationship Pipe = M::Item;"),
+            8 => source = source.replace("channel C from", "relationship Pipe = M::Item;\nchannel C from"),
             9 => source = source.replace("not rx0.ready", "rx0.ready"),
             10 => source = add_control(&source, "repeat Loop by S visible () while { false } sequence Body { }"),
             11 => source = source.replace("choice Pick by S", "choice Pick by R"),
@@ -258,7 +262,7 @@ impl Input {
                     .map(|r| (r.cause.code(), r.cause.cause()))
                     .collect::<Vec<_>>();
                 if !refusals.is_empty() {
-                    self.assert_pairs(&refusals);
+                    self.assert_pairs(&refusals, &checked.package().graph().protocol_refusals());
                     return;
                 }
                 assert_eq!(
@@ -280,7 +284,7 @@ impl Input {
                             .collect(),
                         other => vec![(other.code(), other.cause())],
                     };
-                    self.assert_pairs(&pairs);
+                    self.assert_pairs(&pairs, &refusal);
                 }
                 Err(Stopped::Limit(limit)) => {
                     assert_eq!(
@@ -304,7 +308,7 @@ impl Input {
             .map_or("round-trip", |n| MUTATIONS[n].name)
     }
 
-    fn assert_pairs(&self, pairs: &[(Code, Option<&str>)]) {
+    fn assert_pairs(&self, pairs: &[(Code, Option<&str>)], detail: &dyn std::fmt::Debug) {
         let index = self
             .mutation
             .checked_sub(1)
@@ -319,7 +323,7 @@ impl Input {
         );
         assert!(
             pairs.contains(&(expected.code, Some(expected.cause))),
-            "{} expected {}/{}; got {pairs:?}\n{}",
+            "{} expected {}/{}; got {pairs:?}; {detail:?}\n{}",
             self.name(),
             expected.code.as_str(),
             expected.cause,
@@ -334,9 +338,11 @@ impl Input {
         let bytes = emitted.package().bytes();
         let limits = V2ReadLimits::bounded(16_777_216);
         let mut budget = limits.native_join_budget();
+        let evidence =
+            checked_package_evidence(inputs, &BTreeMap::new()).expect("selected model evidence");
         let read = admit_checked_package_with_catalog(
             bytes,
-            emitted.evidence(),
+            &evidence,
             &DefinitionCatalog::default(),
             limits,
             &mut budget,
@@ -450,8 +456,8 @@ pub fn check_generated_protocols() {
 /// # Panics
 /// Fails on a missing/misrouted saved seed or any incorrect production outcome.
 pub fn check_saved_mutations() {
-    let parser = ParserContext::new();
     let mut seen = Vec::new();
+    let mut failed = Vec::new();
     for (index, mutation) in MUTATIONS.iter().enumerate() {
         let input = Input::from_bytes(mutation.seed);
         assert_eq!(input.mutation, index + 1, "saved seed {}", mutation.name);
@@ -460,6 +466,12 @@ pub fn check_saved_mutations() {
             "distinct refusal pair"
         );
         seen.push((mutation.code, mutation.cause));
-        input.exercise(&parser);
+        if std::panic::catch_unwind(|| input.exercise(&ParserContext::new())).is_err() {
+            failed.push(mutation.name);
+        }
     }
+    assert!(
+        failed.is_empty(),
+        "incorrect saved mutation outcomes: {failed:?}"
+    );
 }
