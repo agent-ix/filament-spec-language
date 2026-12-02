@@ -685,6 +685,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
     Some(UnavailabilityCause::WeakAccessShape { failures })
 }
 
+#[implements("FR-159-AC-3", "FR-159-AC-4")]
 fn settle<T: SubjectTransition>(
     outcome: &ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -867,7 +868,13 @@ fn settle<T: SubjectTransition>(
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
-        exploration: Some(outcome.stats()),
+        exploration: match outcome {
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+                ..
+            } => None,
+            _ => Some(outcome.stats()),
+        },
         checker,
     }
 }

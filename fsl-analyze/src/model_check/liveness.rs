@@ -357,6 +357,7 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     clippy::too_many_arguments,
     reason = "protocol liveness inputs plus the explicit clock selection table"
 )]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn check_protocol<M>(
     subject: &ProtocolSubject<'_>,
     system: &ProtocolSystem<'_, M>,
@@ -371,6 +372,13 @@ where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
+    if let Some(name) = options.constraint {
+        if !system.model().has_constraint(name) {
+            return Err(ModelCheckRefusal::UnknownConstraint {
+                name: name.to_owned(),
+            });
+        }
+    }
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Err(fault("a-liveness-item-is-a-clause"));
     };

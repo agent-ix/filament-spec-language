@@ -1556,6 +1556,7 @@ impl OutcomeItem {
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6")]
+    #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
@@ -1583,6 +1584,9 @@ impl OutcomeItem {
                     ..ItemCause::kind(cause.as_str())
                 };
                 match cause {
+                    UnavailabilityCause::UnsupportedReduction { reduction } => {
+                        item.reduction = Some(reduction.as_str());
+                    }
                     UnavailabilityCause::NotMarkov(cause) => {
                         item.state = Some((&cause.state).into());
                         item.transition = Some(record.backend_transition().map_or_else(
@@ -1645,7 +1649,6 @@ impl OutcomeItem {
                     | UnavailabilityCause::BackendAbsent
                     | UnavailabilityCause::Disposition
                     | UnavailabilityCause::MissingFairnessPremise { .. }
-                    | UnavailabilityCause::UnsupportedReduction { .. }
                     | UnavailabilityCause::UnsupportedHyperForm { .. }
                     | UnavailabilityCause::UnsupportedSmtFragment
                     | UnavailabilityCause::ConfidenceBeyondPrecision

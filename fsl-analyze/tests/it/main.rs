@@ -74,6 +74,7 @@ mod protocol_composition;
 mod protocol_conformance;
 mod protocol_counted_support;
 mod protocol_item_bounds;
+mod protocol_reduction_precheck;
 mod provider_external_contract;
 mod provider_schema_support;
 mod provider_test_support;

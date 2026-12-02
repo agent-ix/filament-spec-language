@@ -111,8 +111,9 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop, FairLoop,
-    InitialStateRefusal, Location, NotSimulated, Permutation, RequiresBound, SubjectSystem,
-    SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress, ZeroProgressError,
+    InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, RequiresBound,
+    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress,
+    ZeroProgressError,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -1463,16 +1464,24 @@ pub fn check_protocol_constrained(
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let retained = published_budget(&request.subject.model, cancel);
-    check_protocol_retaining(request, constraint, cancel, &retained)
+    check_protocol_retaining(
+        request,
+        constraint,
+        &Reductions::default(),
+        cancel,
+        &retained,
+    )
 }
 
 /// [`check_protocol_constrained`] storing its states on the item's allowance
 /// `retained`.
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-33")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
+    reductions: &Reductions,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
@@ -1487,6 +1496,9 @@ pub(crate) fn check_protocol_retaining(
     }
     if matches!(request.item, ModelCheckItem::Invariant { .. }) {
         return Err(ModelCheckRefusal::InvariantOverProtocol);
+    }
+    if let Some(outcome) = protocol_reduction_precheck(request.item, reductions)? {
+        return Ok(outcome);
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
@@ -1503,13 +1515,6 @@ pub(crate) fn check_protocol_retaining(
     let no_initial = simulation.initial.is_empty();
     let model = ModelSystem::new(simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    if let Some(name) = constraint {
-        if !model.has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
-    }
     let definition = subject
         .model
         .simulation
@@ -1723,7 +1728,9 @@ fn new_protocol_system<'a, M: MemoryModel>(
 /// `ProtocolSystem<Tso>` bounded by `max_store_buffer` with flush fairness,
 /// or `ProtocolSystem<Ra>` bounded by `max_messages` with visibility fairness
 /// in its fairness set (FR-228).
-#[implements("FR-212-AC-1", "FR-1048-AC-5")]
+#[implements("FR-212-AC-1")]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-1048-AC-5")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -1733,13 +1740,6 @@ fn check_protocol_liveness(
     let subject = &request.subject;
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    if let Some(name) = constraint {
-        if !model.has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
-    }
     let definition = subject
         .model
         .simulation
@@ -1963,6 +1963,7 @@ impl ProtocolRun<'_> {
     /// The run over `system`, under the memory bound `bound` when its memory
     /// model has one (ADR-025 MB-3, MB-4), and the state constraint when the
     /// request names one.
+    #[implements("FR-159-AC-2", "FR-159-AC-3")]
     fn decide<M>(
         &self,
         system: &ProtocolSystem<'_, M>,
@@ -1973,6 +1974,13 @@ impl ProtocolRun<'_> {
         M: MemoryModel + Sync,
         M::Component: Send + Sync,
     {
+        if let Some(name) = self.constraint {
+            if !system.model().has_constraint(name) {
+                return Err(ModelCheckRefusal::UnknownConstraint {
+                    name: name.to_owned(),
+                });
+            }
+        }
         // FR-430 adds scheduler constraints to infinite-trace clauses, not
         // to the derived deadlock-freedom item.
         let fairness = match self.item {
@@ -2094,8 +2102,37 @@ pub(super) fn expansion_stopped(
     Some((IncompleteCause::ResourceExhausted, Some(limit)))
 }
 
+/// Apply the shared preservation and capability policy before constructing
+/// either source or package protocol systems. Protocol systems currently
+/// offer neither symmetry nor partial-order reduction; state constraints
+/// retain the existing constrained protocol path.
+#[implements("FR-159-AC-2", "FR-159-AC-3", "FR-162-AC-1")]
+pub(super) fn protocol_reduction_precheck(
+    item: ModelCheckItem<'_>,
+    reductions: &Reductions,
+) -> Result<Option<ModelCheckOutcome<ProtocolTransition>>, ModelCheckRefusal> {
+    if !reductions.symmetry.is_empty() || reductions.partial_order {
+        let form = TableForm::of(&item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
+        if let Some(reduction) = reduce::not_preserving(reductions, form) {
+            return Ok(Some(settled(ReductionCause::NotPreserving {
+                reduction,
+                form: form.property_form(),
+            })));
+        }
+        if let Some(reduction) = reduce::unoffered_for(reductions, OfferedReductions::NONE) {
+            return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
+        }
+        // A newly offered reduction must be applied; it cannot be silently dropped.
+        return Err(fault(
+            "protocol-offered-reductions-require-an-applied-reducer",
+        ));
+    }
+    Ok(None)
+}
+
 /// An outcome the reduction pre-check settles, with no state explored.
-fn settled(cause: ReductionCause) -> ModelCheckOutcome {
+#[implements("FR-159-AC-3")]
+fn settled<T: SubjectTransition>(cause: ReductionCause) -> ModelCheckOutcome<T> {
     ModelCheckOutcome::Reduction {
         cause,
         stats: RunStats::default(),
@@ -2709,6 +2746,7 @@ fn initial_admission_stats(system: &ModelSystem<'_>) -> RunStats {
 ///
 /// [`ModelCheckRefusal`] for a malformed declaration, an unknown
 /// constraint, or an identity with no canonical encoding.
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn precheck(
     reductions: &Reductions,
     item: &ModelCheckItem<'_>,
@@ -2717,19 +2755,9 @@ pub(super) fn precheck(
 ) -> Result<Admitted, ModelCheckRefusal> {
     let form = TableForm::of(item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
     if let Some(reduction) = reduce::not_preserving(reductions, form) {
-        let form = match item {
-            ModelCheckItem::Clause { clause, .. } => clause
-                .property_form()
-                .ok_or_else(|| fault("a-decided-clause-has-a-form"))?,
-            ModelCheckItem::DeadlockFreedom
-            | ModelCheckItem::RaceFreedom
-            | ModelCheckItem::Invariant { .. }
-            | ModelCheckItem::LoopInvariant { .. }
-            | ModelCheckItem::LoopTermination { .. } => PropertyForm::ReachableInvariant,
-        };
         return Ok(Admitted::Settled(settled(ReductionCause::NotPreserving {
             reduction,
-            form,
+            form: form.property_form(),
         })));
     }
     let group = reduce::admit(system, &reductions.symmetry).map_err(ModelCheckRefusal::Symmetry)?;
