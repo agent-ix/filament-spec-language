@@ -164,6 +164,8 @@ enum Shape {
     Object(&'static [Entry]),
     /// An array of objects, each with these required members and groups.
     Objects(&'static [Entry]),
+    /// An array with one concrete example object and the same required shape.
+    ObjectsExample(&'static [Entry], &'static str),
 }
 
 struct Field {
@@ -291,7 +293,13 @@ const EXPORT: &[Entry] = &[
 ];
 
 const EXPORT_EVIDENCE: &[Entry] = &[
-    required("models", Shape::Objects(EVIDENCE_MODEL)),
+    required(
+        "models",
+        Shape::ObjectsExample(
+            EVIDENCE_MODEL,
+            "[{\"format\":\"semantic-ir/2.0.0\",\"source\":{\"authority\":\"contracts\",\"document\":\"CounterInput\",\"file\":\"counter.json\",\"formal_revision\":1,\"identity\":\"counter-reference\"}}]",
+        ),
+    ),
     required("program", Shape::Object(EVIDENCE_PROGRAM)),
     required(
         "export_evidence",
@@ -437,7 +445,7 @@ fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
                 collect(entries, &members, &base, out);
             }
         }
-        Shape::Objects(entries) => {
+        Shape::Objects(entries) | Shape::ObjectsExample(entries, _) => {
             if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(raw.get()) {
                 for (index, item) in items.into_iter().enumerate() {
                     if let Some(members) = object(item) {
@@ -835,6 +843,12 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
         match field.shape {
             Shape::Object(inner) => write_object(inner, depth + 1, out),
             Shape::Objects(_) => out.push_str("[]"),
+            Shape::ObjectsExample(_, example) => {
+                let value: serde_json::Value =
+                    serde_json::from_str(example).expect("an example array is valid JSON text");
+                let pretty = serde_json::to_string_pretty(&value).expect("a JSON value serializes");
+                out.push_str(&pretty.replace('\n', &format!("\n{}", indent(depth + 1))));
+            }
             Shape::Leaf(text) => {
                 let value: serde_json::Value =
                     serde_json::from_str(text).expect("a request example leaf is valid JSON text");
