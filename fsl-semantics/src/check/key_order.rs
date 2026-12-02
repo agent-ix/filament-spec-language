@@ -261,6 +261,16 @@ const NIL: usize = usize::MAX;
 struct Shape<'k> {
     key: NodeKeyView<'k>,
     children: Vec<usize>,
+    package: usize,
+    texts: Vec<usize>,
+}
+
+/// Native equality facts for borrowed direct text, retained by this ranking only.
+#[derive(Clone, Copy)]
+struct TextFact<'k> {
+    value: &'k str,
+    parent: usize,
+    size: usize,
 }
 
 /// The distinct keys reached so far, each in an equality class, and the
@@ -270,6 +280,7 @@ struct Ranking<'k> {
     /// Each key allocation reached, by [`identity`], and its shape.
     ids: HashMap<usize, usize, BuildHasherDefault<IdentityHasher>>,
     shapes: Vec<Shape<'k>>,
+    texts: Vec<TextFact<'k>>,
     /// Each shape's class.
     class_of: Vec<usize>,
     /// Each class's representative shape.
@@ -329,6 +340,7 @@ impl<'k> Ranking<'k> {
         Self {
             ids: HashMap::with_hasher(BuildHasherDefault::default()),
             shapes: Vec::new(),
+            texts: Vec::new(),
             class_of: Vec::new(),
             representative: Vec::new(),
             left: Vec::new(),
@@ -442,10 +454,22 @@ impl<'k> Ranking<'k> {
                 return Err(SourceUseRefusal::Inconsistent(payment.locus));
             };
             let id = self.shapes.len();
+            let package = self.text_using(frame.key.package(), payment)?;
+            let mut texts = Vec::new();
+            for part in frame.key.path() {
+                payment.work(1)?;
+                if let PathSegmentView::Text(value) = part {
+                    let text = self.text_using(value, payment)?;
+                    payment.reserve(&mut texts)?;
+                    texts.push(text);
+                }
+            }
             payment.reserve(&mut self.shapes)?;
             self.shapes.push(Shape {
                 key: frame.key,
                 children: frame.built,
+                package,
+                texts,
             });
             self.remember_using(frame.key, id, payment)?;
             let class = self.insert_using(id, payment)?;
@@ -589,19 +613,19 @@ impl<'k> Ranking<'k> {
     /// children are placed: nested keys compare by their classes' ranks.
     #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn compare_using<B: SourceUseBudget>(
-        &self,
+        &mut self,
         id: usize,
         other: usize,
         payment: &mut Payment<'_, B>,
     ) -> Result<Ordering, SourceUseRefusal<B::Error>> {
-        let (left, right) = (&self.shapes[id], &self.shapes[other]);
-        let (left_view, right_view) = (left.key, right.key);
-        let order = payment.compare_text(left_view.package(), right_view.package())?;
+        let (left_view, right_view) = (self.shapes[id].key, self.shapes[other].key);
+        let order =
+            self.compare_text_using(self.shapes[id].package, self.shapes[other].package, payment)?;
         if !order.is_eq() {
             return Ok(order);
         }
-        let mut left_children = left.children.iter();
-        let mut right_children = right.children.iter();
+        let mut child = 0;
+        let mut text = 0;
         let mut left_path = left_view.path();
         let mut right_path = right_view.path();
         loop {
@@ -610,18 +634,29 @@ impl<'k> Ranking<'k> {
                 (None, None) => break,
                 (None, Some(_)) => Ordering::Less,
                 (Some(_), None) => Ordering::Greater,
-                (Some(PathSegmentView::Text(a)), Some(PathSegmentView::Text(b))) => {
-                    payment.compare_text(a, b)?
+                (Some(PathSegmentView::Text(_)), Some(PathSegmentView::Text(_))) => {
+                    let order = self.compare_text_using(
+                        self.shapes[id].texts[text],
+                        self.shapes[other].texts[text],
+                        payment,
+                    )?;
+                    text += 1;
+                    order
                 }
                 (Some(PathSegmentView::Text(_)), Some(PathSegmentView::Node(_))) => Ordering::Less,
                 (Some(PathSegmentView::Node(_)), Some(PathSegmentView::Text(_))) => {
                     Ordering::Greater
                 }
                 (Some(PathSegmentView::Node(_)), Some(PathSegmentView::Node(_))) => {
-                    match (left_children.next(), right_children.next()) {
+                    let order = match (
+                        self.shapes[id].children.get(child),
+                        self.shapes[other].children.get(child),
+                    ) {
                         (Some(&a), Some(&b)) => self.compare_classes_using(a, b, payment)?,
                         _ => return Err(SourceUseRefusal::Inconsistent(payment.locus)),
-                    }
+                    };
+                    child += 1;
+                    order
                 }
             };
             if !order.is_eq() {
@@ -630,6 +665,70 @@ impl<'k> Ranking<'k> {
         }
         payment.work(1)?;
         Ok(left_view.ordinal().cmp(&right_view.ordinal()))
+    }
+
+    fn text_using<B: SourceUseBudget>(
+        &mut self,
+        value: &'k str,
+        payment: &mut Payment<'_, B>,
+    ) -> Result<usize, SourceUseRefusal<B::Error>> {
+        payment.work(1)?;
+        let parent = self.texts.len();
+        payment.reserve(&mut self.texts)?;
+        self.texts.push(TextFact {
+            value,
+            parent,
+            size: 1,
+        });
+        Ok(parent)
+    }
+
+    fn text_representative_using<B: SourceUseBudget>(
+        &self,
+        mut text: usize,
+        payment: &mut Payment<'_, B>,
+    ) -> Result<(usize, TextFact<'k>), SourceUseRefusal<B::Error>> {
+        loop {
+            // This paid fixed-size descriptor copy includes its value, parent
+            // and size; the returned snapshot needs no further field reads.
+            payment.work(1)?;
+            let fact = self.texts[text];
+            if fact.parent == text {
+                return Ok((text, fact));
+            }
+            text = fact.parent;
+        }
+    }
+
+    fn compare_text_using<B: SourceUseBudget>(
+        &mut self,
+        left: usize,
+        right: usize,
+        payment: &mut Payment<'_, B>,
+    ) -> Result<Ordering, SourceUseRefusal<B::Error>> {
+        let (left, a) = self.text_representative_using(left, payment)?;
+        let (right, b) = self.text_representative_using(right, payment)?;
+        if left == right {
+            return Ok(Ordering::Equal);
+        }
+        let order = payment.compare_text(a.value, b.value)?;
+        if order.is_eq() {
+            let size = a
+                .size
+                .checked_add(b.size)
+                .ok_or(SourceUseRefusal::SizeOverflow(payment.locus))?;
+            let (parent, child) = if a.size >= b.size {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            // Only an admitted native Equal permits these two retained writes.
+            // Union by size bounds future paid parent walks without compression.
+            payment.work(2)?;
+            self.texts[child].parent = parent;
+            self.texts[parent].size = size;
+        }
+        Ok(order)
     }
 
     /// Placed shapes `a` and `b` by their classes' ranks.
@@ -804,6 +903,69 @@ mod tests {
             assert_eq!(bound, exact.limits[at] - 1);
             assert!(attempted > bound);
             assert_eq!(locus, SourceUseLocus::Root(3));
+        }
+    }
+
+    #[trace("FR-531-AC-67", "FR-531-AC-68")]
+    #[test]
+    fn paid_text_equality_reuses_distinct_descriptors_and_keeps_unequal_prefix_work() {
+        let left = "shared-direct-text-".repeat(256);
+        let right = left.clone();
+        let unequal = format!("{left}z");
+        let locus = SourceUseLocus::CanonicalNode(5);
+        let mut budget = Allowance {
+            limits: [u128::MAX; 2],
+            spent: [0; 2],
+        };
+        let mut ranking = Ranking::new();
+        let mut retain = |value| {
+            ranking
+                .text_using(
+                    value,
+                    &mut Payment {
+                        budget: Some(&mut budget),
+                        locus,
+                    },
+                )
+                .expect("paid original text descriptor")
+        };
+        let a = retain(left.as_str());
+        let b = retain(right.as_str());
+        let c = retain(unequal.as_str());
+        assert_ne!(a, b, "independently retained descriptors, no key-memo hit");
+        let mut compare = |a, b| {
+            let before = budget.spent[0];
+            let order = ranking
+                .compare_text_using(
+                    a,
+                    b,
+                    &mut Payment {
+                        budget: Some(&mut budget),
+                        locus,
+                    },
+                )
+                .expect("original paid comparison");
+            (order, budget.spent[0] - before)
+        };
+        let (first, cold_work) = compare(a, b);
+        assert_eq!(first, left.cmp(&right));
+        let mut warm_work = 0;
+        for (a, b) in [(a, b), (b, a)].into_iter().cycle().take(32) {
+            let (order, work) = compare(a, b);
+            assert_eq!(order, Ordering::Equal);
+            warm_work += work;
+        }
+        assert!(
+            warm_work < cold_work,
+            "proved equality avoids repeated long byte scans"
+        );
+        for _ in 0..2 {
+            let (order, work) = compare(b, c);
+            assert_eq!(order, right.cmp(&unequal));
+            assert!(
+                work > left.len() as u128,
+                "unequal texts still inspect their native prefix"
+            );
         }
     }
 
