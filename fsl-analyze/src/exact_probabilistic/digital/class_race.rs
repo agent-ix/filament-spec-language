@@ -23,7 +23,14 @@ impl Builder<'_, '_, '_> {
         Ok(())
     }
     /// The mixed race on regions, or `None` when this state has no mixture.
-    #[implements("FR-204-AC-9", "FR-204-AC-10", "FR-204-AC-11", "FR-204-AC-35")]
+    #[implements(
+        "FR-204-AC-9",
+        "FR-204-AC-10",
+        "FR-204-AC-11",
+        "FR-204-AC-35",
+        "FR-877-AC-20",
+        "FR-877-AC-21"
+    )]
     pub(super) fn class_race(
         &mut self,
         at: usize,
@@ -33,6 +40,8 @@ impl Builder<'_, '_, '_> {
         if self.subdivisions == 1
             || !state.tied.is_empty()
             || matches!(self.form, Form::MeanTime { .. } | Form::Window(_))
+            || matches!(self.claim.form, ProbForm::Quantile { .. })
+                && super::super::route::every_delay_free(self.system, self.claim)
             || !matches!(
                 self.claim.form,
                 ProbForm::Reach { .. }
