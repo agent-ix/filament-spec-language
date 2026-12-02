@@ -19,6 +19,36 @@ struct Point {
 }
 
 impl Context<'_, '_, '_> {
+    #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-28", "FR-921-AC-29")]
+    fn source_schedule(
+        &mut self,
+        identity: &Identity,
+        temporary: &mut u64,
+    ) -> Result<crate::Schedule, Error> {
+        let before = *self.storage;
+        let result = {
+            let mut admission = crate::probability_certificate::ProbabilityKeyAdmission::new(
+                self.meter,
+                self.storage,
+                self.limits.storage_bytes,
+                self.cancel,
+            );
+            super::super::super::source_action::schedule(
+                self.system,
+                identity,
+                filament_semantic_value::identity_limits::IdentityLimits {
+                    input_bytes: self.limits.bytes,
+                    ..Default::default()
+                },
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+        };
+        *temporary = temporary.saturating_add(self.storage.saturating_sub(before));
+        result
+    }
+
     #[implements("FR-877-AC-10", "FR-877-AC-22")]
     fn mixed_temporary(&mut self, temporary: &mut u64, bytes: usize) -> Result<(), Error> {
         self.retain(bytes)?;
@@ -343,9 +373,7 @@ impl Context<'_, '_, '_> {
                     let target = self.admit(graph, indices, post, source)?;
                     merge(&mut edges, target, probability);
                 }
-                let name = ProductAction::Identity(
-                    crate::Schedule::of(self.system, identity).map_err(|_| Error::Unsupported)?,
-                );
+                let name = ProductAction::Identity(self.source_schedule(identity, temporary)?);
                 self.push(
                     graph,
                     at,
@@ -527,8 +555,29 @@ impl Context<'_, '_, '_> {
                         .map(|(identity, class)| (identity.clone(), FreeDelay::Class(*class)))
                         .collect(),
                 };
-                let name = ProductAction::free_delays(self.system, &[row])
-                    .map_err(|_| Error::Malformed)?;
+                let before = *self.storage;
+                let result = {
+                    let mut admission =
+                        crate::probability_certificate::ProbabilityKeyAdmission::new(
+                            self.meter,
+                            self.storage,
+                            self.limits.storage_bytes,
+                            self.cancel,
+                        );
+                    super::super::super::source_action::free_delays(
+                        self.system,
+                        &[row],
+                        filament_semantic_value::identity_limits::IdentityLimits {
+                            input_bytes: self.limits.bytes,
+                            ..Default::default()
+                        },
+                        &mut admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| admission.refusal(error))
+                };
+                *temporary = temporary.saturating_add(self.storage.saturating_sub(before));
+                let name = result?;
                 self.mixed_temporary(
                     temporary,
                     edges
@@ -571,9 +620,8 @@ impl Context<'_, '_, '_> {
             let aliases = given
                 .iter()
                 .map(|(identity, _)| {
-                    crate::Schedule::of(self.system, identity)
+                    self.source_schedule(identity, temporary)
                         .map(ProductAction::Identity)
-                        .map_err(|_| Error::Unsupported)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let name = aliases.first().cloned().ok_or(Error::Malformed)?;

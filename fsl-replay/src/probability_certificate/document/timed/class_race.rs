@@ -580,15 +580,7 @@ impl Race<'_, '_> {
             selected[at] += 1;
             selected[at + 1..].fill(0);
         }
-        row_choices(
-            self.run.system,
-            &per_draw,
-            self.run.limits.edges,
-            self.run.cancel,
-            storage,
-            temporary,
-            self.run.limits,
-        )
+        self.row_choices(&per_draw, meter, storage, temporary)
     }
 
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-923-AC-3")]
@@ -783,62 +775,86 @@ pub(super) fn enumerate_classes_accounted(
     Ok(())
 }
 
-#[implements("FR-204-AC-9", "FR-204-AC-11")]
-fn row_choices(
-    system: &ModelSystem<'_>,
-    per_draw: &[Vec<(Vec<ProbabilityEdge>, FreeDelayRow)>],
-    edge_limit: usize,
-    cancel: &Cancel,
-    storage: &mut u64,
-    temporary: &mut u64,
-    limits: ProbabilityDocumentLimits,
-) -> Result<DigitalWorkloadChoices, ProbabilityDocumentError> {
-    if per_draw.is_empty() || per_draw.iter().any(Vec::is_empty) {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let mut choices = Vec::new();
-    let mut aliases = Vec::new();
-    let mut edges = 0usize;
-    for options in per_draw {
-        for (distribution, row) in options {
-            poll(cancel)?;
-            edges = edges.saturating_add(distribution.len());
-            if edges > edge_limit {
-                return Err(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::Edges,
-                    bound: u64::try_from(edge_limit).unwrap_or(u64::MAX),
-                    actual: u64::try_from(edges).unwrap_or(u64::MAX),
-                });
-            }
-            let action = ProductAction::free_delays(system, std::slice::from_ref(row))
-                .map_err(|_| ProbabilityDocumentError::Malformed)?;
-            reserve_temporary(
-                storage,
-                temporary,
-                action
-                    .to_bytes()
-                    .map_err(|_| ProbabilityDocumentError::Malformed)?
-                    .len()
-                    .saturating_add(std::mem::size_of::<Vec<ProductAction>>())
-                    .saturating_add(std::mem::size_of::<Vec<ProbabilityEdge>>())
-                    .saturating_add(
-                        distribution
-                            .iter()
-                            .map(|edge| {
-                                edge.target
-                                    .as_bytes()
-                                    .len()
-                                    .saturating_add(std::mem::size_of::<ProbabilityEdge>())
-                            })
-                            .fold(0_usize, usize::saturating_add),
-                    ),
-                limits,
-            )?;
-            choices.push(distribution.clone());
-            aliases.push(vec![action]);
+impl Race<'_, '_> {
+    #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-29")]
+    fn row_choices(
+        &self,
+        per_draw: &[Vec<(Vec<ProbabilityEdge>, FreeDelayRow)>],
+        meter: &mut filament_exact::Meter,
+        storage: &mut u64,
+        temporary: &mut u64,
+    ) -> Result<DigitalWorkloadChoices, ProbabilityDocumentError> {
+        let limits = self.run.limits;
+        let cancel = self.run.cancel;
+        let edge_limit = limits.edges;
+        if per_draw.is_empty() || per_draw.iter().any(Vec::is_empty) {
+            return Ok((Vec::new(), Vec::new()));
         }
+        let mut choices = Vec::new();
+        let mut aliases = Vec::new();
+        let mut edges = 0usize;
+        for options in per_draw {
+            for (distribution, row) in options {
+                poll(cancel)?;
+                edges = edges.saturating_add(distribution.len());
+                if edges > edge_limit {
+                    return Err(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::Edges,
+                        bound: u64::try_from(edge_limit).unwrap_or(u64::MAX),
+                        actual: u64::try_from(edges).unwrap_or(u64::MAX),
+                    });
+                }
+                let before = *storage;
+                let result = {
+                    let mut admission =
+                        crate::probability_certificate::ProbabilityKeyAdmission::new(
+                            meter,
+                            storage,
+                            limits.storage_bytes,
+                            cancel,
+                        );
+                    super::source_action::free_delays(
+                        self.run.system,
+                        std::slice::from_ref(row),
+                        filament_semantic_value::identity_limits::IdentityLimits {
+                            input_bytes: limits.bytes,
+                            ..Default::default()
+                        },
+                        &mut admission,
+                        cancel,
+                    )
+                    .map_err(|error| admission.refusal(error))
+                };
+                *temporary = temporary.saturating_add(storage.saturating_sub(before));
+                let action = result?;
+                reserve_temporary(
+                    storage,
+                    temporary,
+                    action
+                        .to_bytes()
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?
+                        .len()
+                        .saturating_add(std::mem::size_of::<Vec<ProductAction>>())
+                        .saturating_add(std::mem::size_of::<Vec<ProbabilityEdge>>())
+                        .saturating_add(
+                            distribution
+                                .iter()
+                                .map(|edge| {
+                                    edge.target
+                                        .as_bytes()
+                                        .len()
+                                        .saturating_add(std::mem::size_of::<ProbabilityEdge>())
+                                })
+                                .fold(0_usize, usize::saturating_add),
+                        ),
+                    limits,
+                )?;
+                choices.push(distribution.clone());
+                aliases.push(vec![action]);
+            }
+        }
+        Ok((choices, aliases))
     }
-    Ok((choices, aliases))
 }
 
 #[implements("FR-921-AC-29")]
