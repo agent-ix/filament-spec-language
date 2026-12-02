@@ -1222,9 +1222,45 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
 /// trace bound written as `"8"` refuses `invalid_result`/`wrong-value-kind`.
 #[test]
 #[trace("TC-3035", "FR-1021-AC-3")]
-#[ignore = "QSL-2874: the hybrid plan synthesis that builds the validation item is not implemented yet"]
 fn a_plan_validation_item_carries_rational_objects() {
-    todo!("QSL-1978: FR-1021-AC-3");
+    let workspace = Workspace::new("tc-3035-hybrid-plan");
+    let unit = r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.infinite-trace/v1";
+hybrid Tank using p {
+  mode Fill invariant { h <= 10 } flow { h' = 1; }
+    transition to Drain when { h >= 8 } reset { h = h };
+  mode Drain invariant { h >= 0 } flow { h' = -2; }
+}
+type Lengths = Int[0, 1];
+synthesis Reach using p grammar Tank domain Lengths
+  satisfies { Reach.final.mode = Tank::Mode::Drain };
+"#;
+    let program = workspace.write("unit.native", unit.as_bytes());
+    let request = workspace.write(
+        "request.json",
+        &json!({"format": "native-run/1", "request": {
+            "models": [],
+            "program": {"source": {"file": "unit.native", "authority": "test",
+                "identity": "tc-3035-hybrid-plan", "document": "HybridPlan", "formal_revision": 1}},
+            "synthesis": {"declaration": "Reach", "dwell_grid": {
+                "type": "rational", "numerator": "1", "denominator": "1"}}
+        }}).to_string().as_bytes(),
+    );
+
+    assert_eq!(program, workspace.path("unit.native"));
+    let result = fsl_command::command::run_with_providers(
+        &request,
+        &crate::analyze_cli_support::Fr290,
+        vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the hybrid plan runs through its registered provider");
+    let outcome: Value = serde_json::from_str(&result.value.to_string())
+        .expect("the native-run result is JSON");
+    assert_eq!(result.exit_code, 0, "{outcome}");
+    assert_eq!(outcome["synthesis"]["status"], "feasible", "{outcome}");
+    assert_eq!(outcome["synthesis"]["candidate"]["dwell"], "8", "{outcome}");
 }
 
 /// `Shuttle` of FR-750-AC-12, its `Moving -> Stopped` reset `reset`, with
