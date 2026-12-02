@@ -1629,10 +1629,7 @@ mod tp4 {
                         .expect("the item serializes"),
                     "{name} beside {verdict:?}"
                 );
-                assert!(
-                    item.get("cross_check").is_none(),
-                    "{name} beside {verdict:?}"
-                );
+                assert!(item.get("cross_check").is_none(), "{name} beside {verdict:?}");
             }
         }
     }

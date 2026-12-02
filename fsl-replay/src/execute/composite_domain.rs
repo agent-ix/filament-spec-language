@@ -572,6 +572,7 @@ mod tests {
                 .expect("a node");
                 let mut path = None;
                 let mut composites: Option<Rc<Open>> = None;
+                let mut mid: Option<Rc<Open>> = None;
                 for index in 0..100_000_u32 {
                     path = Some(Rc::new(Step {
                         index,
@@ -582,12 +583,21 @@ mod tests {
                         entered: path.clone(),
                         parent: composites,
                     }));
+                    if index == 49_999 {
+                        mid = composites.clone();
+                    }
                 }
-                let kept = composites.as_ref().map(Rc::clone);
                 drop(composites);
                 drop(path);
-                assert!(kept.is_some());
-                drop(kept);
+                // The shared mid-chain link and its 50,000-link tail survive.
+                let mut length = 0;
+                let mut next = mid.as_ref();
+                while let Some(open) = next {
+                    length += 1;
+                    next = open.parent.as_ref();
+                }
+                assert_eq!(length, 50_000);
+                drop(mid);
             })
             .expect("the thread starts")
             .join()
