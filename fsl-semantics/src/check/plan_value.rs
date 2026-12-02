@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     CollectionKind, CollectionType, EffectiveId, Identifier, Integer, IntegerInterval, NodeKey,
-    Presence, RationalDomain, ValueType,
+    OriginalDeclarationKey, Presence, RationalDomain, ValueType,
 };
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, UnionMemberDeclaration,
@@ -88,7 +88,10 @@ pub struct PlanShape {
     pub receiver_cases: Vec<(EffectiveId, String)>,
     /// The grammar's object type, whose attributes a state record carries
     /// directly.
-    pub grammar: Option<EffectiveId>,
+    pub grammar: EffectiveId,
+    /// Whether this is FR-819's hybrid schedule record rather than a
+    /// state-model plan (FR-800).
+    pub hybrid: bool,
     /// The attribute names of the grammar's object type a state record
     /// carries directly.
     pub inline: Vec<String>,
@@ -634,7 +637,8 @@ pub(crate) fn declare(
             receiver_type,
             receiver_union,
             receiver_cases,
-            grammar: Some(grammar.clone()),
+            grammar: grammar.clone(),
+            hybrid: false,
             inline,
             objects,
             populations,
@@ -777,7 +781,14 @@ pub(crate) fn declare_hybrid(
             receiver_type: None,
             receiver_union: None,
             receiver_cases: Vec::new(),
-            grammar: None,
+            grammar: EffectiveId::new(
+                None,
+                OriginalDeclarationKey::new(
+                    "filament.plan-value",
+                    format!("{synthesis}::hybrid-grammar"),
+                ),
+            ),
+            hybrid: true,
             inline: Vec::new(),
             objects: BTreeMap::new(),
             populations: Vec::new(),

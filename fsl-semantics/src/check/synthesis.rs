@@ -88,6 +88,12 @@ impl CheckedSynthesis {
         self.plan.as_ref()
     }
 
+    /// Whether the plan grammar is a hybrid declaration (FSpec FR-819).
+    #[implements("FR-1021-AC-3")]
+    pub fn is_hybrid_plan(&self) -> bool {
+        self.plan.as_ref().is_some_and(|plan| plan.shape.hybrid)
+    }
+
     /// The checked finite domain type.
     pub fn domain(&self) -> &ValueType {
         &self.domain

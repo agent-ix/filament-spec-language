@@ -895,7 +895,7 @@ pub(super) fn run_bytes(
                 && u64::try_from(synthesis.span().end).ok() == Some(claim.declaration_region.end)
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
-    if matches!(checked.grammar(), ValueType::Reference(_)) {
+    if checked.plan().is_some() {
         let (exit_code, document) = super::plan_synthesis::run(
             super::plan_synthesis::PlanRun {
                 package_name: &package_name,
