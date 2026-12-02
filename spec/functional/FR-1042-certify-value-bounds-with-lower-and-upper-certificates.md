@@ -275,7 +275,9 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
   explored `lower` whose upper end is 1 still carries one. The claim-side document missing its
   threshold SHALL make EN-5 raise the precision, up to
   `max_precision_bits`, and then settle `Incomplete(PrecisionBudget{lower,
-  upper})` (FR-203). A rejection SHALL settle `inconclusive`,
+  upper})` (FR-203). FR-1041's fair bounds are rounded at
+  `max_precision_bits`, so a fair claim-side miss settles `PrecisionBudget`
+  with no further raise. A rejection SHALL settle `inconclusive`,
   `CertificateRejected{rule, at}` with FR-201's rules and loci. The checker
   SHALL obey the caller's byte, state, edge, work, storage, representation
   and arithmetic limits and cancellation; a stop SHALL settle
