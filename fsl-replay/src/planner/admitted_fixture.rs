@@ -59,10 +59,10 @@ temporal Tail using t over (c: M::Consumer) clock \"model-steps\" on origin { al
 ";
 const PREFIX_PRODUCER_CLAUSES: &str = "
 temporal Tail using t over (p: M::Producer) clock \"model-steps\" on origin { always eventually holds(p.sent) }
+temporal A1 using t over (p: M::Producer) clock \"model-steps\" on origin { always eventually holds(p.sent) }
 ";
 const PREFIX_CONSUMER_CLAUSES: &str = "
 temporal B1 using t over (c: M::Consumer) clock \"model-steps\" on origin { always eventually holds(c.done) }
-temporal B2 using t over (c: M::Consumer) clock \"model-steps\" on origin { always eventually holds(c.done) }
 ";
 
 /// Which actual authored dependency graph to compile.
@@ -346,6 +346,11 @@ impl AdmittedCompositionFixture {
         } else {
             "guarantee Consumer::Shared; guarantee Producer::Shared;"
         };
+        let unrelated_rely = if matches!(case, CompositionCase::CyclicSelected) {
+            ""
+        } else {
+            "rely Consumer::Done on Producer::Shared;"
+        };
         let source_text = if matches!(case, CompositionCase::AcyclicPrefixSelected) {
             format!(
                 "language \"ix:native\" edition \"1-draft\";
@@ -357,9 +362,10 @@ import \"test/consumer\" as Q;
 function marker using q(): Boolean pure {{ true }}
 compose Sys rule assume-guarantee{profile_alias} {{
  component Producer from P using M; component Consumer from Q using M;
- guarantee Producer::Tail; guarantee Consumer::B1; guarantee Consumer::B2;
- depends Consumer::B1 on Consumer::B2;
- depends Consumer::B2 on Consumer::B1;
+ guarantee Producer::Tail; guarantee Producer::A1; guarantee Consumer::B1;
+ depends Consumer::B1 on Producer::Tail;
+ depends Consumer::B1 on Producer::A1;
+ depends Producer::A1 on Consumer::B1;
 }}
 "
             )
@@ -376,13 +382,13 @@ compose Sys rule assume-guarantee{profile_alias} {{
  component Producer from P using M; component Consumer from Q using M;
  guarantee Producer::A1; guarantee Producer::A2;
  guarantee Consumer::B1; guarantee Consumer::B2; guarantee Consumer::Tail;
- depends Producer::A1 on Producer::A2;
- depends Producer::A2 on Producer::A1;
+ depends Producer::A1 on Consumer::B1;
  depends Consumer::B1 on Producer::A1;
- depends Consumer::B1 on Consumer::B2;
+ depends Producer::A2 on Consumer::B2;
  depends Consumer::B2 on Producer::A2;
- depends Consumer::B2 on Consumer::B1;
- depends Consumer::Tail on Consumer::B1;
+ depends Producer::A2 on Consumer::B1;
+ depends Consumer::B2 on Producer::A1;
+ depends Consumer::Tail on Producer::A2;
 }}
 "
             )
@@ -399,7 +405,7 @@ compose Sys rule {rule}{profile_alias} {{
  component Producer from P using M; component Consumer from Q using M;
  {unrelated_guarantees}
  guarantee Consumer::Done; {sends_guarantee}
- rely Consumer::Done on Producer::Shared;
+ {unrelated_rely}
  depends Consumer::Done on Producer::Sends;
  {send_supply}
  {unused_supply}

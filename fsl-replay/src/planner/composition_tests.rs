@@ -400,7 +400,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
         .collect::<Vec<_>>();
     assert_eq!(component_slots.len(), 2);
     let mut guarantees = Vec::new();
-    for (index, slot) in &component_slots {
+    for (_, slot) in &component_slots {
         let SlotKey::Item(base) = &slot.key else {
             panic!("component guarantee has an item key");
         };
@@ -470,15 +470,17 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
                 authorized_assumptions(base)
             };
             assert_eq!(
-                results[position]["request"]["subject"]["assumptions"],
+                results[position]["request"]["temporal"]["subject"]["assumptions"],
                 if expected.is_empty() {
                     Value::Null
                 } else {
                     json!(expected)
-                }
+                },
+                "round {round}, component slot {}",
+                component_slots[position].0
             );
             assert_eq!(results[position]["scc"], 0);
-            assert_eq!(results[position]["slot"], *component_slots[position].0);
+            assert_eq!(results[position]["slot"], component_slots[position].0);
             assert_eq!(results[position]["result"]["result"], "proved");
         }
     }
@@ -720,7 +722,7 @@ fn a_cyclic_round_preserves_the_first_typed_nonrefutation_outcome() {
         Some(PlannerCause::Incomplete { .. })
     ));
     assert_eq!(
-        result.to_wire().expect("planner result")["cause"]["type"],
+        result.to_wire().expect("planner result")["cause"]["kind"],
         "cancelled"
     );
 }
@@ -812,27 +814,39 @@ fn selected_composition_records_dependency_first_scc_groups_and_external_peers()
         .collect::<Vec<_>>();
     assert_eq!(component_slots.len(), 5);
     let mut guarantees = Vec::new();
-    let candidate = |guarantees: &mut Vec<Value>, slot_index: usize, assumptions: Vec<usize>| {
-        let SlotKey::Item(base) = &component_slots[slot_index].1.key else {
-            panic!("component guarantee has an item key");
+    let mut guarantee_keys = Vec::new();
+    let mut candidate =
+        |guarantees: &mut Vec<Value>, slot_index: usize, assumptions: Vec<usize>| {
+            let SlotKey::Item(base) = &component_slots[slot_index].1.key else {
+                panic!("component guarantee has an item key");
+            };
+            let key = with_assumptions(base, &assumptions);
+            if guarantee_keys.contains(&key) {
+                return;
+            }
+            let pool_index = guarantees.len();
+            guarantees.push(cycle_candidate(&key, pool_index, "proved"));
+            guarantee_keys.push(key);
         };
-        let key = with_assumptions(base, &assumptions);
-        let pool_index = guarantees.len();
-        guarantees.push(cycle_candidate(&key, pool_index, "proved"));
-    };
 
-    // Alpha's SCC has slots [0, 1], then an equality round.
+    let alpha_first = component_slots[0].0;
+    let alpha_second = component_slots[2].0;
+    let beta_first = component_slots[1].0;
+    let beta_second = component_slots[3].0;
+    let tail_slot = component_slots[4].0;
+
+    // Alpha's SCC has slots [0, 2], then an equality round.
     candidate(&mut guarantees, 0, Vec::new());
-    candidate(&mut guarantees, 1, Vec::new());
-    candidate(&mut guarantees, 0, vec![1]);
-    candidate(&mut guarantees, 1, vec![0]);
-    // Beta's SCC depends on Alpha; its exact provider keys retain [0] or [1]
+    candidate(&mut guarantees, 2, Vec::new());
+    candidate(&mut guarantees, 0, vec![alpha_second]);
+    candidate(&mut guarantees, 2, vec![alpha_first]);
+    // Beta's SCC depends on Alpha; its exact provider keys retain [2] or [0]
     // while its local `assumptions` record contains only Beta's own slots.
-    candidate(&mut guarantees, 2, vec![0]);
-    candidate(&mut guarantees, 3, vec![1]);
-    candidate(&mut guarantees, 2, vec![0, 3]);
-    candidate(&mut guarantees, 3, vec![1, 2]);
-    // The acyclic singleton keeps its complete declaration-derived key [2].
+    candidate(&mut guarantees, 1, vec![alpha_second]);
+    candidate(&mut guarantees, 3, vec![alpha_first]);
+    candidate(&mut guarantees, 1, vec![alpha_second, beta_second]);
+    candidate(&mut guarantees, 3, vec![alpha_first, beta_first]);
+    // The acyclic singleton keeps its complete declaration-derived key [1].
     let SlotKey::Item(tail_key) = &component_slots[4].1.key else {
         panic!("tail guarantee has an item key");
     };
@@ -851,29 +865,38 @@ fn selected_composition_records_dependency_first_scc_groups_and_external_peers()
     assert_eq!(groups.len(), 3);
     assert_eq!(groups[0]["scc"], 0);
     assert_eq!(groups[0]["kind"], "cyclic");
-    assert_eq!(groups[0]["component_guarantees"], json!([0, 1]));
+    assert_eq!(
+        groups[0]["component_guarantees"],
+        json!([alpha_first, alpha_second])
+    );
     assert_eq!(groups[1]["scc"], 1);
     assert_eq!(groups[1]["kind"], "cyclic");
-    assert_eq!(groups[1]["component_guarantees"], json!([2, 3]));
+    assert_eq!(
+        groups[1]["component_guarantees"],
+        json!([beta_first, beta_second])
+    );
     assert_eq!(groups[2]["scc"], 2);
     assert_eq!(groups[2]["kind"], "acyclic");
-    assert_eq!(groups[2]["component_guarantees"], json!([4]));
+    assert_eq!(groups[2]["component_guarantees"], json!([tail_slot]));
     assert_eq!(groups[0]["rounds"].as_array().unwrap().len(), 2);
     assert_eq!(groups[1]["rounds"][0]["assumptions"], json!([]));
-    assert_eq!(groups[1]["rounds"][1]["assumptions"], json!([2, 3]));
     assert_eq!(
-        groups[1]["rounds"][0]["results"][0]["request"]["subject"]["assumptions"],
-        json!([0])
+        groups[1]["rounds"][1]["assumptions"],
+        json!([beta_first, beta_second])
     );
     assert_eq!(
-        groups[1]["rounds"][0]["results"][1]["request"]["subject"]["assumptions"],
-        json!([1])
+        groups[1]["rounds"][0]["results"][0]["request"]["temporal"]["subject"]["assumptions"],
+        json!([alpha_second])
+    );
+    assert_eq!(
+        groups[1]["rounds"][0]["results"][1]["request"]["temporal"]["subject"]["assumptions"],
+        json!([alpha_first])
     );
     assert_eq!(groups[2]["rounds"].as_array().unwrap().len(), 1);
     assert_eq!(groups[2]["rounds"][0]["assumptions"], json!([]));
     assert_eq!(
-        groups[2]["rounds"][0]["results"][0]["request"]["subject"]["assumptions"],
-        json!([2])
+        groups[2]["rounds"][0]["results"][0]["request"]["temporal"]["subject"]["assumptions"],
+        json!([beta_first])
     );
     let reversed = settled(&declaration, &reversed_request);
     assert_eq!(reversed.value, PlannerValue::Proved);

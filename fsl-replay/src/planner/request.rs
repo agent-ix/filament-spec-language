@@ -771,6 +771,32 @@ fn admit_fixed_point(
     }
 
     let layout = source_sccs(declaration)?;
+    // More than one selected slot can derive to the same item key. Keep the
+    // authorized source-assumption sets for each normalized key so a provider
+    // result for a sibling slot does not fail against the first slot examined.
+    let candidate_sources = declaration
+        .slots
+        .iter()
+        .filter(|slot| slot.role == SlotRole::ComponentGuarantee)
+        .try_fold(
+            BTreeMap::<String, Vec<BTreeSet<u64>>>::new(),
+            |mut sources, slot| {
+                let SlotKey::Item(key) = &slot.key else {
+                    return Err(Fault::invalid("/item/node".to_owned()));
+                };
+                let normalized = normalized_fixed_point_key(key)
+                    .map_err(|_| Fault::invalid("/item/node".to_owned()))?;
+                let temporal = key
+                    .temporal
+                    .as_ref()
+                    .ok_or_else(|| Fault::invalid("/item/node".to_owned()))?;
+                let subject: Value = serde_json::from_str(&temporal.subject)
+                    .map_err(|_| Fault::invalid("/item/node".to_owned()))?;
+                let authorized = fixed_point_assumptions(&subject, "/item/node")?;
+                sources.entry(normalized).or_default().push(authorized);
+                Ok(sources)
+            },
+        )?;
     let mut global_proved = BTreeSet::new();
     let mut groups = Vec::with_capacity(layout.len());
     let mut comparisons = 0u64;
@@ -814,6 +840,7 @@ fn admit_fixed_point(
                     base,
                     &expected,
                     guarantees,
+                    &candidate_sources,
                     &mut comparisons,
                     max_comparisons,
                 )? {
@@ -1027,6 +1054,7 @@ fn find_fixed_point_result(
     base: &ItemKey,
     expected: &ItemKey,
     guarantees: &[PremiseResult],
+    candidate_sources: &BTreeMap<String, Vec<BTreeSet<u64>>>,
     comparisons: &mut u64,
     max_comparisons: u64,
 ) -> Result<PoolResultSearch, Fault> {
@@ -1038,7 +1066,7 @@ fn find_fixed_point_result(
         *comparisons = (*comparisons)
             .checked_add(1)
             .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
-        validate_fixed_point_candidate(base, result.key(), pool_index)?;
+        validate_fixed_point_candidate(base, result.key(), candidate_sources, pool_index)?;
         if result.key() == expected {
             if matched.replace(pool_index).is_some() {
                 return Err(Fault::invalid(format!("/guarantees/{pool_index}")));
@@ -1080,74 +1108,62 @@ fn fixed_point_item_key(base: &ItemKey, prior: &BTreeSet<usize>) -> Result<ItemK
 fn validate_fixed_point_candidate(
     base: &ItemKey,
     candidate: &ItemKey,
+    candidate_sources: &BTreeMap<String, Vec<BTreeSet<u64>>>,
     pool_index: usize,
 ) -> Result<(), Fault> {
     if candidate.claim != base.claim || candidate.kind != base.kind {
         return Ok(());
     }
     let pointer = format!("/guarantees/{pool_index}/request");
-    let (Some(base_temporal), Some(candidate_temporal)) =
-        (base.temporal.as_ref(), candidate.temporal.as_ref())
-    else {
+    let Some(candidate_temporal) = candidate.temporal.as_ref() else {
         return Err(Fault::invalid(pointer));
     };
-    let base_subject: Value = serde_json::from_str(&base_temporal.subject)
-        .map_err(|_| Fault::invalid(pointer.clone()))?;
     let candidate_subject: Value = serde_json::from_str(&candidate_temporal.subject)
         .map_err(|_| Fault::invalid(pointer.clone()))?;
-    let base_identity = base_subject.get("identity");
-    let candidate_identity = candidate_subject.get("identity");
-    if base_identity != candidate_identity {
+    let actual = fixed_point_assumptions(&candidate_subject, &pointer)?;
+    let normalized =
+        normalized_fixed_point_key(candidate).map_err(|_| Fault::invalid(pointer.clone()))?;
+    let Some(authorized_sets) = candidate_sources.get(&normalized) else {
         return Err(Fault::invalid(pointer));
-    }
-    let assumptions = |subject: &Value| -> Result<BTreeSet<u64>, Fault> {
-        let Some(value) = subject.get("assumptions") else {
-            return Ok(BTreeSet::new());
-        };
-        value
-            .as_array()
-            .ok_or_else(|| Fault::invalid(pointer.clone()))?
-            .iter()
-            .map(|value| {
-                value
-                    .as_u64()
-                    .ok_or_else(|| Fault::invalid(pointer.clone()))
-            })
-            .collect()
     };
-    let authorized = assumptions(&base_subject)?;
-    let actual = assumptions(&candidate_subject)?;
-    if !actual.is_subset(&authorized) {
-        return Err(Fault::invalid(format!("{pointer}/subject/assumptions")));
+    if authorized_sets
+        .iter()
+        .any(|authorized| actual.is_subset(authorized))
+    {
+        Ok(())
+    } else {
+        Err(Fault::invalid(format!("{pointer}/subject/assumptions")))
     }
-    let mut normalized_base = base.clone();
-    let mut normalized_candidate = candidate.clone();
-    normalized_base
-        .temporal
-        .as_mut()
-        .ok_or_else(|| Fault::invalid(pointer.clone()))?
-        .subject = super::from_package::subject_text(
-        base_identity
-            .and_then(Value::as_str)
-            .ok_or_else(|| Fault::invalid(pointer.clone()))?,
-        &[],
-    )
-    .map_err(|_| Fault::invalid(pointer.clone()))?;
-    normalized_candidate
-        .temporal
-        .as_mut()
-        .ok_or_else(|| Fault::invalid(pointer.clone()))?
-        .subject = super::from_package::subject_text(
-        candidate_identity
-            .and_then(Value::as_str)
-            .ok_or_else(|| Fault::invalid(pointer.clone()))?,
-        &[],
-    )
-    .map_err(|_| Fault::invalid(pointer.clone()))?;
-    if normalized_base != normalized_candidate {
-        return Err(Fault::invalid(pointer));
-    }
-    Ok(())
+}
+
+#[implements("FR-530-AC-12")]
+fn fixed_point_assumptions(subject: &Value, pointer: &str) -> Result<BTreeSet<u64>, Fault> {
+    let Some(value) = subject.get("assumptions") else {
+        return Ok(BTreeSet::new());
+    };
+    value
+        .as_array()
+        .ok_or_else(|| Fault::invalid(pointer.to_owned()))?
+        .iter()
+        .map(|value| {
+            value
+                .as_u64()
+                .ok_or_else(|| Fault::invalid(pointer.to_owned()))
+        })
+        .collect()
+}
+
+#[implements("FR-530-AC-12")]
+fn normalized_fixed_point_key(key: &ItemKey) -> Result<String, KeyWireError> {
+    let mut normalized = key.clone();
+    let temporal = normalized.temporal.as_mut().ok_or(KeyWireError)?;
+    let subject: Value = serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?;
+    let identity = subject
+        .get("identity")
+        .and_then(Value::as_str)
+        .ok_or(KeyWireError)?;
+    temporal.subject = super::from_package::subject_text(identity, &[])?;
+    Ok(super::json::canonical_text(&normalized.to_wire()?))
 }
 
 /// A slot's premise result, read and matched against the slot key.
