@@ -68,7 +68,7 @@ pub struct CompositionTerm {
     environment: Vec<EnvironmentEntry>,
 }
 
-fsl_foundation::debug_with_struct!(CompositionTerm, "CompositionTerm" { rule: plain, composition_profile: with, components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
+fsl_foundation::debug_with_struct!(CompositionTerm, "CompositionTerm" { rule: plain, composition_profile: plain, components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
 
 /// One component: `{name, package, subject}`.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -401,6 +401,7 @@ impl CompositionTerm {
     }
 
     /// Remap every node reference.
+    #[implements("FR-530-AC-11")]
     pub(crate) fn map_refs(&self, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> Self {
         fn clause(entry: &ClauseEntry, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> ClauseEntry {
             ClauseEntry {
@@ -474,6 +475,7 @@ impl CompositionTerm {
             .collect();
         Self {
             rule: self.rule,
+            composition_profile: self.composition_profile.clone(),
             components,
             guarantees,
             relies,
