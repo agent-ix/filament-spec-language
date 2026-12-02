@@ -270,18 +270,20 @@ fn exact_tables_reject_additions_and_missing_dependencies() {
 #[test]
 fn exact_and_no_build_rules_also_constrain_third_party_dependencies() {
     let dir = fixture();
+    let vendor = tempfile::tempdir().unwrap();
     write(
-        dir.path(),
-        "vendor/Cargo.toml",
+        vendor.path(),
+        "Cargo.toml",
         "[workspace]\n[package]\nname = \"third-party\"\nversion = \"0.1.0\"\n",
     );
-    write(dir.path(), "vendor/src/lib.rs", "");
+    write(vendor.path(), "src/lib.rs", "");
+    let declaration = format!("{{ path = {:?} }}", vendor.path());
     edge(
         dir.path(),
         "upper",
         "dependencies",
         "third-party",
-        "{ path = \"../vendor\" }",
+        &declaration,
     );
     assert_result(run(dir.path()), 0, "PASS");
     write(
@@ -304,7 +306,7 @@ fn exact_and_no_build_rules_also_constrain_third_party_dependencies() {
         "upper",
         "build-dependencies",
         "third-party",
-        "{ path = \"../vendor\" }",
+        &declaration,
     );
     assert_result(
         run(dir.path()),
