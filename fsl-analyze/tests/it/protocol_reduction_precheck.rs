@@ -20,7 +20,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
     for (name, formula, bounded, deadlock, expected_label, expected_form) in [
         (
             "safety",
-            "always holds(k.r1 <= 3)",
+            "always holds(c.value <= 3)",
             false,
             false,
             "unsupported",
@@ -28,7 +28,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         ),
         (
             "liveness",
-            "eventually holds(k.r1 = 0)",
+            "eventually holds(c.value = 0)",
             false,
             false,
             "unsupported",
@@ -36,7 +36,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         ),
         (
             "interval",
-            "always (holds(k.r1 = 0) implies eventually[0,1] holds(k.r1 = 1))",
+            "always (holds(c.value = 0) implies eventually[0,1] holds(c.value = 1))",
             false,
             false,
             "inconclusive",
@@ -44,7 +44,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         ),
         (
             "bounded",
-            "always[0,1] holds(k.r1 <= 3)",
+            "always[0,1] holds(c.value <= 3)",
             true,
             false,
             "inconclusive",
@@ -52,7 +52,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         ),
         (
             "deadlock",
-            "always holds(k.r1 <= 3)",
+            "always holds(c.value <= 3)",
             false,
             true,
             "unsupported",
@@ -60,7 +60,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         ),
         (
             "unoffered-before-constraint",
-            "always holds(k.r1 <= 3)",
+            "always holds(c.value <= 3)",
             false,
             false,
             "unsupported",
@@ -68,7 +68,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         ),
         (
             "nonpreserving-before-constraint",
-            "always[0,1] holds(k.r1 <= 3)",
+            "always[0,1] holds(c.value <= 3)",
             true,
             false,
             "inconclusive",
