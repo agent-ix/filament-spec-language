@@ -45,7 +45,7 @@ fn assert_deep_atom(site: &TemporalClauseNode) {
         .position(|node| matches!(node, FormulaNode::Holds { .. }))
         .expect("a holds atom");
     let (mut condition, _) = site
-        .condition(FormulaNodeId::from_index(atom))
+        .condition(FormulaNodeId::from_arena_index(atom))
         .expect("the checked atom condition");
     let mut depth = 0;
     while let NodeKind::Not(_) = condition.kind() {
