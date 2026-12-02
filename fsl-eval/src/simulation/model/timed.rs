@@ -2698,6 +2698,44 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         self.steps_over(candidates, state, None)
     }
 
+    /// Qualify one original guarded step at an actual clock valuation without
+    /// expanding the discrete model relation or copying a reached model state.
+    /// The caller supplies a step derived from this same discrete source state;
+    /// completeness of that original inventory remains the caller's obligation.
+    /// `self` must share the caller's original evaluation work scope.
+    ///
+    /// # Errors
+    /// Original local storage, work, integer and cancellation admission remains
+    /// distinct from the existing timed invariant stop. Observation and scalar
+    /// comparison funding retain their separate owners.
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub fn guarded_step_enabled_with_budget(
+        &self,
+        state: &TimedState,
+        step: &GuardedStep,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = self
+            .clock_post(step, state, Some(&scope))
+            .map(|clocks| clocks.is_some());
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok(result)
+    }
+
     /// The stop an undefined finding of an expansion is. A contract
     /// conjunction with no value is an `Undecided` reading naming the
     /// clause, the cause and the guarded transition (the one definition
@@ -4269,6 +4307,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         self.steps_over(expanded.steps, state, None)
     }
 
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     fn steps_over(
         &self,
         guarded: Vec<GuardedStep>,
@@ -4277,59 +4316,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
         let mut found = Vec::new();
         for step in guarded {
-            if let Some(policy) = policy {
-                policy.work(1)?;
-            }
-            if !step
-                .parts
-                .iter()
-                .any(|part| part.iter().all(|c| c.holds(&state.clocks)))
-            {
+            let Some(clocks) = self.clock_post(&step, state, policy)? else {
                 continue;
-            }
-            if let Some(policy) = policy {
-                // reset clones the complete valuation, then applies carries
-                // and authored resets. Admit every borrowed numeric payload
-                // before that existing operation allocates it.
-                let mut bytes = state
-                    .clocks
-                    .values()
-                    .len()
-                    .checked_mul(std::mem::size_of::<Rational>())
-                    .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
-                for value in state
-                    .clocks
-                    .values()
-                    .iter()
-                    .chain(
-                        step.carries()
-                            .iter()
-                            .filter_map(|(_, from)| state.clocks.values().get(*from)),
-                    )
-                    .chain(step.resets().iter().map(|(_, value)| value))
-                {
-                    let bits = value
-                        .numerator()
-                        .magnitude_bits()
-                        .checked_add(value.denominator().magnitude_bits())
-                        .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
-                    let payload = usize::try_from(bits.div_ceil(8))
-                        .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?;
-                    bytes = bytes
-                        .checked_add(payload)
-                        .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
-                    policy.work(1)?;
-                }
-                policy.admit(bytes)?;
-            }
-            let clocks = step.reset(&state.clocks);
-            if !self
-                .invariants(&step.post)?
-                .iter()
-                .all(|bound| bound.holds(&clocks))
-            {
-                continue;
-            }
+            };
+            super::key_budget::admit_state_clone(&step.post, policy)?;
             let reached = TimedState {
                 discrete: step.post.clone(),
                 clocks,
@@ -4338,6 +4328,58 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             found.push((step, reached));
         }
         Ok(found)
+    }
+
+    /// The one physical guard/reset/post-invariant relation used by both full
+    /// step construction and borrowed original-law qualification.
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    fn clock_post(
+        &self,
+        step: &GuardedStep,
+        state: &TimedState,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Option<ClockValuation>, TimedStop> {
+        visit(policy, 1)?;
+        if !step
+            .parts
+            .iter()
+            .any(|part| part.iter().all(|c| c.holds(&state.clocks)))
+        {
+            return Ok(None);
+        }
+        if let Some(policy) = policy {
+            // reset clones the complete valuation, then applies carries and
+            // resets. Reuse the existing exact shallow scalar-copy owner.
+            let bytes = state
+                .clocks
+                .values()
+                .len()
+                .checked_mul(size_of::<Rational>())
+                .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
+            policy.admit(bytes)?;
+            for value in state
+                .clocks
+                .values()
+                .iter()
+                .chain(
+                    step.carries()
+                        .iter()
+                        .filter_map(|(_, from)| state.clocks.values().get(*from)),
+                )
+                .chain(step.resets().iter().map(|(_, value)| value))
+            {
+                super::key_budget::admit_rational_clone(value, Some(policy))?;
+            }
+        }
+        let clocks = step.reset(&state.clocks);
+        if !self
+            .invariants_in(&step.post, policy)?
+            .iter()
+            .all(|bound| bound.holds(&clocks))
+        {
+            return Ok(None);
+        }
+        Ok(Some(clocks))
     }
 
     /// FR-236's canonical key of `state`: the canonical identity of its

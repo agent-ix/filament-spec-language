@@ -2037,12 +2037,6 @@ fn physical_choices_from_templates(
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     let point = frame.physical(timed, scale, budget)?;
-    let enabled = timed.steps(&point).map_err(reset_long_run::timed_stop)?;
-    budget.retain(enabled.len().saturating_mul(384))?;
-    let mut keyed = Vec::with_capacity(enabled.len());
-    for (step, post) in &enabled {
-        keyed.push((step, discrete_key(timed, post.discrete(), budget)?));
-    }
     let mut result = budget.vector(templates.len())?;
     for template in templates {
         let mut complete = true;
@@ -2050,19 +2044,29 @@ fn physical_choices_from_templates(
         for draw in &template.draws {
             let mut posts = Vec::new();
             for step in &draw.posts {
-                let post_key = discrete_key(timed, step.post(), budget)?;
-                for (actual, actual_key) in &keyed {
-                    budget.work(1)?;
-                    if step.transition() == actual.transition()
-                        && &post_key == actual_key
-                        && step.resets() == actual.resets()
-                        && step.carries() == actual.carries()
-                    {
-                        // Retain every qualified physical clock effect. Equal
-                        // data keys alone do not identify a post alternative.
-                        budget.retain(step.transition().retained_bytes().saturating_add(384))?;
-                        posts.push(step.clone());
-                    }
+                let enabled = {
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        budget.meter,
+                        budget.storage,
+                        budget.limits.storage_bytes,
+                        budget.cancel,
+                    );
+                    timed
+                        .guarded_step_enabled_with_budget(
+                            &point,
+                            step,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &mut admission,
+                            budget.cancel,
+                        )
+                        .map_err(|error| admission.refusal(error))?
+                        .map_err(reset_long_run::timed_stop)?
+                };
+                if enabled {
+                    // Keep every original qualified physical effect, including
+                    // reset/carry alternatives with the same post data key.
+                    budget.retain(step.transition().retained_bytes().saturating_add(384))?;
+                    posts.push(step.clone());
                 }
             }
             complete &= !posts.is_empty();
@@ -2307,17 +2311,23 @@ mod tests {
     #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     #[test]
     fn general_reused_race_templates_requalify_each_actual_clock_point() {
-        let document = crate::timed_world::document(&["x"], &[("tick", &["x"])]);
+        let document = crate::timed_world::document(&["x"], &[("tick", &["phase"])]);
         let body = format!(
             "{}\n\
             pre Tick using v on M::Call::tick {{ self.x = 1 ms }}\n\
-            post Ticked using v on M::Call::tick {{ self.x = 0 ms }}\n\
+            post Ticked using v on M::Call::tick {{ true }}\n\
+            time invariant PostFilter when {{ self.phase >= 1 }} {{ self.x <= 0 ms }}\n\
             probabilistic Upper using inf on M under every scheduler on origin \
             {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
             crate::timed_world::DENSE
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
-        let system = world.system();
+        let base = world.system();
+        let cancel = filament_exact::Cancel::new();
+        let work = filament_exact::WorkScope::new(base.meter_limits());
+        let system = base
+            .scoped_probability_worker(work.clone(), &cancel)
+            .unwrap();
         let claim = world
             .package
             .graph()
@@ -2327,12 +2337,11 @@ mod tests {
             .find(|claim| claim.name == "Upper")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let cancel = filament_exact::Cancel::new();
         let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(&cancel);
+        let mut meter = work.meter().with_cancel(cancel.clone());
         let mut storage = 0;
         let mut budget = Budget {
             limits,
@@ -2348,8 +2357,14 @@ mod tests {
             1,
             "the original law retains the later-enabled racer"
         );
+        assert_eq!(
+            templates[0].draws[0].posts.len(),
+            4,
+            "all original data posts precede physical invariant qualification"
+        );
         let mut saw_enabled = false;
         let mut saw_disabled = false;
+        let mut enabled_point = None;
         for _ in 0..5 {
             let before = *budget.storage;
             let reused =
@@ -2363,6 +2378,21 @@ mod tests {
                 "fresh reconstruction includes the original paid law expansion"
             );
             assert_eq!(reused.len(), rebuilt.len());
+            let point = frame.physical(&timed, 1, &mut budget).unwrap();
+            let actual = timed.steps(&point).unwrap();
+            let retained_posts = reused
+                .iter()
+                .flat_map(|choice| &choice.draws)
+                .map(|draw| draw.posts.len())
+                .sum::<usize>();
+            assert_eq!(retained_posts, actual.len());
+            if !reused.is_empty() {
+                assert_eq!(
+                    retained_posts, 1,
+                    "the three invariant-breaking post states remain excluded"
+                );
+                enabled_point = Some(point);
+            }
             saw_enabled |= !reused.is_empty();
             saw_disabled |= reused.is_empty();
             for (left, right) in reused.iter().zip(&rebuilt) {
@@ -2392,6 +2422,43 @@ mod tests {
             saw_enabled && saw_disabled,
             "reusing the draw law never reuses earlier clock enabledness"
         );
+        let point = enabled_point.expect("an enabled original clock point");
+        let prefix = *budget.storage;
+        let mut admission =
+            ProbabilityKeyAdmission::new(budget.meter, budget.storage, prefix, budget.cancel);
+        let error = timed
+            .guarded_step_enabled_with_budget(
+                &point,
+                &templates[0].draws[0].posts[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                &cancel,
+            )
+            .unwrap_err();
+        assert!(matches!(admission.refusal(error), Error::Limit {
+            limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, ..
+        } if bound == prefix));
+        drop(admission);
+        assert_eq!(
+            *budget.storage, prefix,
+            "clock-copy denial precedes allocation and keeps the original spent prefix"
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let mut admission =
+            ProbabilityKeyAdmission::new(budget.meter, budget.storage, prefix, budget.cancel);
+        let error = timed
+            .guarded_step_enabled_with_budget(
+                &point,
+                &templates[0].draws[0].posts[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                &cancel,
+            )
+            .unwrap_err();
+        assert!(matches!(
+            admission.refusal(error),
+            Error::Cancelled(filament_exact::CancelCause::Deadline)
+        ));
     }
 
     #[trace("FR-204-AC-45", "FR-921-AC-33")]

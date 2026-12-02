@@ -27,6 +27,7 @@ impl<K: Ord, V> SourceMap<K, V> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -365,6 +366,13 @@ mod tests {
     use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
     use ix_trace_rs::trace;
 
+    fn unexpected<T>(halt: Halt) -> T {
+        match halt {
+            Halt::Refusal(error) => panic!("unexpected collection refusal: {error:?}"),
+            Halt::Undefined(_) => panic!("a collection operation evaluated no predicate"),
+        }
+    }
+
     fn numeric_compare(
         admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
         left: &usize,
@@ -394,12 +402,12 @@ mod tests {
                 .insert_by(key, value, Some(&admission), &mut |left, right| {
                     numeric_compare(Some(&admission), left, right)
                 })
-                .unwrap();
+                .unwrap_or_else(unexpected);
             let expected = legacy
                 .insert_by(key, value, None, &mut |left, right| {
                     numeric_compare(None, left, right)
                 })
-                .unwrap();
+                .unwrap_or_else(unexpected);
             assert_eq!(found, expected);
         }
         assert_eq!(paid.keys().copied().collect::<Vec<_>>(), vec![1, 2, 7, 8]);
@@ -408,21 +416,21 @@ mod tests {
             paid.get_by(&2, &mut |left, right| {
                 numeric_compare(Some(&admission), left, right)
             })
-            .unwrap(),
+            .unwrap_or_else(unexpected),
             Some(&3)
         );
         assert_eq!(
             paid.remove_by(&7, Some(&admission), &mut |left, right| {
                 numeric_compare(Some(&admission), left, right)
             })
-            .unwrap(),
+            .unwrap_or_else(unexpected),
             Some(0)
         );
         legacy
             .remove_by(&7, None, &mut |left, right| {
                 numeric_compare(None, left, right)
             })
-            .unwrap();
+            .unwrap_or_else(unexpected);
         assert_eq!(paid, legacy);
         let mut comparisons = 0;
         let first = paid.get_by(&2, &mut |_, _| {
@@ -533,7 +541,7 @@ mod tests {
                 map.insert_by(key, key, Some(&admission), &mut |left, right| {
                     numeric_compare(Some(&admission), left, right)
                 })
-                .unwrap();
+                .unwrap_or_else(unexpected);
             }
             let before = map.keys().copied().collect::<Vec<_>>();
             let mut compare = |left: &usize, right: &usize| {
