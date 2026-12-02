@@ -47,7 +47,7 @@ fn a_legal_fractional_trace_without_a_violation_does_not_reproduce_the_claim() {
 fn timed_replay_rederives_the_native_claim_over_a_genuine_late_reply() {
     for (formula, refuted) in [
         ("always holds(not c.late)", true),
-        ("always holds(c.late or not c.late)", false),
+        ("eventually holds(c.late or not c.late)", false),
     ] {
         let world = crate::zone_search::rpc_claim(
             3, crate::zone_search::INFINITE,
