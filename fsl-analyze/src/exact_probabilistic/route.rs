@@ -364,10 +364,10 @@ fn nested_window(formula: &CheckedTemporalFormula) -> bool {
 /// upper end, and at least one node is such a window. That covers `and` and
 /// `or` of windows, `not` and `implies` over windows, and a window over a
 /// combination, all read by the same FR-196 window monitor as a nested window
-/// (FR-204-AC-21, FR-204-AC-47). A step-bounded, past, unbounded or `release`
+/// (FR-204-AC-21, FR-204-AC-58). A step-bounded, past, unbounded or `release`
 /// operand is no window, so the formula is not a combination. The walk keeps
 /// its stack on the heap, so a formula of any depth is read.
-#[implements("FR-204-AC-47")]
+#[implements("FR-204-AC-58")]
 fn window_combination(formula: &CheckedTemporalFormula) -> bool {
     let formula = formula.formula();
     let nodes = formula.nodes();

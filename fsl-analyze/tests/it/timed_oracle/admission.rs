@@ -604,7 +604,7 @@ fn a_free_subject_read_from_a_later_position_is_decided_on_regions() {
 
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-FR-331-AC-74")]
-#[trace("FR-204-AC-47")]
+#[trace("FR-204-AC-58")]
 #[test]
 fn a_nested_window_over_free_delays_needs_regions() {
     let world = models::skew(&every(
@@ -668,7 +668,7 @@ fn assert_region_refuted(world: &World, claim: &str) {
 
 /// A Boolean combination of windows is read by the same window monitor as a
 /// nested window, over the region process on both sides (QSL-3693), and so is
-/// a window over a combination (QSL-3857, FR-204-AC-47). On `Skew` (free
+/// a window over a combination (QSL-3857, FR-204-AC-58). On `Skew` (free
 /// delays) `late` is set by `left` at 2 ms (lost) or by `right` at `t + 2`
 /// (kept, `t` the time of `first`, in [0, 1]); both windows below hold at
 /// every position that reads `late` within their span.
@@ -679,7 +679,7 @@ fn assert_region_refuted(world: &World, claim: &str) {
 /// first conjunct `eventually[0, 4 ms] late` holds too (`late` is set by
 /// 3 ms), so the `and` has value 1 under every scheduler.
 #[trace("TC-2490", "FR-921-AC-5")]
-#[trace("FR-204-AC-47")]
+#[trace("FR-204-AC-58")]
 #[test]
 fn a_combination_of_windows_needs_regions_and_a_window_over_a_combination_is_decided() {
     let world = models::skew(&every(
@@ -718,7 +718,7 @@ fn a_combination_of_windows_needs_regions_and_a_window_over_a_combination_is_dec
 /// and maximum 1/2.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-FR-331-AC-74")]
-#[trace("FR-204-AC-47")]
+#[trace("FR-204-AC-58")]
 #[test]
 fn a_window_over_a_combination_takes_the_region_route_and_is_decided() {
     let form = "eventually[0 ms, 4 ms] \
@@ -735,7 +735,7 @@ fn a_window_over_a_combination_takes_the_region_route_and_is_decided() {
 /// otherwise, so its `not` has value 0 at `t = 0` and 1/2 otherwise:
 /// minimum 0, maximum 1/2.
 #[trace("TC-2490", "FR-921-AC-5")]
-#[trace("FR-204-AC-47")]
+#[trace("FR-204-AC-58")]
 #[test]
 fn a_negated_window_takes_the_region_route_and_is_decided() {
     let form = "not (eventually[0 ms, 2 ms] holds(c.late))";
@@ -752,7 +752,7 @@ fn a_negated_window_takes_the_region_route_and_is_decided() {
 /// outside [0, 1]: the consequent fails and the implication is 0. Kept, the
 /// antecedent fails: the implication is 1. Value 1/2 under every scheduler.
 #[trace("TC-2490", "FR-921-AC-5")]
-#[trace("FR-204-AC-47")]
+#[trace("FR-204-AC-58")]
 #[test]
 fn an_implication_between_windows_takes_the_region_route_and_is_decided() {
     let form = "eventually[0 ms, 1 ms] holds(c.inflight and c.phase = 1) implies \

@@ -340,8 +340,8 @@ fn nested_window(formula: &CheckedTemporalFormula) -> bool {
 /// state predicates, constants, `not`, `and`, `or` and `implies` over timed
 /// `eventually`, `always` and `until` operators with upper ends, with at
 /// least one window. These are the formulas FR-196's window monitor reads
-/// (FR-204-AC-47, FR-921-AC-5). The checker's own reading of the shape.
-#[implements("FR-204-AC-47", "FR-921-AC-5")]
+/// (FR-204-AC-58, FR-921-AC-5). The checker's own reading of the shape.
+#[implements("FR-204-AC-58", "FR-921-AC-5")]
 fn window_combination(formula: &CheckedTemporalFormula) -> bool {
     let checked = formula.formula();
     let nodes = checked.nodes();
