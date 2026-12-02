@@ -1276,7 +1276,7 @@ fn native_plan_world_with_clauses(
             package: "test/native-plan",
             object: "Counter",
             population: "counters",
-            document: packages["test/native-plan"].clone(),
+            document: packages["test/native-plan"].as_ref().clone(),
         },
         contracts,
         model_world::INFINITE,
@@ -1307,7 +1307,7 @@ fn finite_argument_world(
             package: "test/native-plan",
             object: grammar,
             population,
-            document: packages["test/native-plan"].clone(),
+            document: packages["test/native-plan"].as_ref().clone(),
         },
         body,
         model_world::INFINITE,
@@ -2796,6 +2796,8 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     let first = PlanView {
         states: &plan.states[..2],
         steps: &plan.steps[..1],
+        scenarios: &[],
+        probability: None,
     };
     let cost = rules.step_cost_typed(&first, 0).unwrap().unwrap();
     let total = rules

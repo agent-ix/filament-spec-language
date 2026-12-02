@@ -1515,9 +1515,13 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         // evidence the package route admits external bytes with.
         let handoff = fsl_command::checked_handoff::compile(&ws.path("handoff"))
             .expect("the unedited handoff compiles back");
-        let evidence =
-            fsl_package::checked_package_evidence(handoff.packages(), &Default::default())
-                .expect("the handoff's domain documents");
+        let documents: std::collections::BTreeMap<String, Vec<u8>> = handoff
+            .packages()
+            .iter()
+            .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+            .collect();
+        let evidence = fsl_package::checked_package_evidence(&documents, &Default::default())
+            .expect("the handoff's domain documents");
         let mut wire: Value = serde_json::from_slice(&bytes).expect("the emitted package");
         let original = wire.clone();
         fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
