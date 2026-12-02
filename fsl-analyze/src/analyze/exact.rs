@@ -5243,7 +5243,7 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => not_yet(),
+        Err(ProductRefusal::NotStochastic { .. }) => not_yet(),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }
@@ -6626,6 +6626,8 @@ fn replay_timed_refutation(
     "FR-204-AC-5"
 )]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
+#[implements("FR-202-AC-2", "FR-204-AC-38")]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6662,7 +6664,7 @@ fn replay_timed_paths(
         Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let region = region_walk::is_region_key(&initial_key);
-    let mut paths = Vec::with_capacity(produced.paths.len());
+    let mut paths: Vec<ProbabilityWitnessPath> = Vec::with_capacity(produced.paths.len());
     // The search for the operations of a tied instant is charged to the item's
     // work and polls its cancellation.
     let mut search_meter = work.meter().with_cancel(cancel.clone());
@@ -6682,7 +6684,7 @@ fn replay_timed_paths(
         let mut previous_key = initial_key.clone();
         let mut state = initial_model.clone();
         let mut walk = if region {
-            match initial_walk(system, claim, &initial_key) {
+            match initial_walk(system, claim, &initial_key, &initial_model) {
                 Some(walk) => Some(walk),
                 None => return not_yet(),
             }
@@ -6694,6 +6696,11 @@ fn replay_timed_paths(
         for mut step in path.steps {
             // Read before the realiser replaces the product's stated delay.
             let runs = step_runs(product, from, &step);
+            let realised_action = product
+                .outgoing(from)
+                .get(step.edge)
+                .map(|edge| &edge.choice)
+                .unwrap_or(&step.action);
             from = step.to;
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
@@ -6710,7 +6717,14 @@ fn replay_timed_paths(
             // A region delay edge has no fixed delay: the realiser gives it the
             // exact delay that puts the threaded valuation in the target region.
             if let Some(walk) = walk.as_ref() {
-                match walk.elapsed_of(system, claim, &step.action, &post_key, &step.elapsed) {
+                match walk.elapsed_of(
+                    system,
+                    claim,
+                    (&state, cancel),
+                    realised_action,
+                    &post_key,
+                    &step.elapsed,
+                ) {
                     Some(elapsed) => step.elapsed = elapsed,
                     None => return not_yet(),
                 }
@@ -6841,6 +6855,38 @@ fn replay_timed_paths(
             });
             state = resume;
             previous_key = next_key;
+        }
+        // Different given delays can reach the same saturated terminal key.
+        // Extraction has already counted their full kernel mass; replay prices
+        // that kernel independently and needs one concrete run per key walk.
+        // Workload orders can remain distinct runs with the same keys.
+        if !matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+            let mut duplicate = false;
+            for previous in &paths {
+                if let Err(failure) = charge(0) {
+                    return timed_step_failure(failure, cancel, subject);
+                }
+                if previous.steps.len() != steps.len() {
+                    continue;
+                }
+                let mut same = true;
+                for (left, right) in previous.steps.iter().zip(&steps) {
+                    if let Err(failure) = charge(0) {
+                        return timed_step_failure(failure, cancel, subject);
+                    }
+                    if left.post_key != right.post_key {
+                        same = false;
+                        break;
+                    }
+                }
+                if same {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if duplicate {
+                continue;
+            }
         }
         paths.push(ProbabilityWitnessPath { steps });
     }

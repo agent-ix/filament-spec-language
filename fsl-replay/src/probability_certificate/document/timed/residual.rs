@@ -984,6 +984,99 @@ pub(super) fn marks(owed: &Owed<u64>) -> Vec<u64> {
     owed.dues().iter().map(|due| due.mark).collect()
 }
 
+/// Distinct obligation clock coordinates in canonical operand order, with
+/// each obligation's own comparison cap. Equal ages with different expiry
+/// bounds remain distinct dimensions of the race region.
+#[implements("FR-204-AC-21")]
+pub(super) fn race_clocks(clause: &Clause, owed: &Owed<u64>) -> Option<Vec<(u64, u64)>> {
+    let mut pending = vec![owed];
+    let mut clocks = Vec::new();
+    while let Some(node) = pending.pop() {
+        match node {
+            Owed::Wait(due) => {
+                let cap = clause.interval(due.occurrence)?.span.to.checked_add(1)?;
+                let coordinate = (due.mark, cap);
+                if !clocks.contains(&coordinate) {
+                    clocks.push(coordinate);
+                }
+            }
+            Owed::All(operands) | Owed::Any(operands) => pending.extend(operands.iter().rev()),
+            Owed::Met | Owed::Broken => {}
+        }
+    }
+    Some(clocks)
+}
+
+/// Clock places of a validated residual, in canonical operand order.
+pub(super) fn race_places<M: Clone>(
+    clause: &Clause,
+    owed: &Owed<M>,
+) -> Option<Vec<(ClockPlace, u64)>> {
+    let mut pending = vec![owed];
+    let mut clocks = Vec::new();
+    while let Some(node) = pending.pop() {
+        match node {
+            Owed::Wait(due) => {
+                let cap = clause.interval(due.occurrence)?.span.to.checked_add(1)?;
+                let place = if due.rank == 0 {
+                    ClockPlace::Integer(due.whole)
+                } else {
+                    ClockPlace::Open {
+                        integer: due.whole,
+                        class: due.rank,
+                    }
+                };
+                if !clocks.contains(&(place, cap)) {
+                    clocks.push((place, cap));
+                }
+            }
+            Owed::All(operands) | Owed::Any(operands) => pending.extend(operands.iter().rev()),
+            Owed::Met | Owed::Broken => {}
+        }
+    }
+    Some(clocks)
+}
+
+/// Reconstruct the monitor at one selected symbolic race cell and expire
+/// obligations before the landed position is read.
+#[implements("FR-204-AC-21")]
+pub(super) fn at_race_clocks(
+    clause: &Clause,
+    owed: &Owed<u64>,
+    before: &[(u64, u64)],
+    after: &[u64],
+    model: &[(u64, u64)],
+    subdivisions: u64,
+) -> Option<Owed<u64>> {
+    if before.len() != after.len() {
+        return None;
+    }
+    let mut complete = true;
+    let mapped = owed.each_due(&mut |due| {
+        let cap = clause
+            .interval(due.occurrence)
+            .and_then(|interval| interval.span.to.checked_add(1));
+        let next = cap
+            .and_then(|cap| {
+                before
+                    .iter()
+                    .position(|coordinate| *coordinate == (due.mark, cap))
+            })
+            .and_then(|index| after.get(index))
+            .copied();
+        if let Some(mark) = next {
+            Owed::Wait(Due {
+                mark,
+                ..due.clone()
+            })
+        } else {
+            complete = false;
+            Owed::Wait(due.clone())
+        }
+    });
+    complete.then(|| grid_place(clause, subdivisions, model, &mapped).1)
+}
+
 /// The number of distinct fractional parts, zero included, among the live
 /// model clocks `model` and the obligations. The walk represents a state's
 /// region only while this is below `subdivisions` less one (FR-922-AC-10).
@@ -1261,6 +1354,37 @@ mod tests {
 
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-204-AC-21")]
+    fn race_clocks_keep_distinct_expiry_caps_and_expire_at_the_selected_region() {
+        let clause = Clause::new(&Written::And(
+            Box::new(Written::Eventually(
+                Span::closed(0, 1),
+                Box::new(Written::Predicate {
+                    index: 0,
+                    reads_clock: false,
+                }),
+            )),
+            Box::new(Written::Always(
+                Span::closed(0, 3),
+                Box::new(Written::Predicate {
+                    index: 1,
+                    reads_clock: false,
+                }),
+            )),
+        ));
+        let owed = at_origin(&clause, &mut [], &|index| index == 1, &0_u64);
+        let clocks = race_clocks(&clause, &owed).expect("pending interval clocks");
+        assert_eq!(clocks, vec![(0, 4), (0, 2)]);
+        let pending = at_race_clocks(&clause, &owed, &clocks, &[2, 2], &[], 3)
+            .expect("inside both intervals");
+        assert_eq!(pending.settled(), None);
+        let expired = at_race_clocks(&clause, &owed, &clocks, &[6, 6], &[], 3)
+            .expect("after the first expiry");
+        assert_eq!(expired.settled(), Some(false));
+        assert!(at_race_clocks(&clause, &owed, &clocks, &[6], &[], 3).is_none());
+    }
 
     fn load(file: &str) -> Option<Value> {
         let text = std::fs::read_to_string(format!(

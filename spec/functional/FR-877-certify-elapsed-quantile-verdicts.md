@@ -122,11 +122,36 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
   `W` SHALL censor before a later observation can complete the measure.
   When a measure completes or is censored, the product SHALL retain a decided frozen key
   and SHALL perform no further clock traversal from that key.
+- For a mixed given/free subject, each side SHALL use FR-204's post-draw
+  class-row kernel, including the active elapsed clock in its joint region
+  with the model clocks and race timer. It SHALL detect the first crossing
+  of `e > W` before a later operation observation can complete the measure;
+  an observation at `e = W` remains in-window. No representative delay SHALL
+  be used as an expected elapsed reward: this transform has only its
+  independently derived signed terminal rewards.
 - EN-5 and the checker SHALL each derive global time-lock facts on a
   separate model-only source region graph that continues beyond measure
   completion and censoring, and SHALL project those facts into the elapsed
   objective product. Neither side SHALL treat measure absorption or passage
   of `W` as evidence that the source has no time-divergent continuation.
+- A mixed race jump in that source graph SHALL retain crossings of its
+  private unit-rate progress clock even when it skips the exact unit
+  endpoint. A reset recorded as progress SHALL follow an actual unit
+  crossing. A private zero-time reset below the unit boundary may seed a
+  fresh controller phase but SHALL NOT count as a crossing. Neither reset
+  SHALL produce an observation or a new race draw. Infinitely many recorded
+  crossings SHALL imply unbounded elapsed time, and every time-divergent
+  source continuation SHALL admit a controller reading with infinitely many
+  such crossings, without premature phase-seeding resets.
+  Removing objective/private clocks SHALL renumber surviving model
+  fractions densely. No private progress clock SHALL enter certificate keys.
+- Source continuation, signed Bellman solving and component/normalized-exit
+  analysis SHALL use the same row-factored operator as the objective's
+  mixed race. A raw row-choice kernel of mass `P(g) < 1` SHALL NOT be read
+  as a normalized choice whose missing mass is an escape. Private evaluator
+  row nodes SHALL remain private; emitted policies and subsystem recipes
+  SHALL map their selected row alternatives back to complete `FreeDelays`
+  actions over every positive given vector.
 - An elapsed idle-tail or stop-at-lock summary SHALL use an `idle-entry`
   key copying the source model clocks, optional elapsed clock and monitor
   phase; its independently derived terminal reward SHALL be 0 when inactive
@@ -148,6 +173,17 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
   action's full outcome support, its source/region progress and concrete
   history lifting, and the induced chain's exact signed values; proof-role
   and counterexample-role checks SHALL retain their different meanings.
+- For a mixed quantile subsystem, the scheduler SHALL instead name complete
+  deterministic whole actions at the reachable public product states;
+  every `FreeDelays` action SHALL select one alternative for every positive
+  given vector. Private evaluator row nodes SHALL NOT be serialized. The
+  checker SHALL reconstruct each selected complete kernel, derive its
+  reachable public closure and solve its exact signed values itself.
+  `values` and `targets` SHALL name exactly that closure's public keys and
+  its actual completed targets. An omitted nonterminal action is permitted
+  only for an inactive zero-value stay whose admissible divergent source
+  controller the checker establishes independently. Other missing actions
+  SHALL refuse. The existing nonmixed quotient-exit recipe remains unchanged.
 
 These later-activation clauses do not resolve the existing wording difference
 between this requirement's same-observation completion and the bound
@@ -182,6 +218,9 @@ not satisfy their required verdicts.
 | FR-877-AC-17 | After later activation, a forced one-millisecond retry resets its clock and with probability `1/2` continues or with probability `1/2` reaches a finite locked state where `B` holds. With `W=4 ms`, `quantile 2/5 of M <= 1 ms` has dense MIN=MAX `1/10` and settles proved. The infinite all-continue path diverges but has probability 0, so the initial retry state is not a global source lock; every actual eventual lock retains its probability. A test for an almost-sure tick end component cannot substitute for existential source-lock classification. | Test |
 | FR-877-AC-18 | AC-14's cyclic subsystem is rejected if its selected retry action is replaced by fallback while keeping value 0, a reachable value row is omitted, an exit row chooses a fully internal action (`p_inside=1`), an active component's required exit recipe is omitted, or an inactive zero-stay omission lacks an independently established divergent controller. The checker derives all draw probabilities/support; replacing a full draw kernel by only its rewarding branches cannot be accepted. The same bytes offered in claim role cannot turn the equality refutation into a proof. | Test |
 | FR-877-AC-19 | For a nonvacuous all-given workload whose complete objective product has one choice at every nonterminal state, both elapsed comparisons retain `optimization: "workload"` with accepted exact signed values, including cyclic equality subsystem evidence. Changing that spelling to either residual spelling refuses `OptimizationMismatch`. With actual remaining free-delay choices, the `<=` transform retains `workload-minimum` and the `>=` transform retains `workload-maximum`; changing either to `workload` or the other extremum refuses `OptimizationMismatch`. The producer and checker derive the choice fact independently on the complete product before using values or the selected counterexample closure. | Test |
+| FR-877-AC-20 | After a deterministic prefix observation activates a measure, let fresh clocks be 0, `A` have the conditioned given delays 1 and 3 ms with mass 1/2 each, and free `B` be enabled for delays in [1,3] ms; either operation completes the measure and the invariant permits `A` at 3 ms. With W=4 ms and q=1/2, each side derives MIN=1/2 and MAX=1 for Pr(M<=1 ms), hence signed MIN=0 and MAX=1/2; for Pr(M<1 ms), both raw extrema are 0 and both signed values are -1/2. Both surface quantile comparisons at 1 ms are proved with accepted region evidence. At q=3/4, the <=1 ms claim is refuted at signed minimum -1/4 by the complete given-draw tree, with an independently replayed refutation. Neither side treats Mixed as an all-free kernel. | Test |
+| FR-877-AC-21 | Prepend an actually executed deterministic given-delay operation to AC-7's skew suffix, with activation strictly before its completion observations. The subject is Mixed and retains AC-7's six dense raw CDF extrema. A mixed source cycle whose race jumps cross the private unit boundary retains its divergent continuation beyond completed/censored objective keys; a finite locked variant contributes the stated censoring payoff. Splitting a jump's private tick accounting neither redraws given delays nor adds an observation or tick-clock certificate key. | Test |
+| FR-877-AC-22 | In AC-20's workload certificate, replacing workload-minimum or workload-maximum with workload or the other residual spelling refuses OptimizationMismatch before using values. Removing a positive given-vector/outcome branch from its q=3/4 elapsed refutation cannot refute, and changing its selected class, delay, elapsed phase or source-progress classification cannot establish acceptance. With insufficient actual construction/checking capacity or cancellation, the item carries its typed stop and no numeric or vacuous proof. | Test |
 
 ## Dependencies
 

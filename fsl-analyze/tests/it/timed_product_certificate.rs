@@ -629,7 +629,7 @@ fn strict_mean_time_is_certified_over_boundary_regions() {
 /// in independently checked expected-elapsed documents.
 #[trace("TC-633", "FR-198-AC-6")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
+#[ignore = "QSL-4042: a fairness set on the region route is not built"]
 fn fair_expected_elapsed_certifies_both_extrema() {
     let claims = concat!(
         "probabilistic MeanLow using inf on M over (c: M::Msg) under every scheduler fair strong Msg::send on origin { expected elapsed until holds(c.late) >= 1 ms }\n",
@@ -789,11 +789,11 @@ fn a_workload_alone_makes_a_mean_time_infinite() {
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
 }
 
-/// FR-921 independently derives target nonreachability for the close-window
-/// and multiple-free-delay product shapes.
+/// The all-free infinity control remains independently checked. A digital
+/// document cannot certify the mixed close-window subject.
 #[trace("TC-2490", "FR-204-AC-24", "FR-921-AC-7")]
 #[test]
-fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
+fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
     for (send_guard, toggle_guard, delays, target) in [
         (
             "",
@@ -839,6 +839,14 @@ fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
         )
         .expect("rewritten document parses");
         let checked = check(&target_world, "MeanTime", &doc);
+        if !delays.is_empty() {
+            assert!(
+                matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+                "a digital document cannot certify a mixed subject: {checked:?}"
+            );
+            is_unbuilt_mixed_mean(&target_world);
+            continue;
+        }
         assert!(
             matches!(
                 checked,
@@ -893,6 +901,25 @@ fn is_not_yet_certifiable(world: &World) {
     is_unsupported_with(world, "not-yet-implemented");
 }
 
+fn is_unbuilt_mixed_mean(world: &World) {
+    let record = settle(world, "MeanTime");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(
+                IncompleteCause::RouteUnavailableRegionMdp
+            ))
+        ),
+        "{record:#?}"
+    );
+    assert_eq!(
+        record.region_cause,
+        Some(fsl_eval::simulation::model::RegionCause::MixedDelays)
+    );
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+}
+
 fn is_unsupported_with(world: &World, cause: &str) {
     let record = settle(world, "MeanTime");
     assert_eq!(unsupported_cause(&record), cause);
@@ -925,17 +952,17 @@ fn a_workload_infinity_with_a_reachable_free_delay_target_is_not_certified() {
 }
 
 /// FR-204-AC-24: over a mixed subject (`send` given, `toggle` free) a
-/// reachable target keeps a finite, scheduler-dependent mean, so the
-/// workload `MeanTime` is not decided and settles no terminal verdict.
+/// reachable target keeps a finite, scheduler-dependent mean, so it needs
+/// the unbuilt priced mixed-region process and emits no numeric result.
 #[trace("TC-639", "FR-204-AC-24")]
 #[test]
-fn a_finite_workload_mean_time_over_mixed_delays_stays_unsupported() {
+fn a_finite_workload_mean_time_over_mixed_delays_stays_incomplete() {
     let world = uncertified_race(
         "",
         " and self.x >= 1 ms",
         "delay M::Call::send ~ discrete { 1 ms: 1 };\n",
     );
-    is_unsupported_with(&world, "not-yet-implemented");
+    is_unbuilt_mixed_mean(&world);
 }
 
 /// FR-204-AC-24: the checker rederives target nonreachability across both
@@ -955,18 +982,18 @@ fn a_workload_infinity_with_racing_free_delays_and_no_target_is_certified() {
     is_certified_infinite(&world, "MeanTime");
 }
 
-/// FR-204-AC-24: the checker proves the target unreachable for every
-/// scheduler-chosen free delay before accepting infinity.
+/// An infinite value does not exempt a mixed subject from its required
+/// region process.
 #[trace("TC-639", "FR-204-AC-24")]
 #[trace("TC-2490", "FR-921-AC-7")]
 #[test]
-fn a_workload_infinity_with_a_closing_free_window_is_certified() {
+fn a_mixed_workload_infinity_with_a_closing_free_window_stays_incomplete() {
     let world = uncertified_race(
         "",
         " and self.x <= 0 ms",
         "delay M::Call::send ~ discrete { 1 ms: 1 };\n",
     );
-    is_certified_infinite(&world, "MeanTime");
+    is_unbuilt_mixed_mean(&world);
 }
 
 const NEVER: &str = "probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin { expected elapsed until holds(false) >= 3 ms }\n";
@@ -1532,7 +1559,6 @@ fn a_forged_decided_target_is_neither_counted_nor_reported() {
 /// reach the bound, whatever claim it is replayed against.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_of_the_non_failing_choice_is_not_refuted() {
     let claim = |name: &str, comparison: &str| {
         format!(
@@ -1593,7 +1619,6 @@ fn distribution_free_values_are_rejected() {
 /// scheduler's choice, so the maximum is 1 and a bound of `<= 0.6` is refuted.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn every_scheduler_tie_is_the_schedulers_choice() {
     // `send` is drawn at 2 ms; `tick` is free but can only fire at x = 2 ms.
     let claim = |name: &str, scheduler: &str| {
@@ -1624,7 +1649,6 @@ fn every_scheduler_tie_is_the_schedulers_choice() {
 /// weights and gives `21/40`.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_resolves_a_timed_tie_by_its_weights() {
     let claim = |name: &str, scheduler: &str| {
         format!(
@@ -1685,7 +1709,6 @@ fn weighted_tie(bound: &str) -> World {
 /// checker's own exact mass of the forbidden outcome.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
     let world = weighted_tie("<= 0.5");
     let record = settle(&world, "Weighted");
@@ -1703,7 +1726,6 @@ fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
 /// FR-923-AC-3: a workload value altered in the certificate is rejected.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_tampered_workload_certificate_is_rejected() {
     let world = weighted_tie("<= 0.6");
     let record = settle_tampered(&world, "Weighted", |certificate| {
@@ -1807,7 +1829,6 @@ fn free_tick_world(delays: &str, claims: &[(&str, &str)]) -> World {
 /// `7876923/10240000`.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let world = free_tick_world(
         "{ 1 ms: 1, 2 ms: 1 }",
@@ -1853,7 +1874,6 @@ fn between_world() -> World {
 /// maximum 1 fails with 1.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
     let world = between_world();
     let below = settle(&world, "AtLeastBetween");
@@ -1871,7 +1891,6 @@ fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
 /// cannot refute the bound the maximum fails.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_of_the_other_extremum_settles_parity() {
     let world = between_world();
     let low = settle(&world, "AtLeastBetween")
@@ -2699,7 +2718,6 @@ fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
 /// rather than check one without `tick`.
 #[trace("TC-2492")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn the_checker_refuses_a_workload_that_weighs_an_enabled_operation_at_zero() {
     let world = |scheduler: &str| {
         retx_with(
@@ -3127,7 +3145,6 @@ fn a_certificate_of_other_tie_weights_is_refused() {
 /// 1/2, `(1,2)` 0 and 0, `(2,1)` 1 and 3/5, `(2,2)` 3/4 and 0, so the maximum
 /// is `5/8` and the minimum `11/40`.
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let claims = format!(
         "{}{}",
@@ -3691,29 +3708,57 @@ fn every_order_of_a_three_way_tie_is_reached() {
 
 /// FR-204 "Ties under every scheduler" on the region route: a strict guard
 /// on `send` (`self.x > 1 ms`) puts fixture T on clock regions (Admission
-/// "Strict constraints"), whose product builds no tie decision state yet, so
-/// the tie settles `unsupported`, `not-yet-implemented`, never a value and
-/// never an internal fault.
+/// "Strict constraints"). `send` lands at 2 ms (probability 1/2) or 7 ms,
+/// past every window; at 2 ms `x = 2 > 1` holds, so the race and the tie are
+/// those of the digital product, and the values are
+/// `a_tie_is_picked_one_identity_at_a_time`'s by hand: `phase = 2` has value
+/// 1/2 on either order; `retried` has minimum 0 and maximum 1/2. The tie's
+/// delay is taken once to a tie decision state naming both identities, then
+/// one naming `reply` alone after `retry`, and the independent checker
+/// accepts each proof's document on the region route.
 #[trace("TC-639", "FR-204-AC-35")]
 #[test]
-fn a_tie_on_the_region_route_is_not_yet_decided() {
+fn a_tie_on_the_region_route_is_picked_one_identity_at_a_time() {
     let world = tie_world_guarded(
         false,
         " and self.x > 1 ms",
-        &tie_claim("Late", ">= 0.4", "c.phase = 2"),
-    );
-    let built =
-        fsl_analyze::exact_probabilistic::build_product(request(&world, "Late"), &Cancel::new());
-    assert!(
-        matches!(
-            built,
-            Err(fsl_analyze::exact_probabilistic::ProductRefusal::RegionTie { .. })
+        &format!(
+            "{}{}{}{}",
+            tie_claim("Late", ">= 0.4", "c.phase = 2"),
+            tie_claim("RetriedMin", ">= 0.4", "c.retried"),
+            tie_claim("RetriedMax", "<= 0.4", "c.retried"),
+            tie_claim("RetriedHigh", "<= 0.6", "c.retried"),
         ),
-        "the region product refuses the tie itself: {built:?}"
     );
-    let record = settle(&world, "Late");
-    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
-    assert!(record.terminal().is_none());
+    built_ok(&world, "Late");
+    let late = settle(&world, "Late");
+    assert_eq!(proved_value(&late), ratio(1, 2));
+    let doc = document(&late);
+    assert_eq!(doc["objective"]["timed"]["route"], "region");
+    assert!(accepted(&world, "Late", &doc));
+    let mut sizes: Vec<usize> = document_keys(&doc)
+        .into_iter()
+        .filter(|key| key[7].is_array())
+        .map(|key| key[7][1].as_array().expect("remaining").len())
+        .collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, vec![1, 2]);
+    let high = settle(&world, "RetriedHigh");
+    assert_eq!(proved_value(&high), ratio(1, 2));
+    assert!(accepted(&world, "RetriedHigh", &document(&high)));
+    for name in ["RetriedMin", "RetriedMax"] {
+        let record = settle(&world, name);
+        assert!(is_refuted(&record), "{name}: {record:#?}");
+    }
+}
+
+fn built_ok(world: &World, claim: &str) {
+    let built =
+        fsl_analyze::exact_probabilistic::build_product(request(world, claim), &Cancel::new());
+    assert!(
+        built.is_ok(),
+        "the region product builds the tie: {built:?}"
+    );
 }
 
 /// FR-921-AC-12's forged tie keys over FR-204-AC-35's fixture T, by hand from
