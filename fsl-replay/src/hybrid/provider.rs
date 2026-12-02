@@ -75,7 +75,7 @@ impl HybridPlanSchedule {
             return None;
         }
         self.dwells.iter().try_fold(
-            Rational::new(Integer::from(0), Integer::from(1)).ok()?,
+            Rational::new(Integer::from(0_i64), Integer::from(1_i64)).ok()?,
             |sum, dwell| {
                 if dwell.numerator().is_negative() {
                     return None;
@@ -126,7 +126,7 @@ mod plan_schedule_tests {
     #[test]
     #[trace("FR-1021-AC-3")]
     fn a_plan_schedule_spells_exact_dwell_and_elapsed_rationals() {
-        let eight = Rational::new(Integer::from(8), Integer::from(1)).unwrap();
+        let eight = Rational::new(Integer::from(8_i64), Integer::from(1_i64)).unwrap();
         let schedule = HybridPlanSchedule {
             dwells: vec![eight],
             target_modes: vec![ModeIndex::new(1)],
