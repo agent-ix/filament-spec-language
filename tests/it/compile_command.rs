@@ -66,7 +66,7 @@ fn a_complete_v1_program_compiles_through_the_spine() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .unwrap();
@@ -889,7 +889,7 @@ fn a_complete_v1_request_supplies_its_libraries_to_the_spine() {
         geometry_identity(),
         "geometry.native",
         &library,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .expect("the supplied library retains its formatted checked identity");
@@ -915,7 +915,7 @@ fn a_complete_v1_request_supplies_its_libraries_to_the_spine() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &dependencies,
     )
     .unwrap();

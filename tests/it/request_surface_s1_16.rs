@@ -4522,7 +4522,7 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
             let package_bytes = std::fs::read(directory.path().join("package.json")).unwrap();
             let package = fsl_package::admit_checked_package(
                 &package_bytes,
-                &Default::default(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 fsl_replay::spine::SpineLimits::default().imports,
             )
             .expect("the genuine package strictly admits");

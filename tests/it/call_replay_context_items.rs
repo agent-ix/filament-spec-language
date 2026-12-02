@@ -5,7 +5,6 @@
 //! need `fsl-route`, which only the root crate's tests hold.
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
@@ -53,7 +52,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         "fixture".to_owned(),
         "unit.native",
         SOURCE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
         &call,
@@ -74,7 +73,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("the model is admitted");

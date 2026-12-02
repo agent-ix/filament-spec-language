@@ -334,7 +334,10 @@ fn evidence(wire: &Value) -> CheckedPackageEvidence {
         fsl_semantics::model::intake::package_input([document.as_slice()]).expect("model intake")
     {
         evidence
-            .insert_domain_package_document(identity.as_str(), document)
+            .insert_domain_package_document(
+                identity.as_str(),
+                document.as_ref().clone().into_boxed_slice(),
+            )
             .expect("evidence");
     }
     evidence

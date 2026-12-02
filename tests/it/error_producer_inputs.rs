@@ -1032,7 +1032,7 @@ fn real_snapshot_provisions_distinguish_absence_from_wrong_role() {
         identity: "original:parcel-snapshot".into(),
     };
     let types = TypeEnvironment::default();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let admit = |provision: &BTreeMap<DocumentRef, Vec<u8>>| {
         admit_current_snapshot(
             ModelSelections::new(&[], &[]),
@@ -1291,7 +1291,7 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
         "original:diagnostics".into(),
         "producer.native",
         text.as_bytes(),
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
         fsl_replay::spine::SpineLimits::default(),
         &call,
@@ -1340,7 +1340,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     )
     .expect("original source parses")
     .into_value();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
@@ -1584,7 +1584,7 @@ fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
     let result = admit_current_snapshot(
         checked.graph.model_inputs(),
         checked.graph.scope().types(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         ModelNormalizationLimits::default(),
         &BTreeMap::new(),
         &selected,

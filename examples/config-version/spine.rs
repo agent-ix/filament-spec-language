@@ -360,7 +360,7 @@ pub fn request(directory: &Path, case: Case) -> io::Result<ClauseRunRequest> {
         fsl_semantics::model::intake::package_input([package.as_slice()])
             .map_err(|refusal| io::Error::other(format!("{refusal:?}")))?
     } else {
-        BTreeMap::new()
+        fsl_semantics::model::intake::PackageInput::new()
     };
     let written = written(directory, case)?;
     Ok(ClauseRunRequest {

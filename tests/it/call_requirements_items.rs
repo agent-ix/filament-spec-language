@@ -6,7 +6,6 @@
 //! domain package, which only the root crate's tests hold.
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
@@ -51,7 +50,7 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: K.as_bytes(),
-        packages: &BTreeMap::new(),
+        packages: &fsl_semantics::model::intake::PackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: SpineLimits::default(),
         call: &call,
@@ -110,9 +109,14 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
     )
     .expect("the unit parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-        .expect("no domain packages are selected")
-        .into_value();
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .expect("no domain packages are selected")
+    .into_value();
     fsl_replay::spine::check(
         &parsed,
         "fixture".to_owned(),
@@ -132,7 +136,7 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
 #[trace("TC-1089", "FR-395-AC-2", "FR-075-AC-17")]
 #[test]
 fn members_pair_with_the_items_at_their_request_index() {
-    let graph = check(K, &BTreeMap::new());
+    let graph = check(K, &fsl_semantics::model::intake::PackageInput::new());
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     assert_eq!(items.len(), 4);
     let inc = members("inc");
@@ -598,7 +602,7 @@ fn recursive_predicate_cycles_without_measures_refuse_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-recursion"),
         "recursive-predicates.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect_err("both recursive SCCs require measures");
@@ -647,7 +651,7 @@ fn recursive_predicate_cycles_with_decreasing_measures_admit_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-measured-recursion"),
         "measured-predicates.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("measured self and mutual predicate recursion admits");
@@ -674,7 +678,7 @@ fn recursive_predicate_cycles_with_decreasing_measures_admit_on_the_spine() {
             SourceIdentity::new("agent-ix", identity),
             "undecreasing-predicate.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         )
         .expect_err("a measure that does not decrease refuses");
@@ -710,7 +714,7 @@ fn guarded_predicate_division_admits_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-guarded-division"),
         "guarded-division.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the guarded divisor carries its nonzero fact");
@@ -736,7 +740,7 @@ fn guarded_predicate_division_admits_on_the_spine() {
             SourceIdentity::new("agent-ix", identity),
             "guarded-division.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         )
         .expect_err("a guard that proves no nonzero fact refuses");
@@ -757,7 +761,7 @@ fn guarded_predicate_division_admits_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-equal-zero-else"),
         "guarded-division.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the false outcome of `x = rational(0, 1)` is a nonzero fact");
@@ -774,7 +778,7 @@ fn guarded_predicate_division_admits_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-guarded-integer-division"),
         "guarded-division.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the guarded integer divisor carries its nonzero fact");
@@ -795,7 +799,7 @@ fn predicate_call_errors_and_partial_division_are_checked_on_the_spine() {
             SourceIdentity::new("agent-ix", identity),
             "predicate-errors.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         );
         (unit, result)
@@ -1162,7 +1166,7 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-query-budgets");
     let cancel = Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
     };
@@ -1315,7 +1319,7 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-query-inputs");
     let cancel = Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
     };
