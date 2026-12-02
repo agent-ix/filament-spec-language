@@ -1900,7 +1900,13 @@ fn general_losing_race_post_does_not_observe_an_undefined_predicate() {
 
 /// Reversing the two original windows makes B the actual winner. Its P read
 /// must still fail and produce the concrete original undefined refutation.
-#[trace("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30", "FSpec-FR-725-AC-16")]
+#[trace(
+    "FR-202-AC-24",
+    "FR-202-AC-26",
+    "FR-196-AC-6",
+    "FR-196-AC-30",
+    "FSpec-FR-725-AC-16"
+)]
 #[test]
 fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
     let world = forced_loser_source(true);
@@ -2160,10 +2166,22 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         candidate
     };
     let original = physical_candidate(&world, ratio(1, 1));
-    assert_eq!(
-        original.path.initial_key, undefined.path.initial_key,
-        "the independent typed constructor retains the original source identity and grid"
-    );
+    let native = fsl_replay::DigitalProductKeyInput::read(&undefined.path.initial_key)
+        .expect("this original integer-window path uses the native digital owner");
+    let physical: Value = serde_json::from_slice(original.path.initial_key.as_bytes()).unwrap();
+    assert_eq!(physical[4][1][0], "region");
+    assert_eq!(native.binding.as_ref(), physical.get(1));
+    assert_eq!(native.discrete, physical[4][1][1]);
+    assert_eq!(native.unit, physical[4][1][2]);
+    assert_eq!(native.scale.to_string(), physical[4][1][3]);
+    let clocks = physical[4][1][4].as_array().unwrap();
+    assert_eq!(native.clocks.len(), clocks.len());
+    for clock in native.clocks {
+        let row = clocks.iter().find(|row| row[0] == clock.identity).unwrap();
+        assert_eq!(row[1], clock.value.to_string());
+        assert_eq!(row[2], clock.cap.to_string());
+        assert_eq!(row[3], "0", "the same initial point has zero region rank");
+    }
     assert!(matches!(
         checker.replay_undefined(&original.path.item, &original, &limits, &Cancel::new()),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))

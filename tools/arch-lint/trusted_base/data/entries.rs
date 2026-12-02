@@ -187,7 +187,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-6", "fsl_eval::temporal::letters::CaptureReading", 10),
     shared("S-6", "fsl_eval::temporal::letters::LetterStop", 24),
     shared("S-6", "fsl_eval::temporal::letters::TemporalLetters", 2),
-    shared("S-6", "fsl_eval::temporal::letters::UndefinedCause", 26),
+    shared("S-6", "fsl_eval::temporal::letters::UndefinedCause", 27),
     shared("S-6", "fsl_eval::temporal::observed::letters_valuation", 1),
     shared("S-6", "fsl_eval::temporal::observed::ValuationStop", 2),
     shared("S-6", "fsl_eval::temporal::outcome::TemporalOutcome", 36),
