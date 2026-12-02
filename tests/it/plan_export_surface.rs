@@ -1593,7 +1593,7 @@ fn tank_member(grid: Option<Value>) -> Value {
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-2")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-3")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-4")]
-#[ignore = "QSL-2874: hybrid plan synthesis follows the hybrid provider route"]
+#[ignore = "QSL-2794: waiting for the hybrid provider route in #4680"]
 fn a_hybrid_model_plans_through_its_provider() {
     let grid = || Some(rational("1", "1"));
     let (_, value) = run_with_providers(
@@ -1635,7 +1635,7 @@ fn a_hybrid_model_plans_through_its_provider() {
 #[trace("TC-2871", "FR-1021-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-8")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
-#[ignore = "QSL-2874: the hybrid plan request reader follows the hybrid provider route"]
+#[ignore = "QSL-2794: waiting for the hybrid provider route in #4680"]
 fn a_hybrid_plan_request_reads_an_exact_grid_and_no_engine_member() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
     for (grid, cause) in [
@@ -2114,6 +2114,30 @@ fn planning_examples_hold_only_their_envelope() {
         let request: Value =
             serde_json::from_slice(&std::fs::read(directory.join("request.json")).unwrap())
                 .unwrap();
+        for (file, reference) in [
+            (
+                "model.semantic-ir.json",
+                request["request"]["models"][0]["source"]["file"]
+                    .as_str()
+                    .expect("the model source names its published file"),
+            ),
+            (
+                "unit.native",
+                request["request"]["program"]["source"]["file"]
+                    .as_str()
+                    .expect("the program source names its published file"),
+            ),
+            (
+                "snapshot.json",
+                request["request"]["synthesis"]["initial"]
+                    .as_str()
+                    .expect("the initial state names its published file"),
+            ),
+        ] {
+            assert_eq!(reference, file, "{case}: request references {file}");
+            filament_specification::published_file(&format!("{PLANNING_FIXTURES}{case}/{file}"))
+                .unwrap_or_else(|| panic!("FSpec publishes {case}/{file}"));
+        }
         let published =
             filament_specification::published_file(&format!("{PLANNING_FIXTURES}{case}/plan.json"))
                 .unwrap_or_else(|| panic!("FSpec publishes {case}/plan.json"));
