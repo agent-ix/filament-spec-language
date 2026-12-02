@@ -24,6 +24,9 @@ use std::marker::PhantomData;
 use super::evaluate::Machine;
 use super::{CallFailure, ClauseSetup, Meter};
 
+#[cfg(feature = "test-support")]
+pub mod oracle;
+
 /// Where one slot of a written collection comes from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Provenance {
@@ -150,6 +153,8 @@ struct Walk<'w, 'a, 'm> {
 impl Walk<'_, '_, '_> {
     /// `node`'s value on the current frame.
     fn value(&mut self, node: CheckedNode<'_>) -> Result<Value, Short> {
+        #[cfg(feature = "test-support")]
+        oracle::note(&node, &self.frame);
         let graph = self.graph;
         let reads: std::collections::BTreeMap<_, _> = self
             .setup
@@ -187,6 +192,10 @@ impl Walk<'_, '_, '_> {
         written: &'x Written,
         node: CheckedNode<'n>,
     ) -> Result<Vec<Occurrence>, Short> {
+        #[cfg(feature = "test-support")]
+        if oracle::is_recursive() {
+            return self.occurrences_recursive(written, node);
+        }
         fold(
             &mut Occurrences {
                 walk: self,
