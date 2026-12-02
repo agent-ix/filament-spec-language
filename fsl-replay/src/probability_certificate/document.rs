@@ -24,11 +24,11 @@ pub(in crate::probability_certificate) use instances::{
     on_each_outcome, on_each_outcome_with_work_scope,
     replay_on_each_undefined_witness_with_work_scope,
 };
-pub use instances::{OnEachInstances, OnEachOutcome};
 pub use instances::{
     write_on_each_window_document, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
     OnEachWindowResetPolicy, OnEachWindowRoot,
 };
+pub use instances::{OnEachInstances, OnEachOutcome};
 pub(super) mod general_long_run;
 mod key;
 pub use general_long_run::{
@@ -75,9 +75,9 @@ pub use long_run::{
 pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use crate::timed::clock_constraints;
-pub use timed::{digital_key_clocks, timed_certificate_model_state};
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
+pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
     replay_mean_subsystem, replay_timed_witness, replay_window_subsystem, replay_window_undefined,

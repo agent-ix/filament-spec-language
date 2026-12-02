@@ -448,8 +448,10 @@ fn an_each_key_has_a_clock_without_a_remaining_distance() {
     );
 }
 
-/// The metered policy facade preserves existing canonical identities, rather
-/// than introducing search-local state numbers or another key namespace.
+/// The metered safety and bounded policy facade preserves the shared
+/// canonical identities, rather than introducing search-local state numbers
+/// or another key namespace. Eventuality's compact source monitor is checked
+/// separately.
 #[test]
 #[trace("FSpec-FR-803", "FR-1011", "FR-1012")]
 fn source_policy_keys_match_the_shared_canonical_translations() {
@@ -469,7 +471,6 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
     }];
     for formula in [
         "always holds(c.level >= 1)",
-        "eventually[0,4] holds(c.level >= 1)",
         "always[0,4] holds(c.level >= 1)",
     ] {
         let fixture = fixture(INFINITE, "c: Counter", "on origin", formula);
@@ -494,6 +495,9 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
                         .unwrap()
                         .key(state)
                         .unwrap()
+                }
+                PolicyState::Eventually(_) => {
+                    panic!("safety and bounded fixtures must not produce eventuality states")
                 }
             };
             let bytes = policy.encode(&contexts, &[state], &mut meter).unwrap();
@@ -665,4 +669,73 @@ fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation
         );
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
+}
+
+/// The compact source monitor is an ordered vector of eventuality states;
+/// its framing and every state tag are strictly admitted.
+#[test]
+#[trace("FR-1012-AC-1", "FSpec-FR-803-AC-2")]
+fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
+    use filament_exact::Meter;
+    use fsl_eval::automaton::{PolicyState, PolicyStateError, StepPolicy};
+    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+
+    let fixture = fixture(
+        INFINITE,
+        "c: Counter",
+        "on origin",
+        "eventually holds(c.level >= 1)",
+    );
+    let policy = StepPolicy::new(&fixture.clause).unwrap();
+    let states = [
+        PolicyState::Eventually(false),
+        PolicyState::Eventually(true),
+    ];
+    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let bytes = policy
+        .encode_source_monitor(2, &states, &mut meter)
+        .unwrap();
+    let header = b"fsl-eventual-monitor/v1";
+    let mut expected = header.to_vec();
+    expected.extend_from_slice(&2_u64.to_le_bytes());
+    expected.extend_from_slice(&[0, 1]);
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        policy
+            .admit_source_monitor(2, &bytes, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .unwrap(),
+        states
+    );
+
+    let reversed = [states[1], states[0]];
+    assert_ne!(
+        policy
+            .encode_source_monitor(2, &reversed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .unwrap(),
+        bytes,
+        "instance order contributes to monitor identity"
+    );
+    assert!(matches!(
+        policy.encode_source_monitor(1, &states, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        Err(PolicyStateError::Invalid)
+    ));
+
+    let mut malformed = bytes.clone();
+    malformed[0] ^= 1;
+    assert!(matches!(
+        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        Err(PolicyStateError::Invalid)
+    ));
+    let mut malformed = bytes.clone();
+    malformed[header.len()] = 3;
+    assert!(matches!(
+        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        Err(PolicyStateError::Invalid)
+    ));
+    let mut malformed = bytes;
+    *malformed.last_mut().unwrap() = 2;
+    assert!(matches!(
+        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        Err(PolicyStateError::Invalid)
+    ));
 }

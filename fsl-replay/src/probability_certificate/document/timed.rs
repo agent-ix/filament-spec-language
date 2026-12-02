@@ -8535,8 +8535,17 @@ fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
     else {
         return false;
     };
-    // One timed operator whose window opens at zero; a nested monitor or a
-    // window opening later has no plain-deadline tail and keeps the grid walk.
+    // One timed operator whose window opens at zero, at the root: a `not`,
+    // `and`, `or` or `implies` over it is a combination read by the window
+    // monitor (FR-204-AC-58), as a nested monitor or a window opening later
+    // has no plain-deadline tail and keeps the grid walk.
+    let nodes = formula.formula().nodes();
+    if !matches!(
+        nodes.get(formula.formula().root().index()),
+        Some(FormulaNode::Unary { .. } | FormulaNode::Binary { .. })
+    ) {
+        return false;
+    }
     let mut windows = formula
         .formula()
         .nodes()
@@ -9514,6 +9523,22 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
                         || bounded_event(claim, grid, window_subdivisions()).is_some()
                 })
         })
+}
+
+/// Whether `key` has the shape of a digital timed product key: its state
+/// member is `["digital", ...]`. A shape test only; it never decodes the
+/// state, so a digital key the decoder rejects is still told from an untimed
+/// key.
+#[ix_trace_rs::string_edge]
+#[implements("FR-204-AC-56", "FR-920-AC-13")]
+pub fn is_digital_timed_key(key: &ProbabilityProductKey) -> bool {
+    serde_json::from_slice::<JsonValue>(key.as_bytes()).is_ok_and(|root| {
+        root.get(4)
+            .and_then(|state| state.get(1))
+            .and_then(|payload| payload.get(0))
+            .and_then(JsonValue::as_str)
+            == Some("digital")
+    })
 }
 
 /// The discrete model state a digital timed product key carries, read

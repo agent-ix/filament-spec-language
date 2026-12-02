@@ -358,69 +358,52 @@ fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     depth >= 2 && matches!(nodes.get(at), Some(FormulaNode::Holds { .. }))
 }
 
-/// Whether the root is an `and` or `or` (to any depth) whose every leaf is a
-/// state predicate or one bounded timed window, and at least one leaf is a
-/// window: a Boolean combination of windows, read by the same FR-196 window
-/// monitor as a nested one (FR-204-AC-21). A step-bounded, past or unbounded
-/// operand is no window, so the formula is not a combination.
-#[implements("FR-204-AC-21")]
+/// Whether the formula is a Boolean combination of bounded timed windows:
+/// every node under the root is a state predicate, a constant, `not`, `and`,
+/// `or`, `implies`, or a timed `eventually`, `always` or `until` with an
+/// upper end, and at least one node is such a window. That covers `and` and
+/// `or` of windows, `not` and `implies` over windows, and a window over a
+/// combination, all read by the same FR-196 window monitor as a nested window
+/// (FR-204-AC-21, FR-204-AC-58). A step-bounded, past, unbounded or `release`
+/// operand is no window, so the formula is not a combination. The walk keeps
+/// its stack on the heap, so a formula of any depth is read.
+#[implements("FR-204-AC-58")]
 fn window_combination(formula: &CheckedTemporalFormula) -> bool {
     let formula = formula.formula();
     let nodes = formula.nodes();
     let bounded = |interval: &Option<CheckedInterval>| matches!(interval, Some(CheckedInterval::Timed(interval)) if interval.upper().is_some());
-    // The window under `index`, an `eventually`, `always` or `until` chain
-    // over one state predicate (or two for the `until`).
-    let window = |index: usize| {
-        let mut at = index;
-        loop {
-            match nodes.get(at) {
-                Some(FormulaNode::Unary {
-                    operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
-                    interval,
-                    operand,
-                }) if bounded(interval) => at = operand.index(),
-                Some(FormulaNode::Binary {
-                    operator: BinaryTemporal::Until,
-                    interval,
-                    left,
-                    right,
-                }) if bounded(interval) => {
-                    return [left, right].iter().all(|id| {
-                        matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
-                    });
-                }
-                Some(FormulaNode::Holds { .. }) => return at != index,
-                _ => return false,
+    let mut pending = vec![formula.root().index()];
+    let mut windows = 0_usize;
+    while let Some(at) = pending.pop() {
+        match nodes.get(at) {
+            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => {}
+            Some(FormulaNode::Not(inner)) => pending.push(inner.index()),
+            Some(
+                FormulaNode::And(left, right)
+                | FormulaNode::Or(left, right)
+                | FormulaNode::Implies(left, right),
+            ) => pending.extend([left.index(), right.index()]),
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                interval,
+                operand,
+            }) if bounded(interval) => {
+                windows += 1;
+                pending.push(operand.index());
             }
-        }
-    };
-    // Whether every leaf under `index` reads, counting the windows found.
-    fn leaves(
-        nodes: &[FormulaNode],
-        index: usize,
-        window: &dyn Fn(usize) -> bool,
-        windows: &mut usize,
-    ) -> bool {
-        match nodes.get(index) {
-            Some(FormulaNode::And(left, right) | FormulaNode::Or(left, right)) => {
-                leaves(nodes, left.index(), window, windows)
-                    && leaves(nodes, right.index(), window, windows)
+            Some(FormulaNode::Binary {
+                operator: BinaryTemporal::Until,
+                interval,
+                left,
+                right,
+            }) if bounded(interval) => {
+                windows += 1;
+                pending.extend([left.index(), right.index()]);
             }
-            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => true,
-            Some(_) if window(index) => {
-                *windows += 1;
-                true
-            }
-            _ => false,
+            _ => return false,
         }
     }
-    let root = formula.root().index();
-    let mut windows = 0_usize;
-    matches!(
-        nodes.get(root),
-        Some(FormulaNode::And(..) | FormulaNode::Or(..))
-    ) && leaves(nodes, root, &window, &mut windows)
-        && windows > 0
+    windows > 0
 }
 
 /// A formula that is no single event: a step-bounded one reads only the

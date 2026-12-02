@@ -123,7 +123,12 @@ fn a_supplied_step_holding_the_engine_text_is_stale_at_its_position() {
         .iter_mut()
         .position(engine_text)
         .expect("a step of the replicated order protocol holds an object reference");
-    let item = replay_item_over("engine-text", &body, &trace_document("engine-text", &changed)).item(0);
+    let item = replay_item_over(
+        "engine-text",
+        &body,
+        &trace_document("engine-text", &changed),
+    )
+    .item(0);
     assert_eq!(label(&item), "declined", "{item}");
     assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
     assert_eq!(

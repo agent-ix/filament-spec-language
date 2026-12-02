@@ -17,12 +17,7 @@ fn atom(
             .formula()
             .nodes()
             .iter()
-            .position(|node| {
-                matches!(
-                    node,
-                    filament_checked::model::temporal::FormulaNode::Holds
-                )
-            })
+            .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
             .expect("one holds atom"),
     )
 }
