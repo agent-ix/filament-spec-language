@@ -14,7 +14,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::Capability;
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
+#[implements("FR-531-AC-35")]
 pub(super) fn rows(
     graph: &CheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
@@ -52,6 +54,7 @@ pub(super) fn rows(
     Ok(rows)
 }
 
+#[implements("FR-531-AC-35")]
 fn push_row(
     graph: &CheckedGraph,
     occurrence: &OccurrenceKey,
