@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg(verus_keep_ghost)]
 //! Verus contract for the real arrangements multiplication step.
 //!
 //! The ensures clause matches the Kani assumption at
