@@ -201,6 +201,36 @@ not caught by mutation; the false-claim corpus is the evidence against them.
 `probabilistic`, `fairness`, `hyper`, `smt`, `temporal`, `value`,
 `execution`, `bare` and `policy_budget` are outside it.
 
+#### Native automaton state data (B-9)
+
+B-9 retains the following additional native type items as one data definition
+for guard masks, local state addresses, bounded state variants and certificate
+key configurations. This permits their stored fields, not their derivation:
+
+- `fsl_eval::automaton::letter::Guard`
+- `fsl_eval::automaton::key::SubjectKind`
+- `fsl_eval::automaton::bounded::BoundedKind`
+- `fsl_eval::automaton::bounded::BoundedState`
+- `fsl_eval::automaton::key_buchi::BuchiPhase`
+- `fsl_eval::automaton::key_buchi::BuchiState`
+- `fsl_eval::automaton::key_state::Configuration`
+- `fsl_eval::automaton::key_state::DistanceBucket`
+- `fsl_eval::automaton::key_state::HistoryOperand`
+- `fsl_eval::automaton::key_state::Obligation`
+- `fsl_eval::automaton::key_state::Occurrence`
+- `fsl_eval::automaton::key_state::PastMemory`
+- `fsl_eval::automaton::key_state::PastOperator`
+- `fsl_eval::automaton::key_state::Polarity`
+- `fsl_eval::automaton::key_state::Window`
+
+The immutable discriminator `fsl_eval::automaton::key::AUTOMATON_STATE_KEY_V1`
+is literal format data. Existing `Atom::index` and `Letter::bits` read raw
+stored indices or bits; `Letter::from_bits` only wraps supplied bits. These
+exact operations compute no translation, judgement, context or state key.
+No other method is admitted by these type items: context derivation, key
+derivation, translation and monitor construction, step and terminal rules
+remain checker-owned.
+
 #### Native query interface data (B-12)
 
 B-12 additionally admits only these exact native type items, so query
