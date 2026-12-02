@@ -66,5 +66,8 @@ mod ring_world;
 mod smt_query;
 mod source_model_boundaries;
 mod tied_item_resolution;
+mod tso_oracle;
+#[path = "../support/tso.rs"]
+mod tso_support;
 mod ue6_ref;
 mod weak_memory;
