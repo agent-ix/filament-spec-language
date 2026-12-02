@@ -315,6 +315,7 @@ fn exact_and_no_build_rules_also_constrain_third_party_dependencies() {
     );
 }
 
+#[trace("FR-068-AC-3")]
 #[test]
 fn semantics_cannot_depend_on_the_root_crate_even_for_tests() {
     let dir = fixture();
