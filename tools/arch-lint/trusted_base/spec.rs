@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ix_trace_rs::implements;
+
 use super::{Extent, Policy};
 
 /// The text of the section headed `heading`, up to the next heading.
@@ -129,6 +131,7 @@ fn class_differences(differences: &mut Vec<String>, text: &str, policy: &Policy)
     }
 }
 
+#[implements("FR-1051-AC-9")]
 fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) {
     let native_query_types = policy
         .base
