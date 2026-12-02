@@ -408,7 +408,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::TypeItems,
         except: &[],
         recorded: lists::B12,
-        type_items: lists::B12_NATIVE_QUERY,
+        type_items: lists::B12_NATIVE_INTERFACE,
     },
 ];
 

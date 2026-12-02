@@ -253,6 +253,55 @@ pub fn derive() { Configuration::derive_state(); }
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
+fn native_measure_data_does_not_admit_transition_validation_or_encode() {
+    const MEASURE_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::probabilistic::MeasurePlan",
+            "fsl_eval::probabilistic::key::MeasureProductKey",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod probabilistic {
+    pub struct MeasurePlan;
+    impl MeasurePlan { pub fn start() {} }
+    pub mod key {
+        pub struct MeasureProductKey;
+        impl MeasureProductKey { pub fn validate() {} }
+        impl quire_canonical::Encode for MeasureProductKey { fn encode_into() {} }
+    }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::probabilistic::MeasurePlan;
+use fsl_eval::probabilistic::key::MeasureProductKey;
+pub fn probe() {
+    MeasurePlan::start();
+    MeasureProductKey::validate();
+    MeasureProductKey::encode_into();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        base: MEASURE_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::probabilistic::MeasurePlan::start outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::probabilistic::key::MeasureProductKey::encode_into outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::probabilistic::key::MeasureProductKey::validate outside the trusted base: fsl-replay/src/certificate.rs:5",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
 fn a_native_query_function_cannot_be_declared_as_type_data() {
     const BAD_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",
@@ -1416,10 +1465,24 @@ fn a_changed_native_query_type_extent_is_named() {
     let differences = spec::differences(&changed, &data::FSL);
     assert!(has(
         &differences,
-        "B-12 native query type items: FR-1051 has fsl_eval::smt::script::Term, the data does not"
+        "B-12 native interface type items: FR-1051 has fsl_eval::smt::script::Term, the data does not"
     ));
     assert!(has(&differences,
-        "B-12 native query type items: the data has fsl_eval::smt::query::SmtItem, FR-1051 does not"));
+        "B-12 native interface type items: the data has fsl_eval::smt::query::SmtItem, FR-1051 does not"));
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_changed_native_measure_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_eval::probabilistic::MeasurePlan`",
+        "- `fsl_eval::probabilistic::UndeclaredMeasure`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences,
+        "B-12 native interface type items: FR-1051 has fsl_eval::probabilistic::UndeclaredMeasure, the data does not"));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_eval::probabilistic::MeasurePlan, FR-1051 does not"));
 }
 
 #[trace("FR-1051-AC-9")]

@@ -76,7 +76,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::select",
     "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
 ];
-pub(super) const B12_NATIVE_QUERY: &[&str] = &[
+pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_eval::smt::kind::SmtQueryKind",
     "fsl_eval::smt::limits::SmtEncodingLimits",
     "fsl_eval::smt::query::SmtItem",
@@ -87,6 +87,18 @@ pub(super) const B12_NATIVE_QUERY: &[&str] = &[
     "fsl_eval::smt::refusal::Measure",
     "fsl_eval::smt::refusal::Refusal",
     "fsl_eval::smt::refusal::SmtEncodingRefusal",
+    "fsl_eval::probabilistic::MeasurePlan",
+    "fsl_eval::probabilistic::MeasurePayoff",
+    "fsl_eval::probabilistic::MeasureComparison",
+    "fsl_eval::probabilistic::MeasureError",
+    "fsl_eval::probabilistic::MonitorState",
+    "fsl_eval::probabilistic::FormulaState",
+    "fsl_eval::probabilistic::DeadlinePhase",
+    "fsl_eval::probabilistic::MeasurePhase",
+    "fsl_eval::probabilistic::Accumulator",
+    "fsl_eval::probabilistic::Amount",
+    "fsl_eval::probabilistic::key::MeasureProductKey",
+    "fsl_eval::probabilistic::key::RewardKey",
 ];
 
 pub(super) const B12: &[&str] = &[

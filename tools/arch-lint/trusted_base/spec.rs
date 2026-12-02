@@ -141,8 +141,8 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
         ),
         (
             "B-12",
-            "#### Native query interface data (B-12)",
-            "B-12 native query type items",
+            "#### Native interface data (B-12)",
+            "B-12 native interface type items",
         ),
     ] {
         let types = policy
