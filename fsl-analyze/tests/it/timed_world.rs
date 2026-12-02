@@ -1190,6 +1190,26 @@ pub(crate) fn family_world(
 /// Ending the latter before activation excludes that attempt, not its lawful
 /// continuing activation. This is the Every conditional optimum, not a chain.
 pub(crate) fn general_waiting_lock_world(lower: &str, upper: &str) -> World {
+    waiting_lock_world(false, 0, true, lower, upper)
+}
+
+/// TC374 DG19, including its original initial-position and physical-lock controls.
+pub(crate) fn general_workload_waiting_lock_world(
+    initial_phase: u8,
+    waiting_bound: bool,
+    lower: &str,
+    upper: &str,
+) -> World {
+    waiting_lock_world(true, initial_phase, waiting_bound, lower, upper)
+}
+
+fn waiting_lock_world(
+    workload: bool,
+    initial_phase: u8,
+    waiting_bound: bool,
+    lower: &str,
+    upper: &str,
+) -> World {
     let mut package: Json = serde_json::from_slice(&document(
         &["x"],
         &[
@@ -1199,29 +1219,55 @@ pub(crate) fn general_waiting_lock_world(lower: &str, upper: &str) -> World {
     ))
     .expect("native package");
     package["types"][1]["operations"][0]["params"] = json!([boolean_parameter("branch", "hit")]);
+    let (scheduler, branch_guard, branch_post, activate_guard, invariants, delays) = if workload {
+        (
+            "workload W",
+            "self.phase = 0",
+            "(if hit then self.phase = 1 else self.phase = 2) and self.inflight = hit",
+            "self.phase = 2",
+            format!(
+                "time invariant LockedTime when {{ {} }} {{ self.x <= 0 ms }}",
+                if waiting_bound {
+                    "self.phase >= 2"
+                } else {
+                    "self.phase = 3"
+                }
+            ),
+            "delay M::Call::branch ~ discrete { 0 ms: 1 };\n\
+             delay M::Call::activate ~ discrete { 0 ms: 1 };\n\
+             workload W on M { weight Call::branch = 1; weight Call::activate = 1; }",
+        )
+    } else {
+        (
+            "every scheduler",
+            "self.phase = 0 and self.x = 1 ms",
+            "(if hit then self.phase = 1 else self.phase = 2) and self.inflight = hit and self.x = 0 ms",
+            "self.phase = 2 and self.x < 1 ms",
+            "time invariant BranchTime when { self.phase = 0 } { self.x <= 1 ms }\n\
+             time invariant LockedTime when { self.phase >= 2 } { self.x < 1 ms }".to_owned(),
+            "",
+        )
+    };
     let body = format!(
-        "{}\n\
-        pre BranchReady using v on M::Call::branch {{ self.phase = 0 and self.x = 1 ms }}\n\
-        post Branched using v on M::Call::branch {{ \
-        (if hit then self.phase = 1 else self.phase = 2) and \
-        self.inflight = hit and self.x = 0 ms }}\n\
-        pre ActivateReady using v on M::Call::activate {{ self.phase = 2 and self.x < 1 ms }}\n\
-        post Activated using v on M::Call::activate {{ self.phase = 3 }}\n\
-        random M::Call::branch(hit) ~ {{ true: 1, false: 1 }};\n\
-        time invariant BranchTime when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
-        time invariant LockedTime when {{ self.phase >= 2 }} {{ self.x < 1 ms }}\n\
-        probabilistic Lower using inf on M over (c: M::Call) under every scheduler \
-        on each (q: M::Call) when (q.phase = 1 or q.phase = 3) {{ \
-        long_run_fraction holds(q.inflight) weighted by delay {lower} }}\n\
-        probabilistic Upper using inf on M over (c: M::Call) under every scheduler \
-        on each (q: M::Call) when (q.phase = 1 or q.phase = 3) {{ \
-        long_run_fraction holds(q.inflight) weighted by delay {upper} }}\n",
-        DENSE,
+        "{DENSE}\n\
+         pre BranchReady using v on M::Call::branch {{ {branch_guard} }}\n\
+         post Branched using v on M::Call::branch {{ {branch_post} }}\n\
+         pre ActivateReady using v on M::Call::activate {{ {activate_guard} }}\n\
+         post Activated using v on M::Call::activate {{ self.phase = 3 }}\n\
+         random M::Call::branch(hit) ~ {{ true: 1, false: 1 }};\n\
+         {invariants}\n{delays}\n\
+         probabilistic Lower using inf on M over (c: M::Call) under {scheduler} \
+         on each (q: M::Call) when (q.phase = 1 or q.phase = 3) {{ \
+         long_run_fraction holds(q.inflight) weighted by delay {lower} }}\n\
+         probabilistic Upper using inf on M over (c: M::Call) under {scheduler} \
+         on each (q: M::Call) when (q.phase = 1 or q.phase = 3) {{ \
+         long_run_fraction holds(q.inflight) weighted by delay {upper} }}\n",
     );
-    world(
+    world_holding(
         &serde_json::to_vec(&package).unwrap(),
         "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
         &body,
+        &json!({"phase":{"integer":initial_phase.to_string()}}),
     )
 }
 
