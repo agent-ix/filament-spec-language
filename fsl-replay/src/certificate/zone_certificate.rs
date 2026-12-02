@@ -1067,6 +1067,19 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     (free_delay, decision): (bool, &mut Option<StateGraphCertificateDecision>),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     let simulation = request.subject.simulation();
+    if certificate.task_product.is_some()
+        && !matches!(request.item, CertifiedItem::Schedulability { .. })
+    {
+        // Only a schedulability item carries FR-418's task-product member.
+        return Ok(malformed_verdict(CertificateMember::TaskProduct));
+    }
+    let mismatch = || ZoneCertificateRefusal::ObligationMismatch {
+        certificate: Box::new(certificate.obligation.clone()),
+        item: Box::new(item.clone()),
+    };
+    if certificate.obligation != *item {
+        return Err(mismatch());
+    }
     let absent = || ZoneCertificateRefusal::IdentityMismatch {
         certificate: Box::new(obligation_identity::Read::identity(&certificate.obligation)),
         recompiled: Box::new(ItemIdentity::Other),
@@ -1118,19 +1131,6 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         CertifiedItem::Clause { claim } => own_clause(&request.subject.package, claim).ok(),
         _ => None,
     };
-    if certificate.task_product.is_some()
-        && !matches!(request.item, CertifiedItem::Schedulability { .. })
-    {
-        // Only a schedulability item carries FR-418's task-product member.
-        return Ok(malformed_verdict(CertificateMember::TaskProduct));
-    }
-    let mismatch = || ZoneCertificateRefusal::ObligationMismatch {
-        certificate: Box::new(certificate.obligation.clone()),
-        item: Box::new(item.clone()),
-    };
-    if certificate.obligation != *item {
-        return Err(mismatch());
-    }
     let source = simulation.source_package();
     // The recompiled item's identity (FR-245): a clause's `claim`
     // occurrence in the package, or the derived item's kind.
