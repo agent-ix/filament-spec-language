@@ -21,6 +21,8 @@ use super::models::{self, every, formula, sampled, under};
 use super::routes::{self, Verdict};
 use crate::timed_world::World;
 
+mod mixed;
+
 /// The bound of a claim.
 #[derive(Clone)]
 enum Bound {

@@ -33,7 +33,7 @@ fn model(clocks: &[&str], operations: &[(&str, &[&str])], body: &str) -> World {
 
 /// TC-374's `Overtake`: `a` and `c` have given delays, `b` and `d` are free.
 /// `DDone` is `late`. On dense time its maximum is 1, at integer times 1/2.
-fn overtake(claims: &str) -> World {
+pub(super) fn overtake(claims: &str) -> World {
     model(
         &["x"],
         &[
