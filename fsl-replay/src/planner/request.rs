@@ -29,8 +29,9 @@ use super::item::{read_premise_item, PremiseItem};
 use super::json::{
     array, check_members, count, object, parse_strict, require, string, Cause, Fault, Parsed,
 };
-use super::key::{read_node, ItemKey, SlotKey};
+use super::key::{read_node, ItemKey, KeyWireError, SlotKey};
 use crate::bounds::DEFAULT_REPLAY_INPUT_BYTES;
+use crate::outcome::ItemLabel;
 use crate::proof_result::{child, Certification, TerminalRecord, TerminalValue};
 
 /// The request format.
@@ -74,6 +75,8 @@ pub struct PremiseResult {
     pub(crate) diagnostic: Option<Value>,
     /// The limit an `incomplete` entry's `limit-reached` cause names.
     pub(crate) limit_reached: Option<LimitFacts>,
+    /// Exact request/result pair when read from a settlement request.
+    pub(crate) wire: Option<Value>,
 }
 
 impl PremiseResult {
@@ -96,12 +99,13 @@ impl PremiseResult {
             model_claim_assumptions: BTreeSet::new(),
             diagnostic: None,
             limit_reached: None,
+            wire: None,
         }
     }
 
     /// A premise result read from request bytes: the entry's certification
     /// is capped, so `certified` is read as `uncertified`.
-    pub fn from_entry(item: PremiseItem, entry: ResultEntry) -> Self {
+    pub fn from_entry(item: PremiseItem, entry: ResultEntry, wire: Value) -> Self {
         let entry = entry.read_from_bytes();
         Self {
             item,
@@ -110,6 +114,7 @@ impl PremiseResult {
             diagnostic: entry.diagnostic,
             limit_reached: entry.limit_reached,
             record: entry.record,
+            wire: Some(wire),
         }
     }
 }
@@ -233,10 +238,23 @@ pub struct SettlementRequest {
     pub(crate) slots: Vec<RequestSlot>,
     /// The pool of supplied component guarantee results (composition only).
     pub(crate) guarantees: Vec<PremiseResult>,
+    /// Synchronous fixed-point rounds, each naming its exact pool entries.
+    pub(crate) fixed_point: Option<Vec<FixedPointRound>>,
     /// The explicit discharge claims (composition only).
     pub(crate) discharges: Vec<Discharge>,
     /// `limits.max_work`, when the request sets it.
     pub(crate) max_work: Option<u64>,
+}
+
+/// One round of a source-selected composition fixed point.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct FixedPointRound {
+    /// The zero-based round number.
+    pub(crate) round: usize,
+    /// Proved component-guarantee slot indices before this round.
+    pub(crate) assumptions: Vec<usize>,
+    /// The exact guarantees-pool index for each component-guarantee slot.
+    pub(crate) results: Vec<usize>,
 }
 
 /// A request the planner refuses; nothing is settled and no planner result is
@@ -423,9 +441,9 @@ fn admit_parsed(
     if let Some(pool) = top.get("guarantees") {
         for (index, entry) in array(pool, "/guarantees")?.iter().enumerate() {
             let pointer = format!("/guarantees/{index}");
-            let (item, entry_value) = read_premise_parts(entry, &pointer)?;
+            let (item, entry_value, wire) = read_premise_parts(entry, &pointer)?;
             read_assumptions(entry, &pointer, false)?;
-            guarantees.push(PremiseResult::from_entry(item, entry_value));
+            guarantees.push(PremiseResult::from_entry(item, entry_value, wire));
         }
     }
 
@@ -454,6 +472,7 @@ fn admit_parsed(
         package: declaration.package.clone(),
         item,
         slots: request_slots,
+        fixed_point: admit_fixed_point(declaration, &guarantees)?,
         guarantees,
         discharges,
         max_work,
@@ -674,6 +693,11 @@ fn admit_fill(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), F
             members.contains_key("record"),
         );
         let admitted = match &derived.backing {
+            SlotBacking::Item
+                if declaration.cyclic && derived.role == SlotRole::ComponentGuarantee =>
+            {
+                !result && !record
+            }
             SlotBacking::Item => result && !record,
             SlotBacking::Environment { member: Some(_) } => record && !result,
             SlotBacking::Environment { member: None }
@@ -688,6 +712,176 @@ fn admit_fill(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), F
     Ok(())
 }
 
+#[implements("FR-530-AC-12")]
+fn admit_fixed_point(
+    declaration: &PlannerDeclaration,
+    guarantees: &[PremiseResult],
+) -> Result<Option<Vec<FixedPointRound>>, Fault> {
+    if !declaration.cyclic {
+        return Ok(None);
+    }
+    let Some(profile) = declaration.composition_profile.as_ref() else {
+        return Err(Fault::invalid("/item/node".to_owned()));
+    };
+    if profile.authority() != "agent-ix"
+        || profile.identity() != fsl_semantics::check::GUARANTEE_POWERSET_COMPOSITION_PROFILE
+    {
+        return Err(Fault::invalid("/item/node".to_owned()));
+    }
+
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    let mut prior = BTreeSet::new();
+    let mut rounds = Vec::new();
+    let max_rounds = component_slots.len().saturating_add(1);
+    for round in 0..max_rounds {
+        let mut results = Vec::with_capacity(component_slots.len());
+        let mut next = prior.clone();
+        let mut terminal = false;
+        for (slot_index, slot) in &component_slots {
+            let SlotKey::Item(base) = &slot.key else {
+                return Err(Fault::invalid(format!("/slots/{slot_index}/identity")));
+            };
+            let expected = fixed_point_item_key(base, &prior)
+                .map_err(|_| Fault::invalid(format!("/guarantees")))?;
+            let mut matched = None;
+            for (pool_index, result) in guarantees.iter().enumerate() {
+                validate_fixed_point_candidate(base, result.key(), pool_index)?;
+                if result.key() == &expected {
+                    if matched.replace(pool_index).is_some() {
+                        return Err(Fault::invalid(format!("/guarantees/{pool_index}")));
+                    }
+                }
+            }
+            let Some(pool_index) = matched else {
+                return Err(Fault::invalid("/guarantees".to_owned()));
+            };
+            let result = &guarantees[pool_index];
+            results.push(pool_index);
+            match ItemLabel::of(result.record.value()) {
+                ItemLabel::Proved => {
+                    next.insert(*slot_index);
+                }
+                ItemLabel::Refuted | ItemLabel::Unsupported | ItemLabel::Incomplete => {
+                    terminal = true;
+                }
+                _ => {}
+            }
+        }
+        rounds.push(FixedPointRound {
+            round,
+            assumptions: prior.iter().copied().collect(),
+            results,
+        });
+        if terminal || next == prior {
+            return Ok(Some(rounds));
+        }
+        prior = next;
+    }
+    Err(Fault::invalid("/guarantees".to_owned()))
+}
+
+fn fixed_point_item_key(
+    base: &ItemKey,
+    prior: &BTreeSet<usize>,
+) -> Result<ItemKey, KeyWireError> {
+    let mut expected = base.clone();
+    let temporal = expected.temporal.as_mut().ok_or(KeyWireError)?;
+    let subject: Value = serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?;
+    let identity = subject
+        .get("identity")
+        .and_then(Value::as_str)
+        .ok_or(KeyWireError)?;
+    let authorized = match subject.get("assumptions") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .ok_or(KeyWireError)?
+            .iter()
+            .map(|index| index.as_u64().ok_or(KeyWireError))
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    let assumptions = authorized
+        .into_iter()
+        .filter(|index| usize::try_from(*index).is_ok_and(|index| prior.contains(&index)))
+        .collect::<Vec<_>>();
+    temporal.subject = super::from_package::subject_text(identity, &assumptions)?;
+    Ok(expected)
+}
+
+fn validate_fixed_point_candidate(
+    base: &ItemKey,
+    candidate: &ItemKey,
+    pool_index: usize,
+) -> Result<(), Fault> {
+    if candidate.claim != base.claim || candidate.kind != base.kind {
+        return Ok(());
+    }
+    let pointer = format!("/guarantees/{pool_index}/request");
+    let (Some(base_temporal), Some(candidate_temporal)) =
+        (base.temporal.as_ref(), candidate.temporal.as_ref())
+    else {
+        return Err(Fault::invalid(pointer));
+    };
+    let base_subject: Value =
+        serde_json::from_str(&base_temporal.subject).map_err(|_| Fault::invalid(pointer.clone()))?;
+    let candidate_subject: Value = serde_json::from_str(&candidate_temporal.subject)
+        .map_err(|_| Fault::invalid(pointer.clone()))?;
+    let base_identity = base_subject.get("identity");
+    let candidate_identity = candidate_subject.get("identity");
+    if base_identity != candidate_identity {
+        return Err(Fault::invalid(pointer));
+    }
+    let assumptions = |subject: &Value| -> Result<BTreeSet<Value>, Fault> {
+        let Some(value) = subject.get("assumptions") else {
+            return Ok(BTreeSet::new());
+        };
+        Ok(value
+            .as_array()
+            .ok_or_else(|| Fault::invalid(pointer.clone()))?
+            .iter()
+            .cloned()
+            .collect())
+    };
+    let authorized = assumptions(&base_subject)?;
+    let actual = assumptions(&candidate_subject)?;
+    if !actual.is_subset(&authorized) {
+        return Err(Fault::invalid(format!("{pointer}/subject/assumptions")));
+    }
+    let mut normalized_base = base.clone();
+    let mut normalized_candidate = candidate.clone();
+    normalized_base
+        .temporal
+        .as_mut()
+        .ok_or_else(|| Fault::invalid(pointer.clone()))?
+        .subject = super::from_package::subject_text(
+        base_identity
+            .and_then(Value::as_str)
+            .ok_or_else(|| Fault::invalid(pointer.clone()))?,
+        &[],
+    )
+    .map_err(|_| Fault::invalid(pointer.clone()))?;
+    normalized_candidate
+        .temporal
+        .as_mut()
+        .ok_or_else(|| Fault::invalid(pointer.clone()))?
+        .subject = super::from_package::subject_text(
+        candidate_identity
+            .and_then(Value::as_str)
+            .ok_or_else(|| Fault::invalid(pointer.clone()))?,
+        &[],
+    )
+    .map_err(|_| Fault::invalid(pointer.clone()))?;
+    if normalized_base != normalized_candidate {
+        return Err(Fault::invalid(pointer));
+    }
+    Ok(())
+}
+
 /// A slot's premise result, read and matched against the slot key.
 fn read_slot_result(
     index: usize,
@@ -698,13 +892,13 @@ fn read_slot_result(
         None => SlotFill::Unfilled,
         Some(result) => {
             let pointer = format!("/slots/{index}/result");
-            let (item, entry) = read_premise_parts(result, &pointer)?;
+            let (item, entry, wire) = read_premise_parts(result, &pointer)?;
             if SlotKey::Item(item.key.clone()) != derived.key {
                 return Err(Fault::invalid(pointer).into());
             }
             let assumptions =
                 read_assumptions(result, &pointer, derived.role == SlotRole::ModelClaim)?;
-            let mut premise = PremiseResult::from_entry(item, entry);
+            let mut premise = PremiseResult::from_entry(item, entry, wire);
             premise.model_claim_assumptions = assumptions;
             SlotFill::Result(Box::new(premise))
         }
@@ -720,7 +914,7 @@ fn read_slot_result(
 pub(super) fn read_premise_parts(
     value: &Value,
     pointer: &str,
-) -> Result<(PremiseItem, ResultEntry), RequestRefusal> {
+) -> Result<(PremiseItem, ResultEntry, Value), RequestRefusal> {
     let members = object(value, pointer)?;
     let request_pointer = child(pointer, "request");
     let item = read_premise_item(require(members, "request", pointer)?)
@@ -754,7 +948,7 @@ pub(super) fn read_premise_parts(
     if refuted != members.contains_key("counterexamples") {
         return Err(Fault::invalid(child(pointer, "counterexamples")).into());
     }
-    Ok((item, entry))
+    Ok((item, entry, value.clone()))
 }
 
 #[ix_trace_rs::string_edge]
@@ -1108,6 +1302,9 @@ mod held_slot_tests {
             node: super::super::tests::node("S"),
             package: PACKAGE.to_owned(),
             rule: Some("assume-guarantee".to_owned()),
+            composition_profile: None,
+            cyclic: false,
+            cycle_guarantees: Vec::new(),
             clause: None,
             relation_sources: Vec::new(),
             relation_node: None,

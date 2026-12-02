@@ -10,6 +10,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use super::settle::settle_declared_under;
+use super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
 use super::tests::{
     constraint, declaration as guarantee_declaration, entry_of, invalid, item_json, local, node,
     node_in, node_key_json, premise, proved_entry, read, refusal, request_for as guarantee_request,
@@ -104,6 +105,9 @@ fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
         node: node("S"),
         package: PACKAGE.to_owned(),
         rule: Some("assume-guarantee".to_owned()),
+        composition_profile: None,
+        cyclic: false,
+        cycle_guarantees: Vec::new(),
         clause: None,
         relation_sources: Vec::new(),
         relation_node: None,
@@ -211,6 +215,261 @@ fn request(declaration: &PlannerDeclaration, pool: &[ItemKey]) -> Value {
 
 fn positive_pool() -> Vec<ItemKey> {
     vec![sends(), safe()]
+}
+
+fn with_assumptions(key: &ItemKey, assumptions: &[usize]) -> ItemKey {
+    let mut key = key.clone();
+    let temporal = key.temporal.as_mut().expect("a temporal guarantee key");
+    let mut subject: Value = serde_json::from_str(&temporal.subject).expect("canonical subject");
+    if assumptions.is_empty() {
+        subject
+            .as_object_mut()
+            .expect("subject object")
+            .remove("assumptions");
+    } else {
+        subject["assumptions"] = json!(assumptions);
+    }
+    temporal.subject = json::canonical_text(&subject);
+    key
+}
+
+fn selected_cycle() -> (AdmittedCompositionFixture, PlannerDeclaration) {
+    let fixture = AdmittedCompositionFixture::new(CompositionCase::CyclicSelected);
+    let composition = fixture
+        .source
+        .graph()
+        .compositions()
+        .first()
+        .expect("one selected composition");
+    let declaration = PlannerDeclaration::from_package(&fixture.source, composition.node())
+        .expect("the exact selected profile admits the cyclic planner declaration");
+    (fixture, declaration)
+}
+
+fn selected_cycle_request(declaration: &PlannerDeclaration, guarantees: Vec<Value>) -> Value {
+    let slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .map(|(index, derived)| {
+            let mut wire = json!({
+                "role": derived.role.as_str(),
+                "identity": derived.key.to_wire().expect("slot identity"),
+            });
+            match (&derived.backing, &derived.key) {
+                (SlotBacking::Item, SlotKey::Item(_))
+                    if derived.role == SlotRole::ComponentGuarantee => {}
+                (SlotBacking::Item, SlotKey::Item(key)) => {
+                    wire["result"] = pool_entry(key, 500 + index);
+                }
+                (SlotBacking::Environment { member: Some(_) }, _) => {
+                    wire["record"] = json!({
+                        "name": "E",
+                        "supplier": "kernel",
+                        "supplies": {"assumption": node_key_json(&node("N"))},
+                    });
+                }
+                _ => {}
+            }
+            wire
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "format": FORMAT,
+        "package": &declaration.package,
+        "item": {"role": "composition", "node": node_key_json(&declaration.node)},
+        "slots": slots,
+        "guarantees": guarantees,
+    })
+}
+
+fn cycle_candidate(key: &ItemKey, index: usize, result: &str) -> Value {
+    let entry = if result == "proved" {
+        proved_entry(key, index)
+    } else {
+        entry_of(
+            key,
+            index,
+            json!({
+                "result": result,
+                "cause": {"type": "undecided-successor"},
+            }),
+        )
+    };
+    json!({"request": item_json(key, index), "result": entry})
+}
+
+fn authorized_assumptions(key: &ItemKey) -> Vec<usize> {
+    let subject = &key.temporal.as_ref().expect("temporal key").subject;
+    let subject: Value = serde_json::from_str(subject).expect("canonical subject");
+    subject
+        .get("assumptions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|index| index.as_u64().expect("slot index") as usize)
+        .collect()
+}
+
+#[trace("TC-1330", "FR-530-AC-11", "FR-530-AC-12", "FR-530-AC-13")]
+#[test]
+fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
+    let (_fixture, declaration) = selected_cycle();
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    assert_eq!(component_slots.len(), 2);
+    let mut guarantees = Vec::new();
+    for (index, slot) in &component_slots {
+        let SlotKey::Item(base) = &slot.key else {
+            panic!("component guarantee has an item key");
+        };
+        guarantees.push(cycle_candidate(
+            &with_assumptions(base, &[]),
+            guarantees.len(),
+            "proved",
+        ));
+    }
+    for (_, slot) in &component_slots {
+        let SlotKey::Item(base) = &slot.key else {
+            panic!("component guarantee has an item key");
+        };
+        guarantees.push(cycle_candidate(
+            &with_assumptions(base, &authorized_assumptions(base)),
+            guarantees.len(),
+            "proved",
+        ));
+    }
+    let request = selected_cycle_request(&declaration, guarantees);
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Proved);
+
+    let wire = result.to_wire().expect("planner result");
+    let discharge = &wire["discharge"];
+    assert_eq!(
+        discharge["composition_profile"],
+        json!({
+            "authority": "agent-ix",
+            "identity": "filament.composition.guarantee-powerset/v1"
+        })
+    );
+    let iterations = discharge["iterations"].as_array().expect("iterations");
+    assert_eq!(iterations.len(), 2, "one growth round and one equality round");
+    assert_eq!(iterations[0]["round"], 0);
+    assert_eq!(iterations[0]["assumptions"], json!([]));
+    assert_eq!(iterations[1]["round"], 1);
+    assert_eq!(
+        iterations[1]["assumptions"],
+        json!(component_slots.iter().map(|(index, _)| index).collect::<Vec<_>>())
+    );
+    for (round, iteration) in iterations.iter().enumerate() {
+        let results = iteration["results"].as_array().expect("round results");
+        assert_eq!(results.len(), component_slots.len());
+        for (position, (_, slot)) in component_slots.iter().enumerate() {
+            let SlotKey::Item(base) = &slot.key else {
+                panic!("component guarantee has an item key");
+            };
+            let expected = if round == 0 {
+                Vec::new()
+            } else {
+                authorized_assumptions(base)
+            };
+            assert_eq!(
+                results[position]["request"]["subject"]["assumptions"],
+                if expected.is_empty() {
+                    Value::Null
+                } else {
+                    json!(expected)
+                }
+            );
+            assert_eq!(results[position]["result"]["result"], "proved");
+        }
+    }
+}
+
+#[trace("TC-1330", "FR-530-AC-12")]
+#[test]
+fn selected_cycle_rejects_a_foreign_assumption_key() {
+    let (_fixture, declaration) = selected_cycle();
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    let mut guarantees = Vec::new();
+    for (_, slot) in &component_slots {
+        let SlotKey::Item(base) = &slot.key else {
+            panic!("component guarantee has an item key");
+        };
+        guarantees.push(cycle_candidate(
+            &with_assumptions(base, &[]),
+            guarantees.len(),
+            "proved",
+        ));
+    }
+    let SlotKey::Item(base) = &component_slots[0].1.key else {
+        panic!("component guarantee has an item key");
+    };
+    let mut foreign = with_assumptions(base, &[]);
+    let subject: Value = serde_json::from_str(
+        &foreign.temporal.as_ref().expect("temporal").subject,
+    )
+    .expect("canonical subject");
+    let mut subject = subject;
+    subject["identity"] = json!("foreign:subject");
+    foreign.temporal.as_mut().expect("temporal").subject = json::canonical_text(&subject);
+    let foreign_index = guarantees.len();
+    guarantees.push(cycle_candidate(&foreign, foreign_index, "proved"));
+    let request = selected_cycle_request(&declaration, guarantees);
+    assert_eq!(
+        refusal(&declaration, &request),
+        invalid(&format!("/guarantees/{foreign_index}/request"))
+    );
+}
+
+#[trace("TC-1330", "FR-530-AC-12")]
+#[test]
+fn selected_cycle_rejects_a_source_unauthorized_assumption() {
+    let (_fixture, declaration) = selected_cycle();
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    let mut guarantees = Vec::new();
+    for (_, slot) in &component_slots {
+        let SlotKey::Item(base) = &slot.key else {
+            panic!("component guarantee has an item key");
+        };
+        guarantees.push(cycle_candidate(
+            &with_assumptions(base, &[]),
+            guarantees.len(),
+            "proved",
+        ));
+    }
+    let (slot_index, slot) = component_slots[0];
+    let SlotKey::Item(base) = &slot.key else {
+        panic!("component guarantee has an item key");
+    };
+    let unauthorized = with_assumptions(base, &[slot_index]);
+    let unauthorized_index = guarantees.len();
+    guarantees.push(cycle_candidate(
+        &unauthorized,
+        unauthorized_index,
+        "proved",
+    ));
+    let request = selected_cycle_request(&declaration, guarantees);
+    assert_eq!(
+        refusal(&declaration, &request),
+        invalid(&format!(
+            "/guarantees/{unauthorized_index}/request/subject/assumptions"
+        ))
+    );
 }
 
 fn entry_for(result: &PlannerResult, slot: usize) -> &DischargeEntry {

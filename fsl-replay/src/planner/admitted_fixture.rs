@@ -56,6 +56,8 @@ pub(super) enum CompositionCase {
     Acyclic,
     /// A mutual dependency between two distinct declared components.
     Cyclic,
+    /// A mutual dependency selected under the guarantee-powerset profile.
+    CyclicSelected,
     /// An actual interface-rule cycle, refused as non-local before cycle refusal.
     InterfaceCyclic,
     /// A genuine supplied operation with no clause fairness on that operation.
@@ -257,7 +259,9 @@ impl AdmittedCompositionFixture {
             | CompositionCase::StepBounded
             | CompositionCase::MissingInterface
             | CompositionCase::MissingSupply => "",
-            CompositionCase::Cyclic | CompositionCase::InterfaceCyclic => {
+            CompositionCase::Cyclic
+            | CompositionCase::CyclicSelected
+            | CompositionCase::InterfaceCyclic => {
                 "depends Producer::Sends on Consumer::Done;"
             }
         };
@@ -281,16 +285,32 @@ impl AdmittedCompositionFixture {
         } else {
             "assume-guarantee"
         };
+        let selected_profile = if matches!(case, CompositionCase::CyclicSelected) {
+            "profile powerset = \"filament.composition.guarantee-powerset/v1\";"
+        } else {
+            ""
+        };
+        let profile_alias = if matches!(case, CompositionCase::CyclicSelected) {
+            " using powerset"
+        } else {
+            ""
+        };
+        let unrelated_guarantees = if matches!(case, CompositionCase::CyclicSelected) {
+            ""
+        } else {
+            "guarantee Consumer::Shared; guarantee Producer::Shared;"
+        };
         let source_text = format!(
             "language \"ix:native\" edition \"1-draft\";
 profile v = \"filament.model.complete/v1\";
 profile q = \"filament.value.complete/v1\";
+{selected_profile}
 import \"test/producer\" as P;
 import \"test/consumer\" as Q;
 function marker using q(): Boolean pure {{ true }}
-compose Sys rule {rule} {{
+compose Sys rule {rule}{profile_alias} {{
  component Producer from P using M; component Consumer from Q using M;
- guarantee Consumer::Shared; guarantee Producer::Shared;
+ {unrelated_guarantees}
  guarantee Consumer::Done; {sends_guarantee}
  rely Consumer::Done on Producer::Shared;
  depends Consumer::Done on Producer::Sends;

@@ -147,6 +147,7 @@ pub struct CompositionPremise {
 ///
 /// [`DeclarationRefusal`] when `node` names no composition, or its
 /// dependency graph holds a cycle.
+#[implements("FR-530-AC-11", "FR-530-AC-12")]
 pub fn composition_premises(
     package: &CheckedPackage,
     node: &NodeKey,
@@ -157,7 +158,7 @@ pub fn composition_premises(
         .iter()
         .find(|composition| composition.node() == node)
         .ok_or(DeclarationRefusal::NoDeclaration)?;
-    if !composition.cycles().is_empty() {
+    if !composition.cycles().is_empty() && !composition.has_selected_fixed_point_profile() {
         return Err(DeclarationRefusal::Cyclic);
     }
     let regions = Regions {
@@ -402,6 +403,9 @@ fn guarantee_declaration(
         node: guarantee.node().clone(),
         package: identity.to_owned(),
         rule: None,
+        composition_profile: None,
+        cyclic: false,
+        cycle_guarantees: Vec::new(),
         clause: Some(ClauseFacts {
             node: clause.node.clone(),
             form: if clause.form == PropertyForm::Liveness {
@@ -501,6 +505,7 @@ fn guarantee_slot(
     })
 }
 
+#[implements("FR-530-AC-11", "FR-530-AC-12")]
 fn composition_declaration(
     composition: &CheckedComposition,
     identity: &str,
@@ -511,7 +516,7 @@ fn composition_declaration(
             composition.rule().as_str(),
         ));
     }
-    if !composition.cycles().is_empty() {
+    if !composition.cycles().is_empty() && !composition.has_selected_fixed_point_profile() {
         return Err(DeclarationRefusal::Cyclic);
     }
     let item = composition.item();
@@ -575,6 +580,19 @@ fn composition_declaration(
         node: composition.node().clone(),
         package: identity.to_owned(),
         rule: Some(composition.rule().as_str().to_owned()),
+        composition_profile: composition.composition_profile().cloned(),
+        cyclic: !composition.cycles().is_empty(),
+        cycle_guarantees: composition
+            .cycles()
+            .iter()
+            .map(|cycle| {
+                cycle
+                    .guarantees
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .collect(),
         clause: None,
         relation_sources: Vec::new(),
         relation_node: None,
