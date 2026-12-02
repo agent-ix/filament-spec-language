@@ -6595,6 +6595,7 @@ fn replay_timed_refutation(
 )]
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
+#[implements("FR-202-AC-2", "FR-204-AC-38")]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6631,7 +6632,7 @@ fn replay_timed_paths(
         Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let region = region_walk::is_region_key(&initial_key);
-    let mut paths = Vec::with_capacity(produced.paths.len());
+    let mut paths: Vec<ProbabilityWitnessPath> = Vec::with_capacity(produced.paths.len());
     // The search for the operations of a tied instant is charged to the item's
     // work and polls its cancellation.
     let mut search_meter = work.meter().with_cancel(cancel.clone());
@@ -6822,6 +6823,38 @@ fn replay_timed_paths(
             });
             state = resume;
             previous_key = next_key;
+        }
+        // Different given delays can reach the same saturated terminal key.
+        // Extraction has already counted their full kernel mass; replay prices
+        // that kernel independently and needs one concrete run per key walk.
+        // Workload orders can remain distinct runs with the same keys.
+        if !matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+            let mut duplicate = false;
+            for previous in &paths {
+                if let Err(failure) = charge(0) {
+                    return timed_step_failure(failure, cancel, subject);
+                }
+                if previous.steps.len() != steps.len() {
+                    continue;
+                }
+                let mut same = true;
+                for (left, right) in previous.steps.iter().zip(&steps) {
+                    if let Err(failure) = charge(0) {
+                        return timed_step_failure(failure, cancel, subject);
+                    }
+                    if left.post_key != right.post_key {
+                        same = false;
+                        break;
+                    }
+                }
+                if same {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if duplicate {
+                continue;
+            }
         }
         paths.push(ProbabilityWitnessPath { steps });
     }
