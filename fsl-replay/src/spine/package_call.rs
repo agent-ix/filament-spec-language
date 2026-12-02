@@ -168,6 +168,7 @@ pub fn run_package_with_snapshot_views(
     }
 }
 
+#[implements("FR-945-AC-1")]
 fn run_package_resolving(
     package: &BarePackage<'_>,
     call: &Call,
@@ -211,6 +212,16 @@ fn run_package_resolving(
             return Err(Box::new(RunRefusal::UnsupportedResult {
                 function: call.function.clone(),
             }));
+        }
+        Err(
+            failure @ (BareSelectionFailure::Identity(_)
+            | BareSelectionFailure::Equality(_)
+            | BareSelectionFailure::Unsupported(_)),
+        ) => {
+            let view = failure
+                .into_view(package.package().name())
+                .expect("identity and projection refusals have typed views");
+            return Err(Box::new(RunRefusal::PackageProjection(view)));
         }
         // Any other projection failure is the call's own refusal, as the
         // bare package's evaluation entry reports it.
@@ -472,5 +483,167 @@ fn unit_bounds(
                 AdmissionFailure::Fault(fault) => RunRefusal::Fault(fault),
             })
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::Cancel;
+    use filament_semantic_value::supplied_stop::SuppliedLimits;
+    use fsl_foundation::SourceIdentity;
+    use fsl_semantics::model::intake::package_input;
+    use fsl_semantics::model::object_environment::ObjectEnvironment;
+    use std::collections::BTreeMap;
+
+    /// FR-945-AC-1: preserve the typed missing-equality refusal and source
+    /// call outcome when the equality and model identity witnesses are admitted.
+    #[test]
+    #[ix_trace_rs::trace("FR-945-AC-1")]
+    fn admitted_config_version_package_returns_typed_call_refusals() {
+        let source = crate::reference_codec::reference_fixture::unit_text();
+        let models =
+            package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+                .expect("the ConfigVersion model is valid");
+        let identity = SourceIdentity::new("fsl-bench", "config_version");
+        let path = "config_version";
+        let limits = super::super::SpineLimits::default();
+        let cancel = Cancel::new();
+        let parsed = crate::spine::parse(
+            &crate::spine::ParseRequest {
+                source: &identity,
+                path,
+                bytes: source.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+        )
+        .expect("ConfigVersion source parses")
+        .into_value();
+        let selected = crate::spine::select(&parsed, &models, limits.model, &cancel)
+            .expect("ConfigVersion model selection succeeds")
+            .into_value();
+        let checked = crate::spine::check(
+            &parsed,
+            "config_version".to_owned(),
+            &selected,
+            &crate::spine::DependencyInput::default(),
+            limits,
+            &cancel,
+        )
+        .expect("ConfigVersion source checks")
+        .into_value();
+        let emitted =
+            crate::spine::package(&checked, crate::spine::PackageLimits::default(), &cancel)
+                .expect("ConfigVersion package emits")
+                .into_value();
+        let bytes = emitted.package().bytes();
+        let evidence = fsl_package::checked_package_evidence(&models, &BTreeMap::new())
+            .expect("the seed model is admissible evidence");
+        let read_limits =
+            fsl_package::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
+        let mut budget = read_limits.native_join_budget();
+        let admitted = fsl_package::admit_checked_package_with_catalog(
+            bytes,
+            &evidence,
+            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            read_limits,
+            &mut budget,
+        )
+        .expect("the emitted ConfigVersion bytes are admitted");
+        let empty_identities = fsl_package::ReadIdentityRows::of_rows(
+            &admitted,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let bare = fsl_package::BarePackage::new(&admitted)
+            .with_canonical_bytes(bytes)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &empty_identities,
+                    equality: None,
+                },
+                &mut budget,
+            )
+            .expect("the file-route identity rows join");
+        let call = crate::spine::Call::new(
+            "sameIdentity".to_owned(),
+            Vec::new(),
+            crate::spine::default_accounting(10_000),
+            SuppliedLimits::default(),
+        );
+        let source_result = crate::spine::run(
+            identity,
+            "config_version".to_owned(),
+            path,
+            source.as_bytes(),
+            &models,
+            &crate::spine::DependencyInput::default(),
+            limits,
+            &call,
+            &ObjectEnvironment::default(),
+            &cancel,
+        );
+        assert!(
+            matches!(&source_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnboundParameter { .. })),
+            "source route: {source_result:?}"
+        );
+        let package_result = run_package(
+            &bare,
+            &call,
+            &ObjectEnvironment::default(),
+            DomainPackages {
+                packages: &models,
+                limits: limits.model,
+            },
+            &cancel,
+        );
+        assert!(
+            matches!(&package_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::PackageProjection(view) if view.reason() == &fsl_package::UnsupportedReason::MissingEqualityWitness)),
+            "package route: {package_result:?}"
+        );
+        let Err(package_refusal) = package_result else {
+            unreachable!("the package requires its equality witness")
+        };
+        assert_eq!(package_refusal.code().category().exit_code(), 21);
+
+        let mut aligned_budget = read_limits.native_join_budget();
+        let equality = emitted
+            .emission()
+            .equality_witness(&admitted, &mut aligned_budget)
+            .expect("the genuine emission supplies its equality witness");
+        let aligned_identities = fsl_package::ReadIdentityRows::of_rows(
+            &admitted,
+            selected.selected_models().exact_declaration_rows().to_vec(),
+            selected.selected_models().exact_field_rows().to_vec(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let aligned_bare = fsl_package::BarePackage::new(&admitted)
+            .with_canonical_bytes(bytes)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &aligned_identities,
+                    equality: Some(&equality),
+                },
+                &mut aligned_budget,
+            )
+            .expect("the emitted equality witness joins");
+        let aligned_result = run_package(
+            &aligned_bare,
+            &call,
+            &ObjectEnvironment::default(),
+            DomainPackages {
+                packages: &models,
+                limits: limits.model,
+            },
+            &cancel,
+        );
+        assert!(
+            matches!(&aligned_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnboundParameter { .. })),
+            "package route with the producer equality witness: {aligned_result:?}"
+        );
     }
 }

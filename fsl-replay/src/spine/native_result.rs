@@ -2694,7 +2694,8 @@ impl Disposition {
                     super::RunRefusal::Fault(_) => None,
                     super::RunRefusal::SourceNotSupplied { .. } => Some("missing-member"),
                     super::RunRefusal::Argument { defect, .. } => Some(defect.cause),
-                    super::RunRefusal::UnsupportedParameter { .. } => Some("unsupported-feature"),
+                    super::RunRefusal::UnsupportedParameter { .. }
+                    | super::RunRefusal::PackageProjection(_) => Some("unsupported-feature"),
                     super::RunRefusal::MissingDeclaration { .. }
                     | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::UnsupportedResult { .. }
@@ -2902,6 +2903,16 @@ impl Disposition {
                     }
                     super::RunRefusal::RelationshipRequest { member } => {
                         record = record.fields(BTreeMap::from([("path", member.clone())]));
+                    }
+                    super::RunRefusal::PackageProjection(view) => {
+                        let mut fields = BTreeMap::from([
+                            ("package", view.package().to_owned()),
+                            ("reason", view.reason().name()),
+                        ]);
+                        if let Some(key) = view.locus().key() {
+                            fields.insert("node", key.to_string());
+                        }
+                        record = record.fields(fields);
                     }
                     super::RunRefusal::Unsupported(entry) => {
                         let payload = entry.payload();

@@ -1119,14 +1119,33 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    // A `{file}` selection carries no handoff rows: its call reads only the
-    // declarations the package's own nodes give (FR-1039 "a `call` runs from
-    // either form").
+    // A `{file}` selection has no handoff rows. Reuse the selected-model
+    // admission producer for the package's declared models so bare function
+    // projection sees the same authenticated declaration identities as the
+    // source call route. If that admission refuses, leave its rows absent;
+    // the normal model admission below retains the typed refusal.
     let identities = identities.unwrap_or_else(|| {
+        let selections: Vec<_> = package
+            .selected_model_packages()
+            .map(|identity| fsl_foundation::selection::ModelSelection {
+                alias: identity.to_owned(),
+                identity: identity.to_owned(),
+                span: fsl_foundation::Span { start: 0, end: 0 },
+                identity_span: fsl_foundation::Span { start: 0, end: 0 },
+            })
+            .collect();
+        let selected =
+            fsl_semantics::model::intake::admit_unit(&selections, &packages, model_limits).ok();
         fsl_package::ReadIdentityRows::of_rows(
             &package,
-            Vec::new(),
-            Vec::new(),
+            selected
+                .as_ref()
+                .map(|selected| selected.exact_declaration_rows().to_vec())
+                .unwrap_or_default(),
+            selected
+                .as_ref()
+                .map(|selected| selected.exact_field_rows().to_vec())
+                .unwrap_or_default(),
             Vec::new(),
             Vec::new(),
         )
