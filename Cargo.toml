@@ -13,8 +13,8 @@ quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", tag = "
 serde = { version = "1.0.228", features = ["derive"] }
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "13159a2df16631f659f60b1e0b841000902d49df", features = ["json-object"] }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "5ba6fef1c1172184acded15e58a06d64846a3e99" }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "36ac251c28d5f67e2efce4e594fd331b974a6fc1", features = ["json-object"] }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "9002b84ce8e551a04b7aef01c5a2d268ade7e25c" }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1 item 2),
 # its own repository so IR, RT and CG depend on it without the FSL repo.
 filament-walk = { git = "https://github.com/agent-ix/filament-walk", tag = "v0.1.1" }
@@ -22,17 +22,17 @@ filament-walk = { git = "https://github.com/agent-ix/filament-walk", tag = "v0.1
 # repository so IR, RT and CG depend on it without the FSL repo. Only
 # `fsl-semantics` requests `construct` in its manifest; Cargo unifies the
 # feature across the workspace build.
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "ccd7226a6c73a5d51eb0de8e0c79e94514ddd0d8" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "98c5db4717005dc2410724b796681c6e1e513dae" }
 # ADR-011 §6.1 layer E: the shared evaluation-core interface (FR-262, FR-401),
 # its own repository so RT and CG depend on it without the FSL repo.
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "ccd7226a6c73a5d51eb0de8e0c79e94514ddd0d8" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "98c5db4717005dc2410724b796681c6e1e513dae" }
 # Quire's extraction result types (`semantic`), which
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", tag = "v0.62.3", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "0ebb2d63d1b9635e493b368d131060824d6bcb64" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "aa1f968fbeee55992d2ecd54abf435968425cfe7" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "99a4e0d9ef34283cbafa309103eadb9ddebd9a9d" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "1e4c2d27729ca86d614c00e9961ffb6734f23855" }
 
 [package]
 name = "filament-spec-language"

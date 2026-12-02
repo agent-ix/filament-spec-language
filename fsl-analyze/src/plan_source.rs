@@ -655,6 +655,11 @@ impl<'a> SourcePlan<'a> {
                     filament_eval::FamilyResult::Undefined(_),
                 ) => Ok(Evaluated::Undefined),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
+                    filament_eval::FamilyResult::Incomplete(cause),
+                ) => Err(RuleStop::FamilyIncomplete(
+                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
+                )),
+                filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Refused(_),
                 ) => {
                     self.fault.get_or_insert_with(|| "a checked plan expression returned a family-owned result unsupported by this adapter".to_owned());

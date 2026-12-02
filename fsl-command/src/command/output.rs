@@ -1215,6 +1215,12 @@ fn spine_run_document(
                 setting,
             }
         }
+        CallOutcome::FamilyIncomplete(cause) => types::SpineOutcome::FamilyIncomplete {
+            code: cause.code.clone(),
+            cause: cause.cause.clone(),
+            fields: cause.fields.clone(),
+            occurrence_index: cause.occurrence_index,
+        },
         CallOutcome::RelationshipIncomplete(reasons) => types::SpineOutcome::IncompleteReasons {
             reasons: reasons.clone(),
         },
@@ -1654,6 +1660,34 @@ mod tests {
         assert_eq!(
             result.value.as_value()["outcome"],
             serde_json::json!({"kind": "refused", "code": "ill_typed", "cause": "type-mismatch"})
+        );
+    }
+
+    /// FR-090-AC-27: source call output retains owned semantic-incomplete
+    /// strings and fields instead of narrowing them to a static catalog.
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn family_incomplete_source_call_renders_owned_snapshot() {
+        let result = render(CallOutcome::FamilyIncomplete(
+            fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                code: "unavailable_observation".to_owned(),
+                cause: "missing-required-valuation".to_owned(),
+                fields: Some(std::collections::BTreeMap::from([(
+                    "dynamic-key".to_owned(),
+                    "field-value".to_owned(),
+                )])),
+                occurrence_index: Some(2),
+            },
+        ));
+        assert_eq!(
+            result.value.as_value()["outcome"],
+            serde_json::json!({
+                "kind": "incomplete",
+                "code": "unavailable_observation",
+                "cause": "missing-required-valuation",
+                "fields": {"dynamic-key": "field-value"},
+                "occurrence_index": 2,
+            })
         );
     }
 

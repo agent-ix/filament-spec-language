@@ -1489,6 +1489,9 @@ pub(super) fn project_value<'a, S: ValueSink>(
                 None => sink.scalar(Scalar::Unencodable("an undeclared enum value")),
             },
             Value::Population(_) => sink.scalar(Scalar::Unencodable("a population value")),
+            Value::UnavailableSequenceOccurrence => {
+                sink.scalar(Scalar::Unencodable("an unavailable sequence occurrence"))
+            }
             Value::Composite(value) => {
                 match match typing.types {
                     Some(types) => sink.composite(types, value.declaration())?,

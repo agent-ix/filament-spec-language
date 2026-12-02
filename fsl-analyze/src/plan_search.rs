@@ -360,6 +360,8 @@ pub enum RuleStop {
     },
     /// The run was cancelled.
     Cancelled(CancelCause),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// A running exact objective value, including its family's admitted payload.
@@ -718,6 +720,8 @@ pub enum PlanStopCause {
         /// The canonical key of the first such state.
         state: Vec<u8>,
     },
+    /// A family-specific semantic result stopped an evaluation.
+    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// The search and objective-exclusion counts (FSpec FR-801, FR-802).
@@ -1003,6 +1007,7 @@ pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
                 .to_owned(),
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
+        RuleStop::FamilyIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
     }
 }
 
@@ -1360,6 +1365,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
+                        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => Err(
+                            Stop::Cause(PlanStopCause::FamilySemanticIncomplete(cause.clone())),
+                        ),
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::NotBoolean

@@ -100,6 +100,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::semantic_incomplete::SemanticIncomplete;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
@@ -523,6 +524,9 @@ pub enum ClauseOutcome {
     FamilyUndefined(filament_semantic_value::catalog::UndefinedReason),
     /// The family's evaluation-time result was a refusal with this code.
     FamilyRefused(CatalogCode),
+    /// The family reported a semantic incomplete cause, distinct from a
+    /// kernel meter denial.
+    FamilyIncomplete(SemanticIncomplete),
     /// A charge was unavailable.
     Incomplete(Incomplete),
     /// The clause completed a value that is no Boolean.
@@ -557,6 +561,7 @@ impl ClauseOutcome {
             )),
             Self::KernelRefused(_)
             | Self::FamilyRefused(_)
+            | Self::FamilyIncomplete(_)
             | Self::Incomplete(_)
             | Self::NotBoolean
             | Self::Stopped(_) => None,

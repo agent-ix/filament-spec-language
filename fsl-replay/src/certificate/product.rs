@@ -189,6 +189,8 @@ pub enum ProductClosureCheck {
         /// The first unpaid tuple, only for an HP-1 tuple-budget stop.
         tuple: Option<HyperTupleStop>,
     },
+    /// A clause evaluation stopped on a semantic family incomplete result.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// The original checked inputs that the core uses to reconstruct the product.
@@ -413,6 +415,9 @@ pub enum ProductClosureRefusal {
     /// A budget or cancellation stopped product reconstruction.
     #[error("hyper product certificate recomputation stopped")]
     Stopped(IncompleteCause),
+    /// The product's clause evaluation produced a semantic incomplete result.
+    #[error("hyper product clause evaluation is semantically incomplete")]
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The supplied subject or binding does not admit.
     #[error("hyper certificate input does not admit: {0}")]
     Input(&'static str),
@@ -608,7 +613,7 @@ fn complete_hyper_scope(
 /// # Errors
 ///
 /// Returns a refusal when the original program or its model inputs do not admit.
-#[implements("FR-163-AC-1")]
+#[implements("FR-163-AC-1", "FR-090-AC-27")]
 pub fn check_product_closure(
     request: &ProductClosureRequest<'_>,
     certificate: &ProductClosureCertificate,
@@ -649,10 +654,14 @@ pub fn check_product_closure(
         Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
+        Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
+            Ok(ProductClosureCheck::FamilyIncomplete(cause))
+        }
         other => other,
     }
 }
 
+#[implements("FR-090-AC-27")]
 fn checked_hyper(
     request: &HyperOriginals<'_, '_>,
     certificate: &ProductClosureCertificate,
@@ -667,6 +676,10 @@ fn checked_hyper(
         Ok(TemporalCertificateCheck::Stopped(cause))
         | Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
+        }
+        Ok(TemporalCertificateCheck::FamilyIncomplete(cause))
+        | Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
+            Ok(ProductClosureCheck::FamilyIncomplete(cause))
         }
         Ok(
             TemporalCertificateCheck::MemoryBoundReached { .. }
@@ -1095,6 +1108,7 @@ impl<'r, 's> Product<'r, 's> {
     }
 }
 
+#[implements("FR-090-AC-27")]
 fn product_stop(
     product: &Product<'_, '_>,
     request: &HyperOriginals<'_, '_>,
@@ -1153,6 +1167,10 @@ fn product_stop(
                 // Core products apply no selected state constraint. A halt
                 // here refuses reconstruction; it can never accept a proof.
                 ProductClosureRefusal::Recompute("constraint-undefined")
+            }
+            Halt::Atom(fsl_eval::model_subject::AtomStop::FamilyIncomplete(cause))
+            | Halt::ConstraintFamilyIncomplete(cause) => {
+                ProductClosureRefusal::FamilyIncomplete(cause)
             }
             Halt::AutomatonKey(_) | Halt::Atom(_) | Halt::Encoding(_) | Halt::Fault(_) => {
                 ProductClosureRefusal::Recompute("product-halt")

@@ -2737,6 +2737,7 @@ pub(super) fn collect_references<'v>(
             | Value::Enum(_)
             | Value::ClockReference(_)
             | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence
             | Value::Composite(_)
             | Value::Union(_) => {}
         }

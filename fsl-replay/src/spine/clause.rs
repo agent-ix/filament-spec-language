@@ -1085,6 +1085,8 @@ pub enum TemporalVerdict {
     },
     /// The work budget ran out; no truth value (ADR-014 TR-5).
     Incomplete(filament_exact::Incomplete),
+    /// A family semantic-incomplete cause, distinct from meter exhaustion.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// FR-853: the caller cancelled a stepping monitor while the clause was
     /// still open, with the handle's FR-276 cause; no truth value.
     Cancelled(filament_exact::CancelCause),
@@ -1135,6 +1137,7 @@ impl TemporalVerdict {
             Self::Indeterminate { .. } => Category::Indeterminate,
             Self::MissingFairnessPremise { .. } => Category::Unsupported,
             Self::Incomplete(_)
+            | Self::FamilyIncomplete(_)
             | Self::Cancelled(_)
             | Self::ActivationIncomplete { .. }
             | Self::WindowLimitReached { .. }

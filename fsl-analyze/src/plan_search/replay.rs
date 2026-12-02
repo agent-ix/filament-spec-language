@@ -261,6 +261,12 @@ fn selected_outcome(
                     }));
                     Control::Stop
                 }
+                ClauseOutcome::FamilyIncomplete(cause) => {
+                    failure = Some(PlanSearchError::RuleStopped(
+                        super::RuleStop::FamilyIncomplete(cause.clone()),
+                    ));
+                    Control::Stop
+                }
                 ClauseOutcome::KernelRefused(_)
                 | ClauseOutcome::FamilyRefused(_)
                 | ClauseOutcome::NotBoolean
