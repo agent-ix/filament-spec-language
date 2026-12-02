@@ -110,6 +110,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         "record Pair { x: Int[0, 9]; }\n\
          function half using v(a: Rational[-9, 9; 1, 9], h: Rational[1, 1; 2, 2]): Rational[-9, 9; 1, 18] pure { a * h }\n\
          function integerEqualsRational using v(a: Int[0, 9], b: Rational[0, 9; 1, 1]): Boolean pure { convert<Rational[0, 9; 1, 1]>(a) = b }\n\
+         function rationalToInteger using v(a: Rational[0, 9; 1, 1]): Int[0, 9] pure { convert<Int[0, 9]>(a) }\n\
          function text using v(x: Text[0, 8; nfc]): Text[0, 8; nfc] pure { x }\n\
          function before using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a < b }\n\
          function textSize using v(x: Text[0, 8; nfc]): Integer pure { size(x) }\n\
@@ -128,6 +129,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         &[
             "half",
             "integerEqualsRational",
+            "rationalToInteger",
             "text",
             "before",
             "textSize",
@@ -177,6 +179,17 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
         ),
         "{integer_equals_rational:?}"
+    );
+    let rational_to_integer = jitted_call(
+        &prepared,
+        "rationalToInteger",
+        &[Value::Rational(
+            Rational::new(3_i64.into(), 1_i64.into()).expect("rational"),
+        )],
+    )
+    .expect("rational-to-integer conversion completes");
+    assert!(
+        matches!(rational_to_integer.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(3_i64))
     );
 
     let text = filament_exact::admit_text(
@@ -398,12 +411,17 @@ fn a_parameter_of_an_unlisted_type_is_listed_with_that_type_and_the_rest_are_pre
     assert!(jitted_call(&prepared, "ok", &[int(4)]).is_ok());
 }
 
-#[trace("TC-1381")]
+#[trace("FR-560-AC-2", "FR-295-AC-1")]
 #[test]
-fn an_operation_whose_result_does_not_fit_64_bits_is_listed_unsupported() {
+fn an_operation_whose_result_does_not_fit_64_bits_uses_exact_values() {
     let package = package_of(SOURCE);
     let prepared = prepare(&package, &["wide"]);
-    assert_eq!(unsupported_names(&prepared), vec!["wide".to_owned()]);
+    assert!(unsupported_names(&prepared).is_empty());
+    let result =
+        jitted_call(&prepared, "wide", &[int(i64::MAX), int(i64::MAX)]).expect("wide call");
+    assert!(
+        matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(i128::from(i64::MAX) * 2))
+    );
 }
 
 /// TC-1381 FR-560-AC-6: host executable-memory refusal is attached to every

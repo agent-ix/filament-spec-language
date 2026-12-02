@@ -4,10 +4,8 @@
 //!
 //! Every `Integer` operation is a call to the kernel shim of [`crate::exec`],
 //! which runs the operation the interpreter runs with the interpreter's
-//! charges; the translator only decides, from checked types at `prepare`
-//! (FR-562), that the result fits a signed 64-bit machine integer, so the
-//! value can be carried in a register. The decision never depends on a
-//! run-time value.
+//! charges. Integer registers carry exact-value-table handles; bounded
+//! intervals are prepare-time metadata, never a restriction on exact values.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,6 +34,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareMeter};
 use fsl_semantics::check::CheckedNode;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use fsl_eval::execution::coverage::{first_outside_body, OutsideCoverage as Outside};
@@ -199,8 +198,8 @@ pub(crate) struct Op {
     pub(crate) location: ExpressionLocation,
 }
 
-/// The register representation of a checked value: a Boolean (`0` or `1`) or
-/// an `Integer` with the interval FR-562 derives for it.
+/// The register representation of a checked value: a Boolean (`0` or `1`)
+/// or an exact-value handle, optionally with a proven integer interval.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Ty {
     Boolean,
@@ -213,10 +212,11 @@ fn fits_i64((low, high): (i128, i128)) -> bool {
     low >= i128::from(i64::MIN) && high <= i128::from(i64::MAX)
 }
 
+#[implements("FR-560-AC-2")]
 fn same_register_type(left: Ty, right: Ty) -> bool {
     matches!(
         (left, right),
-        (Ty::Boolean, Ty::Boolean) | (Ty::Int(..), Ty::Int(..)) | (Ty::Opaque, Ty::Opaque)
+        (Ty::Boolean, Ty::Boolean) | (Ty::Int(..) | Ty::Opaque, Ty::Int(..) | Ty::Opaque)
     )
 }
 
@@ -265,13 +265,12 @@ fn untranslated(node: CheckedNode<'_>) -> Outside {
     }
 }
 
-/// The interval of a declared parameter or result type, when it is a type
-/// this backend carries in a register. An integer interval wider than 64 bits
-/// is not one: a body that reads such a value is not translated.
+/// The register representation and any proven machine-width interval.
+#[implements("FR-560-AC-2")]
 pub(crate) fn type_of(value_type: &ValueType) -> Option<Ty> {
     match value_type {
         ValueType::Boolean => Some(Ty::Boolean),
-        ValueType::Integer => Some(Ty::Int(i128::from(i64::MIN), i128::from(i64::MAX))),
+        ValueType::Integer => Some(Ty::Opaque),
         ValueType::Int(interval) => {
             let bound = |value: &Integer| {
                 value.to_string().parse::<i128>().unwrap_or_else(|_| {
@@ -283,7 +282,11 @@ pub(crate) fn type_of(value_type: &ValueType) -> Option<Ty> {
                 })
             };
             let (lo, hi) = (bound(interval.lower()), bound(interval.upper()));
-            fits_i64((lo, hi)).then_some(Ty::Int(lo, hi))
+            Some(if fits_i64((lo, hi)) {
+                Ty::Int(lo, hi)
+            } else {
+                Ty::Opaque
+            })
         }
         ValueType::Rational(_)
         | ValueType::Decimal(_)
@@ -296,9 +299,8 @@ pub(crate) fn type_of(value_type: &ValueType) -> Option<Ty> {
     }
 }
 
-/// Whether a parameter of `value_type` is carried in a register, and as a
-/// Boolean (`Some(true)`) or an Integer (`Some(false)`); `None` for a type
-/// this backend does not carry (an unread parameter of one is not an error).
+/// A parameter's Boolean word or exact-value handle representation.
+/// `None` means the backend does not carry that type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RegisterKind {
     Boolean,
@@ -649,6 +651,7 @@ impl Emitter<'_, '_, '_> {
         Failure::Unsupported(untranslated(node))
     }
 
+    #[implements("FR-560-AC-2")]
     fn emit(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
         if depth > MAX_DEPTH {
             return Err(self.unsupported(node));
@@ -664,9 +667,15 @@ impl Emitter<'_, '_, '_> {
                     let Value::Integer(integer) = value else {
                         unreachable!("the matched integer literal is an Integer")
                     };
-                    let exact = integer_to_i64(integer).ok_or_else(|| self.unsupported(node))?;
-                    let value = self.builder.ins().iconst(types::I64, exact);
-                    Ok((value, Ty::Int(i128::from(exact), i128::from(exact))))
+                    let ty = match (node.value_type(), integer_to_i64(integer)) {
+                        (ValueType::Int(_), Some(exact)) => {
+                            Ty::Int(i128::from(exact), i128::from(exact))
+                        }
+                        _ => Ty::Opaque,
+                    };
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let handle = self.shim_call(node, OpKind::Literal(value.clone()), zero, zero);
+                    Ok((handle, ty))
                 }
                 value => {
                     if type_of(node.value_type()) != Some(Ty::Opaque) {
@@ -768,20 +777,11 @@ impl Emitter<'_, '_, '_> {
                 );
                 Ok((result, Ty::Opaque))
             }
-            NodeKind::Local(slot) => self.slots.get(slot).copied().ok_or_else(|| {
-                // A binding with no register image has no slot.
-                match node.value_type() {
-                    value_type @ ValueType::Int(_) if type_of(value_type).is_none() => {
-                        Failure::Unsupported(Outside {
-                            construct: filament_eval::UntranslatableConstruct::ValueType(Box::new(
-                                value_type.clone(),
-                            )),
-                            location: node.location().clone(),
-                        })
-                    }
-                    _ => self.unsupported(node),
-                }
-            }),
+            NodeKind::Local(slot) => self
+                .slots
+                .get(slot)
+                .copied()
+                .ok_or_else(|| self.unsupported(node)),
             NodeKind::Let {
                 slot, value, body, ..
             } => {
@@ -803,7 +803,8 @@ impl Emitter<'_, '_, '_> {
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
                 let (b, right_ty) = self.emit(node.at(*right), depth + 1)?;
                 let (Ty::Int(al, ah), Ty::Int(bl, bh)) = (left_ty, right_ty) else {
-                    return Err(self.unsupported(node));
+                    let result = self.shim_call(node, OpKind::Arithmetic(*operator), a, b);
+                    return Ok((result, Ty::Opaque));
                 };
                 let (low, high) = match operator {
                     Arithmetic::Add => (al.saturating_add(bl), ah.saturating_add(bh)),
@@ -821,11 +822,15 @@ impl Emitter<'_, '_, '_> {
                         )
                     }
                 };
-                if !fits_i64((low, high)) {
-                    return Err(self.unsupported(node));
-                }
                 let result = self.shim_call(node, OpKind::Arithmetic(*operator), a, b);
-                Ok((result, Ty::Int(low, high)))
+                Ok((
+                    result,
+                    if fits_i64((low, high)) {
+                        Ty::Int(low, high)
+                    } else {
+                        Ty::Opaque
+                    },
+                ))
             }
             NodeKind::Rational {
                 operator,
@@ -978,7 +983,7 @@ impl Emitter<'_, '_, '_> {
             } => {
                 let (collection, collection_ty) = self.emit(node.at(*collection), depth + 1)?;
                 let (index_value, index_ty) = self.emit(node.at(*index), depth + 1)?;
-                if collection_ty != Ty::Opaque || !matches!(index_ty, Ty::Int(..)) {
+                if collection_ty != Ty::Opaque || index_ty == Ty::Boolean {
                     return Err(self.unsupported(node));
                 }
                 let result_type =
@@ -1466,15 +1471,21 @@ impl Emitter<'_, '_, '_> {
             NodeKind::Negate(operand) => {
                 let (a, ty) = self.emit(node.at(*operand), depth + 1)?;
                 let Ty::Int(low, high) = ty else {
-                    return Err(self.unsupported(node));
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let result = self.shim_call(node, OpKind::Negate, a, zero);
+                    return Ok((result, Ty::Opaque));
                 };
                 let interval = (high.saturating_neg(), low.saturating_neg());
-                if !fits_i64(interval) {
-                    return Err(self.unsupported(node));
-                }
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let result = self.shim_call(node, OpKind::Negate, a, zero);
-                Ok((result, Ty::Int(interval.0, interval.1)))
+                Ok((
+                    result,
+                    if fits_i64(interval) {
+                        Ty::Int(interval.0, interval.1)
+                    } else {
+                        Ty::Opaque
+                    },
+                ))
             }
             NodeKind::IntegerDivision {
                 operator,
@@ -1484,29 +1495,26 @@ impl Emitter<'_, '_, '_> {
             } => {
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
                 let (b, right_ty) = self.emit(node.at(*right), depth + 1)?;
-                if !matches!((left_ty, right_ty), (Ty::Int(..), Ty::Int(..))) {
-                    return Err(self.unsupported(node));
-                }
                 if !matches!(operator, IntegerDivisionOperator::Mod) && selection.is_none() {
                     return Err(self.unsupported(node));
                 }
-                let (Ty::Int(al, ah), Ty::Int(bl, bh)) = (left_ty, right_ty) else {
-                    return Err(self.unsupported(node));
+                let interval = match (left_ty, right_ty) {
+                    (Ty::Int(al, ah), Ty::Int(bl, bh)) => {
+                        division_interval(*operator, *selection, (al, ah), (bl, bh))
+                    }
+                    _ => None,
                 };
-                let Some((low, high)) =
-                    division_interval(*operator, *selection, (al, ah), (bl, bh))
-                else {
-                    return Err(self.unsupported(node));
-                };
-                if !fits_i64((low, high)) {
-                    return Err(self.unsupported(node));
-                }
                 let kind = OpKind::Divide {
                     operator: *operator,
                     selection: *selection,
                 };
                 let result = self.shim_call(node, kind, a, b);
-                Ok((result, Ty::Int(low, high)))
+                Ok((
+                    result,
+                    interval
+                        .filter(|&bounds| fits_i64(bounds))
+                        .map_or(Ty::Opaque, |(low, high)| Ty::Int(low, high)),
+                ))
             }
             NodeKind::Divide {
                 left,
@@ -1515,7 +1523,7 @@ impl Emitter<'_, '_, '_> {
             } => {
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
                 let (b, right_ty) = self.emit(node.at(*right), depth + 1)?;
-                if !matches!((left_ty, right_ty), (Ty::Int(..), Ty::Int(..))) {
+                if left_ty == Ty::Boolean || right_ty == Ty::Boolean {
                     return Err(self.unsupported(node));
                 }
                 let result = self.shim_call(node, OpKind::ExactDivide(domain.clone()), a, b);
@@ -1525,9 +1533,7 @@ impl Emitter<'_, '_, '_> {
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
                 let (b, right_ty) = self.emit(node.at(*right), depth + 1)?;
                 let supported = match kind {
-                    OrderedKind::Integers => {
-                        matches!((left_ty, right_ty), (Ty::Int(..), Ty::Int(..)))
-                    }
+                    OrderedKind::Integers => left_ty != Ty::Boolean && right_ty != Ty::Boolean,
                     OrderedKind::Rationals | OrderedKind::Decimals | OrderedKind::Texts => {
                         left_ty == Ty::Opaque && right_ty == Ty::Opaque
                     }
@@ -1549,7 +1555,7 @@ impl Emitter<'_, '_, '_> {
             }
             NodeKind::Coerce(operand, target) => {
                 let (a, ty) = self.emit(node.at(*operand), depth + 1)?;
-                if !matches!(ty, Ty::Int(..)) {
+                if ty == Ty::Boolean {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
@@ -1697,6 +1703,7 @@ impl Emitter<'_, '_, '_> {
         Ok((joined, Ty::Boolean))
     }
 
+    #[implements("FR-560-AC-2")]
     fn emit_if(
         &mut self,
         node: CheckedNode<'_>,
@@ -1731,7 +1738,7 @@ impl Emitter<'_, '_, '_> {
         let ty = match (then_ty, else_ty) {
             (Ty::Boolean, Ty::Boolean) => Ty::Boolean,
             (Ty::Int(a, b), Ty::Int(c, d)) => Ty::Int(a.min(c), b.max(d)),
-            (Ty::Opaque, Ty::Opaque) => Ty::Opaque,
+            (Ty::Int(..) | Ty::Opaque, Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
             _ => return Err(self.unsupported(node)),
         };
         Ok((joined, ty))
