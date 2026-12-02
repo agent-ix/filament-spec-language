@@ -41,10 +41,11 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_replay::statistical::{
-    ClaimForm, Decision, IdleTailUndecided, MeasureValue, SampledUndefined, SampledWitness,
-    StatisticalBasis, StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome,
-    StatisticalProvenance, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
-    StatisticalVerdict, TestProvenance, TestResult, TraceRange, UndecidedCause, WitnessValue,
+    ClaimForm, Decision, IdleTailUndecided, MeasureHorizon, MeasureValue, SampledUndefined,
+    SampledWitness, StatisticalBasis, StatisticalLimit, StatisticalLimits, StatisticalMethod,
+    StatisticalOutcome, StatisticalProvenance, StatisticalRefusal, StatisticalStop,
+    StatisticalUnsupported, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
+    UndecidedCause, WitnessValue,
 };
 use fsl_replay::UndefinedEvaluation;
 use ix_trace_rs::implements;
@@ -402,6 +403,8 @@ struct Tally {
     /// The counted samples whose measure is censored, which exceeds every
     /// value.
     censored: u64,
+    /// The common horizon of censored measures, when the producer recorded it.
+    censored_horizon: Option<Option<MeasureHorizon>>,
 }
 
 impl Tally {
@@ -414,6 +417,7 @@ impl Tally {
             sum: int(0),
             measures: BTreeMap::new(),
             censored: 0,
+            censored_horizon: None,
         }
     }
 
@@ -424,7 +428,10 @@ impl Tally {
                 let count = self.measures.entry(value.clone()).or_insert(0);
                 *count = count.saturating_add(1);
             }
-            MeasureValue::Censored => self.censored = self.censored.saturating_add(1),
+            MeasureValue::Censored { horizon } => {
+                self.censored = self.censored.saturating_add(1);
+                self.censored_horizon.get_or_insert_with(|| horizon.clone());
+            }
         }
     }
 
@@ -447,7 +454,9 @@ impl Tally {
                 return Some(MeasureValue::Value(value.clone()));
             }
         }
-        Some(MeasureValue::Censored)
+        Some(MeasureValue::Censored {
+            horizon: self.censored_horizon.clone().unwrap_or(None),
+        })
     }
 
     fn estimate(&self) -> Option<Rational> {
@@ -463,6 +472,7 @@ struct Witnesses {
     max: usize,
     kept: Vec<SampledWitness>,
     undefined: Option<SampledWitness>,
+    found: u64,
 }
 
 fn witness(
@@ -492,16 +502,23 @@ impl Witnesses {
             max: usize::try_from(max).unwrap_or(usize::MAX),
             kept: Vec::new(),
             undefined: None,
+            found: 0,
         }
     }
 
     /// Keep `witness` when it is among the first `max` in trace-index order.
+    #[implements("FR-621-AC-15")]
     fn offer(&mut self, witness: SampledWitness) {
+        self.found = self.found.saturating_add(1);
         let at = self.kept.partition_point(|kept| kept.trace < witness.trace);
         if at < self.max {
             self.kept.insert(at, witness);
             self.kept.truncate(self.max);
         }
+    }
+
+    fn found(&self) -> u64 {
+        self.found
     }
 
     /// The undefined witness first (FSpec FR-408-AC-11), then the others in
@@ -1360,6 +1377,7 @@ pub fn check_sampled<S: BehaviourSampler>(
     )
 }
 
+#[implements("FR-621-AC-15")]
 fn check_sampled_with_meter<S: BehaviourSampler>(
     request: SampledRequest<'_>,
     sampler: &mut S,
@@ -1494,6 +1512,7 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
     let decision = claim_decision(&results);
     let bound = request.claim.verdict_bound().clone();
     let chosen = least_favourable(&results, request.claim.bound().comparison);
+    let witnesses_found = witnesses.found();
     Ok(StatisticalOutcome::Completed(Box::new(
         StatisticalVerdict {
             decision,
@@ -1505,6 +1524,7 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
             provenance: plan.provenance(provenance),
             tests: results,
             witnesses: witnesses.into_vec(),
+            witnesses_found,
         },
     )))
 }

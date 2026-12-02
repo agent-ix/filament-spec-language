@@ -3417,6 +3417,7 @@ mod tests {
             },
             tests: Vec::new(),
             witnesses: Vec::new(),
+            witnesses_found: 0,
         }
     }
 
