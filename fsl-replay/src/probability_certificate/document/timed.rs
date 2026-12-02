@@ -431,6 +431,7 @@ pub(super) fn check_window_from_activation(
         false,
         Some(&mut fairness_records),
         &mut storage,
+        None,
     )?;
     if &document.identity != item || !fairness_records.is_empty() {
         return Err(ProbabilityDocumentError::IdentityMismatch);

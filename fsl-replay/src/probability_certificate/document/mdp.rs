@@ -886,12 +886,15 @@ fn expected_reward_infinite_states(
                 let mut state_actions = Vec::with_capacity(state.choices.len());
                 for choice in &state.choices {
                     cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-                    let successors = choice
+                    let positive_edges = choice
                         .iter()
                         .filter(|edge| edge.probability > rational(0))
+                        .collect::<Vec<_>>();
+                    let successors = positive_edges
+                        .iter()
                         .filter_map(|edge| indices.get(&edge.target).copied())
                         .collect::<Vec<_>>();
-                    if !successors.is_empty() {
+                    if !positive_edges.is_empty() && successors.len() == positive_edges.len() {
                         state_actions.push(successors);
                     }
                 }
@@ -2633,6 +2636,57 @@ mod tests {
 
     fn key(n: u8) -> ProbabilityProductKey {
         ProbabilityProductKey(vec![n])
+    }
+
+    /// FR-203-AC-24: replay accepts a finite maximum expected-reward proof
+    /// when the only closed selectable component earns zero reward.
+    #[trace("FR-203-AC-24", "FSpec-FR-412-AC-45")]
+    #[test]
+    fn maximum_expected_reward_zero_reward_self_loop_is_finite() {
+        let key = key(0);
+        let graph = CheckerGraph {
+            initial: key.clone(),
+            initial_states: vec![key.clone()],
+            states: BTreeMap::from([(
+                key.clone(),
+                CheckerState {
+                    terminal: None,
+                    choices: vec![vec![ProbabilityEdge {
+                        target: key.clone(),
+                        probability: rational(1),
+                    }]],
+                },
+            )]),
+            scheduler_actions: BTreeMap::new(),
+            actions_by_state: None,
+        };
+        let reward = super::super::super::reward::RewardGraph {
+            objective: ProbabilityRewardObjective {
+                model: crate::fixture_node(1),
+                name: filament_exact::Identifier::new("cost").unwrap(),
+                unit: None,
+            },
+            costs: BTreeMap::from([(key.clone(), vec![vec![rational(0)]])]),
+        };
+        let finite_rows = [ExactProbabilityValue {
+            state: key,
+            value: rational(0),
+        }];
+        let cancel = Cancel::new();
+        let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
+        assert!(matches!(
+            check_expected_reward_exact(
+                &graph,
+                ProbabilityObjective::Maximum,
+                &Bound::AtMost(rational(0)),
+                &reward,
+                &finite_rows,
+                &[],
+                b"finite-zero-reward-proof",
+                &mut cx,
+            ),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ));
     }
 
     /// Rank completion accounts for the unnamed frontier independently of

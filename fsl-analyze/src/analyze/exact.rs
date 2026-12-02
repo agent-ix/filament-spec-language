@@ -1138,11 +1138,10 @@ fn run_timed(
             .iter()
             .max_by(|(_, left), (_, right)| left.cmp(right)),
     };
-    let Some((selected_start, value)) = selected else {
+    let Some((selected_start, _)) = selected else {
         return broken();
     };
     let start = *selected_start;
-    let value = *value;
     // Every admitted product root must meet the claim. Bounds use the adverse
     // endpoint at each root and then the claim's global extremum.
     let holds = match (&interval, bound) {
@@ -5843,7 +5842,7 @@ fn replay_produced_witness(
             Ok(instance) => instance,
             Err(error) => return document_failure(error, subject),
         },
-        initial: first.clone(),
+        initial: initial_model,
         initial_key,
         scheduler,
         paths,
@@ -6465,7 +6464,7 @@ fn replay_timed_paths(
             Ok(instance) => instance,
             Err(error) => return document_failure(error, subject),
         },
-        initial: first.clone(),
+        initial: initial_model,
         initial_key,
         scheduler,
         paths,

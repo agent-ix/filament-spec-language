@@ -5087,10 +5087,10 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
         let refusal = with_rewards(list.clone()).expect_err("the list is malformed");
         assert_eq!(
             refusal.catalog_code(),
-            filament_semantic_value::catalog::CatalogCode::new(
+            Some(filament_semantic_value::catalog::CatalogCode::new(
                 "invalid_runtime_input",
                 "invalid-value"
-            ),
+            )),
             "{list:?}"
         );
     }
