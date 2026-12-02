@@ -4,6 +4,7 @@
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::budget::Budget;
 use fsl_semantics::check::AbstractSide;
+use ix_trace_rs::implements;
 
 use crate::certificate::simulation::{find_declared, Declared, SimulationCertificateRequest};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
@@ -34,6 +35,14 @@ pub struct RefinementReplayRequest<'p, 'r> {
 
 /// Open fresh checker systems and keep the borrowed refinement local to its
 /// checked owner. Source and package replay use this same admission path.
+#[implements(
+    "FR-145-AC-1",
+    "FR-145-AC-6",
+    "FR-145-AC-7",
+    "FR-255-AC-28",
+    "FR-255-AC-30",
+    "FR-255-AC-47"
+)]
 pub(crate) fn with_systems_accounted<R>(
     request: &RefinementReplayRequest<'_, '_>,
     stopped: impl FnOnce(ReachedLimit) -> R,
@@ -153,6 +162,7 @@ pub(crate) fn with_systems_accounted<R>(
     result.map(|result| (result, transitions))
 }
 
+#[implements("FR-145-AC-1", "FR-145-AC-7")]
 pub(crate) fn with_systems<R>(
     request: &RefinementReplayRequest<'_, '_>,
     stopped: impl FnOnce(ReachedLimit) -> R,

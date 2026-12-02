@@ -496,6 +496,7 @@ pub(crate) enum Declared<'a> {
 }
 
 /// The refinement of `package` named `name`, or `None`.
+#[implements("FR-149-AC-12", "FR-145-AC-1")]
 pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Option<Declared<'a>> {
     use filament_contract_model::CheckedTerm;
     use fsl_package::AnalysisView;

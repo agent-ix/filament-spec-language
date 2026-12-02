@@ -797,6 +797,7 @@ fn simulation_target<'s, 'a>(
     )))
 }
 
+#[implements("FR-940-AC-55")]
 pub(crate) fn refusal(claim: &ContractClaim) -> Option<ContractCheckUnsupported> {
     if claim.bound {
         return Some(ContractCheckUnsupported::NoImplementationEngine);
@@ -810,6 +811,7 @@ pub(crate) fn refusal(claim: &ContractClaim) -> Option<ContractCheckUnsupported>
 }
 
 /// Carry the original package identity and native bindings to replay.
+#[implements("FR-1051-AC-4")]
 fn replay_request<'a>(
     request: &ContractRequest<'a>,
 ) -> Result<fsl_replay::contract_check::ContractReplayRequest<'a>, ContractRefusal> {

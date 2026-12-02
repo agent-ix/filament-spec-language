@@ -833,6 +833,7 @@ enum Found {
 /// refinement failure, a lasso's history values or candidates differ at the
 /// end of its loop from its entry, a lasso is unfair under `F_C`, or an
 /// internal fault occurs.
+#[implements("FR-1051-AC-4", "FR-145-AC-1", "FR-255-AC-28", "FR-255-AC-30")]
 pub fn replay_refinement_trace(
     request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
@@ -846,6 +847,7 @@ pub fn replay_refinement_trace(
 ///
 /// # Errors
 /// Preserves the ordinary entry's typed admission and replay refusals.
+#[implements("FR-145-AC-6", "FR-255-AC-30", "FR-255-AC-47")]
 pub fn replay_refinement_trace_accounted(
     request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
@@ -861,6 +863,7 @@ pub fn replay_refinement_trace_accounted(
 ///
 /// # Errors
 /// Preserves typed subject admission, identity and paired-path refusals.
+#[implements("FR-1051-AC-4", "FR-145-AC-7")]
 pub fn replay_protocol_assumption_witness(
     request: &RefinementReplayRequest<'_, '_>,
     witness: &ProtocolAssumptionWitness,
@@ -877,6 +880,7 @@ pub fn replay_protocol_assumption_witness(
 ///
 /// # Errors
 /// Preserves typed subject admission, clock and replay refusals.
+#[implements("FR-1051-AC-4", "FR-900-AC-2", "FR-255-AC-30")]
 pub fn replay_timed_refinement_trace(
     request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
@@ -895,6 +899,7 @@ pub fn replay_timed_refinement_trace(
 ///
 /// # Errors
 /// Preserves typed subject admission, clock and replay refusals.
+#[implements("FR-1051-AC-4", "FR-900-AC-5", "FR-255-AC-30")]
 pub fn replay_free_delay_refinement_trace(
     request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
@@ -911,6 +916,15 @@ pub fn replay_free_delay_refinement_trace(
 /// Re-execute against the checker-owned systems whose resource policy has
 /// already been installed by the native request admission.
 #[implements("FR-255-AC-28")]
+#[implements(
+    "FR-145-AC-1",
+    "FR-145-AC-2",
+    "FR-145-AC-3",
+    "FR-145-AC-4",
+    "FR-145-AC-5",
+    "FR-145-AC-6",
+    "FR-145-AC-8"
+)]
 fn refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -949,6 +963,7 @@ fn refinement_trace_on(
 /// time (FR-237's refusals), the payload names no refinement failure, a
 /// lasso's history or candidates drift, it is unfair under `F_C`, or an
 /// internal fault occurs.
+#[implements("FR-900-AC-2")]
 fn timed_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -970,6 +985,7 @@ fn timed_refinement_trace_on(
 /// FR-900-AC-5: replay a refinement counterexample over an untimed concrete
 /// model, whose arbitrary delays are shared with the abstract model's
 /// derived clocks. The concrete time source has zero clock placements.
+#[implements("FR-900-AC-5")]
 fn free_delay_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,

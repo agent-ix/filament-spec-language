@@ -16,6 +16,7 @@ use fsl_foundation::node_wire::NodeId;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractionKey, OperationKey};
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 
 use fsl_replay::{
     abstract_step_arguments, check_initial, check_step, initial_history, map_state, ConcreteStep,
@@ -82,6 +83,7 @@ fn undefined_of(outcome: &ClauseOutcome) -> Option<UndefinedCause> {
 }
 impl<'s, 'a> ContractTarget<'s, 'a> {
     /// Derive this part of the operation-contract result.
+    #[implements("FSpec-FR-485-AC-2")]
     pub fn new(
         claim: ContractClaim,
         package: &'s CheckedPackage,
@@ -274,6 +276,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     /// Derive this part of the operation-contract result.
+    #[implements("FSpec-FR-485-AC-2")]
     pub fn initial_cases(&self) -> Vec<ContractCase> {
         let reads = match &self.claim.target {
             Target::Invariant { .. } => true,
@@ -293,6 +296,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     /// Derive this part of the operation-contract result.
+    #[implements("FSpec-FR-485-AC-2")]
     pub fn declared_cases(
         &self,
     ) -> Result<Option<DeclaredStates<'s, 'a>>, ContractCheckUnsupported> {
@@ -313,6 +317,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     /// Derive this part of the operation-contract result.
+    #[implements("FSpec-FR-485-AC-2")]
     pub fn evaluate(&self, case: &ContractCase) -> Result<CaseVerdict, InternalFault> {
         let evaluated = match self.violations(case) {
             Ok(evaluated) => evaluated,

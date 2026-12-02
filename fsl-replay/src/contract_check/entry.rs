@@ -8,6 +8,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_package::{AnalysisView, CheckedPackage};
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 
 use super::{
     select_contract, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
@@ -59,6 +60,8 @@ fn selection(error: ContractSelection) -> ContractRefusal {
 ///
 /// # Errors
 /// Returns the original contract admission, unsupported or invariant refusal.
+#[implements("FSpec-FR-485-AC-18")]
+#[implements("FR-1051-AC-4")]
 pub fn replay_contract_counterexample(
     request: &ContractReplayRequest<'_>,
     counterexample: &ContractCounterexample,
@@ -70,6 +73,9 @@ pub fn replay_contract_counterexample(
 ///
 /// # Errors
 /// Returns the original contract admission, unsupported or invariant refusal.
+#[implements("FSpec-FR-485-AC-18")]
+#[implements("FSpec-FR-485-AC-19")]
+#[implements("FR-1051-AC-4")]
 pub fn read_contract_counterexample_document(
     request: &ContractReplayRequest<'_>,
     document: &ContractCounterexampleDocument,
@@ -111,6 +117,7 @@ impl ContractSimulationInput for Simulation<'_> {
     }
 }
 
+#[implements("FR-1051-AC-4")]
 fn with_target<R>(
     request: &ContractReplayRequest<'_>,
     read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, InternalFault>,
@@ -176,6 +183,8 @@ fn with_target<R>(
     }
 }
 
+#[implements("FR-940-AC-54")]
+#[implements("FR-1051-AC-4")]
 fn with_package<R>(
     request: &ContractReplayRequest<'_>,
     owner: &PackageModelInput<'_>,
@@ -249,6 +258,8 @@ fn with_package<R>(
     with_simulation(request, claim, None, &simulation, read)
 }
 
+#[implements("FR-940-AC-54")]
+#[implements("FR-1051-AC-4")]
 fn with_simulation<R>(
     request: &ContractReplayRequest<'_>,
     claim: ContractClaim,
