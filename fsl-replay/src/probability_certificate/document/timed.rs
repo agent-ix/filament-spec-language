@@ -9516,17 +9516,14 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
         })
 }
 
-/// The discrete model state a digital timed product key carries, whether the
-/// key is the checker-facing digital state key or the finite-measure
-/// producer's wrapped form: the one decoder (ADR-038 RL-5) the producer's
-/// successor comparison and the checker's graph both read.
+/// The discrete model state a digital timed product key carries, read
+/// through the one digital key type (ADR-038 RL-5) that the producer's
+/// successor comparison and the checker's graph both use; `None` for any
+/// other key.
 #[ix_trace_rs::string_edge]
-#[implements("FR-204-AC-56")]
+#[implements("FR-204-AC-56", "FR-920-AC-13")]
 pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<JsonValue> {
-    let flat = window::checker_measure_key(key).ok()?;
-    let root: JsonValue = serde_json::from_slice(flat.as_bytes()).ok()?;
-    let digital = root.get(4)?.get(1)?.as_array()?;
-    (digital.first()?.as_str()? == "digital").then(|| digital.get(1).cloned())?
+    crate::DigitalProductKeyInput::read(key).map(|input| input.discrete)
 }
 
 /// The clock valuation a digital timed product key names, in
@@ -9536,28 +9533,18 @@ pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<Json
 /// that names a clock twice or not at all, or a value that is not a whole
 /// number of ticks.
 #[ix_trace_rs::string_edge]
+#[implements("FR-920-AC-13")]
 pub fn digital_key_clocks(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &ProbabilityProductKey,
 ) -> Option<fsl_eval::simulation::model::ClockValuation> {
-    let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
-    let keyed = root.get(4)?.get(1)?;
-    if keyed.get(0)?.as_str()? != "digital" {
-        return None;
-    }
-    let number = |value: &JsonValue| -> Option<u64> {
-        value
-            .as_u64()
-            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-    };
-    let scale = number(keyed.get(3)?)?;
-    let listed = keyed.get(4)?.as_array()?;
+    let input = crate::DigitalProductKeyInput::read(key)?;
     let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
-    if listed.len() != timed.places().len() {
+    if input.clocks.len() != timed.places().len() {
         return None;
     }
-    let mut values = Vec::with_capacity(listed.len());
+    let mut values = Vec::with_capacity(input.clocks.len());
     for place in timed.places() {
         let field = timed.model().clock(place.clock())?;
         let owner = field.owner();
@@ -9574,16 +9561,18 @@ pub fn digital_key_clocks(
             fsl_eval::simulation::model::reference_canonical_text(place.object()).ok()?;
         let receiver: JsonValue = serde_json::from_str(&receiver).ok()?;
         let identity = json!([declaring, field.name(), receiver]);
-        let mut matching = listed
+        let mut matching = input
+            .clocks
             .iter()
-            .filter(|clock| clock.get(0) == Some(&identity));
+            .filter(|clock| clock.identity == identity);
         let clock = matching.next()?;
         if matching.next().is_some() {
             return None;
         }
-        let whole = number(clock.get(1)?)?;
-        values
-            .push(Rational::from_integer(whole.into()).div(&Rational::from_integer(scale.into()))?);
+        values.push(
+            Rational::from_integer(clock.value.into())
+                .div(&Rational::from_integer(input.scale.into()))?,
+        );
     }
     Some(fsl_eval::simulation::model::ClockValuation::new(values))
 }

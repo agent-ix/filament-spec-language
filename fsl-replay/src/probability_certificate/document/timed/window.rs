@@ -1017,7 +1017,7 @@ pub(super) fn absorbing(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
-#[implements("FR-204-AC-56")]
+#[implements("FR-204-AC-56", "FR-920-AC-13")]
 pub(super) fn check_measure_values(
     source: &CheckerGraph,
     activated: &BTreeSet<ProbabilityProductKey>,
@@ -1038,20 +1038,8 @@ pub(super) fn check_measure_values(
             },
         ))
     };
-    let mut document = document.clone();
-    for value in &mut document.values {
-        value.state = checker_measure_key(&value.state)?;
-    }
-    for (key, _) in &mut document.ranking {
-        *key = checker_measure_key(key)?;
-    }
-    // Canonical producer keys sort using the producer's extra zero rank.
-    // Removing that rank can change their lexical order, so restore the
-    // checker graph's canonical key order after normalization.
-    document
-        .values
-        .sort_by(|left, right| left.state.cmp(&right.state));
-    document.ranking.sort_by(|left, right| left.0.cmp(&right.0));
+    // Each row's key is compared as written with the rebuilt graph's own
+    // FR-920 key, in canonical key order (FR-920-AC-13).
     let keys = document
         .values
         .iter()
@@ -1258,101 +1246,6 @@ pub(super) fn activation_key(
     *binding = serde_json::json!({"over": over, "each": each});
     let bytes = fsl_foundation::canonical_json::encode(&product)
         .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
-    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
-}
-
-/// The finite-measure producer wraps its digital timed state in an inner
-/// probability-product key. The timed checker stores that same state directly
-/// in the simulation-state key. Flatten that wrapper, then elide the producer's
-/// zero remaining-horizon rank (`["measure", "0", phase]`), since elapsed
-/// time rather than positions decides the horizon.
-#[implements("FR-204-AC-56")]
-pub(super) fn checker_measure_key(
-    key: &ProbabilityProductKey,
-) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    let mut product: JsonValue =
-        serde_json::from_slice(key.as_bytes()).map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let members = product
-        .as_array_mut()
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    if members.len() != 8
-        || members.first().and_then(JsonValue::as_str)
-            != Some("filament.probability-product-key/v1")
-    {
-        return Err(ProbabilityDocumentError::Malformed);
-    }
-    let state = members
-        .get(4)
-        .and_then(JsonValue::as_array)
-        .filter(|state| {
-            state.len() == 2
-                && state.first().and_then(JsonValue::as_str)
-                    == Some("filament.simulation.state-key/v1")
-        })
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    let state_payload = &state[1];
-    if state_payload.as_array().is_some_and(|digital| {
-        digital.len() == 7 && digital.first().and_then(JsonValue::as_str) == Some("digital")
-    }) {
-        // A bounded probability witness already carries the checker-facing
-        // digital state key. Only quantile measure keys have the additional
-        // inner product wrapper below.
-        return Ok(key.clone());
-    }
-    let nested = state_payload
-        .as_array()
-        .filter(|nested| {
-            nested.len() == 8
-                && nested.first().and_then(JsonValue::as_str)
-                    == Some("filament.probability-product-key/v1")
-        })
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    let nested_state = nested
-        .get(4)
-        .filter(|nested_state| {
-            nested_state.as_array().is_some_and(|state| {
-                state.len() == 2
-                    && state.first().and_then(JsonValue::as_str)
-                        == Some("filament.simulation.state-key/v1")
-            })
-        })
-        .ok_or(ProbabilityDocumentError::Malformed)?
-        .clone();
-    members[4] = nested_state;
-    let monitor = members
-        .get_mut(5)
-        .and_then(JsonValue::as_array_mut)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    if monitor.len() != 3
-        || monitor.first().and_then(JsonValue::as_str) != Some("measure")
-        || monitor.get(1).and_then(JsonValue::as_str) != Some("0")
-    {
-        return Err(ProbabilityDocumentError::Malformed);
-    }
-    let censored = monitor.get(2).and_then(JsonValue::as_str) == Some("censored");
-    monitor[1] = JsonValue::Null;
-    if censored {
-        let step_measure = members
-            .get_mut(6)
-            .and_then(JsonValue::as_array_mut)
-            .ok_or(ProbabilityDocumentError::Malformed)?;
-        if step_measure.len() != 3
-            || step_measure.first().and_then(JsonValue::as_str) != Some("steps")
-            || step_measure.get(1).and_then(JsonValue::as_bool) != Some(true)
-            || !step_measure
-                .get(2)
-                .and_then(JsonValue::as_array)
-                .is_some_and(|count| {
-                    count.len() == 1
-                        && count.first().and_then(JsonValue::as_str) == Some("censored")
-                })
-        {
-            return Err(ProbabilityDocumentError::Malformed);
-        }
-        step_measure[2] = JsonValue::String("0".to_owned());
-    }
-    let bytes = fsl_foundation::canonical_json::encode(&product)
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -1800,8 +1693,7 @@ pub(in crate::probability_certificate) fn replay(
         return Err(unsupported());
     }
     let scheduler = super::timed_scheduler_choices(&graph, witness)?;
-    let initial_key = checker_measure_key(&witness.initial_key)?;
-    if initial_key != graph.initial {
+    if witness.initial_key != graph.initial {
         return Err(Error::Refused);
     }
     let failing = matches!(measure.bound, Bound::AtLeast(_));
@@ -1815,10 +1707,10 @@ pub(in crate::probability_certificate) fn replay(
         .map(|path| {
             path.steps
                 .iter()
-                .map(|step| checker_measure_key(&step.post_key))
+                .map(|step| step.post_key.clone())
                 .collect()
         })
-        .collect::<Result<_, _>>()?;
+        .collect();
     let Some((kept, mass)) = super::price_witness_paths(
         &graph,
         &scheduler,
