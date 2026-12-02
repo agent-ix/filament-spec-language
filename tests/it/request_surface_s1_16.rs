@@ -1478,10 +1478,14 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
         MODEL_HEADER
     );
     let unit = format!(
-        "{MODEL_HEADER}import \"test/lib\" as l;\n\
+        "{}\
          verify Release using v {{\n\
            check tested claim l::Nonneg method model_based_test domain Config::ConfigVersion bound 20;\n\
-         }}\n"
+         }}\n",
+        MODEL_HEADER.replace(
+            "model Config = \"example/config-version\";",
+            "import \"test/lib\" as l;\nmodel Config = \"example/config-version\";"
+        )
     );
     let (exit, emitted) = run_with_library(
         &unit,
@@ -1496,7 +1500,10 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
     assert!(node_id.is_object(), "{emitted}");
 
     let (exit, direct) = run_with_library(
-        &format!("{MODEL_HEADER}import \"test/lib\" as l;\n"),
+        &MODEL_HEADER.replace(
+            "model Config = \"example/config-version\";",
+            "import \"test/lib\" as l;\nmodel Config = \"example/config-version\";",
+        ),
         &library,
         (
             "model_based_test",
@@ -1507,7 +1514,10 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
     assert_eq!(direct["model_based_test"]["result"], "tested", "{direct}");
 
     let (exit, refusal) = run_with_library(
-        &format!("{MODEL_HEADER}import \"test/lib\" as l;\n"),
+        &MODEL_HEADER.replace(
+            "model Config = \"example/config-version\";",
+            "import \"test/lib\" as l;\nmodel Config = \"example/config-version\";",
+        ),
         &library,
         (
             "model_based_test",
@@ -1525,30 +1535,34 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
 #[trace("FSpec-TC-1600", "FSpec-FR-192-AC-14")]
 #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-37")]
 fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_selection() {
+    let model = crate::support::plan_model::document();
     let unit = format!(
         "{MODEL_HEADER}verify Release using v {{\n\
            check tested claim Config::ConfigVersion::attemptUpdate method model_based_test domain Config::ConfigVersion bound 20;\n\
          }}\n"
     );
-    let (exit, emitted) = run(
+    let (exit, emitted) = run_with_model(
         &unit,
         true,
-        (
+        vec![(
             "verification_plan",
             json!({"plan":"Release","emit":true,"execute":false}),
-        ),
+        )],
+        Some(&model),
     );
     assert_eq!(exit, 0, "{emitted}");
     let node_id = emitted["verification_plan"]["document"]["nodes"][0]["claim"]["node"].clone();
     assert!(node_id.is_object(), "{emitted}");
 
-    let (exit, direct) = run(
+    let (exit, direct) = run_with_model(
         &format!("{MODEL_HEADER}"),
         true,
-        (
+        vec![(
             "model_based_test",
-            json!({"clause":node_id,"seed":7,"max_cases":20}),
-        ),
+            json!({"clause":node_id,"seed":7,"max_cases":20,
+                "initial":"spine-snapshot.json"}),
+        )],
+        Some(&model),
     );
     assert_ne!(exit, 20, "an eligible frame selector is resolved: {direct}");
 }
