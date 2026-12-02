@@ -932,6 +932,9 @@ impl<'a, C: Copy> NodeChildIds<'a, C> {
                 elements: arguments,
                 ..
             } => Self::with_children([None; 3], NodeChildTail::nodes(arguments)),
+            Map { entries, .. } => {
+                Self::with_children([None; 3], NodeChildTail::map_entries(entries))
+            }
             Record { slots, .. } => {
                 Self::with_children([None; 3], NodeChildTail::record_slots(slots))
             }
@@ -1022,6 +1025,11 @@ impl<C: Copy> std::iter::FusedIterator for NodeChildIds<'_, C> {}
 enum NodeChildTail<'a, C> {
     Empty,
     Nodes(std::slice::Iter<'a, C>),
+    MapEntries {
+        entries: &'a [(C, C)],
+        front: usize,
+        back: usize,
+    },
     RecordSlots {
         slots: std::slice::Iter<'a, RecordSlot<C>>,
         remaining: usize,
@@ -1032,6 +1040,14 @@ enum NodeChildTail<'a, C> {
 impl<'a, C: Copy> NodeChildTail<'a, C> {
     fn nodes(children: &'a [C]) -> Self {
         Self::Nodes(children.iter())
+    }
+
+    fn map_entries(entries: &'a [(C, C)]) -> Self {
+        Self::MapEntries {
+            entries,
+            front: 0,
+            back: entries.len() * 2,
+        }
     }
 
     fn record_slots(slots: &'a [RecordSlot<C>]) -> Self {
@@ -1053,6 +1069,7 @@ impl<'a, C: Copy> NodeChildTail<'a, C> {
         match self {
             Self::Empty => 0,
             Self::Nodes(children) => children.len(),
+            Self::MapEntries { front, back, .. } => back - front,
             Self::RecordSlots { remaining, .. } => *remaining,
             Self::CaseArms(arms) => arms.len(),
         }
@@ -1066,6 +1083,19 @@ impl<C: Copy> Iterator for NodeChildTail<'_, C> {
         match self {
             Self::Empty => None,
             Self::Nodes(children) => children.next().copied(),
+            Self::MapEntries {
+                entries,
+                front,
+                back,
+            } => {
+                if front == back {
+                    return None;
+                }
+                let index = *front;
+                *front += 1;
+                let (key, value) = entries[index / 2];
+                Some(if index % 2 == 0 { key } else { value })
+            }
             Self::RecordSlots { slots, remaining } => loop {
                 match slots.next()? {
                     RecordSlot::Present(child) => {
@@ -1090,6 +1120,19 @@ impl<C: Copy> DoubleEndedIterator for NodeChildTail<'_, C> {
         match self {
             Self::Empty => None,
             Self::Nodes(children) => children.next_back().copied(),
+            Self::MapEntries {
+                entries,
+                front,
+                back,
+            } => {
+                if front == back {
+                    return None;
+                }
+                *back -= 1;
+                let index = *back;
+                let (key, value) = entries[index / 2];
+                Some(if index % 2 == 0 { key } else { value })
+            }
             Self::RecordSlots { slots, remaining } => loop {
                 match slots.next_back()? {
                     RecordSlot::Present(child) => {
@@ -1799,13 +1842,13 @@ fn try_for_each_node_child<E>(
         #[cfg(seam_probe)]
         NodeKind::__SeamProbe => unreachable!("never constructed outside the probe build"),
     }
-    Ok(())
 }
 
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use filament_checked::node::NodeKind as EvaluatorNodeKind;
+    use filament_exact::MapType;
     use filament_semantic_value::location::ExpressionOwner as Origin;
     use ix_trace_rs::trace;
 
@@ -1979,6 +2022,24 @@ mod tests {
         assert_eq!(children.len(), 1);
         assert_eq!(children.next(), Some(NodeId(3)));
         assert_eq!(children.next_back(), None);
+    }
+
+    #[trace("NFR-141-AC-6")]
+    #[test]
+    fn map_child_ids_preserve_key_value_order_from_both_ends() {
+        let kind: NodeKind<NodeId> = NodeKind::Map {
+            map_type: MapType::new(ValueType::Integer, ValueType::Integer, None)
+                .expect("integer map key type"),
+            entries: vec![(NodeId(1), NodeId(2)), (NodeId(3), NodeId(4))],
+        };
+        let mut children = NodeChildIds::new(&kind);
+
+        assert_eq!(children.len(), 4);
+        assert_eq!(children.next(), Some(NodeId(1)));
+        assert_eq!(children.next_back(), Some(NodeId(4)));
+        assert_eq!(children.next_back(), Some(NodeId(3)));
+        assert_eq!(children.next(), Some(NodeId(2)));
+        assert!(children.next().is_none());
     }
 
     /// FR-258 behaviour 2: a 100,000-deep checked body clones, compares

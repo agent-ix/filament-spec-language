@@ -22,7 +22,6 @@ use crate::model::state::StateModel;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
-use ix_trace_rs::implements;
 
 mod read_node;
 
@@ -1666,6 +1665,7 @@ mod stack_safe {
     impl<'a> ReadNode<'a> for Tree<'a> {
         type Child = usize;
         type Literal = ();
+        type Children = std::vec::IntoIter<Self>;
 
         fn kind(self) -> &'a Kind {
             &self.arena.kinds[self.at]
@@ -1686,7 +1686,7 @@ mod stack_safe {
             None
         }
 
-        fn children(self) -> Vec<Self> {
+        fn children(self) -> Self::Children {
             let children: Vec<usize> = match self.kind() {
                 NodeKind::Value(child) | NodeKind::Not(child) => vec![*child],
                 NodeKind::Call { arguments, .. } => arguments.clone(),
@@ -1700,7 +1700,11 @@ mod stack_safe {
                     .collect(),
                 _ => Vec::new(),
             };
-            children.into_iter().map(|child| self.at(child)).collect()
+            children
+                .into_iter()
+                .map(|child| self.at(child))
+                .collect::<Vec<_>>()
+                .into_iter()
         }
 
         fn callee(self, _graph: Option<&'a FslCheckedGraph>, function: usize) -> Option<Self> {
