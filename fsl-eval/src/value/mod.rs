@@ -124,6 +124,8 @@ pub use expression::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
     ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
+pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
+pub use expression::evaluate_holds_traced_at_claim;
 
 #[cfg(test)]
 mod map_order_tests {
@@ -176,6 +178,3 @@ mod map_order_tests {
     }
 }
 
-pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
-
-pub use expression::evaluate_holds_traced_at_claim;
