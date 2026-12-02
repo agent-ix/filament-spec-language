@@ -64,25 +64,28 @@ fn model(document: &[u8], body: &str, claims: &str) -> World {
 
 /// The established oracle's skew fixture: first at t, fair M=2-t or M=1+t.
 fn skew(claims: &str) -> World {
-    let mut package: Value = serde_json::from_slice(&timed_world::document(
-        &["x", "y"],
-        &[
-            ("first", &["phase", "inflight", "x"]),
-            ("start", &["phase", "inflight"]),
-            ("left", &["phase", "late"]),
-            ("right", &["phase", "late"]),
-        ],
-    ))
-    .expect("JSON");
+    skew_with_prefix(claims, false)
+}
+
+fn skew_with_prefix(claims: &str, given_prefix: bool) -> World {
+    let mut operations: Vec<(&str, &[&str])> = vec![
+        ("first", &["phase", "inflight", "x"]),
+        ("start", &["phase", "inflight"]),
+        ("left", &["phase", "late"]),
+        ("right", &["phase", "late"]),
+    ];
+    if given_prefix {
+        operations.push(("prepare", &["retried", "x", "y"]));
+    }
+    let mut package: Value =
+        serde_json::from_slice(&timed_world::document(&["x", "y"], &operations)).expect("JSON");
     parameter(
         &mut package,
         "first",
         "lost",
         "ix://filament/native/Boolean",
     );
-    model(
-        &serde_json::to_vec(&package).expect("package"),
-        "pre First using v on M::Call::first { self.phase = 0 }\n\
+    let mut body = "pre First using v on M::Call::first { self.phase = 0 }\n\
          post FirstDone using v on M::Call::first { self.phase = 1 and self.inflight = lost and self.x = 0 ms }\n\
          random M::Call::first(lost) ~ { true: 1, false: 1 };\n\
          pre Start using v on M::Call::start { self.phase = 1 and not self.inflight and self.y >= 1 ms }\n\
@@ -94,7 +97,22 @@ fn skew(claims: &str) -> World {
          time invariant Initial when { self.phase = 0 } { self.y <= 1 ms }\n\
          time invariant Lost when { self.phase = 1 and self.inflight } { self.y <= 2 ms }\n\
          time invariant Kept when { self.phase = 1 and not self.inflight } { self.y <= 1 ms }\n\
-         time invariant Started when { self.phase = 2 } { self.x <= 2 ms }\n",
+         time invariant Started when { self.phase = 2 } { self.x <= 2 ms }\n"
+        .to_owned();
+    if given_prefix {
+        body = body.replace(
+            "pre First using v on M::Call::first { self.phase = 0 }",
+            "pre First using v on M::Call::first { self.phase = 0 and self.retried }",
+        );
+        body.push_str(
+            "pre Prepare using v on M::Call::prepare { self.phase = 0 and not self.retried }\n\
+             post Prepared using v on M::Call::prepare { self.retried = true and self.x = 0 ms and self.y = 0 ms }\n\
+             delay M::Call::prepare ~ discrete { 1 ms: 1 };\n",
+        );
+    }
+    model(
+        &serde_json::to_vec(&package).expect("package"),
+        &body,
         claims,
     )
 }
