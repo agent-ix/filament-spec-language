@@ -10,6 +10,11 @@ enum ResetChoice {
     Reset,
 }
 
+#[implements("FSpec-FR-725-AC-15")]
+fn is_reset_choice(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&b'{') && serde_json::from_slice::<ResetChoice>(bytes).is_ok()
+}
+
 pub(super) fn at_member(
     error: ProbabilityDocumentError,
     member: &'static str,
@@ -113,7 +118,7 @@ pub fn write_general_long_run_reset_probability_certificate(
 #[implements("FSpec-FR-725-AC-15")]
 fn atom(bytes: &[u8], cx: &mut Context<'_>) -> Result<ProductAction, ProbabilityDocumentError> {
     cx.work(bytes.len())?;
-    if serde_json::from_slice::<ResetChoice>(bytes).is_ok() {
+    if is_reset_choice(bytes) {
         return Ok(ProductAction::Reset);
     }
     let action = ProductAction::parse(bytes)
@@ -128,7 +133,7 @@ pub(super) fn read_choice(
     cx: &mut Context<'_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
     cx.work(bytes.len())?;
-    if bytes.first() == Some(&b'[') || serde_json::from_slice::<ResetChoice>(bytes).is_ok() {
+    if bytes.first() == Some(&b'[') || is_reset_choice(bytes) {
         let action = atom(bytes, cx)?;
         return Ok(LongRunPolicyChoice::Deterministic(action));
     }

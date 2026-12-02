@@ -225,3 +225,169 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling()
     ))) if error.limit_kind == LimitKind::IntegerBits)
     );
 }
+
+#[trace("FR-204-AC-45")]
+#[test]
+fn source_capacity_growth_uses_original_prefix_before_changing_the_buffer() {
+    for case in 0..3 {
+        let world = world();
+        let original = world.system();
+        let work = WorkScope::new(original.meter_limits());
+        let cancel = Cancel::new();
+        let _worker = original
+            .scoped_probability_worker(work.clone(), &cancel)
+            .unwrap();
+        let mut meter = work.meter();
+        let mut storage = 17;
+        if case == 1 {
+            let remaining = original.meter_limits().work_units - work.consumed_work();
+            meter
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
+                .unwrap();
+        }
+        if case == 2 {
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+        }
+        let bound = if case == 0 { 17 } else { 1 << 20 };
+        let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            bound,
+            &cancel,
+        )));
+        let mut values: Vec<u64> = Vec::new();
+        let refusal = Builder::reserve_source_capacity(Some(&admission), &mut values, 1)
+            .expect_err("original consumed storage/work/cancel refuses the actual growth request");
+        assert!(values.is_empty());
+        assert_eq!(
+            values.capacity(),
+            0,
+            "denial precedes even the first requested allocation"
+        );
+        match (case, refusal) {
+            (
+                0,
+                Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
+                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                    value: 17,
+                })),
+            ) => (),
+            (
+                1,
+                Halt::Refusal(ProductRefusal::PredicateRefused(
+                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(record),
+                )),
+            ) => assert_eq!(record.limit_kind, LimitKind::WorkUnits),
+            (
+                2,
+                Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
+                    filament_exact::CancelCause::Deadline,
+                ))),
+            ) => (),
+            _ => panic!("the original caller cause survives the capacity owner"),
+        }
+        drop(admission);
+        assert_eq!(storage, 17, "no copied or re-funded storage prefix");
+    }
+}
+
+#[trace("FR-204-AC-45")]
+#[test]
+fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
+    let world = world();
+    let original = world.system();
+    let work = WorkScope::new(original.meter_limits());
+    let cancel = Cancel::new();
+    let _worker = original
+        .scoped_probability_worker(work.clone(), &cancel)
+        .unwrap();
+    let mut meter = work.meter();
+    let mut storage = 11;
+    let admission = Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+        &mut meter,
+        &mut storage,
+        4096,
+        &cancel,
+    )));
+    let mut values = Vec::new();
+    for value in 0_u64..64 {
+        Builder::reserve_source_capacity(Some(&admission), &mut values, 1)
+            .expect("geometric requested layouts fit the original cumulative bound");
+        values.push(value);
+    }
+    assert_eq!(values, (0_u64..64).collect::<Vec<_>>());
+    drop(admission);
+    assert!(storage > 11 && storage <= 4096);
+    let mut legacy: Vec<u64> = Vec::new();
+    Builder::reserve_source_capacity(None, &mut legacy, 64).unwrap();
+    assert_eq!(
+        legacy.capacity(),
+        0,
+        "the legacy push still owns its original allocation path"
+    );
+}
+
+#[trace("FR-204-AC-45")]
+#[test]
+fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
+    let world = world();
+    let original = world.system();
+    let work = WorkScope::new(original.meter_limits());
+    let cancel = Cancel::new();
+    let system = original
+        .scoped_probability_worker(work.clone(), &cancel)
+        .unwrap();
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Q")
+        .unwrap();
+    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let limits = ExactProbLimits::default();
+    let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+    let initial = builder.timed.initial().remove(0);
+    let (model, clocks) = initial.into_parts();
+    let state = DState {
+        model,
+        clocks: builder.digital(&clocks).unwrap(),
+        corner: None,
+        deadline: Some(0),
+        tail: Tail::Running,
+        tied: Vec::new(),
+        residual: None,
+        window: None,
+    };
+    let key = builder.key_of(&state, 0, None, None).unwrap();
+    let target = Target {
+        key,
+        state,
+        truths: Vec::new(),
+        resolution: None,
+        trace_step: None,
+    };
+    let mut meter = work.meter();
+    let mut storage = 23;
+    builder.caller_admission = Some(Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+        &mut meter,
+        &mut storage,
+        23,
+        &cancel,
+    ))));
+    builder.working_bytes = None;
+    assert!(matches!(
+        builder.intern(target, None, None, 0),
+        Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
+            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+            value: 23,
+        })))
+    ));
+    assert!(builder.nodes.is_empty() && builder.index.is_empty() && builder.queue.is_empty());
+    assert_eq!(
+        builder.nodes.capacity(),
+        0,
+        "real intern refuses before its first node allocation"
+    );
+    drop(builder);
+    assert_eq!(storage, 23);
+}

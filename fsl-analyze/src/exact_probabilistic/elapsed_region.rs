@@ -273,6 +273,7 @@ fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
         &mut |left, right| Ok::<bool, std::convert::Infallible>(super::same_action(left, right)),
         &mut |action| Ok(action.clone()),
         &mut |probability| Ok(probability.clone()),
+        None,
     ) {
         Ok(choices) => choices,
         Err(never) => match never {},
@@ -285,35 +286,52 @@ fn choices_with<E>(
     same_action: &mut impl FnMut(&ProductAction, &ProductAction) -> Result<bool, E>,
     copy_action: &mut impl FnMut(&ProductAction) -> Result<ProductAction, E>,
     copy_probability: &mut impl FnMut(&Rational) -> Result<Rational, E>,
+    mut capacity: super::SourceCapacity<'_, E>,
 ) -> Result<Vec<Vec<Choice>>, E> {
-    product
-        .ids()
-        .map(|state| {
-            let mut groups: Vec<Choice> = Vec::new();
-            for edge in product.outgoing(state) {
-                if edge.probability.is_zero() {
-                    continue;
-                }
-                let mut matching = None;
-                for (at, choice) in groups.iter().enumerate() {
-                    if same_action(&choice.action, &edge.choice)? {
-                        matching = Some(at);
-                        break;
-                    }
-                }
-                let probability = copy_probability(&edge.probability)?;
-                if let Some(at) = matching {
-                    groups[at].edges.push((edge.to.index(), probability));
-                } else {
-                    groups.push(Choice {
-                        action: copy_action(&edge.choice)?,
-                        edges: vec![(edge.to.index(), probability)],
-                    });
+    let admitted = capacity.is_some();
+    let mut result = Vec::new();
+    Builder::reserve_source_capacity_with(&mut result, product.states.len(), &mut capacity)?;
+    let rows = product.ids().map(|state| {
+        let mut groups: Vec<Choice> = Vec::new();
+        for edge in product.outgoing(state) {
+            if edge.probability.is_zero() {
+                continue;
+            }
+            let mut matching = None;
+            for (at, choice) in groups.iter().enumerate() {
+                if same_action(&choice.action, &edge.choice)? {
+                    matching = Some(at);
+                    break;
                 }
             }
-            Ok(groups)
-        })
-        .collect()
+            let probability = copy_probability(&edge.probability)?;
+            if let Some(at) = matching {
+                Builder::reserve_source_capacity_with(&mut groups[at].edges, 1, &mut capacity)?;
+                groups[at].edges.push((edge.to.index(), probability));
+            } else {
+                Builder::reserve_source_capacity_with(&mut groups, 1, &mut capacity)?;
+                let action = copy_action(&edge.choice)?;
+                let edges = if admitted {
+                    let mut edges = Vec::new();
+                    Builder::reserve_source_capacity_with(&mut edges, 1, &mut capacity)?;
+                    edges.push((edge.to.index(), probability));
+                    edges
+                } else {
+                    vec![(edge.to.index(), probability)]
+                };
+                groups.push(Choice { action, edges });
+            }
+        }
+        Ok(groups)
+    });
+    if admitted {
+        for row in rows {
+            result.push(row?);
+        }
+        Ok(result)
+    } else {
+        rows.collect()
+    }
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-16")]
@@ -845,19 +863,15 @@ impl SourceGraph {
                     ),
             )?;
         }
-        let keys = source
-            .nodes
-            .iter()
-            .map(|node| match &source.caller_admission {
-                Some(admission) => project_admitted(&node.key, &mut admission.borrow_mut()),
-                None => project(&node.key),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let fresh = source
-            .nodes
-            .iter()
-            .map(|node| lattice_elapsed || node.state.deadline == Some(0))
-            .collect();
+        let mut keys = source.source_buffer::<SourceKey>(source.nodes.len())?;
+        let mut fresh = source.source_buffer::<bool>(source.nodes.len())?;
+        for node in &source.nodes {
+            keys.push(match &source.caller_admission {
+                Some(admission) => project_admitted(&node.key, &mut admission.borrow_mut())?,
+                None => project(&node.key)?,
+            });
+            fresh.push(lattice_elapsed || node.state.deadline == Some(0));
+        }
         let ticks: BTreeSet<_> = source
             .edges
             .iter()
@@ -873,8 +887,10 @@ impl SourceGraph {
             })
             .map(|edge| (edge.from.index(), edge.to.index()))
             .collect();
+        let mut states = source.source_buffer::<ProbKey>(source.nodes.len())?;
+        states.extend(source.nodes.iter().map(|node| node.key.clone()));
         let product = ProbProduct {
-            states: source.nodes.iter().map(|node| node.key.clone()).collect(),
+            states,
             kind: super::ProductKind::Mdp,
             edges: std::mem::take(&mut source.edges),
             initial: Vec::new(),
@@ -883,25 +899,49 @@ impl SourceGraph {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         };
-        let choices = if source.caller_admission.is_some() {
+        let choices = if let Some(admission) = &source.caller_admission {
+            let mut reserve = |bytes: Option<usize>| -> super::Step<()> {
+                let mut admission = admission.borrow_mut();
+                let bytes = bytes
+                    .and_then(|bytes| u64::try_from(bytes).ok())
+                    .ok_or_else(|| {
+                        Builder::admission_error(
+                            admission
+                                .refusal(fsl_eval::simulation::model::ModelKeyError::SizeOverflow),
+                        )
+                    })?;
+                admission
+                    .work(bytes)
+                    .map_err(|_| Builder::admission_denied(&mut admission))?;
+                admission
+                    .reserve_storage(bytes)
+                    .map_err(|_| Builder::admission_denied(&mut admission))
+            };
             choices_with(
                 &product,
                 &mut |left, right| source.same_source_action(left, right),
                 &mut |action| source.copy_source_action(action),
                 &mut |probability| source.copy_rational(probability),
+                Some((&mut reserve, &mut |error| {
+                    Builder::admission_error(admission.borrow_mut().refusal(error))
+                })),
             )?
         } else {
             choices(&product)
         };
-        let adjacency: Vec<Vec<usize>> = choices
-            .iter()
-            .map(|actions| {
-                actions
-                    .iter()
-                    .flat_map(|choice| choice.edges.iter().map(|(to, _)| *to))
-                    .collect()
-            })
-            .collect();
+        let mut adjacency = source.source_buffer::<Vec<usize>>(choices.len())?;
+        for actions in &choices {
+            let mut successors = Vec::new();
+            for choice in actions {
+                Builder::reserve_source_capacity(
+                    source.caller_admission.as_ref(),
+                    &mut successors,
+                    choice.edges.len(),
+                )?;
+                successors.extend(choice.edges.iter().map(|(to, _)| *to));
+            }
+            adjacency.push(successors);
+        }
         let domain = (0..keys.len()).collect();
         let mut accepting = BTreeSet::new();
         let mut poll = || {
@@ -1050,13 +1090,14 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         Ok((ProbBuild::Built(product), Some(Analysis { source, region })))
     }
 
-    #[implements("FR-877-AC-16", "FR-877-AC-17")]
+    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-204-AC-45")]
     pub(super) fn source_tick(&mut self, at: usize, state: &DState) -> super::Step<Vec<Planned>> {
         let packed = self.packed_representative(state)?;
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state)?;
-        Ok(vec![self.delay_move(DelayMove {
+        let mut planned = self.source_buffer::<Planned>(1)?;
+        planned.push(self.delay_move(DelayMove {
             at,
             state,
             choice: ProductAction::TerminalStutter,
@@ -1066,10 +1107,11 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             elapsed_ticks: 0,
             planned: &[],
             omit_unchanged: false,
-        })?])
+        })?);
+        Ok(planned)
     }
 
-    #[implements("FR-877-AC-16", "FR-877-AC-17")]
+    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-204-AC-45")]
     pub(super) fn source_restart(
         &mut self,
         at: usize,
@@ -1095,6 +1137,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             omit_unchanged: false,
         })?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
+        Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
         planned.push(moved);
         Ok(())
     }
@@ -1441,6 +1484,21 @@ mod source_admission_tests {
         assert_eq!(admitted.fresh, legacy.fresh);
         assert_eq!(admitted.ticks, legacy.ticks);
         assert_eq!(admitted.divergent, legacy.divergent);
+        assert_eq!(admitted.choices.len(), legacy.choices.len());
+        for (paid, original) in admitted.choices.iter().zip(&legacy.choices) {
+            assert_eq!(
+                paid.len(),
+                original.len(),
+                "grouping order survives requested-layout admission"
+            );
+            for (paid, original) in paid.iter().zip(original) {
+                assert!(super::super::same_action(&paid.action, &original.action));
+                assert_eq!(
+                    paid.edges, original.edges,
+                    "exact positive draw probabilities are unchanged"
+                );
+            }
+        }
         assert!(
             !admitted.divergent.is_empty(),
             "the actual pulse source diverges"

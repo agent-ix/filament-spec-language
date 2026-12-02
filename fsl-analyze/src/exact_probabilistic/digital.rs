@@ -2595,6 +2595,13 @@ struct Trajectory {
     forever: bool,
 }
 
+/// Existing requested-layout and failure callbacks shared by heterogeneous
+/// source vectors. This is a borrowed view of the original owner callbacks.
+type SourceCapacity<'a, E> = Option<(
+    &'a mut dyn FnMut(Option<usize>) -> Result<(), E>,
+    &'a mut dyn FnMut(ModelKeyError) -> E,
+)>;
+
 struct Builder<'r, 'a, 'c> {
     claim: &'c CheckedProbabilisticClaim,
     system: &'r ModelSystem<'a>,
@@ -3304,6 +3311,82 @@ impl<'c> Builder<'_, '_, 'c> {
         admission
             .reserve_storage(bytes)
             .map_err(|_| Self::admission_denied(&mut admission))
+    }
+
+    /// Extend the existing source buffer owner to requested-layout growth.
+    /// Old allocations remain consumed in the original prefix. Geometric
+    /// requests follow the existing bounded model-key writer's policy;
+    /// allocator-provided excess is not an exact physical-storage guarantee.
+    #[implements("FR-204-AC-45")]
+    fn reserve_source_capacity<T>(
+        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        values: &mut Vec<T>,
+        additional: usize,
+    ) -> Step<()> {
+        let Some(admission) = admission else {
+            return Ok(());
+        };
+        {
+            let mut admission = admission.borrow_mut();
+            admission
+                .work(1)
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+        }
+        let mut reserve = |bytes: Option<usize>| -> Step<()> {
+            let mut admission = admission.borrow_mut();
+            let bytes = bytes
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or_else(|| {
+                    Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow))
+                })?;
+            admission
+                .work(bytes)
+                .map_err(|_| Self::admission_denied(&mut admission))?;
+            admission
+                .reserve_storage(bytes)
+                .map_err(|_| Self::admission_denied(&mut admission))
+        };
+        Self::reserve_source_capacity_with(
+            values,
+            additional,
+            &mut Some((&mut reserve, &mut |error| {
+                Self::admission_error(admission.borrow_mut().refusal(error))
+            })),
+        )
+    }
+
+    /// The same requested-layout operation for the existing heterogeneous
+    /// choices callback owner. `None` retains its unqualified Vec operations.
+    #[implements("FR-204-AC-45")]
+    fn reserve_source_capacity_with<T, E>(
+        values: &mut Vec<T>,
+        additional: usize,
+        capacity: &mut SourceCapacity<'_, E>,
+    ) -> Result<(), E> {
+        let Some((reserve, failure)) = capacity.as_mut() else {
+            return Ok(());
+        };
+        let Some(needed) = values.len().checked_add(additional) else {
+            reserve(None)?;
+            return Err(failure(ModelKeyError::SizeOverflow));
+        };
+        if needed > values.capacity() {
+            let target = values
+                .capacity()
+                .checked_mul(2)
+                .map_or(needed, |doubled| needed.max(doubled));
+            let bytes = target.checked_mul(std::mem::size_of::<T>());
+            reserve(bytes)?;
+            let bytes = bytes.ok_or_else(|| failure(ModelKeyError::SizeOverflow))?;
+            values
+                .try_reserve_exact(target - values.len())
+                .map_err(|_| {
+                    failure(ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    ))
+                })?;
+        }
+        Ok(())
     }
 
     #[implements("FR-204-AC-45")]
@@ -5304,6 +5387,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     trace_step: None,
                 };
                 let id = self.intern(target, None, None, at)?;
+                Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut starts, 1)?;
                 starts.push((at, self.bindings[binding].instance.clone(), ProbStateId(id)));
             }
         }
@@ -5314,6 +5398,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(starts)
     }
 
+    #[implements("FR-204-AC-45")]
     fn intern(
         &mut self,
         target: Target,
@@ -5341,6 +5426,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .as_ref()
                 .is_some_and(|residual| residual.decided().is_some())
             || target.state.tail == Tail::IdleEntry;
+        Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.nodes, 1)?;
         self.pending_keys.remove(&target.key);
         self.index.insert(target.key.clone(), id);
         self.nodes.push(Node {
@@ -5726,6 +5812,11 @@ impl<'c> Builder<'_, '_, 'c> {
                 Tail::IdleReady | Tail::IdleDelayed
             )
         {
+            Self::reserve_source_capacity(
+                self.caller_admission.as_ref(),
+                &mut self.time_locked,
+                1,
+            )?;
             self.time_locked.push(at);
         }
         for edge in planned {
@@ -5758,6 +5849,11 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             if self.nodes.len() >= self.max_states && !self.index.contains_key(&edge.target.key) {
                 self.partial = true;
+                Self::reserve_source_capacity(
+                    self.caller_admission.as_ref(),
+                    &mut self.omitted,
+                    1,
+                )?;
                 self.omitted.push((
                     at,
                     super::build::OmittedEdge {
@@ -5783,9 +5879,15 @@ impl<'c> Builder<'_, '_, 'c> {
                 && edge.target.truths.first() == Some(&true)
                 && (edge.action.is_some() || matches!(edge.choice, ProductAction::IdleObserve))
             {
+                Self::reserve_source_capacity(
+                    self.caller_admission.as_ref(),
+                    &mut self.observed_goals,
+                    1,
+                )?;
                 self.observed_goals.push(self.edges.len());
             }
             let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.edges, 1)?;
             self.edges.push(ProbEdge {
                 from: ProbStateId(at),
                 choice: edge.choice,
@@ -5796,6 +5898,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 elapsed,
                 rewards,
             });
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut self.zero_delay, 1)?;
             self.zero_delay.push(zero_delay);
         }
         self.pending_keys.clear();
@@ -5822,6 +5925,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 |_| false,
             )?;
             super::observe_edge_construction();
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::PostState(Box::new(target.key.clone())),
                 action: None,
@@ -5869,6 +5973,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     .any(|edge| matches!(edge.choice, ProductAction::EnterIdleTail))
             {
                 let entry = self.enter_idle_tail(at, &state, &planned)?;
+                Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
                 planned.push(entry);
             }
             if !planned.is_empty() {
@@ -6002,6 +6107,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The delay and observation moves every running state offers.
     #[implements("FR-877-AC-10", "FR-877-AC-12", "FR-877-AC-15", "FR-877-AC-17")]
+    #[implements("FR-204-AC-45")]
     fn running_delays(
         &mut self,
         at: usize,
@@ -6022,6 +6128,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 // No supported given draw races here. A bounded continuation
                 // is a source lock; a legal unbounded idle is a source summary.
                 if self.source_mode && unbounded && self.unit_delay(local, state)?.is_some() {
+                    Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                     planned.push(self.delay_move(DelayMove {
                         at,
                         state,
@@ -6036,6 +6143,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 }
             } else if self.subdivisions == 1 {
                 if let Some(delayed) = self.unit_delay(local, state)? {
+                    Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                     planned.push(self.delay_move(DelayMove {
                         at,
                         state,
@@ -6053,6 +6161,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             if unbounded && !self.source_mode {
                 let entry = self.enter_idle_tail(at, state, planned)?;
+                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6062,6 +6171,7 @@ impl<'c> Builder<'_, '_, 'c> {
             self.region_delay(at, state, local, planned)?;
             if local.quiescent {
                 let entry = self.enter_idle_tail(at, state, planned)?;
+                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6081,6 +6191,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             if local.quiescent {
                 let entry = self.enter_idle_tail(at, state, planned)?;
+                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6100,6 +6211,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     omit_unchanged: true,
                 })?;
                 if unit.target.key != self.nodes[at].key {
+                    Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                     planned.push(unit);
                 }
             } else {
@@ -6113,6 +6225,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 )?;
             }
             if local.quiescent {
+                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(self.delay_move(DelayMove {
                     at,
                     state,
@@ -6251,6 +6364,7 @@ impl<'c> Builder<'_, '_, 'c> {
             omit_unchanged: !unbounded,
         })?;
         if unbounded || moved.target.key != self.nodes[at].key {
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
             planned.push(moved);
         }
         Ok(())
@@ -6460,6 +6574,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-204-AC-45")]
     fn idle_moves(&mut self, at: usize, state: &DState) -> Step<Vec<Planned>> {
         let local = self.local(&state.model)?;
         let mut planned = Vec::new();
@@ -6484,6 +6599,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 planned: &planned,
                 omit_unchanged: false,
             })?;
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
             planned.push(delay);
         }
         if state.tail == Tail::IdleDelayed {
@@ -6501,6 +6617,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let landed = [state.model.clone()];
             let target = self.arrive(at, reached, 0, &landed, Some(&taken), &planned, |_| false)?;
             super::observe_edge_construction();
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::IdleObserve,
                 action: None,
@@ -6518,6 +6635,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Over every scheduler: the delays and each enabled identity's draws.
+    #[implements("FR-204-AC-45")]
     fn scheduler_moves(
         &mut self,
         at: usize,
@@ -6532,6 +6650,11 @@ impl<'c> Builder<'_, '_, 'c> {
             self.tie_picks(at, state, &enabled, &mut planned)?;
         }
         if planned.is_empty() {
+            Self::reserve_source_capacity(
+                self.caller_admission.as_ref(),
+                &mut self.time_locked,
+                1,
+            )?;
             self.time_locked.push(at);
         }
         self.decisions = true;
@@ -6979,6 +7102,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     continue;
                 }
                 super::observe_edge_construction();
+                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(Planned {
                     choice: ProductAction::Identity(self.copy_schedule(&action.identity)?),
                     action: Some(self.copy_schedule(&action.identity)?),
@@ -7074,6 +7198,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 trace_step: None,
             };
             super::observe_edge_construction();
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::Identity(self.copy_schedule(&action.identity)?),
                 action: Some(self.copy_schedule(&action.identity)?),
