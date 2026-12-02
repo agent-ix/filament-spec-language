@@ -43,7 +43,7 @@ pub(super) struct Budget<'a> {
 }
 
 impl Budget<'_> {
-    fn work(&mut self, count: usize) -> Result<(), Error> {
+    pub(super) fn work(&mut self, count: usize) -> Result<(), Error> {
         charge_work(
             self.meter,
             self.cancel,
@@ -51,20 +51,85 @@ impl Budget<'_> {
         )
     }
 
-    fn retain(&mut self, bytes: usize) -> Result<(), Error> {
+    pub(super) fn retain(&mut self, bytes: usize) -> Result<(), Error> {
         self.work(0)?;
         reserve_storage(self.storage, bytes, self.limits)
     }
 
-    fn scalar(&mut self, value: &Rational) -> Result<(), Error> {
+    pub(super) fn scalar(&mut self, value: &Rational) -> Result<(), Error> {
         self.work(1)?;
         check_scalar(value, self.limits)
     }
 
-    fn calculate(&mut self, operation: RationalArithmetic<'_>) -> Result<Rational, Error> {
+    pub(super) fn calculate(
+        &mut self,
+        operation: RationalArithmetic<'_>,
+    ) -> Result<Rational, Error> {
         let value = arithmetic(operation, self.meter, self.cancel)?;
         check_scalar(&value, self.limits)?;
         Ok(value)
+    }
+
+    pub(super) fn compare(
+        &mut self,
+        left: &Rational,
+        right: &Rational,
+    ) -> Result<std::cmp::Ordering, Error> {
+        use crate::probability_certificate::document::measure::ordered;
+        use filament_exact::OrderingOperator;
+        if ordered(OrderingOperator::Less, left, right, self.meter, self.cancel)? {
+            return Ok(std::cmp::Ordering::Less);
+        }
+        if ordered(
+            OrderingOperator::Greater,
+            left,
+            right,
+            self.meter,
+            self.cancel,
+        )? {
+            return Ok(std::cmp::Ordering::Greater);
+        }
+        Ok(std::cmp::Ordering::Equal)
+    }
+
+    pub(super) fn copy(&mut self, value: &Rational) -> Result<Rational, Error> {
+        self.scalar(value)?;
+        let limbs = value
+            .numerator()
+            .magnitude_bits()
+            .div_ceil(64)
+            .saturating_add(value.denominator().magnitude_bits().div_ceil(64));
+        self.retain(
+            std::mem::size_of::<Rational>().saturating_add(
+                usize::try_from(limbs)
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(8),
+            ),
+        )?;
+        self.calculate(RationalArithmetic::Multiply(value, &one()))
+    }
+
+    pub(super) fn push<T>(&mut self, out: &mut Vec<T>, value: T) -> Result<(), Error> {
+        self.work(1)?;
+        if out.len() == out.capacity() {
+            let capacity = out
+                .capacity()
+                .checked_mul(2)
+                .ok_or(Error::KeySizeOverflow)?
+                .max(1);
+            let bytes = capacity
+                .checked_mul(std::mem::size_of::<T>())
+                .ok_or(Error::KeySizeOverflow)?;
+            self.retain(bytes)?;
+            out.try_reserve_exact(capacity.saturating_sub(out.len()))
+                .map_err(|_| {
+                    Error::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: bytes,
+                    })
+                })?;
+        }
+        out.push(value);
+        Ok(())
     }
 }
 
@@ -89,7 +154,13 @@ fn one() -> Rational {
 /// Resource and cancellation failures retain their original typed error.
 /// Values must satisfy the selected Bellman equality over *all* closure actions;
 /// the scan derives tightness itself and never accepts a supplied tight label.
-#[implements("FR-198-AC-12", "FR-198-AC-15", "FR-922-AC-16")]
+#[implements(
+    "FR-198-AC-12",
+    "FR-198-AC-15",
+    "FR-922-AC-16",
+    "FR-921-AC-37",
+    "FR-921-AC-29"
+)]
 pub(super) fn analyze(
     roots: &[Root],
     initial: usize,
@@ -118,7 +189,9 @@ pub(super) fn analyze(
         cursor += 1;
         let root = &roots[source];
         budget.scalar(&values[source])?;
-        if values[source] < zero() || (root.goal && values[source] != zero()) {
+        if budget.compare(&values[source], &zero())?.is_lt()
+            || (root.goal && values[source] != zero())
+        {
             return Ok(None);
         }
         if root.goal {
@@ -132,8 +205,8 @@ pub(super) fn analyze(
             budget.work(1)?;
             budget.scalar(&action.lower)?;
             budget.scalar(&action.upper)?;
-            if action.lower <= zero()
-                || action.upper < action.lower
+            if !budget.compare(&action.lower, &zero())?.is_gt()
+                || budget.compare(&action.upper, &action.lower)?.is_lt()
                 || (action.lower == action.upper
                     && !(action.lower_included && action.upper_included))
                 || action.successors.is_empty()
@@ -144,11 +217,18 @@ pub(super) fn analyze(
             for (target, probability) in &action.successors {
                 budget.work(1)?;
                 budget.scalar(probability)?;
-                if roots.get(*target).is_none() || probability <= &zero() || probability > &one() {
+                if roots.get(*target).is_none()
+                    || !budget.compare(probability, &zero())?.is_gt()
+                    || budget.compare(probability, &one())?.is_gt()
+                {
                     return Ok(None);
                 }
                 total = budget.calculate(RationalArithmetic::Add(&total, probability))?;
-                if least.is_none_or(|old| probability < old) {
+                let is_least = match least {
+                    None => true,
+                    Some(old) => budget.compare(probability, old)?.is_lt(),
+                };
+                if is_least {
                     least = Some(probability);
                 }
                 if !reachable[*target] {
@@ -270,7 +350,8 @@ fn attainment(
                     closed &= retained[*target];
                 }
                 let cost = budget.calculate(RationalArithmetic::Add(delay, &expected))?;
-                if (maximum && cost > values[source]) || (!maximum && cost < values[source]) {
+                let order = budget.compare(&cost, &values[source])?;
+                if (maximum && order.is_gt()) || (!maximum && order.is_lt()) {
                     return Err(Error::ObjectiveMismatch);
                 }
                 if cost == values[source] {

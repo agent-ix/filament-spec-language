@@ -38,6 +38,7 @@ pub(crate) fn timed_measure_objective(
     digital::timed_measure_objective(system, claim)
 }
 mod fair;
+mod fair_elapsed;
 mod fair_interval;
 mod finite_horizon;
 pub mod manifest;
