@@ -217,6 +217,9 @@ fn replay_probabilistic<R: PlanRules>(
         let actions = distribution::common_actions(system, &scenarios, &cancel).map_err(
             |error| match error {
                 distribution::AdvanceError::Expansion(stop) => native_failure(system, stop),
+                distribution::AdvanceError::FamilyIncomplete(cause) => {
+                    PlanSearchError::RuleStopped(super::RuleStop::FamilyIncomplete(cause))
+                }
                 distribution::AdvanceError::Undecided { .. } => rejected(),
                 distribution::AdvanceError::StateKey => PlanSearchError::StateKey,
             },
@@ -233,6 +236,9 @@ fn replay_probabilistic<R: PlanRules>(
         )
         .map_err(|error| match error {
             distribution::AdvanceError::Expansion(stop) => native_failure(system, stop),
+            distribution::AdvanceError::FamilyIncomplete(cause) => {
+                PlanSearchError::RuleStopped(super::RuleStop::FamilyIncomplete(cause))
+            }
             distribution::AdvanceError::Undecided { .. } => rejected(),
             distribution::AdvanceError::StateKey => PlanSearchError::StateKey,
         })?

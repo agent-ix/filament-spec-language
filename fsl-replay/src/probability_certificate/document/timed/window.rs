@@ -1318,6 +1318,7 @@ fn induced_chain(
         return Ok(None);
     }
     Ok(Some(CheckerGraph {
+        initial_states: graph.initial_states.clone(),
         initial: graph.initial.clone(),
         states,
         scheduler_actions: BTreeMap::new(),
@@ -1938,6 +1939,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         false,
         None,
         &mut storage,
+        None,
     )?;
     if document.identity != witness.item {
         return Err(Error::Refused);
@@ -2529,6 +2531,7 @@ mod tests {
     fn graph_of(states: Vec<FixtureState>) -> CheckerGraph {
         let initial = states[0].0.clone();
         CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states: states
                 .into_iter()

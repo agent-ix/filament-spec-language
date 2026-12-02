@@ -802,6 +802,17 @@ struct WireValue<S = String, V = WireRational> {
     value: V,
 }
 #[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WireExpectedValue {
+    Rational(WireRational),
+    PositiveInfinity(WirePositiveInfinity),
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WirePositiveInfinity {
+    positive_infinity: bool,
+}
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireRank<S = String, R = u64> {
     state: S,
@@ -938,7 +949,7 @@ struct WireDocument {
     kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conditional: Option<ProbabilityConditional>,
-    values: Vec<WireValue>,
+    values: Vec<WireValue<String, WireExpectedValue>>,
     ranking: Vec<WireRank>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<Vec<WirePolicy>>,
@@ -1420,7 +1431,7 @@ fn read_document(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
-    read_document_profile(bytes, limits, cancel, meter, false, None, &mut 0)
+    read_document_profile(bytes, limits, cancel, meter, false, None, &mut 0, None)
 }
 
 /// Cancellation-aware working-byte budget for the canonical reader.
@@ -1459,9 +1470,18 @@ fn read_document_profile(
     cyclic_mdp: bool,
     fairness: Option<&mut Vec<fairness::Record>>,
     storage: &mut u64,
+    positive_infinity_values: Option<&mut Vec<ProbabilityProductKey>>,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
     read_document_profile_in_role(
-        bytes, limits, cancel, meter, cyclic_mdp, fairness, storage, false,
+        bytes,
+        limits,
+        cancel,
+        meter,
+        cyclic_mdp,
+        fairness,
+        storage,
+        positive_infinity_values,
+        false,
     )
 }
 
@@ -1476,6 +1496,7 @@ fn read_document_profile_in_role(
     cyclic_mdp: bool,
     fairness: Option<&mut Vec<fairness::Record>>,
     storage: &mut u64,
+    positive_infinity_values: Option<&mut Vec<ProbabilityProductKey>>,
     general_activation: bool,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
     let allow_fair = fairness.is_some();
@@ -1872,37 +1893,67 @@ fn read_document_profile_in_role(
         return Err(ProbabilityDocumentError::Malformed);
     }
     let mut values = Vec::new();
+    let mut infinity_keys = Vec::new();
     for row in wire.values {
         poll(cancel)?;
-        values.push(ExactProbabilityValue {
-            state: activation::decode_profile_key(
-                &row.state,
-                limits,
-                cancel,
-                meter,
-                storage,
-                general_activation,
-            )?,
-            value: if signed_unit_profile {
-                signed_unit_ratio(row.value, limits.scalar_bits, meter, cancel)?
-            } else {
-                reward_ratio(
-                    row.value,
-                    limits.scalar_bits,
-                    reward_profile || extended_timed_value_profile,
-                    meter,
-                    cancel,
-                )?
-            },
-        });
+        let state = activation::decode_profile_key(
+            &row.state,
+            limits,
+            cancel,
+            meter,
+            storage,
+            general_activation,
+        )?;
+        match row.value {
+            WireExpectedValue::Rational(value) => values.push(ExactProbabilityValue {
+                state,
+                value: if signed_unit_profile {
+                    signed_unit_ratio(value, limits.scalar_bits, meter, cancel)?
+                } else {
+                    reward_ratio(
+                        value,
+                        limits.scalar_bits,
+                        reward_profile || extended_timed_value_profile,
+                        meter,
+                        cancel,
+                    )?
+                },
+            }),
+            WireExpectedValue::PositiveInfinity(marker)
+                if !general_activation
+                    && marker.positive_infinity
+                    && wire.kind == "exact"
+                    && reward_profile
+                    && matches!(
+                        wire.objective.profile.as_str(),
+                        REWARD_PROFILE | CYCLIC_REWARD_PROFILE | CYCLIC_MDP_REWARD_PROFILE
+                    ) =>
+            {
+                infinity_keys.push(state);
+            }
+            WireExpectedValue::PositiveInfinity(_) => {
+                return Err(ProbabilityDocumentError::MalformedMember("values"));
+            }
+        }
     }
-    ordered(values.iter().map(|row| row.state.clone())).map_err(|error| {
+    let mut value_keys = values
+        .iter()
+        .map(|row| row.state.clone())
+        .chain(infinity_keys.iter().cloned())
+        .collect::<Vec<_>>();
+    value_keys.sort();
+    ordered(value_keys.into_iter()).map_err(|error| {
         if cyclic_mdp {
             ProbabilityDocumentError::MalformedMember("values")
         } else {
             error
         }
     })?;
+    if let Some(rows) = positive_infinity_values {
+        *rows = infinity_keys;
+    } else if !infinity_keys.is_empty() {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
     let mut ranking = Vec::new();
     for row in wire.ranking {
         poll(cancel)?;
@@ -2001,7 +2052,7 @@ pub fn write_fair_probability_certificate(
         return Err(ProbabilityDocumentError::Malformed);
     }
     fairness::admit_encoding(fairness, limits, cancel)?;
-    writer::encode_fair_profile(document, limits, cancel, false, false, fairness)
+    writer::encode_fair_profile(document, limits, cancel, false, false, fairness, &[])
 }
 
 type SubjectGraph = (
@@ -2068,9 +2119,13 @@ fn subject_graph_with_identity(
     if allow_fair {
         fairness::admit(claim)?;
     }
-    let binding = claim_binding(system, claim)?;
+    let bindings = claim_bindings(system, claim)?;
+    let references = bindings
+        .iter()
+        .map(|binding| binding.reference.clone())
+        .collect::<Vec<_>>();
     let mut issue = None;
-    let reference = binding.as_ref().map(|bound| &bound.reference);
+    let reference = references.first();
     let workload = claim_workload(system, claim)?;
     if allow_fair {
         // The finite-prefix fairness rule presumes an admitted Markov subject.
@@ -2096,12 +2151,12 @@ fn subject_graph_with_identity(
             {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
-            let result = super::reward::enumerate(
+            let result = super::reward::enumerate_bindings(
                 system,
                 claim,
                 name,
                 until,
-                reference,
+                &references,
                 workload,
                 limits,
                 cancel,
@@ -2181,7 +2236,15 @@ fn subject_graph_with_identity(
         } if cyclic_dtmc => (
             bound,
             super::cyclic::enumerate(
-                system, predicate, reference, workload, limits, cancel, identity, meter, storage,
+                system,
+                predicate,
+                &references,
+                workload,
+                limits,
+                cancel,
+                identity,
+                meter,
+                storage,
                 expand,
             )
             .map(|(graph, ranks)| (graph, Some(ranks))),
@@ -2192,10 +2255,10 @@ fn subject_graph_with_identity(
         } => (bound, {
             if allow_fair {
                 let states = super::cyclic::CapturedStates::default();
-                let graph = super::cyclic::enumerate_graph_capturing(
+                let graph = super::cyclic::enumerate_graph_expanding_bindings(
                     system,
                     Some(predicate),
-                    reference,
+                    &references,
                     workload,
                     limits,
                     cancel,
@@ -2205,14 +2268,15 @@ fn subject_graph_with_identity(
                     true,
                     true,
                     Some(&states),
+                    None,
                 )?;
                 captured = Some(states);
                 Ok((graph, None))
             } else {
-                super::cyclic::enumerate_graph_expanding(
+                super::cyclic::enumerate_graph_expanding_bindings(
                     system,
                     Some(predicate),
-                    reference,
+                    &references,
                     workload,
                     limits,
                     cancel,
@@ -2721,6 +2785,7 @@ fn check_document_bytes(
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Intake)?;
     let mut fairness_records = Vec::new();
+    let mut positive_infinity_values = Vec::new();
     let mut storage = 0;
     let document = match read_document_profile(
         bytes,
@@ -2730,6 +2795,7 @@ fn check_document_bytes(
         false,
         Some(&mut fairness_records),
         &mut storage,
+        Some(&mut positive_infinity_values),
     ) {
         Ok(document) => document,
         Err(error) => return document_admission_error(error),
@@ -2856,6 +2922,24 @@ fn check_document_bytes(
     let relation = offer.relation();
     if relation.misplaced(&bound) {
         return Ok(misplaced_kind());
+    }
+    if bound_side.is_none()
+        && reward.is_some()
+        && matches!(claim.form, ProbForm::ExpectedReward { .. })
+    {
+        return check_dtmc_expected_reward_exact(
+            &graph,
+            objective,
+            &bound,
+            reward.as_ref().ok_or(ProbabilityDocumentError::Malformed)?,
+            &document.values,
+            &positive_infinity_values,
+            bytes,
+            limits,
+            cancel,
+            &mut meter,
+            &control,
+        );
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
     let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
@@ -3147,6 +3231,235 @@ fn action_sum(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+fn check_dtmc_expected_reward_exact(
+    graph: &CheckerGraph,
+    objective: ProbabilityObjective,
+    bound: &Bound,
+    reward: &super::reward::RewardGraph,
+    finite_rows: &[ExactProbabilityValue],
+    infinity_rows: &[ProbabilityProductKey],
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    control: &super::reward::RewardControl<'_>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let keys = graph.states.keys().cloned().collect::<Vec<_>>();
+    let indices = keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| (key.clone(), index))
+        .collect::<BTreeMap<_, _>>();
+    let mut edges = vec![Vec::new(); keys.len()];
+    let mut reverse = vec![Vec::new(); keys.len()];
+    let mut positive_reward_in_closed_states = vec![false; keys.len()];
+    for (source, key) in keys.iter().enumerate() {
+        super::reward::visit(cancel, meter)?;
+        let state = graph
+            .states
+            .get(key)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        if state.choices.len() > 1 {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        if let Some(choice) = state.choices.first() {
+            for (edge_index, edge) in choice.iter().enumerate() {
+                super::reward::visit(cancel, meter)?;
+                if edge.probability <= rational(0) {
+                    continue;
+                }
+                let target = *indices
+                    .get(&edge.target)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                edges[source].push(target);
+                reverse[target].push(source);
+                let cost = reward
+                    .costs
+                    .get(key)
+                    .and_then(|choices| choices.first())
+                    .and_then(|costs| costs.get(edge_index))
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                positive_reward_in_closed_states[source] |= cost > &rational(0);
+            }
+        }
+    }
+    let mut tick = |_| super::reward::visit(cancel, meter);
+    let (_, components, closed) = bottom_components(&edges, &reverse, &mut tick)?;
+    let mut infinite = BTreeSet::new();
+    for (component_index, component) in components.iter().enumerate() {
+        if closed[component_index]
+            && component
+                .iter()
+                .any(|state| positive_reward_in_closed_states[*state])
+        {
+            for state in component {
+                if graph
+                    .states
+                    .get(&keys[*state])
+                    .is_some_and(|state| state.terminal != Some(true))
+                {
+                    infinite.insert(keys[*state].clone());
+                }
+            }
+        }
+    }
+    let mut pending = infinite.iter().cloned().collect::<VecDeque<_>>();
+    while let Some(target) = pending.pop_front() {
+        super::reward::visit(cancel, meter)?;
+        let target_index = *indices
+            .get(&target)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        for predecessor in &reverse[target_index] {
+            let key = keys[*predecessor].clone();
+            if graph
+                .states
+                .get(&key)
+                .is_some_and(|state| state.terminal != Some(true))
+                && infinite.insert(key.clone())
+            {
+                pending.push_back(key);
+            }
+        }
+    }
+    let markers = infinity_rows.iter().cloned().collect::<BTreeSet<_>>();
+    let mut values = BTreeMap::new();
+    for row in finite_rows {
+        super::reward::visit(cancel, meter)?;
+        let graph_contains = graph.states.contains_key(&row.state);
+        let negative = row.value < rational(0);
+        let duplicate = values.contains_key(&row.state);
+        if !graph_contains || negative || duplicate {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+        values.insert(row.state.clone(), row.value.clone());
+        check_scalar(&row.value, limits)?;
+    }
+    for key in &keys {
+        super::reward::visit(cancel, meter)?;
+        if infinite.contains(key) != markers.contains(key) {
+            return Ok(rejected(
+                ProbabilityCertificateRule::InequalityFails,
+                key.clone(),
+            ));
+        }
+        if !infinite.contains(key) && !values.contains_key(key) {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+    }
+    if markers.iter().any(|key| !graph.states.contains_key(key))
+        || values.len().saturating_add(markers.len()) != graph.states.len()
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+
+    for (key, state) in &graph.states {
+        control.phase(super::reward::RewardProbabilityPhase::Arithmetic)?;
+        super::reward::visit(cancel, meter)?;
+        if infinite.contains(key) {
+            continue;
+        }
+        let offered = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        let expected = if state.terminal == Some(true) {
+            rational(0)
+        } else {
+            let choice = state
+                .choices
+                .first()
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let mut sum = rational(0);
+            for (edge_index, edge) in choice.iter().enumerate() {
+                super::reward::visit(cancel, meter)?;
+                if edge.probability == rational(0) {
+                    continue;
+                }
+                if infinite.contains(&edge.target) {
+                    return Ok(rejected(
+                        ProbabilityCertificateRule::InequalityFails,
+                        key.clone(),
+                    ));
+                }
+                let continuation = values
+                    .get(&edge.target)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                let cost = reward
+                    .costs
+                    .get(key)
+                    .and_then(|choices| choices.first())
+                    .and_then(|costs| costs.get(edge_index))
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                sum = arithmetic(
+                    filament_exact::RationalArithmetic::Add(
+                        &sum,
+                        &edge.probability.mul(&cost.add(continuation)),
+                    ),
+                    meter,
+                    cancel,
+                )?;
+            }
+            sum
+        };
+        if offered != &expected {
+            return Ok(rejected(
+                ProbabilityCertificateRule::InequalityFails,
+                key.clone(),
+            ));
+        }
+    }
+    let mut selected_root: Option<(ProbabilityProductKey, bool, Rational)> = None;
+    for root in &graph.initial_states {
+        let value = values.get(root).cloned().unwrap_or_else(|| rational(0));
+        let is_infinite = infinite.contains(root);
+        selected_root = Some(match selected_root {
+            None => (root.clone(), is_infinite, value),
+            Some((previous_root, previous_infinite, previous)) => {
+                let take = match objective {
+                    ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
+                        (!is_infinite && previous_infinite)
+                            || (is_infinite == previous_infinite && value < previous)
+                    }
+                    ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
+                        (is_infinite && !previous_infinite)
+                            || (is_infinite == previous_infinite && value > previous)
+                    }
+                    ProbabilityObjective::Workload => {
+                        return Err(ProbabilityDocumentError::Unsupported)
+                    }
+                };
+                if take {
+                    (root.clone(), is_infinite, value)
+                } else {
+                    (previous_root, previous_infinite, previous)
+                }
+            }
+        });
+    }
+    let (root, is_infinite, value) = selected_root.ok_or(ProbabilityDocumentError::Malformed)?;
+    let meets = if is_infinite {
+        matches!(bound, Bound::AtLeast(_))
+    } else {
+        match bound {
+            Bound::AtLeast(threshold) => value >= *threshold,
+            Bound::AtMost(threshold) => value <= *threshold,
+        }
+    };
+    if !meets {
+        return Ok(rejected(ProbabilityCertificateRule::ThresholdMissed, root));
+    }
+    if is_infinite {
+        return Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(
+            ProbabilityValueFreeAcceptance {
+                document: bytes.into(),
+                side: match bound {
+                    Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
+                    Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
+                },
+            },
+        ));
+    }
+    check_threshold_at(&root, &values, bound, true, limits, cancel)
+}
+
 fn check_document_equalities(
     graph: &CheckerGraph,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
@@ -3234,8 +3547,19 @@ fn check_threshold(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_threshold_at(&graph.initial, values, bound, check_bound, limits, cancel)
+}
+
+pub(super) fn check_threshold_at(
+    initial_key: &ProbabilityProductKey,
+    values: &BTreeMap<ProbabilityProductKey, Rational>,
+    bound: &Bound,
+    check_bound: bool,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let initial = values
-        .get(&graph.initial)
+        .get(initial_key)
         .ok_or(ProbabilityDocumentError::Malformed)?;
     let threshold = match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value,
@@ -3249,7 +3573,7 @@ fn check_threshold(
     if !meets {
         return Ok(rejected(
             ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial.clone(),
+            initial_key.clone(),
         ));
     }
     poll(cancel)?;
@@ -4054,6 +4378,7 @@ mod tests {
         let root = fixture_key(0);
         let target = fixture_key(1);
         let graph = CheckerGraph {
+            initial_states: vec![root.clone()],
             initial: root.clone(),
             actions_by_state: None,
             states: BTreeMap::from([

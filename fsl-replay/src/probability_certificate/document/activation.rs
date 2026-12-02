@@ -69,8 +69,9 @@ pub(in crate::probability_certificate) fn read_general_activation_with_budget(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
-    let document =
-        read_document_profile_in_role(bytes, limits, cancel, meter, false, None, storage, true)?;
+    let document = read_document_profile_in_role(
+        bytes, limits, cancel, meter, false, None, storage, None, true,
+    )?;
     shape(&document)?;
     Ok(document)
 }

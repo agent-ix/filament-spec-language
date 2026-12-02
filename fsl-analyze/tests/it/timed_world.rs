@@ -353,7 +353,7 @@ pub(crate) struct World {
     pub(crate) package: CheckedPackage,
     packages: fsl_semantics::model::intake::PackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initial: DocumentRef,
+    initials: Vec<DocumentRef>,
     keys: Vec<String>,
     /// The package identity the world's model and population are in.
     identity: String,
@@ -722,10 +722,10 @@ fn world_built_in_with_protocol_selection_and_source(
                 .expect("a document names itself"),
             bytes,
         )]),
-        initial: DocumentRef {
+        initials: vec![DocumentRef {
             authority: "test".to_owned(),
             identity: "s0".to_owned(),
-        },
+        }],
         keys: keys.iter().map(|key| (*key).to_owned()).collect(),
         identity: package.to_owned(),
         document: documents[0].to_vec(),
@@ -747,6 +747,38 @@ pub(crate) const METER: ScalarLimits = ScalarLimits {
 };
 
 impl World {
+    /// Replace the one initial snapshot with distinct timed model initials.
+    /// Each tuple is `(phase, inflight, late, retried)` for every object.
+    pub(crate) fn with_initial_states(mut self, states: &[(i64, bool, bool, bool)]) -> Self {
+        let mut base: Json = serde_json::from_slice(
+            self.snapshots
+                .values()
+                .next()
+                .expect("the world has an initial snapshot"),
+        )
+        .expect("the initial snapshot is JSON");
+        self.snapshots.clear();
+        self.initials.clear();
+        for (index, &(phase, inflight, late, retried)) in states.iter().enumerate() {
+            base["identity"]["identity"] = json!(format!("s{index}"));
+            for object in base["populations"][0]["objects"]
+                .as_array_mut()
+                .expect("snapshot objects")
+            {
+                object["fields"]["phase"] = json!({"integer": phase.to_string()});
+                object["fields"]["inflight"] = json!({"boolean": inflight});
+                object["fields"]["late"] = json!({"boolean": late});
+                object["fields"]["retried"] = json!({"boolean": retried});
+            }
+            let bytes = base.to_string().into_bytes();
+            let reference = fsl_semantics::model::observation::document_reference(&bytes)
+                .expect("each snapshot names itself");
+            self.snapshots.insert(reference.clone(), bytes);
+            self.initials.push(reference);
+        }
+        self
+    }
+
     /// The reference of the object `key` of the world's `Call` type.
     pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
         let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
@@ -807,7 +839,7 @@ impl World {
             packages: &self.packages,
             normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
-            initial: vec![self.initial.clone()],
+            initial: self.initials.clone(),
             universes: vec![PopulationUniverse {
                 population: DeclarationKey {
                     package: self.identity.clone(),

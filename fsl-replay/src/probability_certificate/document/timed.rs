@@ -79,6 +79,7 @@ pub(super) fn check(
         false,
         Some(&mut fairness_records),
         &mut storage,
+        None,
     )?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -431,6 +432,7 @@ pub(super) fn check_window_from_activation(
         false,
         Some(&mut fairness_records),
         &mut storage,
+        None,
     )?;
     if &document.identity != item || !fairness_records.is_empty() {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -734,8 +736,16 @@ pub(super) fn check_chain_refutation(
     }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
-    let document =
-        read_document_profile(bytes, limits, cancel, &mut meter, false, None, &mut storage)?;
+    let document = read_document_profile(
+        bytes,
+        limits,
+        cancel,
+        &mut meter,
+        false,
+        None,
+        &mut storage,
+        None,
+    )?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
@@ -2030,6 +2040,7 @@ fn enumerate_region_mean_time(
     }
     Ok(MeanTimeGraph {
         graph: CheckerGraph {
+            initial_states: vec![first_key.clone()],
             initial: first_key,
             states,
             scheduler_actions,
@@ -4442,6 +4453,7 @@ fn enumerate_digital_deadline(
         )?;
     }
     Ok(CheckerGraph {
+        initial_states: vec![first_key.clone()],
         initial: first_key,
         states,
         scheduler_actions,
@@ -5476,6 +5488,7 @@ fn enumerate_region_deadline(
         )?;
     }
     Ok(CheckerGraph {
+        initial_states: vec![first_key.clone()],
         initial: first_key,
         states,
         scheduler_actions: Default::default(),
@@ -9672,6 +9685,7 @@ mod witness_pricing_tests {
 
     fn graph(states: Vec<GraphState<'_>>) -> CheckerGraph {
         CheckerGraph {
+            initial_states: vec![key("I")],
             initial: key("I"),
             actions_by_state: None,
             states: states
@@ -9903,6 +9917,7 @@ mod quiescent_infinity_tests {
             Vec::new()
         };
         CheckerGraph {
+            initial_states: vec![key("I")],
             initial: key("I"),
             actions_by_state: None,
             states: [
@@ -10014,6 +10029,7 @@ mod deep_chain_tests {
             })
             .collect();
         CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             states,
             scheduler_actions: BTreeMap::new(),

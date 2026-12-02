@@ -21,6 +21,24 @@ impl Context<'_, '_, '_> {
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn source_vector<T>(&mut self, capacity: usize) -> Result<Vec<T>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut admission,
+            self.cancel,
+        );
+        let result = scope.vector(capacity);
+        drop(scope);
+        result.map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
     pub(super) fn source_caps(&mut self) -> Result<Vec<u64>, Error> {
         let len = self
             .caps

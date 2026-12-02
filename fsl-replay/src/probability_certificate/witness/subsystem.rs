@@ -115,15 +115,30 @@ pub(super) fn replay(
         .subsystem
         .as_ref()
         .ok_or(ProbabilityWitnessError::Refused)?;
-    let binding = claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|binding| &binding.reference);
-    if reference != witness.binding.as_ref() {
-        return Err(ProbabilityWitnessError::Refused);
-    }
-    let initials = system.initial();
-    let [initial] = initials.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
+    let bindings = claim_bindings(system, claim)?;
+    let reference = match witness.binding.as_ref() {
+        Some(reference) => Some(
+            &bindings
+                .iter()
+                .find(|binding| &binding.reference == reference)
+                .ok_or(ProbabilityWitnessError::Refused)?
+                .reference,
+        ),
+        None if bindings.is_empty() => None,
+        None => return Err(ProbabilityWitnessError::Refused),
     };
+    let initials = system.initial();
+    if initials.is_empty() {
+        return Err(ExactProbabilityGraphError::NoInitialState.into());
+    }
+    let mut initial = None;
+    for candidate in &initials {
+        if key_of(system, reference, candidate, limits, cancel)? == witness.initial_key {
+            initial = Some(candidate);
+            break;
+        }
+    }
+    let initial = initial.ok_or(ProbabilityWitnessError::Refused)?;
     if key_of(system, reference, initial, limits, cancel)? != witness.initial_key
         || key_of(system, reference, &witness.initial, limits, cancel)? != witness.initial_key
         || initial.anchor() != witness.initial.anchor()
@@ -236,6 +251,7 @@ pub(super) fn replay(
             &witness.item,
             subsystem.as_bytes(),
             &rows,
+            witness.binding.as_ref(),
             document_limits,
             cancel,
             work,
