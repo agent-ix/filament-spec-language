@@ -35,6 +35,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-940
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/NFR-130
+    type: references
 ---
 # FR-1040: Check and lower clock-place references and presence reads in population forms
 
@@ -205,6 +207,28 @@ population holds, so there is no absent owner to test.
   text (`{"type":"clock_reference","place_id":"<text>"}` (FSpec FR-181)), so two places of one object are two
   state keys and a round trip returns an equal value.
 
+### Ordinary native construction
+
+Ordinary Clock-reference construction by the model candidate producer, the
+expression evaluator and observation admission SHALL use an explicit no-quota
+native reservation policy. The policy SHALL permit the original constructor's
+heap request without imposing a byte ceiling, retaining a counter, debiting an
+existing allowance, polling cancellation or allocating an additional buffer.
+The original native constructor SHALL retain its canonicality check before its
+own fallible allocation. Its actual allocation failure SHALL remain a typed
+`resource_exhausted`/`allocation-failed` outcome carrying the native requested
+byte count and available locus, without a setting or bound. A construction
+refusal, a physical allocation failure and an existing caller-limit stop SHALL
+remain distinct. No physical failure may become an absent candidate, invalid
+seed, partial domain or cached semantic refusal.
+
+This policy preserves [NFR-130](../non-functional/NFR-130-bound-evaluator-memory-through-the-work-budget.md)'s
+no-byte-limit rule and the original evaluation Meter, live-occurrence counts,
+identities and semantic failure order. Observation admission and model
+enumeration retain their existing limits; neither those limits nor diagnostic
+grants are generic construction allowances. This policy does not define a new
+public limit, default, usage counter or cancellation point.
+
 With these rules no `unknown_required_feature`/`unsupported-feature` or
 `unsupported_construct`/`not-yet-implemented` refusal remains on a
 place reference, a presence read, a population sum operand or a call. Each
@@ -228,6 +252,7 @@ is the method and the parenthesized identifier names its owning procedure.
 | FR-1040-AC-10 | The evaluator holds `ref(self.x)`, `ref(self.y)` and `ref(other.x)` as `Value::ClockReference` values: `ref(self.x)` in two states or two universes with the same owner identity is equal, `ref(self.x)` and `ref(self.y)` are distinct, and `ref(self.x)` and `ref(other.x)` are distinct; a reference from a foreign universe is equal when it names the same owner identity, template and slots and unequal otherwise, and `eq` and `ne` across universes never refuse (FSpec FR-829-AC-8); no value is an `ObjectReference` and a clock reference and an object reference are never compared: `eq` over one of each refuses `ill_typed`/`operator-ineligible` at check time (FSpec FR-829-AC-8). | Test (TC-3084) |
 | FR-1040-AC-11 | A `Set<Reference<Clock>>` and a `Map` keyed by `Reference<Clock>` supplied in two entry orders are one value with one state key, ordered by the byte order of the place id texts; a repeated place id refuses `invalid_runtime_input`/`duplicate-member`; adding an element for another place changes the state key; the same ordering is used when the set is iterated by `count`, `exists`, `all` and `only`. | Test (TC-3084) |
 | FR-1040-AC-12 | A clock reference round-trips through the state key and the wire form `{"type":"clock_reference","place_id":"<place id text>"}` (FSpec FR-181-AC-35) to an equal value and is never written as an object reference; two places of one object give two state keys; a reference naming an owner or template absent from the supplied world refuses `dangling_reference` at that reference on the source and bare routes alike. | Test (TC-3084) |
+| FR-1040-AC-13 | Over the admitted `Call` fixture, ordinary model Clock-candidate production, checked source/package expression evaluation of `ref(self.x)`, and snapshot Clock admission each retain their original successful full native references and identities. With a thread-local failing allocator armed at the original native Clock text allocation in each root, each returns typed `resource_exhausted`/`allocation-failed` with that actual allocator request size and available locus; none returns absence, invalid seed, partial domain or a cached semantic refusal. A disarmed retry succeeds. The native constructor's semantic canonicality refusal precedes its allocation, the no-quota reservation never refuses bytes, and all original scalar usage, live-occurrence limits, cancellation polls and verdict usage remain unchanged. Reservation denial or a caller-constructed failure is not evidence of this allocator-site control. | Test |
 
 ## Dependencies
 

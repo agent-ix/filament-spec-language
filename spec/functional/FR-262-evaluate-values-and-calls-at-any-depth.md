@@ -21,6 +21,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/NFR-015
     type: references
+  - target: ix://agent-ix/filament-spec-language/NFR-130
+    type: references
 ---
 # FR-262: Evaluate, key and handle values and calls at any depth
 
@@ -296,6 +298,28 @@ end of the step and use the same session for child handoffs. A host invocation
 already performed SHALL NOT be lost or repeated across a step. AOT transport
 and JIT preparation retain their existing contracts.
 
+### Native allocation policy
+
+When ordinary evaluation invokes a native Clock or Integer constructor or copy
+that requires a reservation capability, the owning operation SHALL lend its
+explicit no-quota native policy. The policy SHALL impose no byte limit, store
+no counter, add no accounting debit or cancellation poll, and make no extra
+allocation. The original native operation SHALL perform its own fallible
+allocation; an actual physical failure SHALL retain its typed failure and
+original requested size, distinct from native semantic refusal and existing
+Meter incomplete outcomes. No new caller limit, published default or usage
+field is introduced. Native Integer traversal callbacks SHALL NOT add semantic
+Meter charges beyond the caller's original prescribed schedule.
+
+The policy carries no state between calls or across session steps. Existing
+work and live-occurrence limits continue to enforce
+[NFR-130](../non-functional/NFR-130-bound-evaluator-memory-through-the-work-budget.md),
+whose memory ratios are representation obligations, not byte grants. Ordinary
+Clock construction's three-root behavior is
+[FR-1040-AC-13](FR-1040-check-and-lower-clock-place-references-and-presence-in-population-forms.md).
+Admission, normalization, supplied-value phases, diagnostic generation and
+verdict exploration keep their existing separate owners and limits.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -313,6 +337,7 @@ and JIT preparation retain their existing contracts.
 | FR-262-AC-11 | A registered body requests, in five runs: a `NodeKey` that no function of the closure has; the admitted `f(x: Int[0, 9]): Boolean` with two arguments; `f` with the argument `10`; a function `h(p: Population<T>[3]): Boolean` with a `Population` value whose `PopulationId` the environment does not resolve; and `h` with a `Population` value the environment resolves to a binding of declared maximum `4`. Each run terminates with `CallFailure::Fault` whose `InternalFault` has stage `filament-eval` and invariant `child-request-not-admitted`, category `internal failure`. The run makes no `function.call` charge for the child, invokes no callee body, does not resume the requesting body, and keeps the charges made before the request. In a sixth run, `h` requested with a `Population` value the environment resolves to a binding of declared maximum `3` is applied, with one `function.call` charge for it. Begin of `f` with two arguments returns `CallFailure::Input(InputRefusal::Arity)`, and Begin of `f` with `10` returns `CallFailure::Input` from argument admission, each with no charge. | Test |
 | FR-262-AC-12 | Begin of the admitted `g(x: Int[0, 9], y: Int[0, 9]): Boolean` with arguments `3` and `4`, and Begin of a checked expression with those two parameter values, each return `CallFailure::Cancelled` with no session, all of the meter's consumed counters zero and no `function.call` charge recorded, in two runs: the meter's installed handle cancelled with `Requested` before Begin (cause `Requested`); and the meter's handle tripping with `Deadline` at the supplied-value run's first poll point for the second argument (cause `Deadline`). With no handle cancelled, both Begins return a session; with a meter that has no installed handle, both Begins return a session. This criterion binds `filament-eval`'s Begin with contract admission only; the pre-admitted Begin, which `fsl-eval`'s `call`, `evaluate` and `call_supplied` use, is FR-401-AC-9's. | Test (TC-1191) |
 | FR-262-AC-13 | Begin of an own callable and of an imported dependency callable obtains each callable's checked body root `Location` from its declaring checked graph. After successful Begin, cancelling the meter's installed handle before the first `function.call` charge returns a terminal incomplete evaluation whose `location` is exactly that graph's checked body root location, with no admitted charge and no body invocation; a work-limit denial at that charge has the same location. An admitted callable whose closure cannot return that location makes Begin return `CallFailure::Fault` with stage `filament-eval`, invariant `root-call-site-absent`, no session or charge, and an open registry. Begin has no caller-supplied location parameter; nested child requests continue to use their own `site`. | Test |
+| FR-262-AC-14 | An ordinary checked expression whose original native Integer operation needs heap storage evaluates to the same original numeric value with the same complete Meter charge log and live-occurrence usage under the no-quota policy. Arming the original thread-local failing allocator at that native allocation returns its original typed physical failure and requested size, with earlier admitted charges retained and no fabricated limit or semantic refusal; disarming permits identical retry. The policy adds no byte counter, debit, cancellation poll or allocator request. The corresponding Clock expression and three-root failures are checked under FR-1040-AC-13. | Test |
 
 ## Dependencies
 

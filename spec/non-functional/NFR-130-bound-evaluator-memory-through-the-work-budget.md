@@ -8,6 +8,7 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-100, type: constrains }
   - { target: ix://agent-ix/filament-spec-language/FR-255, type: constrains }
   - { target: ix://agent-ix/filament-spec-language/NFR-009, type: constrains }
+  - { target: ix://agent-ix/filament-spec-language/FR-1040, type: constrains }
 ---
 # NFR-130: Bound evaluator memory through the work budget and the live-occurrence limit
 
@@ -21,6 +22,20 @@ size of the admitted inputs. The live-occurrence limit bounds the evaluation's
 memory independently of its work budget, so a caller who raises
 `work_units` keeps a memory bound. The evaluator SHALL have no limit on depth or
 frame count alone, and no byte limit.
+
+An ordinary native constructor's required reservation capability SHALL preserve
+this no-byte-limit policy: the owning operation lends an explicit no-quota
+policy that adds no counter, debit, allocation or cancellation poll. The
+original constructor still performs its own fallible allocation and retains
+its typed physical failure and requested size; that failure is not a
+configured byte limit. The owning functional rows are
+[FR-1040-AC-13](../functional/FR-1040-check-and-lower-clock-place-references-and-presence-in-population-forms.md)
+for Clock construction through model candidates, expression evaluation and
+observation admission, and
+[FR-262-AC-14](../functional/FR-262-evaluate-values-and-calls-at-any-depth.md)
+for native Integer construction/copy and preserved evaluation accounting. The
+memory ratios above SHALL NOT be converted into a byte allowance or an extra
+work charge. Admission/model limits keep their separate scope below.
 
 **Live occurrences.** Before it binds the evaluated arguments of a checked
 pure-function call (the `function.call` charge point, after that charge is
