@@ -436,7 +436,11 @@ fn general_proof(world: &World, name: &str, expected: &Rational) -> Value {
     // admit before a missing numerical route can be the intended failure.
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the original timed source admits");
-    initial(&timed);
+    let initial = timed.initial();
+    assert!(!initial.is_empty(), "original initial states");
+    assert!(initial
+        .iter()
+        .all(|state| state.clocks().values().iter().all(Rational::is_zero)));
     world.checker();
     let record = settle(world, name);
     assert_eq!(proved_value(&record), *expected);

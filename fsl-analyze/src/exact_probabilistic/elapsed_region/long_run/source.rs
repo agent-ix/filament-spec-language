@@ -368,6 +368,9 @@ struct Builder<'b, 's, 'm, 'a, K> {
     source: Source,
     known: BTreeMap<Vec<u8>, usize>,
     pending: VecDeque<usize>,
+    // An original Ready fixes the whole current race inventory. Given draws
+    // and virtual waits consult it without rebuilding its lawful windows.
+    windows: Vec<Option<Rc<Vec<planner::Window>>>>,
 }
 
 impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
@@ -419,6 +422,7 @@ where
         self.reserve(
             std::mem::size_of::<Position>()
                 + std::mem::size_of::<ProbKey>()
+                + std::mem::size_of::<Option<Rc<Vec<planner::Window>>>>()
                 + key.as_bytes().len().saturating_mul(3),
         )?;
         let held = position.control.held();
@@ -435,6 +439,7 @@ where
         self.source.product.labels.push(vec![held]);
         self.source.positions.push(position);
         self.source.enabled.push(Vec::new());
+        self.windows.push(None);
         self.pending.push_back(id);
         Ok(id)
     }
@@ -1672,6 +1677,7 @@ where
         source,
         known: BTreeMap::new(),
         pending: VecDeque::new(),
+        windows: Vec::new(),
     };
     let initial_states = timed
         .initial_with_budget(IdentityLimits::default(), &mut builder.admission, cancel)

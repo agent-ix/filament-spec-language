@@ -168,7 +168,7 @@ where
         let geometry = self.cloned_geometry(ready)?;
         let urgent = admitted_urgent(self.timed, &model, &mut self.admission)?;
         let idle = !has_given && admitted_quiescent(self.timed, &model, &mut self.admission)?;
-        for window in windows {
+        for window in windows.iter() {
             self.work(1)?;
             if self.given_operation(&window.identity.operation)? {
                 continue;

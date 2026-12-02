@@ -155,7 +155,20 @@ where
     /// free proposal. An identity whose window ends before the winner is
     /// still a current racer, and cannot silently disappear from the plan.
     #[implements("FR-196-AC-29", "FR-204-AC-45")]
-    pub(super) fn current_windows(&mut self, ready: usize) -> Result<Vec<Window>, Error> {
+    pub(super) fn current_windows(
+        &mut self,
+        ready: usize,
+    ) -> Result<std::rc::Rc<Vec<Window>>, Error> {
+        self.work(1)?;
+        if let Some(windows) = self.windows.get(ready).and_then(Option::as_ref) {
+            return Ok(std::rc::Rc::clone(windows));
+        }
+        if !matches!(
+            self.source.positions[ready].control,
+            GeneralLongRunControl::Ready { .. }
+        ) {
+            return Err(ProbabilityDocumentError::MalformedMember("state").into());
+        }
         let model = std::rc::Rc::clone(&self.source.positions[ready].model);
         let mut geometry = self.cloned_geometry(ready)?;
         if geometry.region.caps().len() != geometry.live.len() {
@@ -209,6 +222,9 @@ where
         }
         self.work(u64::try_from(windows.len().saturating_mul(windows.len())).unwrap_or(u64::MAX))?;
         windows.sort_by(|left, right| left.schedule.as_bytes().cmp(right.schedule.as_bytes()));
+        self.reserve(std::mem::size_of::<Vec<Window>>() + 2 * std::mem::size_of::<usize>())?;
+        let windows = std::rc::Rc::new(windows);
+        self.windows[ready] = Some(std::rc::Rc::clone(&windows));
         Ok(windows)
     }
 
@@ -237,25 +253,33 @@ where
         given: &[(Schedule, u64)],
     ) -> Result<Vec<Vec<Schedule>>, Error> {
         let ready_key = self.key_at(ready)?;
-        let mut windows = self.current_windows(ready)?;
-        windows.retain(|window| {
-            let declared = self
-                .system
-                .input()
-                .probabilistic
-                .delays()
-                .iter()
-                .any(|declaration| {
-                    let operation = declaration.operation();
+        let original_windows = self.current_windows(ready)?;
+        self.reserve(
+            original_windows
+                .len()
+                .saturating_mul(std::mem::size_of::<&Window>()),
+        )?;
+        let windows: Vec<_> = original_windows
+            .iter()
+            .filter(|window| {
+                let declared =
                     self.system
-                        .operation_text(operation.declaring().clone(), operation.name())
-                        == Some(window.identity.operation.as_str())
-                });
-            !declared
-                || given
-                    .iter()
-                    .any(|(schedule, _)| schedule == &window.schedule)
-        });
+                        .input()
+                        .probabilistic
+                        .delays()
+                        .iter()
+                        .any(|declaration| {
+                            let operation = declaration.operation();
+                            self.system
+                                .operation_text(operation.declaring().clone(), operation.name())
+                                == Some(window.identity.operation.as_str())
+                        });
+                !declared
+                    || given
+                        .iter()
+                        .any(|(schedule, _)| schedule == &window.schedule)
+            })
+            .collect();
         if windows.is_empty() {
             return Ok(Vec::new());
         }
@@ -299,7 +323,7 @@ where
         ready: usize,
         fire_geometry: &Geometry,
         ready_key: &ProbabilityProductKey,
-        windows: &[Window],
+        windows: &[&Window],
         tied: &[bool],
         given: &[(Schedule, u64)],
     ) -> Result<Option<Vec<Schedule>>, Error> {

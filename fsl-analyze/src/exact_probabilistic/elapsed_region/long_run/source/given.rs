@@ -141,7 +141,7 @@ where
         }
         let windows = self.current_windows(at)?;
         let mut racers = Vec::new();
-        for window in windows {
+        for window in windows.iter() {
             self.work(1)?;
             let Some(declaration) =
                 self.system
@@ -203,7 +203,7 @@ where
                 ));
             }
             self.reserve(std::mem::size_of::<(
-                super::planner::Window,
+                &super::planner::Window,
                 Vec<(u64, Rational)>,
             )>())?;
             racers.push((window, support));

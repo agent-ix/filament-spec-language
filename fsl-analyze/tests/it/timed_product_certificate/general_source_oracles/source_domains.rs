@@ -184,25 +184,27 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
         let world = context_source(divergent);
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("the timed-context source admits");
-        let origin = initial(&timed);
+        let initial = timed.initial();
         assert_eq!(
-            timed.initial().len(),
+            initial.len(),
             2,
             "both original optional-clock variants remain"
         );
-        assert!(
-            system.actions(origin.discrete()).is_err(),
-            "the bare model cannot authenticate the timed post-presence frame"
-        );
-        let actions = timed
-            .actions_with_cancel(origin.discrete(), &Cancel::new())
-            .expect("the timed action kernel is defined")
-            .expect("the complete timed action kernel is decided");
-        assert_eq!(actions.len(), 1);
-        assert!(!actions[0].draws[0].successors.is_empty());
-        let after = take(&timed, &wait(&timed, &origin, &ratio(1, 2)), "setup");
-        assert_eq!(timed.live_clocks(after.discrete()), 2);
-        assert_concrete_continuation(&timed, &after, divergent);
+        for origin in initial {
+            assert!(
+                system.actions(origin.discrete()).is_err(),
+                "the bare model cannot authenticate the timed post-presence frame"
+            );
+            let actions = timed
+                .actions_with_cancel(origin.discrete(), &Cancel::new())
+                .expect("the timed action kernel is defined")
+                .expect("the complete timed action kernel is decided");
+            assert_eq!(actions.len(), 1);
+            assert!(!actions[0].draws[0].successors.is_empty());
+            let after = take(&timed, &wait(&timed, &origin, &ratio(1, 2)), "setup");
+            assert_eq!(timed.live_clocks(after.discrete()), 2);
+            assert_concrete_continuation(&timed, &after, divergent);
+        }
         assert_source_value(&world, divergent);
     }
 }
