@@ -8,8 +8,9 @@ examine_globs = [
     "fsl-cst/src/grammar.rs",
 ]
 exclude_globs = ["**/tests/**", "**/tests.rs", "**/*_tests.rs", "fsl-cst/src/grammar/generate.rs", "**/seam_probe*.rs", "**/seam_probe/**"]
-# Inline #[cfg(test)] modules are skipped by cargo-mutants. Probe-only
-# variants are not enabled; do not pass --cfg seam_probe to this target.
-exclude_re = ["__SeamProbe"]
+# Compound test cfgs are not skipped by cargo-mutants 27.1. Exclude inline
+# tests:: and *_tests:: namespaces as well as the probe-only variants.
+# Do not pass --cfg seam_probe to this target.
+exclude_re = ["__SeamProbe", '\b(?:[A-Za-z0-9_]*_)?tests::']
 additional_cargo_args = ["-j", "4"]
 additional_cargo_test_args = ["--", "--test-threads=4"]

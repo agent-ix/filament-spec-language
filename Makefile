@@ -683,7 +683,7 @@ figures-check:
 # Manual mutation campaign; install cargo-mutants 27.1 or newer first.
 .PHONY: mutants
 mutants:
-	cargo mutants --config .cargo/mutants.toml -p fsl-eval -p fsl-semantics -p fsl-cst -j 1
+	cargo mutants --config .cargo/mutants.toml -p fsl-eval -p fsl-semantics -p fsl-cst -j 1 --jobserver-tasks 4
 
 .PHONY: fuzz-temporal_trace
 fuzz-temporal_trace:

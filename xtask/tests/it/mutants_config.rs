@@ -29,7 +29,7 @@ fn strings<'a>(value: &'a toml::Value, key: &str) -> Vec<&'a str> {
 }
 
 // Ask the installed tool to interpret globs rather than implementing its matcher.
-fn matched_files(value: &toml::Value) -> Result<Vec<String>, String> {
+fn selected_output(value: &toml::Value, action: &str) -> Result<String, String> {
     let directory = tempfile::tempdir().expect("temporary mutation config");
     let path = directory.path().join("mutants.toml");
     fs::write(&path, toml::to_string(value).expect("serialize config")).expect("write config");
@@ -37,22 +37,18 @@ fn matched_files(value: &toml::Value) -> Result<Vec<String>, String> {
         .current_dir(workspace())
         .args(["mutants", "--config"])
         .arg(path)
-        .args([
-            "-p",
-            "fsl-eval",
-            "-p",
-            "fsl-semantics",
-            "-p",
-            "fsl-cst",
-            "--list-files",
-        ])
+        .args(["-p", "fsl-eval", "-p", "fsl-semantics", "-p", "fsl-cst"])
+        .arg(action)
         .output()
         .expect("install cargo-mutants 27.1 or newer to check its configuration");
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
-    let files: Vec<String> = String::from_utf8(output.stdout)
-        .expect("UTF-8 file names")
+    Ok(String::from_utf8(output.stdout).expect("UTF-8 mutation listing"))
+}
+
+fn matched_files(value: &toml::Value) -> Result<Vec<String>, String> {
+    let files: Vec<String> = selected_output(value, "--list-files")?
         .lines()
         .filter(|line| line.ends_with(".rs"))
         .map(str::to_owned)
@@ -117,10 +113,59 @@ fn mutation_config_covers_real_source_and_stays_manual() {
         recipe.contains("cargo mutants --config .cargo/mutants.toml"),
         "{recipe}"
     );
+    let arguments: Vec<&str> = recipe.split_whitespace().collect();
+    assert!(
+        arguments
+            .windows(2)
+            .any(|pair| pair == ["--jobserver-tasks", "4"]),
+        "external jobserver must cap build concurrency: {recipe}"
+    );
+    assert_eq!(strings(&value, "additional_cargo_args"), ["-j", "4"]);
+    assert_eq!(
+        strings(&value, "additional_cargo_test_args"),
+        ["--", "--test-threads=4"]
+    );
     for package in strings(&value, "test_package") {
         assert!(
             recipe.contains(&format!("-p {package}")),
             "mutation scope missing {package}: {recipe}"
+        );
+    }
+}
+
+#[test]
+fn mutation_selection_excludes_inline_tests_and_retains_implementation() {
+    let listing = selected_output(&config(), "--list").expect("list configured mutants");
+    for line in listing.lines() {
+        // Mutant descriptions put the qualified function after `replace`
+        // or `in`. Check namespace segments independently of the config regex.
+        for word in line.split_whitespace() {
+            let Some((namespace, _function)) = word.rsplit_once("::") else {
+                continue;
+            };
+            for segment in namespace.split("::") {
+                assert!(
+                    segment != "tests" && !segment.ends_with("_tests"),
+                    "inline test selected for mutation: {line}"
+                );
+            }
+        }
+    }
+    for path in [
+        "fsl-eval/src/value/",
+        "fsl-semantics/src/check/",
+        "fsl-cst/src/parser.rs:",
+        "fsl-cst/src/grammar.rs:",
+    ] {
+        assert!(
+            listing.lines().any(|line| line.starts_with(path)),
+            "no implementation mutants under {path}"
+        );
+    }
+    for function in ["present_slots", "Significant::names"] {
+        assert!(
+            listing.contains(&format!("replace {function} ->")),
+            "implementation mutation missing: {function}"
         );
     }
 }
