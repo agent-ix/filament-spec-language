@@ -1599,8 +1599,6 @@ enum Keyed {
     },
     /// A present option's payload binding, typed at its option node.
     OptionValue(NodeRef),
-    /// A map literal whose body is one ordered key/value pair group per entry.
-    MapValue(NodeRef),
 }
 
 /// A node over its operands' terms.
@@ -6030,10 +6028,6 @@ impl<'a> Lowering<'a> {
                     Operands::Each(arguments),
                 )
             }
-            NodeKind::Map { entries, .. } => {
-                let semantic_type = self.value_type_node(node, binders)?;
-                (Keyed::MapValue(semantic_type), Operands::Map(entries))
-            }
             NodeKind::Record { declaration, slots } => {
                 let semantic_type =
                     self.composite_type_node(declaration.clone(), node.location())?;
@@ -6946,29 +6940,6 @@ impl<'a> Lowering<'a> {
                         BindingValue::Leaf(child.term),
                     )]),
                     child.edge.into_iter().collect(),
-                )
-            }
-            Keyed::MapValue(semantic_type) => {
-                let mut terms = terms.into_iter();
-                let mut entries = Vec::new();
-                let mut children = Vec::new();
-                while let Some(key) = terms.next() {
-                    let value = terms
-                        .next()
-                        .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?;
-                    children.extend(key.edge);
-                    children.extend(value.edge);
-                    entries.push(MemberTerm::Group(GroupTerm::new(vec![
-                        GroupMember::Leaf(key.term),
-                        GroupMember::Leaf(value.term),
-                    ])));
-                }
-                self.captured_value_node(
-                    node,
-                    "map_value",
-                    semantic_type,
-                    BodyTerm::aggregate(entries),
-                    children,
                 )
             }
         }

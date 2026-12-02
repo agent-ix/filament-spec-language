@@ -386,7 +386,6 @@ impl Writing<'_, '_, '_> {
             (id, Rc::new(BTreeSet::new())),
         )
     }
-    }
 
     /// The receiver's clock collection field node `id` names, `self.g`.
     fn collection(&self, id: ExprId) -> Option<String> {
