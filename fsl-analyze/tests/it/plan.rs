@@ -198,6 +198,44 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
             };
             assert_eq!(reason, "unsupported format \"invalid\"");
             assert_eq!(negotiate.calls.borrow().len(), calls);
+            document.format = "filament.verification-plan/v1".into();
+            let failure = execute_plan(
+                &world.package,
+                &document,
+                &inputs(&world, &document),
+                &engines,
+                &negotiate,
+                &limits,
+                &Cancel::new(),
+            )
+            .expect_err("package identity fails before graph and consumer validation");
+            let StageFailure::Refused(PlanRefusal::Reader(
+                VerificationPlanRefusal::PackageIdentityMismatch { expected, actual },
+            )) = failure
+            else {
+                panic!("package identity owns the next refusal");
+            };
+            assert_eq!(expected, world.package.graph().package_name());
+            assert_eq!(actual, "different-package");
+            document.package = expected;
+            let failure = execute_plan(
+                &world.package,
+                &document,
+                &inputs(&world, &document),
+                &engines,
+                &negotiate,
+                &limits,
+                &Cancel::new(),
+            )
+            .expect_err("graph validation precedes the unknown consumer claim");
+            let StageFailure::Refused(PlanRefusal::Reader(
+                VerificationPlanRefusal::InvalidDocument { reason },
+            )) = failure
+            else {
+                panic!("the duplicate node owns the next refusal");
+            };
+            assert_eq!(reason, "empty or duplicate node name \"safe\"");
+            assert_eq!(negotiate.calls.borrow().len(), calls);
         })
         .expect("small-stack worker starts")
         .join()
