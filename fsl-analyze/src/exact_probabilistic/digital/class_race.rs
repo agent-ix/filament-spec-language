@@ -7,6 +7,21 @@ use crate::exact_probabilistic::class_rows::Chain;
 use fsl_replay::{ClassDelta, FreeDelay};
 
 impl Builder<'_, '_, '_> {
+    #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-22")]
+    fn admit_class_bytes(&self, retained: u64) -> Step<()> {
+        if self
+            .working_bytes
+            .get()
+            .checked_add(retained)
+            .is_none_or(|bytes| bytes > self.max_working_bytes)
+        {
+            return Err(Self::stopped(
+                ModelCheckLimit::CertificateMaxWorkingBytes,
+                usize::try_from(self.max_working_bytes).unwrap_or(usize::MAX),
+            ));
+        }
+        Ok(())
+    }
     /// The mixed race on regions, or `None` when this state has no mixture.
     #[implements("FR-204-AC-9", "FR-204-AC-10", "FR-204-AC-11", "FR-204-AC-35")]
     pub(super) fn class_race(
@@ -89,6 +104,14 @@ impl Builder<'_, '_, '_> {
         let start = initial
             .with_timer(cap)
             .ok_or_else(|| fault("race-timer-region"))?;
+        // A region holds coordinate vectors and ordered-set nodes. Reserve
+        // those and the retained enabled-identity lists before growing the
+        // chain; row limits alone do not bound identities times classes.
+        let region_bytes = u64::try_from(start.caps().len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(128)
+            .saturating_add(256);
+        self.admit_class_bytes(region_bytes)?;
         let chain = Chain::try_walk(&start, |region, count| -> Step<bool> {
             self.poll()?;
             if count >= self.max_states {
@@ -100,12 +123,21 @@ impl Builder<'_, '_, '_> {
             if local.urgent {
                 return Ok(false);
             }
+            self.admit_class_bytes(
+                u64::try_from(count)
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1)
+                    .saturating_mul(region_bytes),
+            )?;
             let reached = self.state_in(&region.without_timer(), state);
             let clocks = self.valuation(&reached.clocks)?;
             Ok(local.invariants.iter().all(|bound| bound.holds(&clocks)))
         })?;
         let mut available = Vec::new();
         let mut states = Vec::new();
+        let mut retained = u64::try_from(chain.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(region_bytes);
         for step in 0..chain.len() {
             self.poll()?;
             let region = chain.region(step).ok_or_else(|| fault("class-in-chain"))?;
@@ -123,12 +155,18 @@ impl Builder<'_, '_, '_> {
                 reached.residual = Some(delayed);
             }
             let enabled = self.enabled(local, &reached.model, &reached.clocks)?;
-            available.push(
-                enabled
-                    .into_iter()
-                    .map(|action| action.identity)
-                    .collect::<Vec<_>>(),
-            );
+            let mut identities = Vec::new();
+            for action in enabled {
+                let identity_bytes = self.schedule_key(&action.identity)?;
+                retained = retained
+                    .saturating_add(u64::try_from(identity_bytes.len()).unwrap_or(u64::MAX))
+                    .saturating_add(
+                        u64::try_from(std::mem::size_of::<ScheduledIdentity>()).unwrap_or(u64::MAX),
+                    );
+                self.admit_class_bytes(retained)?;
+                identities.push(action.identity);
+            }
+            available.push(identities);
             states.push(reached);
         }
         let mut free: Vec<(Vec<u8>, ScheduledIdentity, Vec<u32>)> = Vec::new();
@@ -199,16 +237,11 @@ impl Builder<'_, '_, '_> {
                     self.max_states,
                 ));
             }
-            let retained = u64::try_from(count)
+            let row_retained = u64::try_from(count)
                 .unwrap_or(u64::MAX)
                 .saturating_add(1)
                 .saturating_mul(row_bytes);
-            if retained > self.max_working_bytes {
-                return Err(Self::stopped(
-                    ModelCheckLimit::CertificateMaxWorkingBytes,
-                    usize::try_from(self.max_working_bytes).unwrap_or(usize::MAX),
-                ));
-            }
+            self.admit_class_bytes(retained.saturating_add(row_retained))?;
             Ok(())
         })?;
         // Equal-valued policies retain the first choice. Prefer an attaining
