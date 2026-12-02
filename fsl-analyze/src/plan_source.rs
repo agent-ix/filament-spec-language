@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::task::ClockOp;
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 use filament_exact::{
     from_admitted, from_admitted_slots, CollectionKind, CollectionType, EnumMember, FieldValue,
@@ -35,6 +36,9 @@ use fsl_semantics::check::{
 use fsl_semantics::model::state::StateObject;
 use fsl_semantics::CheckedBody;
 use ix_trace_rs::implements;
+use num_bigint::BigInt;
+use num_integer::Integer as _;
+use num_traits::One;
 
 use crate::plan_search::{
     Direction, MonitorStep, ObjectiveKind, PlanRules, PlanStep, PlanView, RuleStop, StepTotal,
@@ -139,6 +143,7 @@ pub struct SourcePlan<'a> {
     merges: bool,
     goal_reads_final_attributes: bool,
     objective_reads_final_attributes: bool,
+    objective_reads_elapsed: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
     /// (FSpec FR-803).
     policies: Vec<&'a TemporalClauseNode>,
@@ -147,6 +152,7 @@ pub struct SourcePlan<'a> {
     /// Positive-length source policies refuse until canonical monitors exist.
     traces: Vec<Vec<ModelSimState>>,
     positive_policies: bool,
+    timed: Option<fsl_eval::simulation::model::TimedSystem<'a, 'a>>,
     policy_cache: Vec<StepPolicy>,
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
@@ -170,7 +176,12 @@ impl<'a> SourcePlan<'a> {
     /// [`PlanSourceError`] when the declaration is not a plan synthesis,
     /// the model has an operation its plan value does not list, or a policy's
     /// subject gives one key two types.
-    #[implements("FR-1012-AC-14")]
+    #[implements(
+        "FR-1012-AC-14",
+        "FSpec-FR-808-AC-1",
+        "FSpec-FR-808-AC-2",
+        "FSpec-FR-808-AC-3"
+    )]
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
@@ -184,6 +195,7 @@ impl<'a> SourcePlan<'a> {
         if let Some(body) = synthesis.objective() {
             let family = match body.root().value_type() {
                 ValueType::Float(_) => Some(UnsupportedObjectiveFamily::Float),
+                ValueType::Quantity(_) if plan.shape().time_source.is_some() => None,
                 ValueType::Quantity(_)
                 | ValueType::BoundedQuantity(_)
                 | ValueType::CarriedQuantity(_) => Some(UnsupportedObjectiveFamily::Quantity),
@@ -254,14 +266,20 @@ impl<'a> SourcePlan<'a> {
             _ => Direction::Minimize,
         };
         let plan_key = shape.plan.clone();
+        let objective_reads_elapsed = plan.shape().time_source.is_some()
+            && synthesis
+                .objective()
+                .is_none_or(|body| reads_field(body, &plan_key, "elapsed"));
         let kind = match synthesis.objective() {
+            None if plan.shape().time_source.is_some() => ObjectiveKind::General,
             None => ObjectiveKind::StepSum,
             Some(body) if is_step_sum(body, &plan_key) => ObjectiveKind::StepSum,
             Some(_) => ObjectiveKind::General,
         };
         // FSpec FR-801: prefixes with equal nodes merge unless the goal, or
         // an objective that is no per-step sum, reads `steps`.
-        let merges = !reads_field(synthesis.satisfies(), &plan_key, "steps")
+        let merges = plan.shape().time_source.is_none()
+            && !reads_field(synthesis.satisfies(), &plan_key, "steps")
             && (kind == ObjectiveKind::StepSum
                 || synthesis
                     .objective()
@@ -342,9 +360,21 @@ impl<'a> SourcePlan<'a> {
             merges,
             goal_reads_final_attributes,
             objective_reads_final_attributes,
+            objective_reads_elapsed,
             policies,
             traces: Vec::new(),
             positive_policies,
+            timed: match &plan.shape().time_source {
+                Some(source) => Some(
+                    fsl_eval::simulation::model::TimedSystem::new(system, &source.model).map_err(
+                        |_| PlanSourceError::UnsupportedForm {
+                            form: "the admitted timed model has no timed plan subject".to_owned(),
+                            location: synthesis.satisfies().root().location().clone(),
+                        },
+                    )?,
+                ),
+                None => None,
+            },
             policy_cache: Vec::new(),
             policy_instances: None,
             trace_ids: BTreeMap::new(),
@@ -371,6 +401,95 @@ impl<'a> SourcePlan<'a> {
             .map(|operation| operation.name.as_str())
     }
 
+    /// The timed value-form delay carried by a plan step, when the grammar is
+    /// timed (FSpec FR-808).
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn timed_delay(&self, step: &PlanStep) -> Option<(Rational, &str)> {
+        let source = self.plan.shape().time_source.as_ref()?;
+        Some((step.delay().clone(), source.unit.as_str()))
+    }
+
+    #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn timed_state_of_prefix(
+        &self,
+        prefix: &PlanView<'_>,
+    ) -> Option<fsl_eval::simulation::model::TimedState> {
+        let timed = self.timed.as_ref()?;
+        let first = prefix.states.first()?;
+        let mut current = timed
+            .initial()
+            .into_iter()
+            .find(|state| self.same_state(state.discrete(), first))?;
+        for (index, step) in prefix.steps.iter().enumerate() {
+            let delayed = timed.delay(&current, step.delay()).ok()??;
+            current = timed
+                .steps(&delayed)
+                .ok()?
+                .into_iter()
+                .find(|(guarded, reached)| {
+                    guarded.transition() == step.invocation()
+                        && self.same_state(reached.discrete(), &prefix.states[index + 1])
+                })?
+                .1;
+        }
+        Some(current)
+    }
+
+    #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn same_state(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
+        self.system
+            .state_key(left, limits)
+            .ok()
+            .zip(self.system.state_key(right, limits).ok())
+            .is_some_and(|((left, _), (right, _))| left == right)
+    }
+
+    #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn dense_delay(
+        &self,
+        current: &fsl_eval::simulation::model::TimedState,
+        step: &PlanStep,
+        post: &ModelSimState,
+    ) -> Option<(Rational, Rational, bool)> {
+        let timed = self.timed.as_ref()?;
+        let guards = timed.guarded_steps(current.discrete()).ok()?;
+        let invariants = timed.invariants(current.discrete()).ok()?;
+        let urgent = timed.is_urgent(current.discrete()).ok()?;
+        let scale = delay_grid_scale(timed.model());
+        let mut selected: Option<(Rational, Rational, bool)> = None;
+        for guarded in guards {
+            if guarded.transition() != step.invocation() || !self.same_state(guarded.post(), post) {
+                continue;
+            }
+            for part in guarded.parts() {
+                let Some((delay, infimum, attained)) =
+                    least_delay(part, &invariants, current.clocks(), &scale)
+                else {
+                    continue;
+                };
+                if urgent && !delay.is_zero() {
+                    continue;
+                }
+                let Some(delayed) = timed.delay(current, &delay).ok()? else {
+                    continue;
+                };
+                let reached = timed
+                    .steps(&delayed)
+                    .ok()?
+                    .into_iter()
+                    .any(|(candidate, state)| {
+                        candidate.transition() == step.invocation()
+                            && self.same_state(state.discrete(), post)
+                    });
+                if reached && selected.as_ref().is_none_or(|(kept, _, _)| delay < *kept) {
+                    selected = Some((delay, infimum, attained));
+                }
+            }
+        }
+        selected
+    }
+
     /// The plan value of `view`, its steps numbered from `first`.
     fn plan_value(&mut self, view: &PlanView<'_>, first: usize) -> Option<Value> {
         let built = self.build_plan(view, first);
@@ -381,6 +500,7 @@ impl<'a> SourcePlan<'a> {
         built
     }
 
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn build_plan(&self, view: &PlanView<'_>, first: usize) -> Option<Value> {
         let shape = self.plan.shape();
         let states = view
@@ -406,18 +526,52 @@ impl<'a> SourcePlan<'a> {
             steps,
         );
         let length = Value::Integer(Integer::from(i64::try_from(view.steps.len()).ok()?));
+        let mut fields = vec![
+            FieldValue::Present(length),
+            FieldValue::Present(states.last()?.clone()),
+            FieldValue::Present(states.first()?.clone()),
+            FieldValue::Present(steps),
+        ];
+        if let Some(time_source) = &shape.time_source {
+            let elapsed = self.elapsed(view)?;
+            fields.push(FieldValue::Present(Value::Quantity(
+                filament_exact::Quantity::new(
+                    elapsed,
+                    filament_exact::UnitId::declared(time_source.unit_node.clone()),
+                ),
+            )));
+        }
         Some(from_admitted_slots(
             shape.plan.clone(),
-            vec![
-                FieldValue::Present(length),
-                FieldValue::Present(states.last()?.clone()),
-                FieldValue::Present(states.first()?.clone()),
-                FieldValue::Present(steps),
-            ]
-            .into_boxed_slice(),
+            fields.into_boxed_slice(),
         ))
     }
 
+    /// Exact elapsed time of a timed plan (FSpec FR-808).
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn elapsed(&self, view: &PlanView<'_>) -> Option<Rational> {
+        let time_source = self.plan.shape().time_source.as_ref()?;
+        Some(
+            view.steps
+                .iter()
+                .fold(Rational::from_integer(Integer::zero()), |sum, step| {
+                    let duration = match &time_source.source {
+                        fsl_semantics::source::TimeSourceKind::Dense => step.delay().clone(),
+                        fsl_semantics::source::TimeSourceKind::Tick { operation, period } => {
+                            let tick = operation.rsplit("::").next().unwrap_or(operation);
+                            if self.operation_name(step) == Some(tick) {
+                                period.clone()
+                            } else {
+                                Rational::from_integer(Integer::zero())
+                            }
+                        }
+                    };
+                    sum.add(&duration)
+                }),
+        )
+    }
+
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn step_value(
         &self,
         step: &PlanStep,
@@ -500,6 +654,14 @@ impl<'a> SourcePlan<'a> {
         ];
         if let Some(receiver) = receiver {
             step_slots.insert(2, FieldValue::Present(receiver));
+        }
+        if let Some(time_source) = &shape.time_source {
+            step_slots.push(FieldValue::Present(Value::Quantity(
+                filament_exact::Quantity::new(
+                    step.delay().clone(),
+                    filament_exact::UnitId::declared(time_source.unit_node.clone()),
+                ),
+            )));
         }
         Some(from_admitted_slots(
             shape.step.clone(),
@@ -1004,6 +1166,7 @@ impl<'a> SourcePlan<'a> {
             Value::Integer(value) => Some(Rational::from_integer(value.clone())),
             Value::Rational(value) => Some(value.clone()),
             Value::Decimal(value) => Some(value.representation().to_rational()),
+            Value::Quantity(value) => Some(value.magnitude().clone()),
             _ => None,
         }
     }
@@ -1056,6 +1219,106 @@ impl<'a> SourcePlan<'a> {
             }
             count == 1
         })
+    }
+}
+
+#[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn delay_grid_scale(model: &fsl_semantics::check::TimedModel) -> BigInt {
+    let mut scale = BigInt::one();
+    let mut parts = Vec::new();
+    for guard in model.guards() {
+        parts.extend(guard.parts());
+    }
+    while let Some(part) = parts.pop() {
+        for constraint in part.clocks() {
+            scale = scale.lcm(constraint.bound().denominator().as_big());
+        }
+        for family in part.families() {
+            parts.extend(family.parts());
+        }
+    }
+    for invariant in model.invariants() {
+        for constraint in invariant.bounds() {
+            scale = scale.lcm(constraint.bound().denominator().as_big());
+        }
+    }
+    for resets in model.resets() {
+        for reset in resets.resets() {
+            scale = scale.lcm(reset.value().denominator().as_big());
+        }
+    }
+    scale
+}
+
+#[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn least_delay(
+    guard: &[fsl_eval::simulation::model::PlaceConstraint],
+    invariants: &[fsl_eval::simulation::model::PlaceConstraint],
+    clocks: &fsl_eval::simulation::model::ClockValuation,
+    grid_scale: &BigInt,
+) -> Option<(Rational, Rational, bool)> {
+    let zero = Rational::from_integer(Integer::zero());
+    let mut lower = (zero.clone(), true);
+    let mut upper: Option<(Rational, bool)> = None;
+    let mut equal: Option<Rational> = None;
+    for constraint in guard.iter().chain(invariants) {
+        let clock = clocks.get(constraint.place())?;
+        let delay = constraint.bound().sub(clock);
+        match constraint.op() {
+            ClockOp::Greater => update_lower(&mut lower, delay, false),
+            ClockOp::GreaterOrEqual => update_lower(&mut lower, delay, true),
+            ClockOp::Less => update_upper(&mut upper, delay, false),
+            ClockOp::LessOrEqual => update_upper(&mut upper, delay, true),
+            ClockOp::Equal => match &equal {
+                Some(previous) if previous != &delay => return None,
+                Some(_) => {}
+                None => equal = Some(delay),
+            },
+        }
+    }
+    if lower.0 < zero {
+        lower = (zero.clone(), true);
+    }
+    let (candidate, infimum, attained) = if let Some(equal) = equal {
+        if equal < zero {
+            return None;
+        }
+        (equal.clone(), equal, true)
+    } else if lower.1 {
+        (lower.0.clone(), lower.0.clone(), true)
+    } else {
+        let denominator = grid_scale * 2;
+        let midpoint = Rational::new(Integer::from(1_i64), Integer::from_big(denominator)).ok()?;
+        (lower.0.add(&midpoint), lower.0.clone(), false)
+    };
+    if candidate < lower.0 || (candidate == lower.0 && !lower.1) {
+        return None;
+    }
+    if upper
+        .as_ref()
+        .is_some_and(|(bound, closed)| candidate > *bound || (candidate == *bound && !closed))
+    {
+        return None;
+    }
+    Some((candidate, infimum, attained))
+}
+
+#[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn update_lower(lower: &mut (Rational, bool), value: Rational, closed: bool) {
+    if value > lower.0 {
+        *lower = (value, closed);
+    } else if value == lower.0 {
+        lower.1 &= closed;
+    }
+}
+
+#[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn update_upper(upper: &mut Option<(Rational, bool)>, value: Rational, closed: bool) {
+    match upper {
+        Some((bound, is_closed)) if value < *bound => *upper = Some((value, closed)),
+        Some((bound, is_closed)) if value == *bound => *is_closed &= closed,
+        None => *upper = Some((value, closed)),
+        _ => {}
     }
 }
 
@@ -1215,6 +1478,60 @@ impl PlanRules for SourcePlan<'_> {
             });
             RuleStop::Cancelled(filament_exact::CancelCause::Requested)
         })
+    }
+
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn prepare_step(
+        &mut self,
+        prefix: &PlanView<'_>,
+        step: &PlanStep,
+        post: &ModelSimState,
+    ) -> Result<Option<PlanStep>, RuleStop> {
+        if self.timed.is_none() {
+            return Ok(Some(step.clone()));
+        }
+        let Some(source) = self.plan.shape().time_source.as_ref() else {
+            self.fault
+                .get_or_insert_with(|| "a timed subject has no plan time source".to_owned());
+            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+        };
+        let timed = match &source.source {
+            fsl_semantics::source::TimeSourceKind::Tick { operation, period } => {
+                let tick = operation.rsplit("::").next().unwrap_or(operation);
+                let elapsed = if self.operation_name(step) == Some(tick) {
+                    period.clone()
+                } else {
+                    Rational::from_integer(Integer::zero())
+                };
+                Some((Rational::from_integer(Integer::zero()), elapsed, true))
+            }
+            fsl_semantics::source::TimeSourceKind::Dense => {
+                let Some(current) = self.timed_state_of_prefix(prefix) else {
+                    self.fault
+                        .get_or_insert_with(|| "a timed plan prefix cannot be replayed".to_owned());
+                    return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+                };
+                self.dense_delay(&current, step, post)
+            }
+        };
+        Ok(timed.map(|(delay, infimum, attained)| {
+            step.clone().with_timed_objective(delay, infimum, attained)
+        }))
+    }
+
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn objective_bound(&self, plan: &PlanView<'_>) -> Option<(Rational, bool)> {
+        if !self.objective_reads_elapsed {
+            return None;
+        }
+        let mut sum = Rational::from_integer(Integer::zero());
+        let mut attained = true;
+        for step in plan.steps {
+            let (bound, step_attained) = step.objective_bound()?;
+            sum = sum.add(bound);
+            attained &= step_attained;
+        }
+        Some((sum, attained))
     }
 
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
@@ -1525,12 +1842,15 @@ impl PlanRules for SourcePlan<'_> {
         self.objective(plan)
     }
 
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
         self.poll_cancellation()?;
         let Some(body) = self.synthesis.objective() else {
-            return Ok(Some(Rational::from_integer(Integer::from(
-                i64::try_from(plan.length()).unwrap_or(i64::MAX),
-            ))));
+            return Ok(self.elapsed(plan).or_else(|| {
+                Some(Rational::from_integer(Integer::from(
+                    i64::try_from(plan.length()).unwrap_or(i64::MAX),
+                )))
+            }));
         };
         if !self.readable(self.objective_reads_final_attributes, plan) {
             return Ok(None);

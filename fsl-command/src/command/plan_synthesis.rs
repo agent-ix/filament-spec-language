@@ -101,6 +101,7 @@ fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
 }
 
 /// The objective as the outcome names it.
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 fn objective(checked: &CheckedSynthesis) -> PlanObjective {
     let (direction, expression, value_type) = match checked.objective() {
         None => (Direction::Minimize, "length", None),
@@ -118,6 +119,27 @@ fn objective(checked: &CheckedSynthesis) -> PlanObjective {
             scale: decimal.max_scale(),
         },
         Some(ValueType::Rational(_)) => ValueForm::Rational,
+        Some(ValueType::Quantity(unit)) => ValueForm::Quantity {
+            unit: checked
+                .plan()
+                .and_then(|plan| plan.shape().time_source.as_ref())
+                .filter(|source| {
+                    unit == &filament_exact::UnitId::declared(source.unit_node.clone())
+                })
+                .map_or_else(|| "time".to_owned(), |source| source.unit.clone()),
+        },
+        None if checked
+            .plan()
+            .is_some_and(|plan| plan.shape().time_source.is_some()) =>
+        {
+            let source = checked
+                .plan()
+                .and_then(|plan| plan.shape().time_source.as_ref())
+                .expect("timed plan objective has a time source");
+            ValueForm::Quantity {
+                unit: source.unit.clone(),
+            }
+        }
         _ => ValueForm::Integer,
     };
     PlanObjective {
@@ -526,6 +548,7 @@ fn with_deadline<T>(cancel: &Cancel, remaining: Option<Duration>, work: impl FnO
 
 /// The reported plan as the outcome document writes it.
 #[implements("FR-1012-AC-2")]
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 fn render(
     package: &CheckedPackage,
     system: &ModelSystem<'_>,
@@ -560,7 +583,14 @@ fn render(
             Ok(RenderedStep {
                 operation: operation.name.clone(),
                 arguments,
-                delay: None,
+                delay: rules.timed_delay(step).map(|(delay, unit)| {
+                    json!({
+                        "type": "rational",
+                        "numerator": delay.numerator().to_string(),
+                        "denominator": delay.denominator().to_string(),
+                        "unit": unit,
+                    })
+                }),
                 receiver: step.receiver().map(rendered_argument).transpose()?,
                 outcome_ordinal: step.outcome_ordinal(),
             })

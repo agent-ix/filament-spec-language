@@ -154,6 +154,7 @@ pub(crate) struct SynthesisCheckContext<'a> {
         &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
     pub(crate) package_name: &'a str,
     pub(crate) models: &'a [super::lowering::AdmittedModel],
+    pub(crate) time_sources: &'a [super::temporal_clause::ModelTimeSource],
     pub(crate) dispatch_tables: &'a [super::DispatchTable],
     pub(crate) sealing_meter: &'a mut filament_exact::Meter,
     /// The check's own `s3.*` limits, which each synthesis body is typed
@@ -167,6 +168,7 @@ pub(crate) struct SynthesisCheckContext<'a> {
 pub(crate) type CheckedForms = (Vec<CheckedSynthesis>, u64);
 
 #[implements("FR-255-AC-54")]
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 pub(crate) fn check_forms(
     forms: &[fsl_forms::SynthesisForm],
     context: SynthesisCheckContext<'_>,
@@ -178,6 +180,7 @@ pub(crate) fn check_forms(
         source_owners,
         package_name,
         models,
+        time_sources,
         dispatch_tables,
         sealing_meter,
         limits,
@@ -239,6 +242,9 @@ pub(crate) fn check_forms(
                         &named,
                         form,
                         object,
+                        alias.as_deref().and_then(|alias| {
+                            time_sources.iter().find(|source| source.model == alias)
+                        }),
                         source_owners.get(&form.name.name).unwrap_or(source),
                         package_name,
                         &location,

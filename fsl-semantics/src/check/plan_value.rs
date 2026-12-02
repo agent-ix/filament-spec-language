@@ -3,14 +3,14 @@
 //! synthesis's `satisfies` block and objective read.
 //!
 //! The declaration's name denotes a record with `length`, `final`, `initial`
-//! and `steps`. A model state (`final`, `initial`, a step's `before` and
+//! and `steps`, plus `elapsed` for a timed model. A model state (`final`, `initial`, a step's `before` and
 //! `after`) is a record of one collection per population of the model, each
 //! element a record of that object type's attributes, and the attributes of
 //! the grammar's object type itself, which read like the model object of the
 //! grammar when the state holds exactly one. A step record carries `index`,
 //! `operation` (a value of the model's operation enum `Alias::Op`),
 //! `receiver` (a generated union of typed references), `arguments`, `before`,
-//! `after` and an optional `outcome_ordinal`.
+//! `after` and an optional `outcome_ordinal`; timed steps also carry `delay`.
 //!
 //! Every type is declared in a copy of the unit's scope that only the plan
 //! synthesis reads, so no declaration of the checked package changes.
@@ -25,6 +25,7 @@ use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, UnionMemberDeclaration,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
+use ix_trace_rs::implements;
 
 use super::check::{EnumBinding, NamedScope};
 use super::node_path;
@@ -95,6 +96,8 @@ pub struct PlanShape {
     pub operations: Vec<PlanOperation>,
     /// The `Alias::Op` enum: one case per operation name.
     pub operation_enum: EnumBinding,
+    /// The model's time source, when this plan is timed (FR-808).
+    pub time_source: Option<super::temporal_clause::ModelTimeSource>,
     argument_fields: Vec<(String, ValueType)>,
 }
 
@@ -192,11 +195,13 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
 /// [`CheckCause::UnsupportedFeature`] at `location` when the unit's type
 /// environment cannot take the declarations.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 pub(crate) fn declare(
     scope: &Scope,
     named: &NamedScope,
     form: &fsl_forms::SynthesisForm,
     grammar: &EffectiveId,
+    time_source: Option<&super::temporal_clause::ModelTimeSource>,
     source: &fsl_foundation::source::provenance::RawSourceRef,
     package_name: &str,
     location: &Location,
@@ -522,37 +527,56 @@ pub(crate) fn declare(
             FieldDeclaration::new("receiver", receiver.clone(), Presence::Required),
         );
     }
+    if let Some(time_source) = time_source {
+        step_fields.push(FieldDeclaration::new(
+            "delay",
+            ValueType::Quantity(filament_exact::UnitId::declared(
+                time_source.unit_node.clone(),
+            )),
+            Presence::Required,
+        ));
+    }
     composites.push(CompositeDeclaration::new(
         step.clone(),
         "step",
         CompositeShape::Record(step_fields),
     ));
     let plan = key(&[synthesis, "plan"]).ok_or_else(|| unsupported(location))?;
+    let mut plan_fields = vec![
+        FieldDeclaration::new("length", ValueType::Integer, Presence::Required),
+        FieldDeclaration::new(
+            "final",
+            ValueType::Composite(state.clone()),
+            Presence::Required,
+        ),
+        FieldDeclaration::new(
+            "initial",
+            ValueType::Composite(state.clone()),
+            Presence::Required,
+        ),
+        FieldDeclaration::new(
+            "steps",
+            ValueType::collection(CollectionType::new(
+                CollectionKind::Sequence,
+                ValueType::Composite(step.clone()),
+                None,
+            )),
+            Presence::Required,
+        ),
+    ];
+    if let Some(time_source) = time_source {
+        plan_fields.push(FieldDeclaration::new(
+            "elapsed",
+            ValueType::Quantity(filament_exact::UnitId::declared(
+                time_source.unit_node.clone(),
+            )),
+            Presence::Required,
+        ));
+    }
     composites.push(CompositeDeclaration::new(
         plan.clone(),
         "plan",
-        CompositeShape::Record(vec![
-            FieldDeclaration::new("length", ValueType::Integer, Presence::Required),
-            FieldDeclaration::new(
-                "final",
-                ValueType::Composite(state.clone()),
-                Presence::Required,
-            ),
-            FieldDeclaration::new(
-                "initial",
-                ValueType::Composite(state.clone()),
-                Presence::Required,
-            ),
-            FieldDeclaration::new(
-                "steps",
-                ValueType::collection(CollectionType::new(
-                    CollectionKind::Sequence,
-                    ValueType::Composite(step.clone()),
-                    None,
-                )),
-                Presence::Required,
-            ),
-        ]),
+        CompositeShape::Record(plan_fields),
     ));
 
     let scope = scope
@@ -573,6 +597,7 @@ pub(crate) fn declare(
             populations,
             operations,
             operation_enum,
+            time_source: time_source.cloned(),
             argument_fields,
         },
         scope,

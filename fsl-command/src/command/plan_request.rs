@@ -417,6 +417,7 @@ pub struct OutcomeHeader<'h> {
 
 /// Write `result` as a `filament.plan-outcome/v1` document, `plan` being
 /// its reported plan rendered (FSpec FR-805 "Members by status").
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 pub fn plan_outcome(
     header: OutcomeHeader<'_>,
     result: &PlanResult,
@@ -486,7 +487,16 @@ pub fn plan_outcome(
     document.insert("replay".to_owned(), replay);
     document.insert("certificate".to_owned(), certificate.unwrap_or(Value::Null));
     document.insert("certification".to_owned(), certification);
-    document.insert("bound".to_owned(), Value::Null);
+    let bound = result.bound.as_ref().and_then(|bound| {
+        header.objective.form.write(&bound.value).map(|value| {
+            json!({
+                "side": "lower",
+                "value": value,
+                "attained": bound.attained,
+            })
+        })
+    });
+    document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
     document.insert(
         "explored".to_owned(),
         json!({"states": result.explored.states, "work": result.explored.work,

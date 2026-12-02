@@ -224,6 +224,8 @@ pub enum MonitorStep {
 pub struct PlanStep {
     invocation: ModelTransition,
     outcome_ordinal: Option<u64>,
+    delay: Rational,
+    objective_bound: Option<(Rational, bool)>,
     native: Option<std::sync::Arc<NativeInvocation>>,
 }
 
@@ -234,8 +236,12 @@ struct NativeInvocation {
 }
 
 impl PartialEq for PlanStep {
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn eq(&self, other: &Self) -> bool {
-        self.invocation == other.invocation && self.outcome_ordinal == other.outcome_ordinal
+        self.invocation == other.invocation
+            && self.outcome_ordinal == other.outcome_ordinal
+            && self.delay == other.delay
+            && self.objective_bound == other.objective_bound
     }
 }
 impl Eq for PlanStep {}
@@ -245,8 +251,20 @@ impl PartialOrd for PlanStep {
     }
 }
 impl Ord for PlanStep {
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (&self.invocation, self.outcome_ordinal).cmp(&(&other.invocation, other.outcome_ordinal))
+        (
+            &self.invocation,
+            self.outcome_ordinal,
+            &self.delay,
+            &self.objective_bound,
+        )
+            .cmp(&(
+                &other.invocation,
+                other.outcome_ordinal,
+                &other.delay,
+                &other.objective_bound,
+            ))
     }
 }
 impl PlanStep {
@@ -255,8 +273,44 @@ impl PlanStep {
         Self {
             invocation,
             outcome_ordinal,
+            delay: zero(),
+            objective_bound: None,
             native: None,
         }
+    }
+
+    /// Attach the exact nonnegative timed delay before this invocation.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn with_delay(mut self, delay: Rational) -> Self {
+        self.delay = delay;
+        self
+    }
+
+    /// Attach a timed delay and its exact elapsed infimum contribution.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn with_timed_objective(
+        mut self,
+        delay: Rational,
+        infimum: Rational,
+        attained: bool,
+    ) -> Self {
+        self.delay = delay;
+        self.objective_bound = Some((infimum, attained));
+        self
+    }
+
+    /// The exact delay before this invocation, zero for untimed plans.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn delay(&self) -> &Rational {
+        &self.delay
+    }
+
+    /// The exact elapsed infimum contribution and whether this step attains it.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    pub fn objective_bound(&self) -> Option<(&Rational, bool)> {
+        self.objective_bound
+            .as_ref()
+            .map(|(value, attained)| (value, *attained))
     }
 
     /// Retain the values supplied by the native runtime's Completed event.
@@ -289,6 +343,8 @@ impl PlanStep {
         Ok(Self {
             invocation,
             outcome_ordinal,
+            delay: zero(),
+            objective_bound: None,
             native: Some(std::sync::Arc::new(NativeInvocation {
                 receiver: receiver.clone(),
                 arguments: arguments.to_vec(),
@@ -415,6 +471,28 @@ pub trait PlanRules {
     /// [`RuleStop`] if the admitted invocation values cannot be retained or
     /// validated under the request's evaluation meter.
     fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop>;
+
+    /// Attach plan-specific transition data, such as a timed delay, after the
+    /// source model has produced the discrete invocation and post-state.
+    ///
+    /// # Errors
+    /// [`RuleStop`] if the rule cannot derive or meter the transition data.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn prepare_step(
+        &mut self,
+        _prefix: &PlanView<'_>,
+        step: &PlanStep,
+        _post: &ModelSimState,
+    ) -> Result<Option<PlanStep>, RuleStop> {
+        Ok(Some(step.clone()))
+    }
+
+    /// A lower bound on the completed plan's objective, and whether a plan
+    /// attains it. Timed elapsed sources provide FR-808's exact infimum.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    fn objective_bound(&self, _plan: &PlanView<'_>) -> Option<(Rational, bool)> {
+        None
+    }
 
     /// The admitted native operation order when this rule uses the gated
     /// source cursor. Other model integrations retain their native interface.
@@ -762,6 +840,8 @@ pub struct PlanResult {
     pub plan: Option<ReportedPlan>,
     /// The reported plan's exact objective value.
     pub objective: Option<Rational>,
+    /// An exact infimum for an unattained timed elapsed minimum.
+    pub bound: Option<PlanBound>,
     /// The certificate the search wrote and the core checked, when one was.
     pub certificate: Option<CertificateReport>,
     /// Whether the core accepted the result's certificate (`certified`).
@@ -774,6 +854,15 @@ pub struct PlanResult {
     /// The index of the first negative step cost, which reclassified a
     /// per-step sum as general for this run (FSpec FR-802).
     pub negative_step: Option<usize>,
+}
+
+/// An exact lower bound whose minimum is not attained by the reported plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanBound {
+    /// The exact infimum in the objective's numeric projection.
+    pub value: Rational,
+    /// Whether a plan reaches this bound.
+    pub attained: bool,
 }
 
 /// The certificate summary an outcome document carries (FSpec FR-805).
@@ -1034,6 +1123,7 @@ pub fn search<R: PlanRules>(
                 status: PlanStatus::Inconclusive,
                 plan: None,
                 objective: None,
+                bound: None,
                 certificate: None,
                 certified: false,
                 explored: PlanExplored::default(),
@@ -1049,6 +1139,7 @@ pub fn search<R: PlanRules>(
                 status: PlanStatus::Incomplete,
                 plan: None,
                 objective: None,
+                bound: None,
                 certificate: None,
                 certified: false,
                 explored: PlanExplored::default(),
@@ -1297,6 +1388,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
         Ok(candidates)
     }
 
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn expand(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
         if let Some(operations) = self.rules.native_operations() {
             use fsl_eval::simulation::model::{
@@ -1324,6 +1416,19 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     )
                     .map_err(Stop::from)
                     .and_then(|step| {
+                        let (states, steps) = self.prefix_of(parent);
+                        let prefix = PlanView {
+                            states: &states,
+                            steps: &steps,
+                        };
+                        self.rules
+                            .prepare_step(&prefix, &step, &state)
+                            .map_err(Stop::from)
+                    })
+                    .and_then(|step| {
+                        let Some(step) = step else {
+                            return Ok(());
+                        };
                         self.rules
                             .step_key(&step)
                             .map_err(Stop::from)
@@ -1652,6 +1757,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
             status: PlanStatus::Incomplete,
             plan,
             objective,
+            bound: None,
             certificate: None,
             certified: false,
             explored: self.explored,
@@ -1693,6 +1799,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
     }
 
     /// Build the result of a complete exploration.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn settle(mut self) -> Result<PlanResult, PlanSearchError> {
         if let Some((state, clause)) = self.undefined.take() {
             // A contract conjunction has no value at a reachable state, so
@@ -1766,6 +1873,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     status: PlanStatus::Infeasible,
                     plan: None,
                     objective: None,
+                    bound: None,
                     certificate: Some(report),
                     certified: true,
                     explored: self.explored,
@@ -1780,6 +1888,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                 status: PlanStatus::Incomplete,
                 plan: None,
                 objective: None,
+                bound: None,
                 certificate: Some(report),
                 certified: false,
                 explored: self.explored,
@@ -1795,6 +1904,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     status: PlanStatus::Incomplete,
                     plan: None,
                     objective: None,
+                    bound: None,
                     certificate: Some(report),
                     certified: false,
                     explored: self.explored,
@@ -1811,16 +1921,29 @@ impl<R: PlanRules> Search<'_, '_, R> {
             Err(error) => return Err(error),
         };
         let objective = Some(value);
+        let plan_bound = self.rules.objective_bound(&plan.view());
+        let unattained = plan_bound.as_ref().is_some_and(|(bound, attained)| {
+            self.rules.direction() == Direction::Minimize
+                && !attained
+                && objective.as_ref().is_some_and(|value| bound < value)
+        });
+        let bound = unattained.then(|| {
+            let (value, attained) = plan_bound.expect("unattained plan has a bound");
+            PlanBound { value, attained }
+        });
         Ok(PlanResult {
-            status: if accepted {
+            status: if unattained {
+                PlanStatus::Feasible
+            } else if accepted {
                 PlanStatus::Optimal
             } else {
                 PlanStatus::Feasible
             },
             plan: Some(plan),
             objective,
-            certificate: Some(report),
-            certified: accepted,
+            bound,
+            certificate: (!unattained).then_some(report),
+            certified: accepted && !unattained,
             explored: self.explored,
             cause: None,
             negative_step: self.negative_step,

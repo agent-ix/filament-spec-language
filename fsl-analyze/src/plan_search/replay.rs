@@ -9,6 +9,7 @@ use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
+use ix_trace_rs::implements;
 
 use super::{
     zero, MonitorStep, ObjectiveKind, PlanLengths, PlanRules, PlanSearchError, PlanStep, PlanView,
@@ -33,6 +34,7 @@ pub fn operation_name<'s>(system: &'s ModelSystem<'_>, step: &ModelTransition) -
 /// [`PlanSearchError::ReplayRejected`] when an invariant, a policy or the
 /// goal fails, the length is not in `lengths` or the objective is undefined,
 /// and [`PlanSearchError::RuleStopped`] when an evaluation is stopped.
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 pub fn replay<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
@@ -105,6 +107,35 @@ pub fn replay<R: PlanRules>(
                     .unwrap_or_else(|| step.operation().to_owned()),
             });
         }
+        let candidate = validated_steps
+            .pop()
+            .ok_or(PlanSearchError::ReplayRejected(
+                "a replayed step did not retain its native identity",
+            ))?;
+        let prefix = PlanView {
+            states: &plan.states[..=index],
+            steps: &validated_steps,
+        };
+        let prepared = rules
+            .prepare_step(&prefix, &candidate, &plan.states[index + 1])
+            .map_err(|stop| PlanSearchError::RuleStopped(stop))?;
+        let Some(prepared) = prepared else {
+            return Err(PlanSearchError::ReplayFailed {
+                step: index,
+                operation: operation_name(system, step)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| step.operation().to_owned()),
+            });
+        };
+        if prepared.delay() != step.delay() {
+            return Err(PlanSearchError::ReplayFailed {
+                step: index,
+                operation: operation_name(system, step)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| step.operation().to_owned()),
+            });
+        }
+        validated_steps.push(prepared);
     }
     for state in &plan.states {
         match super::admission(system, state).map_err(|stop| native_failure(system, stop))? {

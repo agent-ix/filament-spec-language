@@ -7,6 +7,7 @@
 use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
+use ix_trace_rs::implements;
 
 use super::{
     limit_reached, zero, MonitorStep, NodeKey, ObjectiveKind, PlanLengths, PlanLimit, PlanRules,
@@ -312,6 +313,7 @@ impl CheckMeter<'_> {
 /// # Errors
 /// [`PlanStopCause`] when `max_check_work`, the evaluation meter or a
 /// cancellation stops the check before a verdict.
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 pub(crate) fn check<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
@@ -429,6 +431,18 @@ pub(crate) fn check<R: PlanRules>(
                                 system,
                             ) {
                                 Ok(step) => step,
+                                Err(stop) => {
+                                    denied = Some(super::stop_cause(stop));
+                                    return Control::Stop;
+                                }
+                            };
+                            let prefix = super::PlanView {
+                                states: &states,
+                                steps: &steps,
+                            };
+                            let step = match rules.prepare_step(&prefix, &step, state) {
+                                Ok(Some(step)) => step,
+                                Ok(None) => return Control::Continue,
                                 Err(stop) => {
                                     denied = Some(super::stop_cause(stop));
                                     return Control::Stop;
