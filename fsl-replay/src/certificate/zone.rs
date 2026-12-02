@@ -165,6 +165,93 @@ impl Zone<Integer> {
             cells,
         })
     }
+    /// Decode the same encoded bound under an original model-key caller.
+    /// The reserved Exact primitives allocate their own actual output blocks;
+    /// no intermediate owned integer is copied before its admission.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn bound_with_budget(
+        &self,
+        i: usize,
+        j: usize,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Option<(Integer, bool)>, ZoneError>,
+        fsl_eval::simulation::model::ModelKeyError,
+    > {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        {
+            let scope =
+                crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+            scope.work(1)?;
+        }
+        if let Err(error) = self.check_clock(i).and_then(|()| self.check_clock(j)) {
+            return Ok(Err(error));
+        }
+        let Some(encoded) = self.cell(i, j) else {
+            return Ok(Ok(None));
+        };
+        let reserved = |error| match error {
+            filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
+            filament_exact::IntegerReserveError::Allocation { requested } => {
+                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+        };
+        let is_strict = {
+            let scope =
+                crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+            scope.integer(encoded)?;
+            encoded.is_even()
+        };
+        let adjusted = if is_strict {
+            None
+        } else {
+            let minus_one = Integer::from(-1_i64);
+            {
+                let scope =
+                    crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+                scope.integer(&minus_one)?;
+                let limbs = encoded.magnitude_bits().div_ceil(32).max(1);
+                scope.work(
+                    usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
+                        .map_err(|_| ModelKeyError::SizeOverflow)?,
+                )?;
+            }
+            Some(
+                encoded
+                    .add_reserved(&minus_one, budget)
+                    .map_err(&reserved)?,
+            )
+        };
+        let twice = adjusted.as_ref().unwrap_or(encoded);
+        let two = Integer::from(2_u64);
+        {
+            let scope =
+                crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+            scope.integer(twice)?;
+            scope.integer(&two)?;
+            let limbs = twice.magnitude_bits().div_ceil(32).max(1);
+            scope.work(
+                usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
+                    .map_err(|_| ModelKeyError::SizeOverflow)?,
+            )?;
+        }
+        let divisor = filament_exact::NonZeroInteger::try_from(&two).expect("two is nonzero");
+        let value = twice
+            .exact_div_reserved(divisor, budget)
+            .map_err(reserved)?;
+        {
+            let scope =
+                crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+            scope.integer(&value)?;
+            scope.poll()?;
+        }
+        Ok(Ok(Some((value, is_strict))))
+    }
+
     /// The existing bound decoding through reserved owner integer operations.
     pub(crate) fn bound_with<E: From<crate::ReferenceCodecError>>(
         &self,
@@ -1834,3 +1921,86 @@ mod region_tests;
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(test)]
+mod funded_bound_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn zone_bound_decode_keeps_large_strict_values_and_original_spent_prefix() {
+        use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+        use fsl_eval::simulation::model::ModelKeyError;
+        for (strict, negative) in [(true, false), (false, false), (true, true), (false, true)] {
+            let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
+            let mut zone = Zone::universe(2);
+            let (left, right, value) = if negative {
+                (0, 1, large.neg())
+            } else {
+                (1, 0, large)
+            };
+            zone.constrain(left, right, &value, strict).unwrap();
+            let cancel = filament_exact::Cancel::new();
+            let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+                .with_cancel(cancel.clone());
+            let mut storage = 0;
+            let copied = {
+                let mut admission = crate::ProbabilityKeyAdmission::new(
+                    &mut meter,
+                    &mut storage,
+                    8_000_000,
+                    &cancel,
+                );
+                let copied = zone.clone_with_budget(&mut admission, &cancel).unwrap();
+                assert_eq!(
+                    copied
+                        .bound_with_budget(left, right, &mut admission, &cancel)
+                        .unwrap()
+                        .unwrap(),
+                    zone.bound(left, right).unwrap()
+                );
+                assert_eq!(
+                    copied
+                        .bound_with_budget(0, 1, &mut admission, &cancel)
+                        .unwrap()
+                        .unwrap(),
+                    zone.bound(0, 1).unwrap()
+                );
+                assert!(copied
+                    .bound_with_budget(2, 0, &mut admission, &cancel)
+                    .unwrap()
+                    .is_err());
+                copied
+            };
+            let spent = storage;
+            assert!(spent > 0);
+            let mut denied =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
+            let error = copied
+                .bound_with_budget(left, right, &mut denied, &cancel)
+                .unwrap_err();
+            assert!(
+                matches!(denied.refusal(error), ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
+            } if bound == spent && actual > spent)
+            );
+            drop(denied);
+            assert_eq!(
+                storage, spent,
+                "the native limb reservation stops before growth"
+            );
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+            let mut denied =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
+            assert!(matches!(
+                copied.bound_with_budget(left, right, &mut denied, &cancel),
+                Err(ModelKeyError::Cancelled(
+                    filament_exact::CancelCause::Deadline
+                ))
+            ));
+            drop(denied);
+            assert_eq!(storage, spent);
+        }
+    }
+}

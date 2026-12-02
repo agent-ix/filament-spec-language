@@ -5947,20 +5947,32 @@ fn canonical_action(
         &crate::exact_probabilistic::ProbKey,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError> {
+    canonical_action_with_keys(system, choice, &|target| {
+        let target = product
+            .states
+            .iter()
+            .find(|state| *state == target)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        key_of(target)
+    })
+}
+
+/// Convert the original choice with its caller-authenticated complete keys.
+#[implements("FR-196-AC-16", "FR-202-AC-3", "FR-204-AC-57")]
+fn canonical_action_with_keys(
+    system: &ModelSystem<'_>,
+    choice: &crate::exact_probabilistic::ProductAction,
+    key_of: &impl Fn(
+        &crate::exact_probabilistic::ProbKey,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError> {
     let unscheduled = schedule_failure;
     use crate::exact_probabilistic::ProductAction as AnalyzerAction;
     Ok(match choice {
         AnalyzerAction::Identity(identity) => fsl_replay::ProductAction::Identity(
             fsl_replay::Schedule::of(system, identity).map_err(unscheduled)?,
         ),
-        AnalyzerAction::PostState(target) => {
-            let target = product
-                .states
-                .iter()
-                .find(|state| *state == target.as_ref())
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            fsl_replay::ProductAction::PostState(key_of(target)?)
-        }
+        AnalyzerAction::PostState(target) => fsl_replay::ProductAction::PostState(key_of(target)?),
         AnalyzerAction::Reset => fsl_replay::ProductAction::Reset,
         AnalyzerAction::TerminalStutter => fsl_replay::ProductAction::TerminalStutter,
         AnalyzerAction::UnitDelay => fsl_replay::ProductAction::UnitDelay,

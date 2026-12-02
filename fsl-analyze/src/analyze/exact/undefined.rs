@@ -185,7 +185,7 @@ fn materialize(
         .map_err(ProducerFailure::from)
 }
 
-#[implements("FR-203-AC-33", "FR-196-AC-12")]
+#[implements("FR-203-AC-33", "FR-196-AC-12", "FR-196-AC-13")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -449,6 +449,35 @@ fn materialize_inner(
             )
         });
     let mut steps = Vec::new();
+    let step_bytes = path
+        .steps
+        .len()
+        .checked_mul(std::mem::size_of::<ProbabilityWitnessStep>())
+        .ok_or(ProbabilityWitnessError::from(
+            ProbabilityDocumentError::KeySizeOverflow,
+        ))?;
+    {
+        let mut scope = measure_scope.borrow_mut();
+        let (meter, storage) = &mut *scope;
+        let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
+            meter,
+            storage,
+            document_limits.storage_bytes,
+            cancel,
+        );
+        filament_exact::Reservation::reserve(&mut admission, step_bytes).map_err(|_| {
+            ProbabilityWitnessError::from(
+                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+            )
+        })?;
+    }
+    steps.try_reserve_exact(path.steps.len()).map_err(|_| {
+        ProbabilityWitnessError::from(ProbabilityDocumentError::KeyEncoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation {
+                requested: step_bytes,
+            },
+        ))
+    })?;
     let mut scheduler = std::collections::BTreeMap::new();
     let mut spelled = Vec::new();
     let mut source_key = initial_key.clone();
@@ -458,6 +487,67 @@ fn materialize_inner(
             return Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::Cancelled(cause),
             ));
+        }
+        if step.action.is_none() {
+            let (Some(timed), Some(current), Some(choice)) = (
+                timed_system.as_ref(),
+                timed_state.as_ref(),
+                step.choice.as_ref(),
+            ) else {
+                return Err(ProbabilityWitnessError::Refused);
+            };
+            let choice = super::canonical_action_with_keys(system, choice, &|target| {
+                target
+                    .certificate_state
+                    .clone()
+                    .ok_or(ProbabilityDocumentError::Malformed)
+            })
+            .map_err(ProbabilityWitnessError::from)?;
+            let delayed = timed
+                .delay(current, &step.elapsed)
+                .map_err(|_| ProbabilityWitnessError::Refused)?
+                .ok_or(ProbabilityWitnessError::Refused)?;
+            if !target_matches_model(system, &step.target, delayed.discrete())?
+                || step.draw.is_some()
+                || step.resolved.is_some()
+            {
+                return Err(ProbabilityWitnessError::Refused);
+            }
+            let post_key = key(&step.target)?;
+            let (post, elapsed) = {
+                let mut scope = measure_scope.borrow_mut();
+                let (meter, storage) = &mut *scope;
+                let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
+                    meter,
+                    storage,
+                    document_limits.storage_bytes,
+                    cancel,
+                );
+                let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+                let post = system
+                    .clone_state_with_budget(delayed.discrete(), identity, &mut admission, cancel)
+                    .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
+                let elapsed = system
+                    .clone_rational_with_budget(&step.elapsed, identity, &mut admission, cancel)
+                    .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
+                (post, elapsed)
+            };
+            if matches!(claim.scheduler, ProbScheduler::Every) {
+                scheduler.insert(source_key.clone(), choice.clone());
+            }
+            steps.push(ProbabilityWitnessStep {
+                choice,
+                action: None,
+                transition: None,
+                draw: None,
+                post,
+                post_key: post_key.clone(),
+                resolved: None,
+                elapsed,
+            });
+            source_key = post_key;
+            timed_state = Some(delayed);
+            continue;
         }
         let Some(action) = step.action.as_ref() else {
             return Err(ProbabilityWitnessError::Refused);

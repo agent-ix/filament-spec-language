@@ -1832,6 +1832,10 @@ fn general_each_bounded_positive_races_keep_later_activation_and_source_lock_pay
 }
 
 fn forced_loser_source(undefined_wins: bool) -> World {
+    forced_loser_source_with_predicate(undefined_wins, "quotient(2 - c.phase) > 0 and c.y >= 0 ms")
+}
+
+fn forced_loser_source_with_predicate(undefined_wins: bool, predicate: &str) -> World {
     let package = timed_world::document(
         &["x", "y"],
         &[
@@ -1853,12 +1857,7 @@ fn forced_loser_source(undefined_wins: bool) -> World {
         time invariant Boundary when {{ true }} {{ self.x <= 2 ms }}\n\
         {}",
         timed_world::DENSE,
-        every_claim(
-            "Source",
-            "quotient(2 - c.phase) > 0 and c.y >= 0 ms",
-            "",
-            ">= rational(3, 4)"
-        ),
+        every_claim("Source", predicate, "", ">= rational(3, 4)"),
     );
     timed_world::world_with_mode(
         &package,
@@ -1893,7 +1892,7 @@ fn general_losing_race_post_does_not_observe_an_undefined_predicate() {
 
 /// Reversing the two original windows makes B the actual winner. Its P read
 /// must still fail and produce the concrete original undefined refutation.
-#[trace("FR-196-AC-30", "FSpec-FR-725-AC-16")]
+#[trace("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30", "FSpec-FR-725-AC-16")]
 #[test]
 fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
     let world = forced_loser_source(true);
@@ -1917,5 +1916,308 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         undefined.evaluation.cause,
         fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the original timed owner");
+    let expected = take(&timed, &wait(&timed, &initial(&timed), &ratio(1, 1)), "b");
+    let point = undefined
+        .evaluation
+        .site
+        .time
+        .as_ref()
+        .expect("the actual timed failure");
+    assert_eq!(point.stamp, ratio(1, 1));
+    assert_eq!(
+        point.clocks,
+        timed
+            .places()
+            .iter()
+            .zip(expected.clocks().values())
+            .filter(|(place, _)| timed.live(place, expected.discrete()))
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    );
+    let path = &undefined.path.paths[0];
+    let delay = path
+        .steps
+        .iter()
+        .position(|step| step.action.is_none() && step.elapsed > ratio(0, 1))
+        .expect("the real pure delay remains before the winning operation");
+    assert!(path.steps[delay + 1..].iter().any(|step| step
+        .action
+        .as_ref()
+        .is_some_and(|action| action.operation.contains("Call/b\""))));
+    let checker = world.checker();
+    let limits = ExactProbLimits::default();
+    assert!(matches!(
+        checker.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new()),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    for corruption in 0..4 {
+        let mut changed = undefined.clone();
+        match corruption {
+            0 => changed.path.paths[0].steps[delay].elapsed = ratio(0, 1),
+            1 => changed.path.paths[0].steps[delay].choice = fsl_replay::ProductAction::IdleObserve,
+            2 => changed.path.paths[0].steps[delay].post_key = changed.path.initial_key.clone(),
+            3 => {
+                changed.path.paths[0].steps.remove(delay);
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            !matches!(
+                checker.replay_undefined(&changed.path.item, &changed, &limits, &Cancel::new()),
+                Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+            ),
+            "a changed or omitted actual delay cannot reproduce the original failure: {corruption}"
+        );
+    }
+    // Build a concrete physical run through the existing typed key owner.
+    // Its losing-world variant is physically possible at B's later window,
+    // but has no complete original proposal vector because A must fire first.
+    let physical_candidate = |candidate_world: &World, duration: Rational| {
+        let system = candidate_world.system();
+        let timed = TimedSystem::new(&system, "M").unwrap();
+        let first = initial(&timed);
+        let pre = wait(&timed, &first, &duration);
+        let (guarded, post) = timed
+            .steps(&pre)
+            .unwrap()
+            .into_iter()
+            .find(|(step, _)| step.operation().contains("Call/b\""))
+            .unwrap();
+        let action = timed
+            .actions_with_cancel(pre.discrete(), &Cancel::new())
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .find(|action| action.identity.operation.contains("Call/b\""))
+            .unwrap();
+        let draw = action
+            .draws
+            .iter()
+            .find(|draw| {
+                draw.successors
+                    .iter()
+                    .any(|(transition, _)| transition == guarded.transition())
+            })
+            .unwrap()
+            .random
+            .clone();
+        let metadata: Value =
+            serde_json::from_slice(undefined.path.initial_key.as_bytes()).unwrap();
+        let scale = metadata[4][1][3].as_str().unwrap().parse::<u64>().unwrap();
+        let cancel = Cancel::new();
+        let mut meter = filament_exact::Meter::new(system.meter_limits());
+        let mut storage = 0;
+        let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.document.storage_bytes,
+            &cancel,
+        );
+        let mut identities = Vec::new();
+        for slot in 0..timed.places().len() {
+            let bytes = timed
+                .ordinary_clock_place_identity_bytes_with_budget(
+                    slot,
+                    IdentityLimits::default(),
+                    &mut admission,
+                    &cancel,
+                )
+                .unwrap();
+            identities.push(serde_json::from_slice::<Value>(&bytes).unwrap());
+        }
+        let binding = timed.places()[0].object().clone();
+        let binding_json: Value = serde_json::from_str(
+            &fsl_eval::simulation::model::reference_canonical_text(&binding).unwrap(),
+        )
+        .unwrap();
+        let key = |state: &TimedState| {
+            let discrete = system
+                .state_key(state.discrete(), IdentityLimits::default())
+                .unwrap()
+                .0;
+            let clocks = identities
+                .iter()
+                .zip(state.clocks().values())
+                .map(|(identity, value)| {
+                    let row = metadata[4][1][4]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|row| row[0] == *identity)
+                        .unwrap();
+                    let cap = row[2].as_str().unwrap().parse::<u64>().unwrap();
+                    let scaled = value.mul(&Rational::from_integer(Integer::from(scale)));
+                    assert_eq!(scaled.denominator(), &Integer::from(1_u64));
+                    let ticks = scaled.numerator().to_string().parse::<u64>().unwrap();
+                    fsl_replay::RegionClock {
+                        identity: identity.clone(),
+                        cap,
+                        place: if ticks >= cap {
+                            fsl_replay::ClockPlace::Saturated
+                        } else {
+                            fsl_replay::ClockPlace::Integer(ticks)
+                        },
+                    }
+                })
+                .collect();
+            fsl_replay::RegionKey {
+                binding: Some(binding_json.clone()),
+                discrete: serde_json::from_slice(&discrete).unwrap(),
+                unit: metadata[4][1][2].clone(),
+                scale,
+                clocks,
+                claim_clocks: Vec::new(),
+                tail: fsl_replay::DigitalTail::Running,
+                monitor: None,
+                accumulator: None,
+                pending: None,
+                corner: None,
+            }
+            .encode()
+            .unwrap()
+        };
+        let initial_key = key(&first);
+        let delay_key = key(&pre);
+        let post_key = key(&post);
+        let claim = candidate_world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Source")
+            .unwrap();
+        let mut candidate = undefined.clone();
+        candidate.path.item = claim_identity(claim).unwrap();
+        candidate.path.binding = Some(binding);
+        candidate.path.initial = first.discrete().clone();
+        candidate.path.initial_key = initial_key.clone();
+        let operation = fsl_replay::ProductAction::Identity(
+            fsl_replay::Schedule::of(&system, &action.identity).unwrap(),
+        );
+        candidate.path.scheduler = vec![
+            (
+                initial_key,
+                fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+                    fsl_replay::ProductAction::UnitDelay,
+                ),
+            ),
+            (
+                delay_key.clone(),
+                fsl_replay::ProbabilisticSchedulerChoice::Deterministic(operation.clone()),
+            ),
+        ];
+        candidate.path.paths = vec![fsl_replay::ProbabilityWitnessPath {
+            steps: vec![
+                fsl_replay::ProbabilityWitnessStep {
+                    choice: fsl_replay::ProductAction::UnitDelay,
+                    action: None,
+                    transition: None,
+                    draw: None,
+                    post: pre.discrete().clone(),
+                    post_key: delay_key,
+                    resolved: None,
+                    elapsed: duration.clone(),
+                },
+                fsl_replay::ProbabilityWitnessStep {
+                    choice: operation,
+                    action: Some(action.identity),
+                    transition: Some(guarded.transition().clone()),
+                    draw: Some(draw),
+                    post: post.discrete().clone(),
+                    post_key: post_key.clone(),
+                    resolved: None,
+                    elapsed: ratio(0, 1),
+                },
+            ],
+        }];
+        candidate.product_state = post_key;
+        candidate.evaluation.site.position = 2;
+        candidate.evaluation.site.state_key = system
+            .state_key(post.discrete(), IdentityLimits::default())
+            .unwrap()
+            .1;
+        candidate.evaluation.site.time = Some(Box::new(fsl_replay::TimedPoint {
+            stamp: duration,
+            clocks: timed
+                .places()
+                .iter()
+                .zip(post.clocks().values())
+                .filter(|(place, _)| timed.live(place, post.discrete()))
+                .map(|(_, value)| value.clone())
+                .collect(),
+        }));
+        candidate
+    };
+    let original = physical_candidate(&world, ratio(1, 1));
+    assert_eq!(
+        original.path.initial_key, undefined.path.initial_key,
+        "the independent typed constructor retains the original source identity and grid"
+    );
+    assert!(matches!(
+        checker.replay_undefined(&original.path.item, &original, &limits, &Cancel::new()),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    let loser = forced_loser_source(false);
+    let impossible = physical_candidate(&loser, ratio(2, 1));
+    assert!(
+        !matches!(
+            loser.checker().replay_undefined(
+                &impossible.path.item,
+                &impossible,
+                &limits,
+                &Cancel::new()
+            ),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "a physical delay past A's mandatory window does not prove an original B race"
+    );
     assert!(record.exact_probabilistic.is_none());
+}
+
+/// P is undefined halfway through the physical wait, where no source
+/// observation occurs. Only B's actual post at time one is the failed read.
+#[trace("FR-196-AC-30", "FR-202-AC-24", "FR-202-AC-26", "FSpec-FR-725-AC-16")]
+#[test]
+fn general_undefined_replay_does_not_read_p_at_virtual_wait_positions() {
+    let world = forced_loser_source_with_predicate(
+        true,
+        "(c.y != rational(1, 2) ms or quotient(0) > 0) and quotient(2 - c.phase) > 0",
+    );
+    let record = settle(&world, "Source");
+    assert!(is_refuted(&record), "{:?}", record.settlement);
+    let undefined = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap()
+        .found
+        .undefined()
+        .unwrap();
+    assert_eq!(
+        undefined.evaluation.site.time.as_ref().unwrap().stamp,
+        ratio(1, 1)
+    );
+    let mut elapsed = ratio(0, 1);
+    let mut passed_unobserved_half = false;
+    for step in &undefined.path.paths[0].steps {
+        elapsed = elapsed.add(&step.elapsed);
+        if step.action.is_none() && elapsed == ratio(1, 2) {
+            passed_unobserved_half = true;
+        }
+    }
+    assert!(
+        passed_unobserved_half,
+        "the transported primitive really crosses the undefined non-observation"
+    );
+    assert!(matches!(
+        world.checker().replay_undefined(
+            &undefined.path.item,
+            undefined,
+            &ExactProbLimits::default(),
+            &Cancel::new()
+        ),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
 }

@@ -2308,6 +2308,7 @@ struct Target {
 
 #[derive(Clone)]
 struct TraceStep {
+    choice: Option<ProductAction>,
     action: Option<ScheduledIdentity>,
     draw: Option<Vec<Value>>,
     probability: Rational,
@@ -3591,6 +3592,11 @@ impl<'c> Builder<'_, '_, 'c> {
             return Err(self.source_premise_refusal());
         }
         Ok(TraceStep {
+            choice: trace
+                .choice
+                .as_ref()
+                .map(|choice| self.copy_source_action(choice))
+                .transpose()?,
             action: trace
                 .action
                 .as_ref()
@@ -5510,9 +5516,10 @@ impl<'c> Builder<'_, '_, 'c> {
         key: ProbKey,
         hit: Hit,
     ) -> Halt {
-        let mut steps: Vec<PathStep> = step
-            .map(|step| self.path_steps(step, &key))
-            .unwrap_or_default();
+        let mut steps = match step.map(|step| self.path_steps(step, &key)).transpose() {
+            Ok(steps) => steps.unwrap_or_default(),
+            Err(stop) => return stop,
+        };
         let mut chosen = resolved;
         let mut cursor = parent;
         let mut initial = initial;
@@ -5529,7 +5536,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     let target = resolution
                         .clone()
                         .unwrap_or_else(|| self.nodes[at].key.clone());
-                    steps.extend(self.path_steps(taken, &target));
+                    match self.path_steps(taken, &target) {
+                        Ok(prefix) => steps.extend(prefix),
+                        Err(stop) => return stop,
+                    }
                 }
                 None => chosen = Some(self.nodes[at].key.clone()),
             }
@@ -5554,9 +5564,20 @@ impl<'c> Builder<'_, '_, 'c> {
         }))
     }
 
-    fn path_steps(&self, step: &TraceStep, final_target: &ProbKey) -> Vec<PathStep> {
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
+    fn path_steps(&self, step: &TraceStep, final_target: &ProbKey) -> Step<Vec<PathStep>> {
+        self.admit_source_buffer::<PathStep>(if step.chain.is_empty() {
+            1
+        } else {
+            step.chain.len()
+        })?;
         if step.chain.is_empty() {
-            return vec![PathStep {
+            return Ok(vec![PathStep {
+                choice: step
+                    .choice
+                    .as_ref()
+                    .map(|choice| self.copy_source_action(choice))
+                    .transpose()?,
                 action: step.action.clone(),
                 draw: step.draw.clone(),
                 probability: step.probability.clone(),
@@ -5567,19 +5588,25 @@ impl<'c> Builder<'_, '_, 'c> {
                 .expect("the digital time scale is positive"),
                 target: Box::new(final_target.clone()),
                 resolved: None,
-            }];
+            }]);
         }
         step.chain
             .iter()
             .rev()
-            .map(|hop| PathStep {
-                action: Some(hop.action.clone()),
-                draw: Some(hop.draw.clone()),
-                probability: hop.probability.clone(),
-                elapsed: Rational::new(Integer::from(hop.elapsed_ticks), Integer::from(self.scale))
+            .map(|hop| {
+                Ok(PathStep {
+                    choice: None,
+                    action: Some(hop.action.clone()),
+                    draw: Some(hop.draw.clone()),
+                    probability: hop.probability.clone(),
+                    elapsed: Rational::new(
+                        Integer::from(hop.elapsed_ticks),
+                        Integer::from(self.scale),
+                    )
                     .expect("the digital time scale is positive"),
-                target: Box::new(hop.target.clone().unwrap_or_else(|| final_target.clone())),
-                resolved: None,
+                    target: Box::new(hop.target.clone().unwrap_or_else(|| final_target.clone())),
+                    resolved: None,
+                })
             })
             .collect()
     }
@@ -5870,13 +5897,16 @@ impl<'c> Builder<'_, '_, 'c> {
                 ));
                 continue;
             }
-            let step = edge
+            let mut step = edge
                 .target
                 .trace_step
                 .as_ref()
                 .map(|trace| self.copy_source_trace(trace))
                 .transpose()?
                 .or(edge.step);
+            if let Some(trace) = step.as_mut().filter(|trace| trace.action.is_none()) {
+                trace.choice = Some(self.copy_source_action(&edge.choice)?);
+            }
             if matches!(self.form, Form::MeanTime { .. })
                 && edge.target.truths.first() == Some(&true)
                 && (edge.action.is_some() || matches!(edge.choice, ProductAction::IdleObserve))
@@ -6016,6 +6046,7 @@ impl<'c> Builder<'_, '_, 'c> {
             window: state.window.clone(),
         };
         let taken = TraceStep {
+            choice: Some(self.copy_source_action(&choice)?),
             action: None,
             draw: None,
             probability: one(),
@@ -6382,6 +6413,7 @@ impl<'c> Builder<'_, '_, 'c> {
             ..self.copy_state(state)?
         };
         let taken = TraceStep {
+            choice: Some(ProductAction::EnterIdleTail),
             action: None,
             draw: None,
             probability: one(),
@@ -6610,6 +6642,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 ..state.clone()
             };
             let taken = TraceStep {
+                choice: Some(ProductAction::IdleObserve),
                 action: None,
                 draw: None,
                 probability: one(),
@@ -6819,6 +6852,9 @@ impl<'c> Builder<'_, '_, 'c> {
                 .cloned()
                 .ok_or_else(|| fault("race-delay-is-reachable"))?;
             let delayed = TraceStep {
+                choice: Some(ProductAction::Identity(
+                    self.copy_schedule(&representative)?,
+                )),
                 action: None,
                 draw: None,
                 probability: probability.clone(),
@@ -7046,6 +7082,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let first = planned.len();
         for draw in &action.draws {
             let taken = TraceStep {
+                choice: None,
                 action: Some(self.copy_schedule(&action.identity)?),
                 draw: Some(self.copy_values(&draw.random)?),
                 probability: self.source_arithmetic(
@@ -7095,6 +7132,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     )?;
                     merged.draw = None;
                     merged.step = Some(TraceStep {
+                        choice: None,
                         action: taken.action,
                         draw: None,
                         probability: self.copy_rational(&merged.probability)?,
@@ -7933,6 +7971,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .map(|state| state.model.clone())
                 .collect();
             let taken = TraceStep {
+                choice: None,
                 action: Some(first.clone()),
                 draw: draw.clone(),
                 probability: chain_probability.clone(),
@@ -7968,6 +8007,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 merged.probability = merged.probability.add(&chain_probability);
                 merged.draw = None;
                 merged.step = Some(TraceStep {
+                    choice: None,
                     action: taken.action,
                     draw: taken.draw,
                     probability: taken.probability,

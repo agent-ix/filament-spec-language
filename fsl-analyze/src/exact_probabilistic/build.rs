@@ -1202,6 +1202,7 @@ impl Builder<'_, '_, '_, '_> {
     ) -> Halt {
         let mut steps: Vec<PathStep> = step
             .map(|step| PathStep {
+                choice: None,
                 action: step.action.clone(),
                 draw: step.draw.clone(),
                 probability: step.probability.clone(),
@@ -1225,6 +1226,7 @@ impl Builder<'_, '_, '_, '_> {
                 Some(taken) => {
                     let resolution = chosen.take();
                     steps.push(PathStep {
+                        choice: None,
                         action: taken.action.clone(),
                         draw: taken.draw.clone(),
                         probability: taken.probability.clone(),
@@ -1526,6 +1528,7 @@ impl Builder<'_, '_, '_, '_> {
                 return fault("a-swept-path-has-keys").into();
             };
             trail.push(PathStep {
+                choice: None,
                 action: taken.action,
                 draw: taken.draw,
                 probability: taken.probability,

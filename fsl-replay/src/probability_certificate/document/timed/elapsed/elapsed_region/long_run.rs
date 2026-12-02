@@ -13,9 +13,11 @@ mod persistent_source;
 mod plans;
 mod realization;
 mod source_locks;
+mod undefined_prefix;
 mod workload;
 mod zero_source;
 pub(in crate::probability_certificate) use check::{check, replay};
+pub(in crate::probability_certificate) use undefined_prefix::first_free_undefined_race;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

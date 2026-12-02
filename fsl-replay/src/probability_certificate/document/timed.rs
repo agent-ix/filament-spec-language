@@ -21,7 +21,7 @@ mod chain;
 mod chain_replay;
 mod elapsed;
 pub(in crate::probability_certificate) use elapsed::{
-    check_general_long_run, replay_general_long_run,
+    check_general_long_run, first_free_undefined_race, replay_general_long_run,
 };
 mod mean_bounds;
 mod mean_policy;
@@ -29,6 +29,7 @@ pub(in crate::probability_certificate) use mean_policy::replay as replay_mean_su
 mod region;
 mod residual;
 mod run;
+pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
 #[cfg(feature = "test-support")]

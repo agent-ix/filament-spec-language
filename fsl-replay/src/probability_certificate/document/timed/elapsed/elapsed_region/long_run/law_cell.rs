@@ -978,6 +978,112 @@ impl LawCell {
         actual.includes(&whole).map_err(zone_error)
     }
 
+    /// Exact membership at the original all-zero Ready point. `new` already
+    /// fixes every old origin to shift there. Projecting the canonical strict
+    /// DBM onto its reference and winner therefore leaves exactly these two
+    /// bounds; other proposal timestamps remain existential, before closure.
+    #[implements("FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
+    pub(super) fn contains_initial_fire(
+        &self,
+        elapsed: &Rational,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        if self.relation.is_empty() || self.original_tie.is_empty() || scale == 0 {
+            return Ok(false);
+        }
+        let shift = Integer::from(self.shift);
+        let negative_shift = shift.neg();
+        let first_proposal = self.proposals.first().copied().unwrap_or(self.winner);
+        for origin in 1..first_proposal {
+            let (upper, lower) = {
+                let mut admission = crate::ProbabilityKeyAdmission::new(
+                    budget.meter,
+                    budget.storage,
+                    budget.limits.storage_bytes,
+                    budget.cancel,
+                );
+                let upper = self
+                    .relation
+                    .bound_with_budget(origin, 0, &mut admission, budget.cancel)
+                    .map_err(|error| admission.refusal(error))?
+                    .map_err(zone_error)?;
+                let lower = self
+                    .relation
+                    .bound_with_budget(0, origin, &mut admission, budget.cancel)
+                    .map_err(|error| admission.refusal(error))?
+                    .map_err(zone_error)?;
+                (upper, lower)
+            };
+            if !matches!(upper, Some((value, false)) if value == shift)
+                || !matches!(lower, Some((value, false)) if value == negative_shift)
+            {
+                return Err(unavailable());
+            }
+        }
+        crate::probability_certificate::document::check_scalar(elapsed, budget.limits)?;
+        if elapsed.numerator().is_negative() {
+            return Ok(false);
+        }
+        let scaled = crate::probability_certificate::document::arithmetic(
+            filament_exact::RationalArithmetic::Multiply(
+                elapsed,
+                &Rational::from_integer(Integer::from(scale)),
+            ),
+            budget.meter,
+            budget.cancel,
+        )?;
+        crate::probability_certificate::document::check_scalar(&scaled, budget.limits)?;
+        let winner = crate::probability_certificate::document::arithmetic(
+            filament_exact::RationalArithmetic::Add(
+                &scaled,
+                &Rational::from_integer(Integer::from(self.shift)),
+            ),
+            budget.meter,
+            budget.cancel,
+        )?;
+        crate::probability_certificate::document::check_scalar(&winner, budget.limits)?;
+        let negative = crate::probability_certificate::document::arithmetic(
+            filament_exact::RationalArithmetic::Subtract(
+                &Rational::from_integer(Integer::from(0_u64)),
+                &winner,
+            ),
+            budget.meter,
+            budget.cancel,
+        )?;
+        for (left, right, value) in [(self.winner, 0, winner), (0, self.winner, negative)] {
+            let bound = {
+                let mut admission = crate::ProbabilityKeyAdmission::new(
+                    budget.meter,
+                    budget.storage,
+                    budget.limits.storage_bytes,
+                    budget.cancel,
+                );
+                self.relation
+                    .bound_with_budget(left, right, &mut admission, budget.cancel)
+                    .map_err(|error| admission.refusal(error))?
+                    .map_err(zone_error)?
+            };
+            let Some((bound, strict)) = bound else {
+                continue;
+            };
+            budget.integer(&bound)?;
+            let difference = crate::probability_certificate::document::arithmetic(
+                filament_exact::RationalArithmetic::Subtract(
+                    &value,
+                    &Rational::from_integer(bound),
+                ),
+                budget.meter,
+                budget.cancel,
+            )?;
+            crate::probability_certificate::document::check_scalar(&difference, budget.limits)?;
+            if difference.numerator().is_positive() || (strict && difference.is_zero()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     #[cfg(test)]
     pub(super) fn realize_assignment(
@@ -1150,6 +1256,74 @@ impl LawCell {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn original_fire_membership_preserves_strict_rational_time_and_existential_proposals() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let ready = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, _) = LawCell::new(&ready, &[0], &[3], 1, 2, &mut budget).unwrap();
+        cell.minimum(&[0], &mut budget).unwrap();
+        cell.bound(
+            0,
+            cell.winner,
+            &Integer::from(cell.shift).neg(),
+            true,
+            &mut budget,
+        )
+        .unwrap();
+        cell.bound(
+            cell.winner,
+            0,
+            &Integer::from(cell.shift + 1),
+            true,
+            &mut budget,
+        )
+        .unwrap();
+        assert!(
+            cell.contains_initial_fire(
+                &Rational::new(Integer::from(1_u64), Integer::from(2_u64)).unwrap(),
+                1,
+                &mut budget
+            )
+            .unwrap(),
+            "the second proposal remains existentially later than the rational winner"
+        );
+        for endpoint in [0_u64, 1_u64] {
+            assert!(
+                !cell
+                    .contains_initial_fire(
+                        &Rational::from_integer(Integer::from(endpoint)),
+                        1,
+                        &mut budget
+                    )
+                    .unwrap(),
+                "strict source boundaries are not replaced by their closure"
+            );
+        }
+        let later = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(1)]).unwrap();
+        let (mut later, _) = LawCell::new(&later, &[0], &[3], 1, 1, &mut budget).unwrap();
+        later.minimum(&[0], &mut budget).unwrap();
+        assert!(
+            later
+                .contains_initial_fire(
+                    &Rational::from_integer(Integer::from(1_u64)),
+                    1,
+                    &mut budget
+                )
+                .is_err(),
+            "a later Ready point is not silently substituted for the original zero point"
+        );
+    }
 
     #[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     #[test]

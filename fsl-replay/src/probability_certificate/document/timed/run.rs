@@ -442,14 +442,16 @@ fn schedules(
 
 /// What `step` states it does, when its choice, action, transition, draw,
 /// delay and post-key tail agree with each other as one product edge does.
+#[implements("FR-202-AC-3", "FR-204-AC-5")]
 #[ix_trace_rs::string_edge]
 fn operations(
-    subject: &RunSubject<'_, '_, '_>,
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    grid: Option<u64>,
     step: &super::super::super::ProbabilityWitnessStep,
-    post: &Keyed,
+    tail: &str,
 ) -> Option<Operations> {
     use crate::ProductAction;
-    let system = subject.system;
     let positive = step.elapsed > zero();
     let instant = step.elapsed.is_zero();
     let silent = step.action.is_none() && step.transition.is_none() && step.draw.is_none();
@@ -458,10 +460,9 @@ fn operations(
     {
         return None;
     }
-    let tail = post.tail()?;
     let running = tail == "running";
     let workload = matches!(
-        subject.claim.scheduler,
+        claim.scheduler,
         fsl_semantics::check::ProbScheduler::Workload(_)
     );
     let quiet = |holds: bool| (holds && silent).then_some(Operations::None);
@@ -514,7 +515,7 @@ fn operations(
             };
             let delays = || row.given.iter().chain(&row.free);
             let least = delays().map(|(_, delay)| *delay).min()?;
-            let stated = whole(least).div(&whole(subject.grid))?;
+            let stated = whole(least).div(&whole(grid?))?;
             if !(workload && running && silent && step.elapsed == stated) {
                 return None;
             }
@@ -526,6 +527,55 @@ fn operations(
             ))
         }
     }
+}
+
+/// Reuse the original primitive shape and duration rules without reading a
+/// second key or inventing an operation for a silent timed prefix. The source
+/// tail was authenticated at the preceding concrete position; the caller
+/// checks this returned tail against the complete reached key.
+#[implements("FR-202-AC-3", "FR-202-AC-24", "FR-202-AC-26")]
+pub(in crate::probability_certificate) fn timed_prefix_without_operation(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    source: crate::DigitalTail,
+    step: &super::super::super::ProbabilityWitnessStep,
+) -> Option<crate::DigitalTail> {
+    use crate::{DigitalTail, ProductAction};
+    let tail = match (&step.choice, source) {
+        (ProductAction::UnitDelay | ProductAction::PostState(_), DigitalTail::Running) => {
+            DigitalTail::Running
+        }
+        (ProductAction::EnterIdleDelay, DigitalTail::Running)
+        | (
+            ProductAction::IdleDelay | ProductAction::PostState(_),
+            DigitalTail::IdleReady | DigitalTail::IdleDelayed,
+        ) => DigitalTail::IdleDelayed,
+        (ProductAction::EnterIdleTail, DigitalTail::Running) => DigitalTail::IdleEntry,
+        (ProductAction::IdleObserve, DigitalTail::IdleDelayed) => DigitalTail::IdleReady,
+        (
+            ProductAction::TerminalStutter
+            | ProductAction::Reset
+            | ProductAction::Identity(_)
+            | ProductAction::WorkloadResolve { .. }
+            | ProductAction::FreeDelays(_),
+            _,
+        ) => return None,
+        (
+            ProductAction::UnitDelay
+            | ProductAction::PostState(_)
+            | ProductAction::EnterIdleDelay
+            | ProductAction::EnterIdleTail
+            | ProductAction::IdleDelay
+            | ProductAction::IdleObserve,
+            _,
+        ) => return None,
+    };
+    (step.resolved.is_none()
+        && matches!(
+            operations(system, claim, None, step, tail.tag()),
+            Some(Operations::None)
+        ))
+    .then_some(tail)
 }
 
 fn discrete_of(
@@ -1019,7 +1069,16 @@ fn follow(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
-    let Some(operations) = operations(subject, step, post) else {
+    let Some(tail) = post.tail() else {
+        return Ok(Vec::new());
+    };
+    let Some(operations) = operations(
+        subject.system,
+        subject.claim,
+        Some(subject.grid),
+        step,
+        tail,
+    ) else {
         return Ok(Vec::new());
     };
     let elapsed = from.elapsed.add(&step.elapsed);

@@ -807,7 +807,10 @@ pub enum PredicateRole {
 /// One model step of a path.
 #[derive(Clone, Debug)]
 pub struct PathStep {
-    /// The scheduled identity; none for the terminal stutter step.
+    /// The actual timed product choice when no semantic operation is taken.
+    /// Untimed paths and semantic tied hops retain their existing projection.
+    pub choice: Option<ProductAction>,
+    /// The scheduled identity; none for a silent timed or terminal stutter step.
     pub action: Option<ScheduledIdentity>,
     /// The drawn random values; none for the terminal stutter step.
     pub draw: Option<Vec<Value>>,
