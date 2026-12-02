@@ -223,9 +223,11 @@ pub fn fuzz(data: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
     use spine::{ClauseRunStage, TemporalVerdict};
 
     #[test]
+    #[trace("FR-329-AC-1")]
     fn a_valid_lasso_is_evaluated() {
         let report = evaluate("Reaches", lasso(&[0, 1, 2], 0), 100_000);
         assert!(
@@ -249,6 +251,7 @@ mod tests {
 
     // The legacy ticket's loop_start is represented by a prefix/repeat split.
     #[test]
+    #[trace("FR-329-AC-3", "FR-645-AC-1", "FR-645-AC-5")]
     fn a_lasso_with_loop_start_past_the_end_is_refused_typed() {
         for split in [3, 4] {
             let report = evaluate("Reaches", lasso(&[0, 1, 2], split), 100_000);
@@ -266,6 +269,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-501-AC-18")]
     fn unordered_timestamps_preserve_the_window_verdict() {
         for stamps in [[(0, 0), (2, 1), (5, 0)], [(5, 0), (0, 0), (2, 1)]] {
             let report = evaluate("Window", timestamped(&stamps, true), 100_000);
@@ -281,6 +285,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-327-AC-1", "FR-329-AC-9", "FR-645-AC-3")]
     fn finite_and_bounded_lasso_routes_are_distinct() {
         let report = evaluate(
             "Bounded",
