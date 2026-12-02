@@ -214,7 +214,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// fixed-width fingerprint in fingerprint mode.
     pub fn identity(&self, id: ProductStateId) -> Option<&[u8]> {
         let state = self.states.get(id.0)?;
-        state.identity.as_deref().or_else(|| state.key.as_deref())
+        state.identity.as_deref().or(state.key.as_deref())
     }
     /// Edges in exploration order, including repeated edges.
     pub fn edges(&self) -> &[RetainedEdge<T>] {

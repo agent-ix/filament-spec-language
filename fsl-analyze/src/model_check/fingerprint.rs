@@ -46,7 +46,7 @@ impl FingerprintSeed {
             return None;
         }
         let mut seed = [0; 32];
-        for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        for (index, pair) in value.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             let high = hex_nibble(pair[0])?;
             let low = hex_nibble(pair[1])?;
             seed[index] = (high << 4) | low;

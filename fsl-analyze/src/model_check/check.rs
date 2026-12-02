@@ -3960,7 +3960,9 @@ where
                 }
                 if self.spill_memory_ceiling_bytes.is_some()
                     && (self.fingerprint.is_some()
-                        || self.nodes[at].depth % EXACT_SPILL_RECONSTRUCTION_DEPTH != 0)
+                        || !self.nodes[at]
+                            .depth
+                            .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH))
                 {
                     // Keep sparse exact-spill checkpoints after expansion so
                     // descendants can restore from the nearest ancestor;
@@ -4602,7 +4604,7 @@ where
         let target = self
             .known
             .get(&product_identity)
-            .map_err(|error| ModelCheckRefusal::SpillStorage(error))?;
+            .map_err(ModelCheckRefusal::SpillStorage)?;
         self.note_uncounted_edge(&node, target.unwrap_or(self.nodes.len()));
         if spill_exact_key {
             if let Some((parent, ParentStep::Stored(transition))) = node.parent.take() {
