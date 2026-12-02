@@ -2166,23 +2166,23 @@ fn verification_plan_claim_exists(
     package: &PackageDeclarations,
     step: &fsl_forms::VerificationStepForm,
 ) -> bool {
-    let name = &step.claim.name;
+    let name = step.claim.name.as_str();
     let local = package
         .state_clauses
         .iter()
-        .any(|clause| clause.name == name)
+        .any(|clause| clause.name.as_str() == name)
         || package
             .temporal_clauses
             .iter()
-            .any(|clause| clause.form.name.name == name)
+            .any(|clause| clause.form.name.name.as_str() == name)
         || package
             .state_graph_claims
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .hybrid_claims
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .hyper_clauses
             .iter()
@@ -2190,12 +2190,12 @@ fn verification_plan_claim_exists(
         || package
             .refinements
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .probabilistic
             .iter()
             .any(|declaration| match declaration {
-                ProbabilisticDeclaration::Claim(claim) => claim.name.name == name,
+                ProbabilisticDeclaration::Claim(claim) => claim.name.name.as_str() == name,
                 ProbabilisticDeclaration::Random(_)
                 | ProbabilisticDeclaration::Reward(_)
                 | ProbabilisticDeclaration::Delay(_)
@@ -2204,7 +2204,7 @@ fn verification_plan_claim_exists(
         || package
             .functions
             .iter()
-            .any(|function| function.name == *name);
+            .any(|function| function.name == name);
     if local {
         return true;
     }
@@ -2220,7 +2220,10 @@ fn verification_plan_claim_exists(
                     && model.object_type_named(&object).is_some_and(|object| {
                         model.operation_effect_inputs().any(|(_, operation)| {
                             model.effective_id(&operation.owner).as_ref() == Some(&object)
-                                && operation.declaration.name() == operation_name
+                                && crate::model::intake::member_identity_name(
+                                    &operation.owner.node,
+                                    &operation.key.node,
+                                ) == Some(operation_name.as_str())
                         })
                     })
             })
