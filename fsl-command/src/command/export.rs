@@ -192,7 +192,7 @@ fn run_document(
                 reason: "export_evidence is exclusive with export".to_owned(),
             });
         }
-        return evidence::run(bytes, member, overrides).map(Some);
+        return evidence::run(directory, bytes, member, limits, overrides).map(Some);
     }
     let Some(member) = body.get("export") else {
         return Ok(None);

@@ -2,10 +2,13 @@
 //! FR-1022: closed admission of an export evidence selection. Settlement
 //! remains unsupported until the original generated package can be bound.
 
-use super::super::{output::NativeResult, RequestOverrides, Result, RunCause, RunResult};
+use super::super::{
+    output::NativeResult, RequestOverrides, Result, RunCause, RunLimits, RunResult,
+};
 use fsl_foundation::Code;
 use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
 use serde_json::Value;
+use std::path::Path;
 
 const MEMBERS: [&str; 4] = ["package", "obligation", "tool", "artifact"];
 
@@ -21,8 +24,10 @@ fn refuse(member: &str, cause: &'static str, reason: impl Into<String>) -> RunCa
 /// and no package identity or proof claim is inferred from this admission.
 #[ix_trace_rs::string_edge]
 pub(super) fn run(
+    _directory: &Path,
     bytes: &[u8],
     member: &Value,
+    _limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult> {
     let body = member
@@ -105,7 +110,13 @@ mod tests {
             "format": "native-run/1", "request": {"models": [], "export_evidence": member}
         }))
         .unwrap();
-        run(&bytes, member, &RequestOverrides::default())
+        run(
+            Path::new("."),
+            &bytes,
+            member,
+            RunLimits::default(),
+            &RequestOverrides::default(),
+        )
     }
 
     /// Admission defects must name their own member before the pending capability.

@@ -2866,6 +2866,10 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
             | Setting::ExportWorkUnits
+            | Setting::ExportEvidenceMaxWallTime
+            | Setting::ExportEvidenceMaxMemory
+            | Setting::ExportEvidenceMaxOutput
+            | Setting::ExportEvidenceMaxArtifact
             | Setting::ExploreStates
             | Setting::ExploreTransitions
             | Setting::ModelCheckMaxStates
