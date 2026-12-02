@@ -600,7 +600,7 @@ fn append_recursive_type_findings(
                 referenced,
                 candidate,
                 aliases,
-                &mut BTreeSet::new(),
+                &BTreeSet::new(),
                 &mut resolved,
             );
             for symbol in resolved {
@@ -611,9 +611,8 @@ fn append_recursive_type_findings(
         }
     }
 
-    for start in 0..types.len() {
+    for (start, candidate) in types.iter().enumerate() {
         if has_cycle_from(start, &edges) {
-            let candidate = &types[start];
             findings.push(Finding {
                 kind: "recursive-type".to_owned(),
                 item_path: candidate.item_path.clone(),
@@ -736,17 +735,13 @@ fn resolve_type_symbol(
         [root, rest @ ..] if root == "crate" => {
             let mut module = context.first().cloned().into_iter().collect::<Vec<_>>();
             module.extend(rest[..rest.len().saturating_sub(1)].iter().cloned());
-            let Some(name) = rest.last() else {
-                return None;
-            };
+            let name = rest.last()?;
             (module, name.clone())
         }
         [root, rest @ ..] if root == "self" => {
             let mut module = context.to_vec();
             module.extend(rest[..rest.len().saturating_sub(1)].iter().cloned());
-            let Some(name) = rest.last() else {
-                return None;
-            };
+            let name = rest.last()?;
             (module, name.clone())
         }
         [root, ..] if root == "super" => {
@@ -760,9 +755,7 @@ fn resolve_type_symbol(
             }
             module.truncate(module.len() - parent_count);
             let remaining = &path[parent_count..];
-            let Some(name) = remaining.last() else {
-                return None;
-            };
+            let name = remaining.last()?;
             module.extend(
                 remaining[..remaining.len().saturating_sub(1)]
                     .iter()
@@ -771,9 +764,7 @@ fn resolve_type_symbol(
             (module, name.clone())
         }
         [root, rest @ ..] if context.first() == Some(root) => {
-            let Some(name) = rest.last() else {
-                return None;
-            };
+            let name = rest.last()?;
             let mut module = vec![root.clone()];
             module.extend(rest[..rest.len().saturating_sub(1)].iter().cloned());
             (module, name.clone())
@@ -781,9 +772,7 @@ fn resolve_type_symbol(
         [root, rest @ ..] if local_modules.contains(root) => {
             let mut module = context.to_vec();
             module.extend(path[..path.len().saturating_sub(1)].iter().cloned());
-            let Some(name) = rest.last() else {
-                return None;
-            };
+            let name = rest.last()?;
             (module, name.clone())
         }
         // Qualified paths not rooted in this crate/module are external. Do not
@@ -1440,11 +1429,11 @@ fn serde_remote_self(attrs: &[syn::Attribute]) -> bool {
 #[implements("FR-356-AC-12")]
 fn is_test_only_cfg(meta: syn::Meta) -> bool {
     enum Visit {
-        Meta(syn::Meta),
+        Meta(Box<syn::Meta>),
         All(usize),
         Any(usize),
     }
-    let mut pending = vec![Visit::Meta(meta)];
+    let mut pending = vec![Visit::Meta(Box::new(meta))];
     let mut results = Vec::new();
     while let Some(current) = pending.pop() {
         match current {
@@ -1458,7 +1447,7 @@ fn is_test_only_cfg(meta: syn::Meta) -> bool {
                 let children = results.split_off(start);
                 results.push(count > 0 && children.into_iter().all(|result| result));
             }
-            Visit::Meta(current) => match current {
+            Visit::Meta(current) => match *current {
                 syn::Meta::Path(path) => results.push(path.is_ident("test")),
                 syn::Meta::NameValue(_) => results.push(false),
                 syn::Meta::List(list) => {
@@ -1479,7 +1468,12 @@ fn is_test_only_cfg(meta: syn::Meta) -> bool {
                             continue;
                         }
                     }
-                    pending.extend(nested.into_iter().rev().map(Visit::Meta));
+                    pending.extend(
+                        nested
+                            .into_iter()
+                            .rev()
+                            .map(|meta| Visit::Meta(Box::new(meta))),
+                    );
                 }
             },
         }
@@ -2411,7 +2405,6 @@ mod tests {
             entries: findings
                 .iter()
                 .cloned()
-                .into_iter()
                 .map(|finding| AllowlistEntry {
                     kind: finding.kind,
                     item_path: finding.item_path,
