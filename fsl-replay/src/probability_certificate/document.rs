@@ -1971,9 +1971,13 @@ fn subject_graph_with_identity(
     if allow_fair {
         fairness::admit(claim)?;
     }
-    let binding = claim_binding(system, claim)?;
+    let bindings = claim_bindings(system, claim)?;
+    let references = bindings
+        .iter()
+        .map(|binding| binding.reference.clone())
+        .collect::<Vec<_>>();
     let mut issue = None;
-    let reference = binding.as_ref().map(|bound| &bound.reference);
+    let reference = references.first();
     let workload = claim_workload(system, claim)?;
     if allow_fair {
         // The finite-prefix fairness rule presumes an admitted Markov subject.
@@ -1999,12 +2003,12 @@ fn subject_graph_with_identity(
             {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
-            let result = super::reward::enumerate(
+            let result = super::reward::enumerate_bindings(
                 system,
                 claim,
                 name,
                 until,
-                reference,
+                &references,
                 workload,
                 limits,
                 cancel,
@@ -2084,7 +2088,15 @@ fn subject_graph_with_identity(
         } if cyclic_dtmc => (
             bound,
             super::cyclic::enumerate(
-                system, predicate, reference, workload, limits, cancel, identity, meter, storage,
+                system,
+                predicate,
+                &references,
+                workload,
+                limits,
+                cancel,
+                identity,
+                meter,
+                storage,
                 expand,
             )
             .map(|(graph, ranks)| (graph, Some(ranks))),
@@ -2095,10 +2107,10 @@ fn subject_graph_with_identity(
         } => (bound, {
             if allow_fair {
                 let states = super::cyclic::CapturedStates::default();
-                let graph = super::cyclic::enumerate_graph_capturing(
+                let graph = super::cyclic::enumerate_graph_expanding_bindings(
                     system,
                     Some(predicate),
-                    reference,
+                    &references,
                     workload,
                     limits,
                     cancel,
@@ -2108,14 +2120,15 @@ fn subject_graph_with_identity(
                     true,
                     true,
                     Some(&states),
+                    None,
                 )?;
                 captured = Some(states);
                 Ok((graph, None))
             } else {
-                super::cyclic::enumerate_graph_expanding(
+                super::cyclic::enumerate_graph_expanding_bindings(
                     system,
                     Some(predicate),
-                    reference,
+                    &references,
                     workload,
                     limits,
                     cancel,
@@ -3948,6 +3961,7 @@ mod tests {
         let root = fixture_key(0);
         let target = fixture_key(1);
         let graph = CheckerGraph {
+            initial_states: vec![root.clone()],
             initial: root.clone(),
             actions_by_state: None,
             states: BTreeMap::from([

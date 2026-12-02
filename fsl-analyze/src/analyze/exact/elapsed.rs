@@ -204,9 +204,10 @@ fn refute_symbolic(
         ));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial = request.system.initial();
-    let [first] = initial.as_slice() else {
-        return not_yet();
+    let Some(initial_state) =
+        super::model_initial_state(request.system, request.product, request.start)
+    else {
+        return broken();
     };
     let initial_key = match key_of(&request.product.states[request.start.index()]) {
         Ok(key) => key,
@@ -216,7 +217,7 @@ fn refute_symbolic(
         item: identity.clone(),
         binding: request.binding.cloned(),
         instance: None,
-        initial: first.clone(),
+        initial: initial_state,
         initial_key,
         scheduler,
         paths: Vec::new(),
@@ -268,6 +269,7 @@ fn refute_symbolic(
     "FR-877-AC-18"
 )]
 #[implements("FR-877-AC-19")]
+#[implements("FR-203-AC-27")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -414,9 +416,14 @@ pub(super) fn run(
             );
         }
     };
-    let [(_, _, start)] = product.initial.as_slice() else {
-        return not_yet();
-    };
+    let starts = product
+        .initial
+        .iter()
+        .map(|(_, _, start)| *start)
+        .collect::<Vec<_>>();
+    if starts.is_empty() {
+        return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
+    }
     let optimization = objective(claim, &product, at_least);
     let activated = product.states.iter().any(|state| {
         matches!(
@@ -502,7 +509,22 @@ pub(super) fn run(
     // materialization; replay independently rebuilds it from the subject.
     drop(region_analysis);
     let values = solved.values.clone();
-    let Some(value) = values.get(start.index()) else {
+    let start_values = starts
+        .iter()
+        .filter_map(|start| values.get(start.index()).map(|value| (*start, value)))
+        .collect::<Vec<_>>();
+    if start_values.len() != starts.len() {
+        return broken();
+    }
+    let selected = match at_least {
+        true => start_values
+            .iter()
+            .max_by(|(_, left), (_, right)| left.cmp(right)),
+        false => start_values
+            .iter()
+            .min_by(|(_, left), (_, right)| left.cmp(right)),
+    };
+    let Some((start, _value)) = selected else {
         return broken();
     };
     // `quantile q of M <= c` holds exactly when the minimum is not negative and
@@ -510,9 +532,20 @@ pub(super) fn run(
     // as a witness path set under a scheduler attaining the extremum.
     // A maximum of exactly 0 proves the claim only when no tight action leads
     // to an activated state (FR-201, ADR-028 CE-4).
-    let misses_bound = (at_least && *value > zero)
-        || (at_least && *value == zero && solved.tight_activates)
-        || (!at_least && *value < zero);
+    let misses_bound = start_values.iter().any(|(_, value)| {
+        (at_least && **value > zero)
+            || (at_least && **value == zero && solved.tight_activates)
+            || (!at_least && **value < zero)
+    });
+    let start = start_values
+        .iter()
+        .find(|(_, value)| {
+            (at_least && **value > zero)
+                || (at_least && **value == zero && solved.tight_activates)
+                || (!at_least && **value < zero)
+        })
+        .map(|(start, _)| *start)
+        .unwrap_or(*start);
     // A set `tamper` (test support) builds the certificate of the claim's own
     // graph even where the bound fails, so a test can forge it and show the
     // checker rejecting it (FR-1051-AC-17); unset, a missed bound is refuted.
@@ -526,7 +559,7 @@ pub(super) fn run(
             checker: &checker,
             claim,
             product: &product,
-            start: *start,
+            start,
             at_least,
             binding: binding.as_ref().map(|binding| &binding.reference),
             limits: &limits,

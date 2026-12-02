@@ -281,6 +281,79 @@ pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
     })
 }
 
+/// Rebuild the union of independent per-binding graphs while retaining each
+/// binding in every product key. Unbound claims use the ordinary `None` root.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn enumerate_graph_expanding_bindings<P: StatePredicate>(
+    system: &ModelSystem<'_>,
+    target: Option<&P>,
+    bindings: &[ObjectReference],
+    workload: Option<&Workload>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    stop_at_target: bool,
+    full_key: bool,
+    capture: Option<&CapturedStates>,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
+) -> Result<CheckerGraph, ProbabilityDocumentError> {
+    if bindings.len() > 1 && !full_key {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let mut all = None::<CheckerGraph>;
+    for binding in std::iter::once(None)
+        .take(usize::from(bindings.is_empty()))
+        .chain(bindings.iter().map(Some))
+    {
+        let mut remaining = limits;
+        if let Some(graph) = &all {
+            remaining.states = limits.states.saturating_sub(graph.states.len());
+            let edges = graph
+                .states
+                .values()
+                .flat_map(|state| &state.choices)
+                .map(Vec::len)
+                .sum::<usize>();
+            remaining.edges = limits.edges.saturating_sub(edges);
+        }
+        let graph = enumerate_graph_expanding(
+            system,
+            target,
+            binding,
+            workload,
+            remaining,
+            cancel,
+            identity,
+            meter,
+            storage,
+            stop_at_target,
+            full_key,
+            capture,
+            expand,
+        )?;
+        match &mut all {
+            None => all = Some(graph),
+            Some(all) => {
+                for root in graph.initial_states {
+                    if !all.initial_states.contains(&root) {
+                        all.initial_states.push(root);
+                    }
+                }
+                all.states.extend(graph.states);
+                all.scheduler_actions.extend(graph.scheduler_actions);
+                match (&mut all.actions_by_state, graph.actions_by_state) {
+                    (Some(all), Some(graph)) => all.extend(graph),
+                    (None, None) => {}
+                    _ => return Err(ProbabilityDocumentError::Malformed),
+                }
+            }
+        }
+    }
+    all.ok_or(ExactProbabilityGraphError::NoInitialState.into())
+}
+
 /// Bytes a captured model state holds: the clone and its key twice.
 pub(super) fn captured_cost(key_bytes: usize) -> usize {
     key_bytes
@@ -312,7 +385,7 @@ pub(super) fn charge(
 pub(super) fn enumerate<P: StatePredicate>(
     system: &ModelSystem<'_>,
     target: &P,
-    binding: Option<&ObjectReference>,
+    bindings: &[ObjectReference],
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -323,10 +396,10 @@ pub(super) fn enumerate<P: StatePredicate>(
 ) -> Result<(CheckerGraph, BTreeMap<ProbabilityProductKey, u64>), ProbabilityDocumentError> {
     let meter = std::cell::RefCell::new(meter);
     let used = std::cell::RefCell::new(storage);
-    let mut graph = enumerate_graph_expanding(
+    let mut graph = enumerate_graph_expanding_bindings(
         system,
         Some(target),
-        binding,
+        bindings,
         workload,
         limits,
         cancel,
@@ -366,8 +439,12 @@ pub(super) fn enumerate<P: StatePredicate>(
                 ),
         )?;
     }
-    let mut pending = VecDeque::from([graph.initial.clone()]);
-    let mut seen = BTreeSet::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initial_states.clone());
+    let mut seen = graph
+        .initial_states
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
         visit(cancel, &mut meter.borrow_mut())?;
@@ -566,6 +643,7 @@ mod tests {
             probability: Rational::new(Integer::from(n), Integer::from(d)).unwrap(),
         };
         CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             states: BTreeMap::from([
                 (

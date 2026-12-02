@@ -1718,6 +1718,7 @@ fn enumerate_region_mean_time(
     }
     Ok(MeanTimeGraph {
         graph: CheckerGraph {
+            initial_states: vec![first_key.clone()],
             initial: first_key,
             states,
             scheduler_actions,
@@ -4062,6 +4063,7 @@ fn enumerate_digital_deadline(
         )?;
     }
     Ok(CheckerGraph {
+        initial_states: vec![first_key.clone()],
         initial: first_key,
         states,
         scheduler_actions,
@@ -4806,6 +4808,7 @@ fn enumerate_region_deadline(
         )?;
     }
     Ok(CheckerGraph {
+        initial_states: vec![first_key.clone()],
         initial: first_key,
         states,
         scheduler_actions: Default::default(),
@@ -8896,6 +8899,7 @@ mod witness_pricing_tests {
 
     fn graph(states: Vec<GraphState<'_>>) -> CheckerGraph {
         CheckerGraph {
+            initial_states: vec![key("I")],
             initial: key("I"),
             actions_by_state: None,
             states: states
@@ -9127,6 +9131,7 @@ mod quiescent_infinity_tests {
             Vec::new()
         };
         CheckerGraph {
+            initial_states: vec![key("I")],
             initial: key("I"),
             actions_by_state: None,
             states: [
@@ -9238,6 +9243,7 @@ mod deep_chain_tests {
             })
             .collect();
         CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             states,
             scheduler_actions: BTreeMap::new(),

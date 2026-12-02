@@ -1027,6 +1027,7 @@ fn induced_chain(
         return Ok(None);
     }
     Ok(Some(CheckerGraph {
+        initial_states: graph.initial_states.clone(),
         initial: graph.initial.clone(),
         states,
         scheduler_actions: BTreeMap::new(),
@@ -1975,6 +1976,7 @@ mod tests {
     fn graph_of(states: Vec<FixtureState>) -> CheckerGraph {
         let initial = states[0].0.clone();
         CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states: states
                 .into_iter()

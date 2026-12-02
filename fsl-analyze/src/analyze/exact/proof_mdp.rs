@@ -259,8 +259,6 @@ fn subject(
     expand: Option<&BTreeSet<Vec<u8>>>,
 ) -> Result<Found, ProbabilityDocumentError> {
     poll(cx.cancel)?;
-    let binding = super::claim_subject::claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|bound| &bound.reference);
     if let ProbForm::ExpectedReward { bound, .. } = &claim.form {
         if !matches!(claim.scheduler, ProbScheduler::Every)
             || !claim.fairness.is_empty()
@@ -292,9 +290,11 @@ fn subject(
             models: BTreeMap::new(),
         });
     }
+    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let reference = binding.as_ref().map(|bound| &bound.reference);
     if state_event(claim).is_some() {
         let workload = super::claim_subject::claim_workload(system, claim)?;
-        let found = state_classes(system, claim, reference, workload, true, cx)?;
+        let found = state_classes(system, claim, reference, &[], workload, true, cx)?;
         return Ok(Found {
             graph: found.graph,
             optimization: found.optimization,
@@ -329,6 +329,7 @@ fn subject(
         Ask {
             target: None,
             binding: reference,
+            additional_bindings: &[],
             workload: None,
             stop_at_target: false,
             full: expand.is_some(),
@@ -363,6 +364,7 @@ fn subject(
         Ask {
             target: Some(predicate),
             binding: reference,
+            additional_bindings: &[],
             workload: None,
             stop_at_target: true,
             full: true,

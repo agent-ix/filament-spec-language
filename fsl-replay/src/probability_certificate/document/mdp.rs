@@ -432,14 +432,17 @@ fn reward_subject(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let binding = claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|bound| &bound.reference);
-    let (graph, _, reward) = super::super::reward::enumerate(
+    let bindings = claim_bindings(system, claim)?;
+    let references = bindings
+        .iter()
+        .map(|binding| binding.reference.clone())
+        .collect::<Vec<_>>();
+    let (graph, _, reward) = super::super::reward::enumerate_bindings(
         system,
         claim,
         reward,
         until,
-        reference,
+        &references,
         None,
         limits,
         cancel,
@@ -2090,6 +2093,7 @@ mod tests {
         use filament_exact::{CancelCause, LimitKind};
 
         let named = CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             states: BTreeMap::from([
                 (
@@ -2250,6 +2254,7 @@ mod tests {
         };
         (
             CheckerGraph {
+                initial_states: vec![key(0)],
                 initial: key(0),
                 states,
                 scheduler_actions: Default::default(),
@@ -2299,6 +2304,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
         let graph = CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             actions_by_state: None,
             states: BTreeMap::from([

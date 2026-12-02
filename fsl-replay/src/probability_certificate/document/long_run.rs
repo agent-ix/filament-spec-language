@@ -1358,7 +1358,7 @@ fn induced_graph(
         return Ok(None);
     };
     let mut states = BTreeMap::new();
-    let mut pending = VecDeque::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initial_states.clone());
     while let Some(key) = pending.pop_front() {
         cx.work(1)?;
         if states.contains_key(&key) {
@@ -1400,6 +1400,7 @@ fn induced_graph(
     }
     Ok(Some(Induced {
         graph: CheckerGraph {
+            initial_states: graph.initial_states.clone(),
             initial: graph.initial,
             states,
             scheduler_actions: Default::default(),
@@ -1987,8 +1988,26 @@ fn check_graph(
             ));
         }
     }
-    let initial = values
-        .get(&graph.initial)
+    let (initial_state, initial) = graph
+        .initial_states
+        .iter()
+        .filter_map(|key| values.get(key).map(|value| (key, value)))
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        })
         .ok_or(ProbabilityDocumentError::Malformed)?;
     let threshold = match bound {
         Bound::AtLeast(v) | Bound::AtMost(v) => v,
@@ -2013,7 +2032,7 @@ fn check_graph(
         } else {
             ProbabilityCertificateRule::ThresholdMissed
         };
-        return Ok(rejected(rule, graph.initial.clone()));
+        return Ok(rejected(rule, initial_state.clone()));
     }
     poll(cx.cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
@@ -2695,9 +2714,27 @@ fn check_mdp(
             ));
         }
     }
-    let initial = values[*positions
-        .get(&graph.initial)
-        .ok_or(ProbabilityDocumentError::Malformed)?];
+    let (initial_state, initial) = graph
+        .initial_states
+        .iter()
+        .filter_map(|key| positions.get(key).map(|position| (key, values[*position])))
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        })
+        .ok_or(ProbabilityDocumentError::Malformed)?;
     let threshold = match bound {
         Bound::AtLeast(v) | Bound::AtMost(v) => v,
     };
@@ -2709,7 +2746,7 @@ fn check_mdp(
     if !holds {
         return Ok(rejected(
             ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial.clone(),
+            initial_state.clone(),
         ));
     }
     poll(cx.cancel)?;
