@@ -194,6 +194,7 @@ impl<'a> ModelCheckRequest<'a> {
     /// occurrence, never this run's input or letters (FR-1051 "No producer
     /// objects"). `None` when the run's input names no package, or a clause
     /// item comes without its `claim`.
+    #[implements("FR-1051-AC-4")]
     pub fn certificate_request(
         &self,
         claim: Option<&'a OccurrenceKey>,
@@ -209,6 +210,7 @@ impl<'a> ModelCheckRequest<'a> {
 
     /// The closure-certificate request for a run of `item` over `subject`, as
     /// [`Self::certificate_request`] makes it.
+    #[implements("FR-1051-AC-4")]
     pub fn certificate_request_over<'i>(
         subject: &ModelSubject<'a>,
         temporal_clock_selections: &'a [TemporalClockSelection],
@@ -247,6 +249,7 @@ impl<'a> ModelCheckRequest<'a> {
     /// The certificate request's item for the run's `item`: a clause by its
     /// `claim` occurrence, an invariant by its node and claim. `None` for a
     /// clause item with no `claim`.
+    #[implements("FR-1051-AC-4")]
     pub fn check_item<'i>(
         item: &ModelCheckItem<'i>,
         claim: Option<&'i OccurrenceKey>,
@@ -1321,6 +1324,7 @@ pub struct ProtocolCheckRequest<'a> {
 /// A package-route clause supplies its claim occurrence; a source-route
 /// clause can be located in its checked package. No letters or evaluator
 /// from the run are retained in the request.
+#[implements("FR-1051-AC-4")]
 pub fn protocol_certificate_request<'a>(
     subject: ProtocolSubject<'a>,
     temporal_clock_selections: &'a [TemporalClockSelection],

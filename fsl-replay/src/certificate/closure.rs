@@ -382,6 +382,7 @@ pub fn check_components_over_stutter_closure(
     )
 }
 
+#[implements("FR-338-AC-1", "FR-1051-AC-4")]
 fn check_model(
     request: &CertificateRequest<'_>,
     proof: Proof<'_>,
@@ -660,6 +661,7 @@ fn loop_proof_target(item: &CheckItem<'_>) -> Option<ProtocolLoopProofTarget> {
 /// [`check_system`] over a protocol `system` of `request`: the one place the
 /// request's clock selections reach the clause-identity re-emit of a protocol
 /// certificate check, whatever the memory model.
+#[implements("FR-338-AC-1", "FR-1051-AC-4")]
 fn check_protocol_system<S: SubjectSystem>(
     system: &S,
     model: &ModelSystem<'_>,

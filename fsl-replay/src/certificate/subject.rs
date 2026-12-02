@@ -29,6 +29,7 @@ use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
+use ix_trace_rs::implements;
 
 use crate::model_check::identity::{node_occurrence, ClauseRootRefusal};
 use crate::model_check::item::{CheckItem, InvariantClause, ItemRefusal, ModelCheckItem};
@@ -164,6 +165,7 @@ pub struct ProtocolCheckSubject<'a> {
 
 impl<'a> ProtocolCheckSubject<'a> {
     /// The protocol subject rebuilt over the checked package's own model input.
+    #[implements("FR-1051-AC-4", "FR-338-AC-1")]
     pub(crate) fn protocol_subject(&self) -> fsl_eval::model_subject::ProtocolSubject<'a> {
         fsl_eval::model_subject::ProtocolSubject {
             model: self.model.model_subject(),
@@ -225,6 +227,7 @@ impl OwnClause<'_> {
 ///
 /// [`ItemRefusal::ClauseRoot`] (`Undeclared`) for an unlisted claim, or the
 /// package route's refusal to read the clause.
+#[implements("FR-338-AC-1")]
 pub(crate) fn own_clause<'p>(
     package: &SubjectPackage<'p>,
     claim: &OccurrenceKey,
@@ -277,6 +280,7 @@ fn unlisted(claim: &OccurrenceKey) -> ItemRefusal {
 ///
 /// [`ItemRefusal::ClauseRoot`] (`Undeclared`) when no `invariant` entry, or
 /// more than one, stands at `claim`.
+#[implements("FR-951-AC-1")]
 pub(crate) fn own_invariant<'i>(
     input: &'i ModelCheckInput<'_>,
     node: &NodeKey,
@@ -304,6 +308,7 @@ pub(crate) fn own_invariant<'i>(
 ///
 /// As [`own_invariant`], or a fault when a clause item comes without its
 /// clause.
+#[implements("FR-338-AC-1", "FR-951-AC-1")]
 pub(crate) fn own_item<'s>(
     item: &CheckItem<'_>,
     clause: Option<(&'s CheckedTemporalClause, &'s dyn ModelLetters)>,
