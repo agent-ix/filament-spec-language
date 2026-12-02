@@ -51,10 +51,14 @@ fn phase_clock_document() -> Vec<u8> {
         "variant_type",
         json!({"variants": [variant("Armed", true), variant("Idle", false)]}),
     );
-    document["types"][1]["fields"]
+    let call_fields = document["types"][1]["fields"]
         .as_array_mut()
-        .expect("Call fields")
-        .push(crate::timed_world::wire_field("p", &phase));
+        .expect("Call fields");
+    call_fields
+        .iter_mut()
+        .find(|field| field["name"] == "phase")
+        .expect("legacy phase field")["typeRef"] = json!("ix://filament/native/Integer");
+    call_fields.push(crate::timed_world::wire_field("p", &phase));
     document.to_string().into_bytes()
 }
 
@@ -192,15 +196,17 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             assert_eq!(source_delayed.clocks().values(), &[delay.clone()]);
         }
 
-        let arm = |timed: &TimedSystem<'_, '_>, state: &fsl_eval::simulation::model::TimedState| {
+        let arm = |timed: &TimedSystem<'_, '_>,
+                   state: &fsl_eval::simulation::model::TimedState,
+                   route: &str| {
             timed
                 .steps(state)
-                .expect("guarded operation expansion")
+                .unwrap_or_else(|stop| panic!("{route} guarded operation expansion: {stop:?}"))
                 .into_iter()
                 .find(|(step, _)| step.operation().contains("Call/arm"))
         };
-        let source_step = arm(&source, &source_delayed);
-        let package_step = arm(&package, &package_delayed);
+        let source_step = arm(&source, &source_delayed, "source");
+        let package_step = arm(&package, &package_delayed, "package");
         assert_eq!(
             source_step.is_some(),
             should_enable,
