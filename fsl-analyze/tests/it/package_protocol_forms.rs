@@ -370,11 +370,12 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
     let run = crate::protocol_compensation::pay_run(&extra)
         .replace("contracts [IncPre, IncPost]", "contracts []");
     let template =
-        crate::protocol_compensation::refund("Main::Paid", "touch", 2, "false", "never", "true");
+        crate::protocol_compensation::refund("Main::Paid", "touch", 2, "false", "never", "true")
+            .replace("clock \"c\"", "clock \"model-steps\"");
     let body = crate::fill::protocol("Pay", &template, &run, "true")
-        + "\ninvariant Safe using v on M::Cell at current { true }\n";
+        + "\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(true) }\n";
     let checked = crate::fill::package_with(
-        "profile t0 = \"filament.temporal.event-position.false-extension/v1\";\n",
+        "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
         &body,
     );
     let protocol = checked.graph().protocol("Pay").expect("Pay");
@@ -405,8 +406,20 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
     for defaults in [false, true] {
         let ws = Workspace::new(&format!("package-nested-proof-ordinals-{defaults}"));
         let path = compensation_request(&ws, &body);
+        ws.write(
+            "program.fsl",
+            crate::fill::unit_text_with(
+                "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
+                &body,
+            )
+            .as_bytes(),
+        );
         let mut document: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+        document["request"]
+            .as_object_mut()
+            .expect("request")
+            .remove("clocks");
         if defaults {
             document["request"]
                 .as_object_mut()
@@ -782,11 +795,11 @@ fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
         ws.write("analyze.json", document.to_string().as_bytes());
         let item = assert_parity(&ws, &path, "inconclusive");
         assert_eq!(
-            item["record"]["cause"]["type"], "instance-bound-reached",
+            item["record"]["cause"]["kind"], "instance-bound-reached",
             "{item}"
         );
         assert_eq!(
-            item["record"]["cause"]["limit"], "max_live_instances",
+            item["record"]["cause"]["bound"], "max_live_instances",
             "{item}"
         );
         assert_eq!(item["record"]["cause"]["value"], maximum, "{item}");
@@ -824,7 +837,7 @@ fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
 fn unenumerable_activation_records_preserve_the_source_refusal() {
     use fsl_eval::simulation::protocol::{ProtocolRefusal, Unsupported};
 
-    for record_type in ["Integer", "Option<Integer>"] {
+    for (record_type, enumerable) in [("Integer", false), ("Text[0, 8; nfc]", true)] {
         let body = crate::protocol_roles::unit(
             &format!("on each (trigger: {record_type}) when (true)"),
             "",
@@ -837,16 +850,19 @@ fn unenumerable_activation_records_preserve_the_source_refusal() {
                 ModelSystem::new(source.model.simulation.clone()).expect("source model"),
                 source,
                 Sc,
-            )
-            .err()
-            .expect("the admitted source trigger is unenumerable");
+            );
             let package = ProtocolSystem::new_package(
                 ModelSystem::new(package.model.simulation.clone()).expect("package model"),
                 package,
                 Sc,
-            )
-            .err()
-            .expect("the admitted package trigger is unenumerable");
+            );
+            if enumerable {
+                source.expect("the admitted source trigger is enumerable");
+                package.expect("the admitted package trigger is enumerable");
+                return;
+            }
+            let source = source.err().expect("the source trigger is unenumerable");
+            let package = package.err().expect("the package trigger is unenumerable");
             assert_eq!(
                 source,
                 ProtocolRefusal::Unsupported(Unsupported::UnenumerableRecord)
