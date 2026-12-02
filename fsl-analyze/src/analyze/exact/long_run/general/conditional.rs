@@ -201,6 +201,7 @@ fn reset(
         }
     }
     let (mut process, original, mapped) = project(product, &reachable, candidate)?;
+    process.decided.clear();
     let initial = mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
     candidate.reserve(
         process
@@ -238,11 +239,27 @@ fn reset(
             );
         }
     }
-    process
-        .edges
-        .retain(|edge| waiting[edge.from.index()] && can_activate[original[edge.from.index()]]);
+    // Native product rows are contiguous by their source. Keep that owner
+    // invariant while adding the reset choice beside each original row.
+    candidate.reserve(
+        process
+            .edges
+            .len()
+            .saturating_mul(std::mem::size_of::<ProbEdge>()),
+    )?;
+    let mut ordinary = std::mem::take(&mut process.edges).into_iter().peekable();
     for (state, source) in original.iter().copied().enumerate() {
         tick(candidate)?;
+        while ordinary
+            .peek()
+            .is_some_and(|edge| edge.from.index() == state)
+        {
+            tick(candidate)?;
+            let edge = ordinary.next().ok_or(ProbabilityDocumentError::Malformed)?;
+            if waiting[state] && can_activate[source] {
+                process.edges.push(edge);
+            }
+        }
         if !waiting[state] || (can_activate[source] && !resettable[source]) {
             continue;
         }
@@ -435,6 +452,11 @@ fn prepare(
                     }
                 }
             }
+            for (state, _) in &source.product.decided {
+                if source.active(*state) {
+                    targets[state.index()] = true;
+                }
+            }
             let can_activate = predecessors(&source.product, targets, candidate)?;
             let mask = source
                 .product
@@ -463,6 +485,9 @@ fn prepare(
                     for state in component {
                         target[*state] = true;
                     }
+                }
+                for (state, _) in &post.decided {
+                    target[state.index()] = true;
                 }
                 let graph = Graph::new(&post)?;
                 if graph
@@ -605,7 +630,9 @@ fn prepare(
         candidate,
         |_, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
-    let root_count = timed.initial().len();
+    let root_count = parts
+        .first()
+        .map_or(0, |part| part.source.product.initial.len());
     for data in &mut parts {
         if data.solution.is_none() {
             continue;

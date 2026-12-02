@@ -1249,6 +1249,40 @@ where
             },
         )
     }
+
+    /// A missing accounting continuation has no terminal payoff. A physical
+    /// lock additionally requires an empty ORIGINAL race inventory and the
+    /// original timed owner's terminal proof, before checking this endpoint.
+    #[implements("FR-204-AC-44", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    fn physical_lock(&mut self, at: usize) -> Result<bool, Error> {
+        let GeneralLongRunControl::Free { ready, .. } = &self.source.positions[at].control else {
+            return Ok(false);
+        };
+        if self.source.positions[at].tail != DigitalTail::Running {
+            return Ok(false);
+        }
+        let ready = *self
+            .known
+            .get(ready.as_bytes())
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+        if !self.current_windows(ready)?.is_empty() {
+            return Ok(false);
+        }
+        let geometry = self.cloned_geometry(ready)?;
+        let model = Rc::clone(&self.source.positions[ready].model);
+        let original = self.representative_of(&model, &geometry)?;
+        if !matches!(
+            self.timed.terminal_class(&original)?,
+            fsl_eval::simulation::model::TimedTerminalClass::TimeLock
+        ) {
+            return Ok(false);
+        }
+        let model = Rc::clone(&self.source.positions[at].model);
+        if self.timed.is_quiescent(&model)? || !self.laws(at)?.is_empty() {
+            return Ok(false);
+        }
+        Ok(self.timed.is_urgent(&model)? || !self.timed.invariants(&model)?.is_empty())
+    }
 }
 
 /// Build the original Every/free stage relation. Other scheduler/delay classes
@@ -1415,7 +1449,18 @@ where
             GeneralLongRunControl::Wait { .. } => builder.wait_given(at)?,
         }
         if builder.source.product.edges.len() == start {
-            builder.source.dead.push(ProbStateId(at));
+            if builder.physical_lock(at)? {
+                builder.reserve(std::mem::size_of::<(
+                    ProbStateId,
+                    fsl_eval::probabilistic::MonitorVerdict,
+                )>())?;
+                builder.source.product.decided.push((
+                    ProbStateId(at),
+                    fsl_eval::probabilistic::MonitorVerdict::Reject,
+                ));
+            } else {
+                builder.source.dead.push(ProbStateId(at));
+            }
         }
     }
     Ok(builder.source)

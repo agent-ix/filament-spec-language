@@ -646,10 +646,10 @@ impl SourceGraph {
     // Authored for insertion into the existing private SourceGraph impl after the
     // joint compile freeze. This file is not included in the shared worktree.
 
-    /// Derive finite physical flow-to-lock from the complete source row. A
-    /// selected policy, a virtual recurrent wait or a zero-only component is
-    /// never consulted to establish a lock.
-    #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    /// Qualify the narrow operation-free flow-to-lock case from its original
+    /// complete Ready inventory and physical terminal classification. Other
+    /// locks remain unavailable until independently established.
+    #[implements("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
     fn physical_lock_keys(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -662,11 +662,38 @@ impl SourceGraph {
             if !node.actions.is_empty() {
                 continue;
             }
+            let GeneralLongRunControl::Free { ready, .. } = &node.control else {
+                return Err(unavailable());
+            };
+            let original = self.nodes.get(ready).ok_or_else(unavailable)?;
+            // Free accounting can pass a mandatory earlier proposal's entire
+            // legal window. Such a dead corner is not a complete source race.
+            // The registered inventory was rebuilt at the original Ready,
+            // before any virtual waiting, and must prove that no race exists.
+            if !matches!(original.control, GeneralLongRunControl::Ready { .. })
+                || original.binding != node.binding
+                || original.activation != node.activation
+                || original.control.held() != node.control.held()
+                || !self.ready_plans.get(ready).is_some_and(Vec::is_empty)
+            {
+                return Err(unavailable());
+            }
+            let point = original.frame.physical(timed, scale, budget)?;
+            budget.work(1)?;
+            let terminal = timed
+                .terminal_class(&point)
+                .map_err(reset_long_run::timed_stop);
+            budget.work(0)?;
+            if !matches!(
+                terminal?,
+                fsl_eval::simulation::model::TimedTerminalClass::TimeLock
+            ) {
+                return Err(unavailable());
+            }
             // Only a fully enumerated Free source position can end a finite
             // physical continuation. Missing draw/dispatch/idle rows are not
             // time-lock evidence.
-            if !matches!(node.control, GeneralLongRunControl::Free { .. })
-                || node.tail != DigitalTail::Running
+            if node.tail != DigitalTail::Running
                 || !node.frame.lawful_region(timed, scale, budget)?
                 || timed
                     .is_quiescent(&node.frame.state)
@@ -676,11 +703,9 @@ impl SourceGraph {
             {
                 return Err(unavailable());
             }
-            // Ordinary regions retain the complete upper-invariant boundary
-            // and all actual enabledness atoms. With no physical step or next
-            // region, the only remaining residence is bounded, or urgency
-            // prevents residence altogether. This authenticates flow-to-lock
-            // from original source effects, including strict invariant ends.
+            // The original law proves operation-free bounded flow. Retain the
+            // local lawful endpoint checks; an unreachable strict invariant
+            // boundary is still not fabricated as a terminal state.
             let urgent = timed
                 .is_urgent(&node.frame.state)
                 .map_err(reset_long_run::timed_stop)?;
@@ -2498,6 +2523,123 @@ mod tests {
             );
         }
     }
+    #[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_lock_requires_an_empty_original_race_inventory() {
+        use fsl_eval::simulation::model::TimedTerminalClass;
+
+        for (guard, operation_free) in [("self.x > 3 ms", true), ("self.x = 1 ms", false)] {
+            let document = crate::timed_world::document(&["x"], &[("tick", &["x"])]);
+            let body = format!(
+                "{}\
+                pre TickReady using v on M::Call::tick {{ {guard} }}\n\
+                post Ticked using v on M::Call::tick {{ self.x = 0 ms }}\n\
+                time invariant Bounded when {{ true }} {{ self.x <= 2 ms }}\n\
+                probabilistic Upper using inf on M over (c: M::Call) under every scheduler on origin \
+                {{ long_run_fraction holds(true) weighted by delay <= rational(1, 2) }}\n",
+                crate::timed_world::DENSE
+            );
+            let world =
+                crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+            let system = world.system();
+            let claim = world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claims()
+                .iter()
+                .find(|claim| claim.name == "Upper")
+                .unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let cancel = filament_exact::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.states = 16384;
+            limits.edges = 65536;
+            limits.storage_bytes = 512_000_000;
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+            let mut graph =
+                enumerate_every(&timed, claim, grid.scale, &grid.caps, &mut budget).unwrap();
+            let (dead_key, dead) = graph
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.actions.is_empty()
+                        && node.tail == DigitalTail::Running
+                        && matches!(node.control, GeneralLongRunControl::Free { .. })
+                })
+                .expect("the virtual free-wait graph reaches the bounded x=2 corner");
+            let dead_key = dead_key.clone();
+            let GeneralLongRunControl::Free { ready, .. } = &dead.control else {
+                unreachable!()
+            };
+            let ready = ready.clone();
+            assert!(
+                dead.control.held(),
+                "the true predicate cannot make the lock payoff one"
+            );
+            assert!(dead
+                .frame
+                .wait_successor(&timed, grid.scale, &mut budget)
+                .unwrap()
+                .is_none());
+            assert!(
+                physical_choices(&dead.frame, &timed, grid.scale, &mut budget)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(!timed.is_quiescent(&dead.frame.state).unwrap());
+            let current_point = dead
+                .frame
+                .physical(&timed, grid.scale, &mut budget)
+                .unwrap();
+            assert_eq!(
+                timed.terminal_class(&current_point).unwrap(),
+                TimedTerminalClass::TimeLock,
+                "the later corner's physical deadness alone cannot authenticate original flow"
+            );
+            let original_point = graph.nodes[&ready]
+                .frame
+                .physical(&timed, grid.scale, &mut budget)
+                .unwrap();
+            let original_class = timed.terminal_class(&original_point).unwrap();
+            if operation_free {
+                assert!(graph.ready_plans[&ready].is_empty());
+                assert_eq!(original_class, TimedTerminalClass::TimeLock);
+                let locks = graph
+                    .physical_lock_keys(&timed, grid.scale, &mut budget)
+                    .unwrap();
+                assert!(
+                    locks.contains(&dead_key),
+                    "the independently established operation-free flow retains lock payoff zero"
+                );
+                graph.ready_plans.remove(&ready);
+                assert!(
+                    graph
+                        .physical_lock_keys(&timed, grid.scale, &mut budget)
+                        .is_err(),
+                    "a missing source inventory is not proof that it is empty"
+                );
+            } else {
+                assert!(
+                    !graph.ready_plans[&ready].is_empty(),
+                    "the original race must fire at x=1"
+                );
+                assert_eq!(original_class, TimedTerminalClass::NotTerminal);
+                assert!(graph.physical_lock_keys(&timed, grid.scale, &mut budget).is_err(),
+                    "passing the mandatory proposal window does not create a payoff-zero source choice");
+            }
+        }
+    }
+
     #[trace("FR-875-AC-9", "FR-875-AC-10", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     #[test]
     fn general_source_activation_reads_original_instance_only_at_actual_positions() {

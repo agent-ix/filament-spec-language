@@ -715,6 +715,130 @@ mod tests {
         }
     }
 
+    #[trace(
+        "FR-196-AC-15",
+        "FR-920-AC-11",
+        "FSpec-FR-725-AC-14",
+        "FSpec-FR-725-AC-15"
+    )]
+    #[test]
+    fn native_each_reference_actions_and_general_roles_round_trip() {
+        use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
+        let cancel = Cancel::new();
+        let origin = key(&GeneralLongRunControl::Ready { held: false });
+        let mut phases = Vec::new();
+        for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
+            let activated = origin
+                .with_activation(
+                    &reference(),
+                    phase,
+                    crate::ProbabilityDocumentIoLimits::default(),
+                    &cancel,
+                )
+                .unwrap();
+            let native: Value = serde_json::from_slice(activated.as_bytes()).unwrap();
+            assert!(
+                native[2].is_object(),
+                "the actual native instance is a tagged reference object"
+            );
+            assert_eq!(native[2], reference_json());
+            let action = ProductAction::PostState(activated.clone());
+            let bytes = action.to_bytes().unwrap();
+            assert_eq!(ProductAction::parse(&bytes).unwrap(), action);
+            assert_eq!(
+                ProductAction::parse(&bytes).unwrap().to_bytes().unwrap(),
+                bytes
+            );
+            let choice = crate::ProbabilisticSchedulerChoice::Deterministic(action.clone());
+            let body = choice.to_bytes(limits(), &cancel).unwrap();
+            let mut meter = limits().accounting_meter(&cancel);
+            assert_eq!(
+                crate::ProbabilisticSchedulerChoice::from_bytes(
+                    &body,
+                    limits(),
+                    &cancel,
+                    (&mut meter, &mut 0)
+                )
+                .unwrap(),
+                choice
+            );
+            let mut document = envelope_document(
+                LongRunOptimization::Minimum,
+                ProbabilityLimitReading::Liminf,
+            );
+            document.certificate.components.clear();
+            document.certificate.predicate_states.clear();
+            document.certificate.values[0].state = activated.clone();
+            document.ranking = vec![(activated.clone(), 1)];
+            document.policy = vec![LongRunPolicyRow {
+                state: activated.clone(),
+                choice: LongRunPolicyChoice::Deterministic(action),
+            }];
+            let bytes =
+                write_general_long_run_probability_certificate(&document, limits(), &cancel)
+                    .unwrap();
+            assert_eq!(
+                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                document
+            );
+            phases.push(activated);
+        }
+        let state = reset_root(&phases[0], 0, 2);
+        let mut reset = envelope_document(
+            LongRunOptimization::Minimum,
+            ProbabilityLimitReading::Liminf,
+        );
+        reset.certificate.components.clear();
+        reset.certificate.predicate_states.clear();
+        reset.certificate.values[0].state = state.clone();
+        reset.ranking = vec![(state.clone(), 1)];
+        reset.policy = vec![LongRunPolicyRow {
+            state,
+            choice: LongRunPolicyChoice::Deterministic(ProductAction::PostState(phases[1].clone())),
+        }];
+        let bytes =
+            write_general_long_run_reset_probability_certificate(&reset, 2, limits(), &cancel)
+                .unwrap();
+        assert_eq!(
+            read_general_long_run_reset_probability_certificate(&bytes, 2, limits(), &cancel)
+                .unwrap(),
+            reset
+        );
+    }
+
+    #[trace("FR-196-AC-15", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn native_each_action_refuses_malformed_reference_identities() {
+        let activated = key(&GeneralLongRunControl::Ready { held: false })
+            .with_activation(
+                &reference(),
+                ActivationPhase::Waiting,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &Cancel::new(),
+            )
+            .unwrap();
+        for malformed in [
+            changed(&activated, |value| value[2]["extra"] = json!(true)),
+            changed(&activated, |value| {
+                value[2].as_object_mut().unwrap().remove("identity");
+            }),
+            changed(&activated, |value| value[2]["identity"] = json!("")),
+            changed(&activated, |value| value[2]["type"] = json!("other")),
+            changed(&activated, |value| value[2]["universe"] = json!(7)),
+            changed(&activated, |value| value[2]["object_type"] = json!(null)),
+            changed(&activated, |value| {
+                value[2]["object_type"]["extra"] = json!(true)
+            }),
+            changed(&activated, |value| value[3] = json!(null)),
+        ] {
+            let bytes = ProductAction::PostState(malformed).to_bytes().unwrap();
+            assert!(matches!(
+                ProductAction::parse(&bytes),
+                Err(crate::ProductActionRefusal::Shape)
+            ));
+        }
+    }
+
     #[trace("FR-921-AC-32", "FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn all_seven_general_stages_round_trip_through_shared_keys_and_raw_post_states() {

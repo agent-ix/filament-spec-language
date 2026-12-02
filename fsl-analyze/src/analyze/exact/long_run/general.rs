@@ -170,6 +170,9 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 target[*state] = true;
             }
         }
+        for (state, _) in &source.product.decided {
+            target[state.index()] = true;
+        }
         let graph = match Graph::new(&source.product) {
             Ok(graph) => graph,
             Err(error) => return unbounded_failure(error, &limits, subject),
