@@ -346,6 +346,7 @@ impl SourceGraph {
             time_locked: Vec::new(),
             window_reward: None,
             step_weights: None,
+            race_residual: None,
             window_formula: None,
             max_clocks: builder.max_clocks,
             partial: false,

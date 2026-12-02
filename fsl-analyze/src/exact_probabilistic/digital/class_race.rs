@@ -170,7 +170,7 @@ impl Builder<'_, '_, '_> {
         // Empty given windows leave one empty draw vector, as in an all-free
         // workload race; the row still chooses finite free delays.
         let sets: Vec<_> = free.iter().map(|(_, _, set)| set.clone()).collect();
-        let classes = chain.joint_bounded(&sets, |count| -> Step<()> {
+        let mut classes = chain.joint_bounded(&sets, |count| -> Step<()> {
             self.poll()?;
             if count >= self.max_states {
                 return Err(Self::stopped(
@@ -180,6 +180,18 @@ impl Builder<'_, '_, '_> {
             }
             Ok(())
         })?;
+        // Equal-valued policies retain the first choice. Prefer an attaining
+        // integer delay before an open class, then the least class vector;
+        // every class remains in the product (FR-204, canonical witnesses).
+        classes.sort_by_key(|row| {
+            let non_integer = row.iter().any(|class| {
+                !chain
+                    .region(class.steps as usize)
+                    .and_then(|region| region.places().last().copied())
+                    .is_some_and(|place| matches!(place, ClockPlace::Integer(_)))
+            });
+            (non_integer, row.clone())
+        });
         let representative = free[0].1.clone();
         let mut planned = Vec::new();
         let mut rows = 0_usize;

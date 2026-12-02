@@ -499,11 +499,11 @@ fn timed_race_replays_the_maximum_and_minimum_free_delay_rows() {
                         && rows[0].given.len() == 1
                         && rows[0].given[0].1 == 1
                         && rows[0].free.len() == 1
-                        && rows[0].free[0].1 == expected_delays[0]
+                        && rows[0].free[0].1 == FreeDelay::Class(fsl_replay::ClassDelta { steps: expected_delays[0] * 2, rank: 0 })
                         && rows[1].given.len() == 1
                         && rows[1].given[0].1 == 3
                         && rows[1].free.len() == 1
-                        && rows[1].free[0].1 == expected_delays[1]
+                        && rows[1].free[0].1 == FreeDelay::Class(fsl_replay::ClassDelta { steps: expected_delays[1] * 2, rank: 0 })
                 )
             }),
             "{name} keeps both race-row scheduler choices"
