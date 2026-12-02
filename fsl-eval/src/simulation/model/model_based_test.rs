@@ -731,19 +731,36 @@ fn run_selected_clause(
     {
         return Err(refuse("max_value_bits", "invalid-value"));
     }
-    let graph = package.graph();
-    // FSpec FR-485 "Forms": an operation's `frame` clause is named by its
-    // `state`/`operation_anchor` node, when its frame has an effect set.
-    let frame = graph
-        .operation_frame_by_anchor(identity.clone())
+    let declaring_packages =
+        std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref));
+    // FSpec FR-190 accepts the FR-322 `state`/`frame` identity. Retain the
+    // earlier anchor identity accepted by FR-485's frame route as well.
+    let frame = declaring_packages
+        .clone()
+        .find_map(|declaring| {
+            declaring
+                .graph()
+                .operation_frame_by_identity(identity.clone())
+                .or_else(|| {
+                    declaring
+                        .graph()
+                        .operation_frame_by_anchor(identity.clone())
+                })
+        })
         .map(|frame| frame.operation())
         .filter(|operation| !operation.declaration.effect().is_empty());
     let is_state = frame.is_some()
-        || graph.state_clause_by_identity(identity.clone()).is_some()
-        || graph
-            .temporal_clauses()
-            .iter()
-            .any(|clause| clause.identity() == *identity);
+        || declaring_packages.clone().any(|declaring| {
+            declaring
+                .graph()
+                .state_clause_by_identity(identity.clone())
+                .is_some()
+                || declaring
+                    .graph()
+                    .temporal_clauses()
+                    .iter()
+                    .any(|clause| clause.identity() == *identity)
+        });
     // A value clause of a directly imported package runs over the package
     // that declares it.
     let value_package = std::iter::once(package)
