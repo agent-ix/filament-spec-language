@@ -907,7 +907,7 @@ pub(super) fn post_ages(
     for (index, place) in timed.places().iter().enumerate() {
         budget.work(1)?;
         let slot = after.get_mut(index).ok_or_else(unavailable)?;
-        if !timed.live(place, step.post()) {
+        if !budget.live(timed, place, step.post())? {
             *slot = Age::Inactive;
         } else if (!pre_live[index] && !assigned.contains(&index)) || matches!(slot, Age::Inactive)
         {

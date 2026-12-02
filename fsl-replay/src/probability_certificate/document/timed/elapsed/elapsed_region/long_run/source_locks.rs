@@ -49,12 +49,17 @@ pub(super) fn derive(
             budget.work(node.frame.live_slots.len().saturating_add(1))?;
             if node.frame.live_slots.len() != caps.len()
                 || node.frame.live_slots.iter().copied().ne(0..caps.len())
-                || node
-                    .frame
-                    .live_slots
-                    .iter()
-                    .any(|slot| !timed.live(&timed.places()[*slot], &node.frame.state))
             {
+                continue;
+            }
+            let mut all_live = true;
+            for slot in &node.frame.live_slots {
+                all_live &= budget.live(timed, &timed.places()[*slot], &node.frame.state)?;
+                if !all_live {
+                    break;
+                }
+            }
+            if !all_live {
                 continue;
             }
             budget.retain(4 * std::mem::size_of::<usize>())?;

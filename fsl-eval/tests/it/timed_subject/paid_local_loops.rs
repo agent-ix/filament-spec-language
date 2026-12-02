@@ -345,13 +345,35 @@ fn paid_urgency_reuses_complete_steps_and_preserves_rpc_waiting_urgency() {
         .is_none());
 }
 
+fn undefined_urgency_world(bounded: bool) -> World {
+    let bound = if bounded {
+        "time invariant Initial when { self.phase = 0 } { self.x <= 1 ms }"
+    } else {
+        ""
+    };
+    let extra = format!(
+        "function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
+         {bound}\n\
+         urgent Undefined when {{ quotient(self.phase) > 0 }};"
+    );
+    try_world_of_mode(
+        rpc_document(true),
+        "profile d = \"filament.value.integer-division.truncating/v1\";\n",
+        &rpc_unit(4, &extra),
+        json!([{
+            "key": "c", "type": ident("Call"), "fields": initial_fields(json!({})),
+        }]),
+        CheckMode::Kernel,
+    )
+    .unwrap_or_else(|refusals| {
+        panic!("the undefined predicate checks in Kernel mode: {refusals:?}")
+    })
+}
+
 #[trace("FR-204-AC-45")]
 #[test]
 fn paid_urgency_retains_the_original_undefined_predicate_stop() {
-    let world = world(&rpc_unit(
-        4,
-        "urgent Undefined when { rational(1, self.phase) > rational(0, 1) };",
-    ));
+    let world = undefined_urgency_world(false);
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
@@ -364,7 +386,7 @@ fn paid_urgency_retains_the_original_undefined_predicate_stop() {
     let initial = timed.initial().remove(0);
     let original = timed
         .is_urgent(initial.discrete())
-        .expect_err("phase zero is an undefined rational denominator");
+        .expect_err("phase zero is an undefined integer divisor");
     assert!(matches!(&original, TimedStop::Undecided(reading) if reading.cause.is_some()));
     let mut budget = Budget::new(&scope);
     let paid = timed
@@ -385,11 +407,7 @@ fn paid_urgency_retains_the_original_undefined_predicate_stop() {
 #[trace("FR-204-AC-45")]
 #[test]
 fn paid_quiescence_keeps_the_invariant_short_circuit_before_undefined_urgency() {
-    let world = world(&rpc_unit(
-        4,
-        "time invariant Initial when { self.phase = 0 } { self.x <= 1 ms }\n\
-         urgent Undefined when { rational(1, self.phase) > rational(0, 1) };",
-    ));
+    let world = undefined_urgency_world(true);
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
