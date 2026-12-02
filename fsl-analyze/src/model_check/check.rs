@@ -1296,6 +1296,7 @@ pub fn check_protocol_constrained(
 
 /// [`check_protocol_constrained`] storing its states on the item's allowance
 /// `retained`.
+#[implements("FR-1048-AC-5")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -1541,7 +1542,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
 /// `ProtocolSystem<Tso>` bounded by `max_store_buffer` with flush fairness,
 /// or `ProtocolSystem<Ra>` bounded by `max_messages` with visibility fairness
 /// in its fairness set (FR-228).
-#[implements("FR-212-AC-1")]
+#[implements("FR-212-AC-1", "FR-1048-AC-5")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,

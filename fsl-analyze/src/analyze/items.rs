@@ -350,6 +350,7 @@ pub(super) fn run_protocol_item(
 
 /// Run `item` on EN-1 over its protocol subject and settle it (FR-215,
 /// FR-217).
+#[implements("FR-1048-AC-5")]
 pub(super) fn settle_protocol_item(
     item: ProtocolItem<'_>,
     constraint: Option<&str>,
