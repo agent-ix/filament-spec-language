@@ -579,11 +579,6 @@ fn duplicate_unit_quantity_type_use_reports_u32_ambiguity() {
         "ambiguous-name",
         "U32 cause"
     );
-    assert_eq!(
-        refusal.errors[0].cause.catalog_code().cause(),
-        "ambiguous-name",
-        "U32 ambiguity refusal cause"
-    );
     assert!(matches!(
         &refusal.errors[0].cause,
         AssemblyCause::AmbiguousTypeName { name, candidates, native }
