@@ -1265,9 +1265,9 @@ enum SpellingNode<'a> {
     Text(String),
 }
 
-struct TypeSpelling(String);
+struct TypeSpelling<'a>(String, std::marker::PhantomData<&'a syn::Type>);
 
-impl<'a> Walk for TypeSpelling {
+impl<'a> Walk for TypeSpelling<'a> {
     type Node = SpellingNode<'a>;
     type Frame = ();
     type Stop = Infallible;
@@ -1357,7 +1357,7 @@ impl<'a> Walk for TypeSpelling {
 
 #[implements("FR-356-AC-12")]
 fn spell_type(node: SpellingNode<'_>) -> String {
-    let mut spelling = TypeSpelling(String::new());
+    let mut spelling = TypeSpelling(String::new(), std::marker::PhantomData);
     let ControlFlow::Continue(()) = filament_walk::walk(&mut spelling, node);
     spelling.0
 }
