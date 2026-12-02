@@ -173,10 +173,11 @@ impl BarePackage<'_> {
     }
 
     /// Read every timed node into dense delay tables. Only a source-owned
-    /// base Time dimension, direct non-affine unit and required direct clock
-    /// fields are supported. The error identifies an unread timed node; no
-    /// partially reconstructed tables are returned.
+    /// base Time dimension, direct non-affine unit and required clock places
+    /// outside collection slots are supported. The error identifies an
+    /// unread timed node; no partially reconstructed tables are returned.
     #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-29")]
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,
@@ -278,7 +279,10 @@ impl BarePackage<'_> {
                 let mut matching = Vec::new();
                 for place in &root.clock_places {
                     if place.model != root.model
-                        || !matches!(place.path.as_slice(), [ClockPathStep::Field(_)])
+                        || place
+                            .path
+                            .iter()
+                            .any(|step| matches!(step, ClockPathStep::Slot { .. }))
                     {
                         return Err(BareTimedModelFailure::Unread(
                             place.metadata.node_id.clone(),
