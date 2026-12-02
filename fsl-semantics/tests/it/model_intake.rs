@@ -3779,8 +3779,22 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
 #[trace("TC-3031", "FR-056-AC-63")]
 #[test]
 fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
+    use filament_exact::{FloatType, IeeeWidth, RoundingMode, ValueType};
+
     let package = "test/rational-value-type";
-    for native in ["Boolean", "Integer", "String", "Float64", "Float32"] {
+    for (native, expected) in [
+        ("Boolean", ValueType::Boolean),
+        ("Integer", ValueType::Integer),
+        ("String", ValueType::String),
+        (
+            "Float64",
+            ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact)),
+        ),
+        (
+            "Float32",
+            ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact)),
+        ),
+    ] {
         let mut document = rational_intake_document();
         let ratio = &mut document["types"][0];
         let node = ratio.as_object_mut().expect("Ratio node");
@@ -3790,7 +3804,18 @@ fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
             "target".to_owned(),
             format!("ix://filament/native/{native}").into(),
         );
-        assemble_model_document(package, &document, &format!("bound-{native}"))
+        let declarations = assemble_model_document(package, &document, &format!("bound-{native}"))
             .unwrap_or_else(|refusal| panic!("a value type bound to {native}: {refusal:?}"));
+        let holder = declarations
+            .types
+            .object_types()
+            .find(|object| object.name() == "M::Holder")
+            .expect("Holder is declared");
+        let field = holder
+            .attributes()
+            .iter()
+            .find(|field| field.name() == "ratio")
+            .expect("ratio has a checked field type");
+        assert_eq!(field.value_type(), &expected, "target-bound {native}");
     }
 }

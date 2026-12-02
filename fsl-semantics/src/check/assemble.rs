@@ -2654,6 +2654,38 @@ fn model_value_type(
     )
 }
 
+/// The checked type of a native reference, named directly or through a
+/// package value type's target.
+fn model_native_value_type(
+    native: NativeValueType,
+    units: &BTreeMap<String, filament_exact::UnitId>,
+) -> Result<ValueType, Unmapped> {
+    Ok(match native {
+        NativeValueType::Boolean => ValueType::Boolean,
+        NativeValueType::Integer => ValueType::Integer,
+        NativeValueType::Uuid => ValueType::Uuid,
+        NativeValueType::Timestamp => ValueType::Timestamp,
+        NativeValueType::Duration => ValueType::Quantity(
+            units
+                .get("s")
+                .ok_or_else(|| Unmapped::QuantityName("s".to_owned()))?
+                .clone(),
+        ),
+        NativeValueType::Bytes => ValueType::Bytes,
+        NativeValueType::JsonObject => ValueType::JsonObject,
+        NativeValueType::Float32 => {
+            ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact))
+        }
+        NativeValueType::Float64 => {
+            ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact))
+        }
+        NativeValueType::String => ValueType::String,
+        NativeValueType::Rational | NativeValueType::Decimal | NativeValueType::Text => {
+            return Err(Unmapped::Untyped(String::new()));
+        }
+    })
+}
+
 /// The inputs of [`model_value_type`]'s walk over the package type graph
 /// (FR-356 Behavior 5: no native recursion per level of the type).
 struct MappedType<'a> {
@@ -2741,36 +2773,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                     multiplicity,
                 )?));
             }
-            ValueTypeRef::Native(native) => match native {
-                NativeValueType::Boolean => ValueType::Boolean,
-                NativeValueType::Integer => ValueType::Integer,
-                NativeValueType::Uuid => ValueType::Uuid,
-                NativeValueType::Timestamp => ValueType::Timestamp,
-                NativeValueType::Duration => ValueType::Quantity(
-                    units
-                        .get("s")
-                        .ok_or_else(|| Unmapped::QuantityName("s".to_owned()))?
-                        .clone(),
-                ),
-                NativeValueType::Bytes => ValueType::Bytes,
-                NativeValueType::JsonObject => ValueType::JsonObject,
-                NativeValueType::Float32 => {
-                    ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact))
-                }
-                NativeValueType::Float64 => {
-                    ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact))
-                }
-                // FR-056 admits these native names at the domain-package boundary,
-                // but the current checked-model value algebra has no corresponding
-                // element types. Preserve them in intake; do not coerce either to
-                // text or an integer during assembly.
-                NativeValueType::String => ValueType::String,
-                // Bare, these have no checked type: the member is admitted and
-                // refused where used (FR-056-AC-43).
-                NativeValueType::Rational | NativeValueType::Decimal | NativeValueType::Text => {
-                    return Err(Unmapped::Untyped(String::new()));
-                }
-            },
+            ValueTypeRef::Native(native) => model_native_value_type(*native, units)?,
             ValueTypeRef::Unit(name) => ValueType::Quantity(
                 units
                     .get(name)
@@ -2817,16 +2820,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                     ScalarValueDomain::Rational { domain: None, .. } => {
                         return Err(Unmapped::Untyped(String::new()));
                     }
-                    ScalarValueDomain::Native(NativeValueType::Uuid) => ValueType::Uuid,
-                    ScalarValueDomain::Native(NativeValueType::Timestamp) => ValueType::Timestamp,
-                    ScalarValueDomain::Native(NativeValueType::Bytes) => ValueType::Bytes,
-                    ScalarValueDomain::Native(NativeValueType::JsonObject) => ValueType::JsonObject,
-                    // A value type bound to native Decimal by `target` carries no
-                    // policy, so it has no checked type, as the bare native has none.
-                    ScalarValueDomain::Native(NativeValueType::Decimal) => {
-                        return Err(Unmapped::Untyped(String::new()));
-                    }
-                    ScalarValueDomain::Native(_) => return Err(Unmapped::Unsupported),
+                    ScalarValueDomain::Native(native) => model_native_value_type(*native, units)?,
                 },
                 Some(DomainPackageRecord::OptionType(option)) => {
                     let (inner, sequences) =

@@ -6102,8 +6102,9 @@ fn compound_quantity_type_factors_reuse_the_quantity_cores_affine_refusal() {
 }
 
 /// FR-056-AC-43, FR-505-AC-6 (TC-897 step 3, TC-1300): a bare native `Text`,
-/// `Rational` or `Decimal` has no checked type -- the member is declared with
-/// no kernel type and refused where used. Read below the semantic-IR
+/// `Rational` or `Decimal`, directly or through a target-bound value type,
+/// has no checked type -- the member is declared with no kernel type and
+/// refused where used. Read below the semantic-IR
 /// validator, whose pinned native set names no `Rational`.
 #[trace("TC-897")]
 #[test]
@@ -6114,25 +6115,38 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
         ordered: false,
         unique: true,
     };
-    let none = BTreeMap::new();
     for native in [
         NativeValueType::Text,
         NativeValueType::Rational,
         NativeValueType::Decimal,
     ] {
-        let mapped = model_value_type(
-            &ValueTypeRef::Native(native),
-            single,
-            &none,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        );
-        assert!(
-            matches!(mapped, Err(super::Unmapped::Untyped(_))),
-            "{native:?}"
-        );
+        let scalar =
+            DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+                key: DeclarationKey {
+                    package: "p".to_owned(),
+                    node: "ix://p/Bound".to_owned(),
+                },
+                domain: ScalarValueDomain::Native(native),
+            });
+        let records = BTreeMap::from([(scalar.key(), &scalar)]);
+        for value_type in [
+            ValueTypeRef::Native(native),
+            ValueTypeRef::Package(scalar.key().clone()),
+        ] {
+            let mapped = model_value_type(
+                &value_type,
+                single,
+                &records,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            );
+            assert!(
+                matches!(mapped, Err(super::Unmapped::Untyped(_))),
+                "{value_type:?}"
+            );
+        }
     }
 }
 
