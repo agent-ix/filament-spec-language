@@ -91,7 +91,13 @@ impl ModelSystem<'_> {
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_predicates_with_impl(state, predicates, PlacePresences::default(), Some(cancel))
+        self.state_predicates_with_impl(
+            state,
+            predicates,
+            PlacePresences::default(),
+            Some(cancel),
+            None,
+        )
     }
 
     /// FR-940 "Package form of a state-graph claim": each of `predicates`,
@@ -126,10 +132,19 @@ impl ModelSystem<'_> {
             let bound = match over {
                 None => None,
                 Some(binding) => {
-                    let Some(row) = walk.rows.iter().find(|row| {
-                        row.reference.universe() == binding.universe()
+                    let mut matched = None;
+                    for row in &walk.rows {
+                        if let Some(policy) = policy {
+                            policy.work(1)?;
+                        }
+                        if row.reference.universe() == binding.universe()
                             && row.reference.object() == binding.object()
-                    }) else {
+                        {
+                            matched = Some(row);
+                            break;
+                        }
+                    }
+                    let Some(row) = matched else {
                         readings.push(PredicateReading::Undefined {
                             cause: UndefinedCause::Family(UndefinedRecord {
                                 reason: UndefinedReason::AbsentKey,
@@ -139,6 +154,7 @@ impl ModelSystem<'_> {
                         });
                         continue;
                     };
+                    super::key_budget::admit_reference_clone(&row.reference, policy)?;
                     Some(row.reference.clone())
                 }
             };
@@ -190,7 +206,7 @@ impl ModelSystem<'_> {
             .iter()
             .map(|(predicate, over)| (*predicate, *over, Vec::new()))
             .collect();
-        self.state_predicates_with_impl(state, &bound, PlacePresences::default(), cancel)
+        self.state_predicates_with_impl(state, &bound, PlacePresences::default(), cancel, None)
     }
 
     /// [`Self::state_predicates`] with each predicate's slots after `over`
@@ -206,28 +222,62 @@ impl ModelSystem<'_> {
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
         presence: PlacePresences,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_predicates_with_impl(state, predicates, presence, None)
+        self.state_predicates_with_impl(state, predicates, presence, None, None)
     }
 
-    #[implements("FR-940-AC-39")]
+    /// The same predicate owner with local buffers funded by the caller's
+    /// existing scope. The worker's evaluation meter must share that scope.
+    /// Observation and rows construction retain their separate owner boundary.
+    #[implements("FR-204-AC-45", "FR-940-AC-39")]
+    pub(super) fn state_predicates_with_in<P: StatePredicate>(
+        &self,
+        state: &ModelSimState,
+        predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
+        presence: PlacePresences,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+        self.state_predicates_with_impl(state, predicates, presence, None, policy)
+    }
+
+    #[implements("FR-940-AC-39", "FR-204-AC-45")]
     fn state_predicates_with_impl<P: StatePredicate>(
         &self,
         state: &ModelSimState,
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
         presence: PlacePresences,
         cancel: Option<&filament_exact::Cancel>,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+        if let Some(policy) = policy {
+            policy.work(1)?;
+        }
+        let mut readings = Vec::new();
+        super::key_budget::reserve(policy, &mut readings, predicates.len())?;
+        // Observation and row construction have their own admission owner;
+        // local predicate-buffer admission does not account that interval.
         let mut walk = walk_of(self, state, None)?;
         walk.observation.environment.set_place_presence(presence);
-        let mut readings = Vec::with_capacity(predicates.len());
+        walk.key_policy = policy;
         for (predicate, over, further) in predicates {
+            if let Some(policy) = policy {
+                policy.work(1)?;
+            }
             let bound = match over {
                 None => None,
                 Some(binding) => {
-                    let Some(row) = walk.rows.iter().find(|row| {
-                        row.reference.universe() == binding.universe()
+                    let mut matched = None;
+                    for row in &walk.rows {
+                        if let Some(policy) = policy {
+                            policy.work(1)?;
+                        }
+                        if row.reference.universe() == binding.universe()
                             && row.reference.object() == binding.object()
-                    }) else {
+                        {
+                            matched = Some(row);
+                            break;
+                        }
+                    }
+                    let Some(row) = matched else {
                         readings.push(PredicateReading::Undefined {
                             cause: UndefinedCause::Family(UndefinedRecord {
                                 reason: UndefinedReason::AbsentKey,
@@ -237,6 +287,7 @@ impl ModelSystem<'_> {
                         });
                         continue;
                     };
+                    super::key_budget::admit_reference_clone(&row.reference, policy)?;
                     Some(row.reference.clone())
                 }
             };
@@ -252,7 +303,7 @@ impl ModelSystem<'_> {
                     *predicate,
                     &walk.observation.environment,
                     bound,
-                    further.clone(),
+                    clone_further(further, policy)?,
                     Some(&self.reference_bindings),
                     &mut meter,
                 )
@@ -278,7 +329,7 @@ impl ModelSystem<'_> {
                         self.input().types,
                         &walk.observation.environment,
                         bound,
-                        further.clone(),
+                        clone_further(further, policy)?,
                         &mut meter,
                     )
                     .map_err(|_| stop(BROKEN))?
@@ -314,4 +365,19 @@ fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading,
             }
         }
     })
+}
+
+/// Copy only evaluator-owned argument payloads, using the existing copy owner.
+#[implements("FR-204-AC-45")]
+fn clone_further(
+    further: &[filament_exact::Value],
+    policy: Option<&dyn super::key_budget::KeyPolicy>,
+) -> Result<Vec<filament_exact::Value>, ExpansionStop> {
+    let mut result = Vec::new();
+    super::key_budget::reserve(policy, &mut result, further.len())?;
+    for value in further {
+        super::key_budget::admit_value_clone(value, policy)?;
+        result.push(value.clone());
+    }
+    Ok(result)
 }

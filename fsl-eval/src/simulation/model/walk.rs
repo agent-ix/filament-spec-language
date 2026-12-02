@@ -290,7 +290,7 @@ pub(super) enum ResultPolicy {
 /// The presence of each guarded clock place a timed model's post-state
 /// holds, which the timed subject derives from it (FR-230 "Presence is
 /// derived").
-pub(super) type PostPresence<'s> = &'s dyn Fn(&ModelState) -> PlacePresences;
+pub(super) type PostPresence<'s> = &'s dyn Fn(&ModelState) -> Result<PlacePresences, ExpansionStop>;
 
 impl<'s, 'a> Walk<'s, 'a> {
     pub(super) fn value_domain(

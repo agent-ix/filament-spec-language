@@ -4086,25 +4086,41 @@ impl<'c> Builder<'_, '_, 'c> {
             })?
         };
         self.qualify_source_step_support(&steps, &actions)?;
-        let invariants = self.timed.invariants(model).map_err(|stop| {
-            if self.caller_admission.is_some() {
-                self.source_timed_refusal(stop)
-            } else {
-                timed_refusal(stop)
+        let invariants = match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                let result = self
+                    .timed
+                    .invariants_with_budget(
+                        model,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                drop(admission);
+                result.map_err(|stop| self.source_timed_refusal(stop))?
             }
-        })?;
-        let urgent = if self.caller_admission.is_some() {
-            self.timed.is_urgent_with_steps(model, &steps)
-        } else {
-            self.timed.is_urgent(model)
-        }
-        .map_err(|stop| {
-            if self.caller_admission.is_some() {
-                self.source_timed_refusal(stop)
-            } else {
-                timed_refusal(stop)
+            None => self.timed.invariants(model).map_err(timed_refusal)?,
+        };
+        let urgent = match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                let result = self
+                    .timed
+                    .is_urgent_with_steps_and_budget(
+                        model,
+                        &steps,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                drop(admission);
+                result.map_err(|stop| self.source_timed_refusal(stop))?
             }
-        })?;
+            None => self.timed.is_urgent(model).map_err(timed_refusal)?,
+        };
         if self.caller_admission.is_some() {
             self.reserve_working_bytes(
                 u64::try_from(std::mem::size_of::<Local>())
