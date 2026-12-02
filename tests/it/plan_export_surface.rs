@@ -880,7 +880,7 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
 #[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
-#[ignore = "STD-753 blocks QSL-2794: FSpec O1 counts an unbounded population into Int[0,5]; resolve the fixture/model maximum upstream"]
+#[ignore = "QSL-2794 follow-up: O1 now has FSpec's finite bound, but planning returns incomplete at accounting.work_units=1,000,000 after one state; resolve planner accounting/search behavior"]
 fn the_six_reference_planning_examples_plan_as_specified() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     let decimal =
