@@ -88,6 +88,18 @@ pub proof fn u128_remainder_cast(left: u128, right: u128)
 {
 }
 
+pub proof fn u128_division_cast(left: u128, right: u128)
+    requires right > 0,
+    ensures (left / right) as int == (left as int) / (right as int),
+{
+    u128_remainder_cast(left, right);
+    let quotient = left / right;
+    let remainder = left % right;
+    lemma_fundamental_div_mod(left as int, right as int);
+    assert(left as int
+        == (quotient as int) * (right as int) + (remainder as int));
+}
+
 pub proof fn euclidean_gcd_int_step_preserves_gcd(
     left: u128,
     right: u128,

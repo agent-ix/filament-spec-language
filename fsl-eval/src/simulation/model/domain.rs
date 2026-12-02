@@ -29,6 +29,8 @@ mod gcd_step_impl;
 use gcd_step_impl::greatest_common_divisor;
 #[cfg(any(test, kani))]
 use gcd_step_impl::greatest_common_divisor_step;
+#[path = "domain/exact_division.rs"]
+mod exact_division_impl;
 
 /// Selector maxima authenticated by a timed subject's live-clock bound.
 pub(super) type ClockSelectorMaxima = BTreeMap<NodeKey, Vec<u64>>;
