@@ -337,13 +337,13 @@ pub struct FreeDelayActionRow {
 /// FR-196's closed canonical semantic action body.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProductAction {
+    /// `["reset"]`: return to the conditioned instance's initial waiting state
+    /// and the reset process's initial product key.
+    Reset,
     /// `["identity",schedule]`.
     Identity(Schedule),
     /// `["post-state",product_key]`: the complete canonical target key.
     PostState(ProbabilityProductKey),
-    /// `["reset"]`: the conditional-reading reset process returns to its
-    /// initial product key.
-    Reset,
     /// `["terminal-stutter"]`.
     TerminalStutter,
     /// `["delay"]`: the ordinary running unit delay.

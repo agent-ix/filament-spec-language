@@ -1314,9 +1314,9 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
             | ProductAction::IdleObserve
             | ProductAction::WorkloadResolve { .. }
             | ProductAction::FreeDelays(_) => true,
+            ProductAction::Reset => false,
             ProductAction::Identity(_)
             | ProductAction::PostState(_)
-            | ProductAction::Reset
             | ProductAction::TerminalStutter => false,
         },
     }

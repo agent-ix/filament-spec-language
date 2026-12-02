@@ -276,9 +276,10 @@ pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
-    decide_long_run_workload, decide_reachability, decide_reachability_threshold, decide_until,
-    decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
-    UnboundedObjective, UnboundedOutcome, UnboundedResult,
+    decide_long_run_workload, decide_proper_terminal_expectation, decide_reachability,
+    decide_reachability_threshold, decide_until, decide_until_threshold, ComponentValue,
+    ExtRational, GainBias, LongRunResult, UnboundedError, UnboundedObjective, UnboundedOutcome,
+    UnboundedResult,
 };
 pub(crate) use unbounded::{
     charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
@@ -291,7 +292,8 @@ pub use witness::{
 pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
 pub(crate) use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 pub(crate) use witness::{
-    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
+    WitnessWork,
 };
 
 pub(crate) fn timed_region_route(
@@ -633,15 +635,15 @@ impl Ord for ProbKey {
 /// What an MDP chooses at a state, or the one move of a DTMC state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProductAction {
+    /// The conditional-reading reset action: return to the instance's initial
+    /// waiting state with probability one.
+    Reset,
     /// A scheduled identity (FR-187): the operation, its receiver and its
     /// non-random arguments.
     Identity(ScheduledIdentity),
     /// The resolution of a draw with several post-states: the complete
     /// target key (SCH-2).
     PostState(Box<ProbKey>),
-    /// The FR-196 reset process returns from a waiting end component to its
-    /// instance's initial product key.
-    Reset,
     /// The untimed terminal stutter step (ADR-018 SM-4).
     TerminalStutter,
     /// A timed product's ordinary running delay by one digital unit

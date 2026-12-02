@@ -647,6 +647,10 @@ pub enum ProbabilityCertificatePart {
     Numerator,
     /// The activation denominator.
     Denominator,
+    /// The value of a conditioned form after its first activating state.
+    Post,
+    /// The proper reset-process optimum of a conditioned reading.
+    Reset,
 }
 impl ProbabilityCertificatePart {
     /// Canonical published part spelling.
@@ -654,6 +658,8 @@ impl ProbabilityCertificatePart {
         match self {
             Self::Numerator => "numerator",
             Self::Denominator => "denominator",
+            Self::Post => "post",
+            Self::Reset => "reset",
         }
     }
 }
@@ -2845,8 +2851,16 @@ fn certificate_values(
         if values
             .insert(entry.state.clone(), entry.value.clone())
             .is_some()
-            || !graph.states.contains_key(&entry.state)
         {
+            return Ok(CertificateValues::Rejected(
+                ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::Malformed,
+                    at: ProbabilityCertificateLocus::Member("values"),
+                },
+            ));
+        }
+        document::observe_product_key_membership_check();
+        if !graph.states.contains_key(&entry.state) {
             return Ok(CertificateValues::Rejected(
                 ProbabilityCertificateRejection {
                     rule: ProbabilityCertificateRule::Malformed,
