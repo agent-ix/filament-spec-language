@@ -404,8 +404,7 @@ pub(crate) fn required_refinement_timed_model<'a>(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/support/refinement_cas.rs"]
-mod refinement_fixture;
+use crate::refinement_cas as refinement_fixture;
 
 #[cfg(test)]
 mod tests {

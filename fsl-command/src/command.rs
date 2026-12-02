@@ -1113,7 +1113,7 @@ pub enum RunCause {
         /// The stage's typed refusal and program it concerns.
         failure: Box<SpineFailure>,
         /// The caller-input location of the malformed extension member.
-        locus: fsl_replay::OutcomeLocus,
+        locus: Box<fsl_replay::OutcomeLocus>,
     },
     /// FR-100: a `1-draft` native-run/1 request carries a member the run
     /// command does not admit for it, or carries no `call`.
@@ -1616,7 +1616,7 @@ impl RunError {
                     .refusal
                     .outcome_diagnostics()
                     .into_iter()
-                    .map(|diagnostic| diagnostic.with_locus(Some(locus.clone())))
+                    .map(|diagnostic| diagnostic.with_locus(Some(locus.as_ref().clone())))
                     .collect(),
             ),
             RunCause::CallSite(refusal) => OutcomeDocument::new(
@@ -4579,7 +4579,10 @@ fn check_sources<T>(
         match request_operand
             .and_then(|operand| extension_missing_member_locus(&failure.refusal, request, operand))
         {
-            Some(locus) => RunCause::SpineInputLocus { failure, locus },
+            Some(locus) => RunCause::SpineInputLocus {
+                failure,
+                locus: Box::new(locus),
+            },
             None => RunCause::Spine(failure),
         }
     };
