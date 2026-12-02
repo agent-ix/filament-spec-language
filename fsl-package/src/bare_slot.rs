@@ -738,10 +738,29 @@ impl<'p> BarePackage<'p> {
     }
 
     /// The value type of one admitted protocol binder node (FR-531).
-    #[implements("FR-1048-AC-5")]
     pub fn protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
+    ) -> Result<ValueType, BareSelectionFailure> {
+        self.read_protocol_parameter_type(binder, false)
+    }
+
+    /// The admitted activation record type, including declared bounds and
+    /// wrappers whose enumerability the protocol constructor checks.
+    ///
+    /// # Errors
+    /// Retains the original selection or declaration-type reader refusal.
+    pub fn protocol_activation_record_type(
+        &self,
+        binder: &CheckedNodeId,
+    ) -> Result<ValueType, BareSelectionFailure> {
+        self.read_protocol_parameter_type(binder, true)
+    }
+
+    fn read_protocol_parameter_type(
+        &self,
+        binder: &CheckedNodeId,
+        read_declaration: bool,
     ) -> Result<ValueType, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
@@ -764,7 +783,7 @@ impl<'p> BarePackage<'p> {
         // type declaration has a native reader (for example Text bounds or
         // Option<Integer>). Reuse that reader without widening its refusals.
         let value_type = match node_value_type(&reader, binder) {
-            Err(TypeError::Unsupported) => match nodes.get(binder) {
+            Err(TypeError::Unsupported) if read_declaration => match nodes.get(binder) {
                 Some(parameter) => declared_value_type(&reader, &parameter.semantic_type),
                 None => Err(TypeError::Unsupported),
             },

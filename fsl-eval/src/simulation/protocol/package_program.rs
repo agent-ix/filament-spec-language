@@ -1298,7 +1298,7 @@ impl<'a> PackageProtocolProgram<'a> {
             .map(|binder| {
                 let record_type = input
                     .evaluator
-                    .package_protocol_parameter_type(&binder)
+                    .package_protocol_activation_record_type(&binder)
                     .map_err(|failure| PackageProgramRefusal::ParameterType {
                         package: admitted.name().to_owned(),
                         node: binder.clone(),

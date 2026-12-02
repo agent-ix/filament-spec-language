@@ -2235,6 +2235,18 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         ))
     }
 
+    /// The admitted activation record type whose finite domain is checked by
+    /// the protocol constructor.
+    ///
+    /// # Errors
+    /// Retains the package type-selection refusal.
+    fn package_protocol_activation_record_type(
+        &self,
+        binder: &CheckedNodeId,
+    ) -> Result<ValueType, fsl_package::BareSelectionFailure> {
+        self.package_protocol_parameter_type(binder)
+    }
+
     /// The admitted node keys of the protocol `name`.
     fn protocol_node_keys(&self, name: &str) -> Option<&CheckedProtocolNodeKeys>;
 
@@ -3996,6 +4008,13 @@ impl ModelEvaluator for BarePackage<'_> {
         binder: &CheckedNodeId,
     ) -> Result<ValueType, fsl_package::BareSelectionFailure> {
         self.protocol_parameter_type(binder)
+    }
+
+    fn package_protocol_activation_record_type(
+        &self,
+        binder: &CheckedNodeId,
+    ) -> Result<ValueType, fsl_package::BareSelectionFailure> {
+        self.protocol_activation_record_type(binder)
     }
 
     fn protocol_node_keys(&self, _name: &str) -> Option<&CheckedProtocolNodeKeys> {

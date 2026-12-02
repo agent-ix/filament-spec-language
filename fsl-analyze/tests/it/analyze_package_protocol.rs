@@ -1259,10 +1259,10 @@ fn package_repeat_blocked_attempt_preserves_replay_refusal() {
     }
 }
 
-/// Application-bearing proofs retain their explicit unsupported disposition.
-#[trace("TC-2958", "FR-940-AC-6", "FR-730")]
+/// Application-bearing proofs are selected and executed from admitted bytes.
+#[trace("TC-2958", "FR-940-AC-6", "FR-730", "FR-1048-AC-4")]
 #[test]
-fn package_repeat_proof_refuses_before_execution() {
+fn package_repeat_proof_executes_from_admitted_bytes() {
     let ws = Workspace::new("package-repeat-proof");
     let controls = format!(
         "repeat Again by Machining visible () invariant {{ 1 = 1 }} variant {{ 1 }} while {{ false }} {}",
@@ -1277,31 +1277,13 @@ fn package_repeat_proof_refuses_before_execution() {
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     let (package_path, _) = package_request(&ws, &path);
-    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before proof refusal");
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before proof execution");
     let package = analyze(&package_path);
     let item = package.item(0);
-    assert_eq!(package.exit, 21, "{}", package.document());
-    assert_eq!(
-        item["record"]["diagnostic"]["code"], "unsupported_construct",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["cause"], "not-yet-implemented",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["fact"], "repeat-proof",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["node"]["path"]
-            .as_array()
-            .expect("repeat node path")
-            .last(),
-        Some(&json!("Again")),
-        "{item}"
-    );
-    assert!(item.get("exploration").is_none(), "{item}");
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(item, source.item(0), "{}", package.document());
+    assert_eq!(label(&item), "proved", "{item}");
+    assert!(item.get("exploration").is_some(), "{item}");
 }
 
 fn await_request(
