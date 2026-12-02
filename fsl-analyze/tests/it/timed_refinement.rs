@@ -1332,6 +1332,7 @@ fn analyzed_with_reference_budget(
 
 #[test]
 #[trace("FR-940-AC-61", "FR-277-AC-14", "FR-430-AC-1")]
+#[trace("FSpec-FR-181-AC-21")]
 fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     use filament_semantic_value::identity_limits::IdentityLimits;
     let body = refinement("self.inflight").replace("-> A::Call::send(self)", "-> stutter");

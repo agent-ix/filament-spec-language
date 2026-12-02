@@ -57,7 +57,7 @@ fn assert_violation(finding: &Value, trace: u64, position: u64) {
     "FSpec-FR-181-AC-33",
     "FR-940-AC-61"
 )]
-
+#[trace("FSpec-FR-181-AC-21")]
 fn a_violated_invariant_is_a_finding_on_the_violating_run() {
     let ws = Workspace::new("simulation-findings-violated");
     let request = counter_request(

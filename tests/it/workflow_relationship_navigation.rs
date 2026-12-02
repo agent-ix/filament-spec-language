@@ -355,6 +355,7 @@ pub(super) fn canonical_reference(type_identity: &str, object_identity: &str) ->
 
 #[test]
 #[trace("FR-363-AC-1", "FR-364-AC-7")]
+#[trace("FSpec-FR-181-AC-21")]
 fn source_relationship_members_return_concrete_workflow_references() {
     assert_value(
         "shipments",
