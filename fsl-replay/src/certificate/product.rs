@@ -14,7 +14,7 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
-    CheckedHyperLetters, ModelEvaluator, ModelRelationDescriptor, ModelSystem,
+    CheckedHyperLetters, ModelEvaluator, ModelSystem,
 };
 use fsl_eval::simulation::{StateKey, SymmetryGroup, TransitionSystem};
 use fsl_semantics::check::{CheckedHyperClause, CopyGroup, HyperForm};
@@ -275,7 +275,7 @@ struct HyperOriginals<'c, 'a> {
     clause: &'c CheckedHyperClause,
     evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
     evaluator: &'a dyn ModelEvaluator,
-    subjects: &'a [ModelSubject<'a>],
+    subjects: &'c [ModelSubject<'a>],
     meter: ScalarLimits,
 }
 
