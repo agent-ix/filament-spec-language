@@ -7,8 +7,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
-    ClauseOutcome, ContractClause, ContractClauseKind, DeclaredStates, ModelFinding, ModelSimState,
-    ModelSystem, OperationCases,
+    ClauseOutcome, ContractClause, ContractClauseKind, ContractExecutionSource, ContractStateError,
+    DeclaredStates, ModelFinding, ModelSimState, ModelSystem, OperationCases,
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
@@ -27,7 +27,7 @@ use fsl_replay::contract_check::{
     CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
     ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
     ContractExecutionDocument, ContractForm, ContractObligation, ContractSelection,
-    ContractSimulationInput, ContractSubject, DocumentArgument, DocumentLocus,
+    ContractSubject, DocumentArgument, DocumentLocus,
 };
 type Target = ContractSubject;
 type Failing = (Option<UndefinedCause>, ObjectReference);
