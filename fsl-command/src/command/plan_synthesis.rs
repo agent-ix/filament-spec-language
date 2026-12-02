@@ -63,6 +63,17 @@ pub(super) struct PlanRun<'r, 'i> {
     pub intake: &'r mut Intake<'i>,
 }
 
+struct HybridPlanContext<'r> {
+    package_name: &'r str,
+    declaration: &'r str,
+    package: &'r CheckedPackage,
+    checked: &'r CheckedSynthesis,
+    engines: &'r fsl_analyze::analyze::Engines,
+    cancel: &'r Cancel,
+    wire: &'r fsl_semantics::check::wire_id::WireGraph,
+    synthesis_node: &'r filament_exact::NodeKey,
+}
+
 fn refusal(pointer: &str, cause: &'static str, reason: impl Into<String>) -> RunCause {
     RunCause::SynthesisRequest {
         path: pointer.to_owned(),
@@ -194,14 +205,16 @@ pub(super) fn run(
         .map_err(request_refusal)?;
     if checked.is_hybrid_plan() {
         return run_hybrid_plan(
-            package_name,
-            declaration,
-            package,
-            checked,
-            engines,
-            cancel,
-            wire,
-            synthesis_node,
+            HybridPlanContext {
+                package_name,
+                declaration,
+                package,
+                checked,
+                engines,
+                cancel,
+                wire,
+                synthesis_node,
+            },
             &request,
             started,
         );
@@ -464,17 +477,20 @@ pub(super) fn run(
 
 #[implements("FR-1021-AC-3")]
 fn run_hybrid_plan(
-    package_name: &str,
-    declaration: &str,
-    package: &CheckedPackage,
-    checked: &CheckedSynthesis,
-    engines: &fsl_analyze::analyze::Engines,
-    cancel: &Cancel,
-    wire: &fsl_semantics::check::wire_id::WireGraph,
-    synthesis_node: &filament_exact::NodeKey,
+    context: HybridPlanContext<'_>,
     request: &PlanRequest,
     started: std::time::Instant,
 ) -> super::Result<(u8, Json)> {
+    let HybridPlanContext {
+        package_name,
+        declaration,
+        package,
+        checked,
+        engines,
+        cancel,
+        wire,
+        synthesis_node,
+    } = context;
     let objective = objective(checked);
     let header = OutcomeHeader {
         package: package_name,
