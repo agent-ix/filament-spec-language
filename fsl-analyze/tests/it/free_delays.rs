@@ -289,9 +289,10 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                 &Cancel::new(),
             )
         };
+        let admitted = build(rows);
         assert!(
-            matches!(build(rows), Ok(ProbBuild::Built(_))),
-            "{rows} rows fit"
+            matches!(&admitted, Ok(ProbBuild::Built(_))),
+            "{rows} rows fit: {admitted:?}"
         );
         assert!(
             matches!(build(rows - 1), Err(fsl_analyze::exact_probabilistic::ProductRefusal::Stopped(fsl_analyze::exact_probabilistic::ProductStop::Limit { limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates, value }) ) if value == (rows - 1) as u64),
