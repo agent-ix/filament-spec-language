@@ -1077,21 +1077,17 @@ impl SourceGraph {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         };
-        if let Some(admission) = &source.caller_admission {
-            Builder::source_collection_work(Some(admission), Some(product.edges.len()))?;
-            if product
-                .edges
-                .iter()
-                .any(|edge| matches!(edge.choice, ProductAction::FreeDelays(_)))
-            {
-                return Err(fault("admitted-free-source-has-no-row-kernels").into());
-            }
-        }
-        let evaluation = crate::exact_probabilistic::rows::Evaluation::of(&product)
-            .map_err(|_| fault("elapsed-source-row-kernels"))?;
-        let (keys, fresh) = if source.caller_admission.is_some() {
-            (keys, fresh)
+        // The admitted model-only source is qualified Free and has no row
+        // kernels. Legacy mixed sources retain the original row evaluation.
+        let evaluation = if source.caller_admission.is_none() {
+            Some(
+                crate::exact_probabilistic::rows::Evaluation::of(&product)
+                    .map_err(|_| fault("elapsed-source-row-kernels"))?,
+            )
         } else {
+            None
+        };
+        let (keys, fresh) = if let Some(evaluation) = &evaluation {
             (
                 evaluation
                     .extend(&keys)
@@ -1100,7 +1096,12 @@ impl SourceGraph {
                     .extend(&fresh)
                     .ok_or_else(|| fault("elapsed-source-row-progress"))?,
             )
+        } else {
+            (keys, fresh)
         };
+        let evaluated = evaluation
+            .as_ref()
+            .map_or(&product, |view| view.product.as_ref());
         let choices = if let Some(admission) = &source.caller_admission {
             let mut reserve = |bytes: Option<usize>| -> super::Step<()> {
                 let mut admission = admission.borrow_mut();
@@ -1120,7 +1121,7 @@ impl SourceGraph {
                     .map_err(|_| Builder::admission_denied(&mut admission))
             };
             choices_with(
-                &evaluation.product,
+                evaluated,
                 &mut |left, right| source.same_source_action(left, right),
                 &mut |action| source.copy_source_action(action),
                 &mut |probability| source.copy_rational(probability),
@@ -1129,7 +1130,7 @@ impl SourceGraph {
                 })),
             )?
         } else {
-            choices(&evaluation.product)
+            choices(evaluated)
         };
         let mut adjacency = source.source_buffer::<Vec<usize>>(choices.len())?;
         for actions in &choices {

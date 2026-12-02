@@ -5,6 +5,9 @@ use super::*;
 
 #[path = "conditional/ratio.rs"]
 mod ratio;
+#[cfg(test)]
+#[path = "conditional/tests.rs"]
+mod tests;
 use crate::analyze::exact::candidate::{ranks, sort, CandidateBudget};
 use crate::exact_probabilistic::{
     policy_action, ExactProbLimits, ProbEdge, ProbKey, ProbStateId, UnboundedError,

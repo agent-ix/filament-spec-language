@@ -140,6 +140,183 @@ fn assert_same_step(system: &ModelSystem<'_>, original: &GuardedStep, copy: &Gua
     );
 }
 
+fn rich_transition(step: &GuardedStep) -> ModelTransition {
+    let arguments = vec![
+        json!({"opaque": ["x".repeat(8192), {"nested": [true, null, "clock"]}]}).to_string(),
+        "{\"integer\":\"123456789012345678901234567890\"}".to_owned(),
+    ];
+    ModelTransition::new(
+        step.transition().operation().to_owned(),
+        step.transition().receiver().map(str::to_owned),
+        arguments,
+        quire_canonical::Limits::new(1 << 20),
+    )
+    .expect("complete native transition with opaque canonical arguments")
+}
+
+#[trace("FR-204-AC-45")]
+#[test]
+fn paid_transition_copy_preserves_complete_native_identity_and_opaque_arguments() {
+    with_rich_step(|system, _, step, scope, cancel| {
+        let original = rich_transition(step);
+        assert!(original.receiver().is_some());
+        assert!(original.arguments()[0].len() > 8192);
+        let mut budget = Budget::new(scope);
+        budget.integer_bound = 0;
+        let copy = system
+            .clone_transition_with_budget(&original, IdentityLimits::default(), &mut budget, cancel)
+            .unwrap();
+        assert_eq!(copy, original);
+        assert_eq!(copy.operation(), original.operation());
+        assert_eq!(copy.receiver(), original.receiver());
+        assert_eq!(copy.arguments(), original.arguments());
+        assert_eq!(
+            copy.canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                .unwrap(),
+            original
+                .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                .unwrap(),
+        );
+        assert!(budget.storage > 17 + original.arguments()[0].len());
+        assert_eq!(
+            budget.integers, 0,
+            "opaque argument text is not reinterpreted"
+        );
+    });
+}
+
+#[trace("FR-204-AC-45")]
+#[test]
+fn paid_transition_copy_retains_spent_storage_and_original_work_denials() {
+    with_rich_step(|system, _, step, scope, cancel| {
+        let original = rich_transition(step);
+        let mut permitted = Budget::new(scope);
+        let first = system
+            .clone_transition_with_budget(
+                &original,
+                IdentityLimits::default(),
+                &mut permitted,
+                cancel,
+            )
+            .unwrap();
+        let paid = permitted.storage;
+        for bound in [17, paid - 1] {
+            let mut denied = Budget::new(scope);
+            denied.bound = bound;
+            assert_eq!(
+                system
+                    .clone_transition_with_budget(
+                        &original,
+                        IdentityLimits::default(),
+                        &mut denied,
+                        cancel,
+                    )
+                    .unwrap_err(),
+                ModelKeyError::Denied
+            );
+            assert!(denied.storage >= 17 && denied.storage <= bound);
+            if bound == 17 {
+                assert_eq!(denied.reservations, 1);
+            } else {
+                assert!(denied.reservations > 1, "reach a late argument request");
+            }
+            assert_eq!(original, first, "denial preserves the complete source");
+        }
+        permitted.bound = paid;
+        assert_eq!(
+            system
+                .clone_transition_with_budget(
+                    &first,
+                    IdentityLimits::default(),
+                    &mut permitted,
+                    cancel,
+                )
+                .unwrap_err(),
+            ModelKeyError::Denied,
+            "a second retained transition shares the spent prefix"
+        );
+        assert_eq!(permitted.storage, paid, "no copied storage is refunded");
+        assert_eq!(first, original);
+
+        let remaining = METER.work_units - scope.consumed_work();
+        scope
+            .meter()
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
+            .unwrap();
+        let mut denied = Budget::new(scope);
+        assert_eq!(
+            system
+                .clone_transition_with_budget(
+                    &original,
+                    IdentityLimits::default(),
+                    &mut denied,
+                    cancel,
+                )
+                .unwrap_err(),
+            ModelKeyError::Denied
+        );
+        assert_eq!((denied.storage, denied.reservations), (17, 0));
+        assert_eq!(scope.consumed_work(), METER.work_units);
+        assert_eq!(original, first);
+    });
+}
+
+#[trace("FR-204-AC-45")]
+#[test]
+fn paid_transition_copy_preserves_first_refusal_and_pre_or_late_cancellation() {
+    for refuse in [false, true] {
+        with_rich_step(|system, _, step, scope, cancel| {
+            let original = rich_transition(step);
+            let before = original
+                .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                .unwrap();
+            let mut budget = Budget::new(scope);
+            if refuse {
+                budget.bound = 17;
+            }
+            budget.cancel_reservation = Some(cancel.clone());
+            assert_eq!(
+                system
+                    .clone_transition_with_budget(
+                        &original,
+                        IdentityLimits::default(),
+                        &mut budget,
+                        cancel,
+                    )
+                    .unwrap_err(),
+                if refuse {
+                    ModelKeyError::Denied
+                } else {
+                    ModelKeyError::Cancelled(CancelCause::Deadline)
+                },
+                "the first refused request survives concurrent cancellation"
+            );
+            assert_eq!(budget.reservations, 1, "stop before the next owned field");
+            assert_eq!(budget.storage == 17, refuse);
+            let mut pre_cancelled = Budget::new(scope);
+            assert_eq!(
+                system
+                    .clone_transition_with_budget(
+                        &original,
+                        IdentityLimits::default(),
+                        &mut pre_cancelled,
+                        cancel,
+                    )
+                    .unwrap_err(),
+                ModelKeyError::Cancelled(CancelCause::Deadline)
+            );
+            assert_eq!((pre_cancelled.storage, pre_cancelled.reservations), (17, 0));
+            assert_eq!(
+                original
+                    .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                    .unwrap(),
+                before,
+                "all source fields survive failed copies"
+            );
+        });
+    }
+}
+
 #[trace("FR-204-AC-45")]
 #[test]
 fn paid_reference_and_guarded_step_copy_preserve_all_original_fields() {

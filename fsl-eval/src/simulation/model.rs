@@ -2785,6 +2785,31 @@ impl<'a> ModelSystem<'a> {
         scope.finish_key(result)
     }
 
+    /// Copy a transition's complete operation, receiver and ordered argument texts
+    /// under the caller's original admission.
+    ///
+    /// # Errors
+    /// Original caller storage, work and cancellation refusals. Admission
+    /// precedes ordinary Clone; its host allocations remain infallible.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_transition_with_budget(
+        &self,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = key_budget::admit_transition_clone(transition, Some(&scope))
+            .map(|()| transition.clone());
+        scope.finish_key(result)
+    }
+
     /// Copy an existing value's owned payloads; immutable value Arcs remain shared.
     ///
     /// # Errors

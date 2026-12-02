@@ -182,7 +182,7 @@ where
             if self.timed.broken_invariant(&physical)?.is_some() {
                 break;
             }
-            for law in self.laws_in(&model, &geometry, self.source.positions[ready].phase)? {
+            for law in self.window_laws_in(&model, &geometry, self.source.positions[ready].phase)? {
                 self.work(1)?;
                 self.reserve_region(&geometry.region)?;
                 if let Some(window) = windows

@@ -1190,7 +1190,7 @@ pub(crate) fn family_world(
 /// Ending the latter before activation excludes that attempt, not its lawful
 /// continuing activation. This is the Every conditional optimum, not a chain.
 pub(crate) fn general_waiting_lock_world(lower: &str, upper: &str) -> World {
-    waiting_lock_world(false, 0, true, None, lower, upper)
+    waiting_lock_world(false, 0, true, None, 0, lower, upper)
 }
 
 /// TC374 DG19, including its original initial-position and physical-lock controls.
@@ -1200,7 +1200,7 @@ pub(crate) fn general_workload_waiting_lock_world(
     lower: &str,
     upper: &str,
 ) -> World {
-    waiting_lock_world(true, initial_phase, waiting_bound, None, lower, upper)
+    waiting_lock_world(true, initial_phase, waiting_bound, None, 0, lower, upper)
 }
 
 /// The same Given source under Every, keeping physical end independent of zero-time payoff.
@@ -1214,9 +1214,19 @@ pub(crate) fn general_given_waiting_lock_world(
         0,
         waiting_bound,
         Some("every scheduler"),
+        0,
         lower,
         upper,
     )
+}
+
+/// The same waiting source with an explicit branch delay for selected-law refusals.
+pub(crate) fn general_workload_waiting_lock_with_branch_delay_world(
+    branch_delay: u64,
+    lower: &str,
+    upper: &str,
+) -> World {
+    waiting_lock_world(true, 0, true, None, branch_delay, lower, upper)
 }
 
 fn waiting_lock_world(
@@ -1224,6 +1234,7 @@ fn waiting_lock_world(
     initial_phase: u8,
     waiting_bound: bool,
     scheduler_override: Option<&str>,
+    branch_delay: u64,
     lower: &str,
     upper: &str,
 ) -> World {
@@ -1250,9 +1261,11 @@ fn waiting_lock_world(
                     "self.phase = 3"
                 }
             ),
-            "delay M::Call::branch ~ discrete { 0 ms: 1 };\n\
-             delay M::Call::activate ~ discrete { 0 ms: 1 };\n\
-             workload W on M { weight Call::branch = 1; weight Call::activate = 1; }",
+            format!(
+                "delay M::Call::branch ~ discrete {{ {branch_delay} ms: 1 }};\n\
+             delay M::Call::activate ~ discrete {{ 0 ms: 1 }};\n\
+             workload W on M {{ weight Call::branch = 1; weight Call::activate = 1; }}"
+            ),
         )
     } else {
         (
@@ -1262,7 +1275,7 @@ fn waiting_lock_world(
             "self.phase = 2 and self.x < 1 ms",
             "time invariant BranchTime when { self.phase = 0 } { self.x <= 1 ms }\n\
              time invariant LockedTime when { self.phase >= 2 } { self.x < 1 ms }".to_owned(),
-            "",
+            String::new(),
         )
     };
     let scheduler = scheduler_override.unwrap_or(scheduler);
