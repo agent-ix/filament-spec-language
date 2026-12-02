@@ -595,10 +595,10 @@ fn class_row_operations(
         return Ok(None);
     };
     for clock in model {
-        let Some(cap) = clock.get(1).and_then(number) else {
+        let Some(cap) = clock.get(2).and_then(number) else {
             return Ok(None);
         };
-        let Some(integer) = clock.get(2).and_then(number) else {
+        let Some(integer) = clock.get(1).and_then(number) else {
             return Ok(None);
         };
         let Some(rank) = clock.get(3).and_then(number) else {
@@ -772,7 +772,7 @@ fn class_row_operations(
             crate::ClockPlace::Open { integer, class } => (*integer, u64::from(*class)),
             crate::ClockPlace::Saturated => (*cap, 0),
         };
-        let Some(integer_member) = clock.get_mut(2) else {
+        let Some(integer_member) = clock.get_mut(1) else {
             return Ok(None);
         };
         *integer_member = json!(integer.to_string());

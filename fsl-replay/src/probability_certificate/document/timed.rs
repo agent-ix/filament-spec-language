@@ -8965,7 +8965,11 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         ),
     }
     .map_err(from_document)?;
-    let graph = class_race::selected_graph(&graph, witness, cancel).map_err(from_document)?;
+    let graph =
+        class_race::selected_graph(&graph, witness, cancel).map_err(|error| match error {
+            ProbabilityDocumentError::Malformed => Error::Refused,
+            error => from_document(error),
+        })?;
     let scheduler = timed_scheduler_choices(&graph, witness)?;
     if witness.initial_key != graph.initial {
         return Err(Error::Refused);
