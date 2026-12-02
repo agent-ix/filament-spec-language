@@ -1262,63 +1262,115 @@ fn rooted_at_self(expression: &syn::Expr) -> bool {
 
 #[implements("FR-356-AC-12")]
 fn quote_type(ty: &syn::Type) -> String {
-    match ty {
-        syn::Type::Path(path) => quote_path(&path.path),
-        syn::Type::Reference(reference) => format!("&{}", quote_type(&reference.elem)),
-        syn::Type::Slice(slice) => format!("[{}]", quote_type(&slice.elem)),
-        syn::Type::Array(array) => format!("[{}; _]", quote_type(&array.elem)),
-        syn::Type::Tuple(tuple) => format!(
-            "({})",
-            tuple
-                .elems
-                .iter()
-                .map(quote_type)
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        _ => "<impl>".to_owned(),
-    }
+    spell_type(SpellingNode::Type(ty))
 }
 
 #[implements("FR-356-AC-12")]
 fn quote_path(path: &syn::Path) -> String {
-    path.segments
-        .iter()
-        .map(|segment| {
-            let name = segment.ident.to_string();
-            match &segment.arguments {
-                syn::PathArguments::None => name,
-                syn::PathArguments::AngleBracketed(arguments) => {
-                    let arguments = arguments
-                        .args
-                        .iter()
-                        .map(|argument| match argument {
-                            syn::GenericArgument::Type(ty) => quote_type(ty),
-                            syn::GenericArgument::Lifetime(lifetime) => {
-                                format!("'{}", lifetime.ident)
-                            }
-                            syn::GenericArgument::Const(_) => "_".to_owned(),
-                            _ => "_".to_owned(),
-                        })
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    format!("{name}<{arguments}>")
+    spell_type(SpellingNode::Path(path))
+}
+
+enum SpellingNode<'a> {
+    Type(&'a syn::Type),
+    Path(&'a syn::Path),
+    Text(String),
+}
+
+struct TypeSpelling(String);
+
+impl<'a> Walk for TypeSpelling {
+    type Node = SpellingNode<'a>;
+    type Frame = ();
+    type Stop = Infallible;
+
+    #[implements("FR-356-AC-12")]
+    fn enter(
+        &mut self,
+        node: SpellingNode<'a>,
+        children: &mut Children<'_, SpellingNode<'a>>,
+    ) -> ControlFlow<Infallible> {
+        use SpellingNode::{Path, Text, Type};
+        match node {
+            Text(text) => self.0.push_str(&text),
+            Type(ty) => match ty {
+                syn::Type::Path(path) => children.push(Path(&path.path)),
+                syn::Type::Reference(reference) => {
+                    children.push(Text("&".into()));
+                    children.push(Type(&reference.elem));
                 }
-                syn::PathArguments::Parenthesized(arguments) => {
-                    format!(
-                        "{name}({})",
-                        arguments
-                            .inputs
-                            .iter()
-                            .map(quote_type)
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    )
+                syn::Type::Slice(slice) => {
+                    children.push(Text("[".into()));
+                    children.push(Type(&slice.elem));
+                    children.push(Text("]".into()));
+                }
+                syn::Type::Array(array) => {
+                    children.push(Text("[".into()));
+                    children.push(Type(&array.elem));
+                    children.push(Text("; _]".into()));
+                }
+                syn::Type::Tuple(tuple) => {
+                    children.push(Text("(".into()));
+                    for (index, item) in tuple.elems.iter().enumerate() {
+                        if index > 0 {
+                            children.push(Text(",".into()));
+                        }
+                        children.push(Type(item));
+                    }
+                    children.push(Text(")".into()));
+                }
+                _ => self.0.push_str("<impl>"),
+            },
+            Path(path) => {
+                for (index, segment) in path.segments.iter().enumerate() {
+                    if index > 0 {
+                        children.push(Text("::".into()));
+                    }
+                    children.push(Text(segment.ident.to_string()));
+                    match &segment.arguments {
+                        syn::PathArguments::None => {}
+                        syn::PathArguments::AngleBracketed(arguments) => {
+                            children.push(Text("<".into()));
+                            for (index, argument) in arguments.args.iter().enumerate() {
+                                if index > 0 {
+                                    children.push(Text(",".into()));
+                                }
+                                children.push(match argument {
+                                    syn::GenericArgument::Type(ty) => Type(ty),
+                                    syn::GenericArgument::Lifetime(lifetime) => {
+                                        Text(format!("'{}", lifetime.ident))
+                                    }
+                                    _ => Text("_".into()),
+                                });
+                            }
+                            children.push(Text(">".into()));
+                        }
+                        syn::PathArguments::Parenthesized(arguments) => {
+                            children.push(Text("(".into()));
+                            for (index, ty) in arguments.inputs.iter().enumerate() {
+                                if index > 0 {
+                                    children.push(Text(",".into()));
+                                }
+                                children.push(Type(ty));
+                            }
+                            children.push(Text(")".into()));
+                        }
+                    }
                 }
             }
-        })
-        .collect::<Vec<_>>()
-        .join("::")
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<Infallible> {
+        ControlFlow::Continue(())
+    }
+}
+
+#[implements("FR-356-AC-12")]
+fn spell_type(node: SpellingNode<'_>) -> String {
+    let mut spelling = TypeSpelling(String::new());
+    let ControlFlow::Continue(()) = filament_walk::walk(&mut spelling, node);
+    spelling.0
 }
 
 #[implements("FR-356-AC-12")]
