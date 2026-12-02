@@ -435,10 +435,7 @@ where
             pending: None,
             certificate_state: Some(key),
         }));
-        self.edge(
-        target,
-        actual,
-        |to| ProbEdge {
+        self.edge(target, actual, |to| ProbEdge {
             from: ProbStateId(from),
             to,
             choice: action,
@@ -447,8 +444,7 @@ where
             probability: one(),
             elapsed: elapsed,
             rewards: Vec::new(),
-        },
-    )
+        })
     }
 }
 
@@ -518,7 +514,7 @@ where
                 let geometry = self.cloned_geometry(at)?;
                 let held = self.source.positions[at].control.held();
                 self.edge(
-        Position {
+                    Position {
                         model: Rc::clone(&self.source.positions[at].model),
                         geometry,
                         control: GeneralLongRunControl::Ready { held },
@@ -526,18 +522,18 @@ where
                         selected: None,
                         pending: None,
                     },
-        false,
-        |to| ProbEdge {
-            from: ProbStateId(at),
-            to,
-            choice: ProductAction::EnterIdleTail,
-            action: None,
-            draw: None,
-            probability: one(),
-            elapsed: zero(),
-            rewards: Vec::new(),
-        },
-    )?;
+                    false,
+                    |to| ProbEdge {
+                        from: ProbStateId(at),
+                        to,
+                        choice: ProductAction::EnterIdleTail,
+                        action: None,
+                        draw: None,
+                        probability: one(),
+                        elapsed: zero(),
+                        rewards: Vec::new(),
+                    },
+                )?;
             }
         } else {
             self.start_free(at, DigitalTail::IdleReady, None)?;
@@ -562,20 +558,16 @@ where
                     selected: None,
                     pending: None,
                 };
-                self.edge(
-        target,
-        false,
-        |to| ProbEdge {
-            from: ProbStateId(at),
-            to,
-            choice: ProductAction::EnterIdleTail,
-            action: None,
-            draw: None,
-            probability: one(),
-            elapsed: zero(),
-            rewards: Vec::new(),
-        },
-    )?;
+                self.edge(target, false, |to| ProbEdge {
+                    from: ProbStateId(at),
+                    to,
+                    choice: ProductAction::EnterIdleTail,
+                    action: None,
+                    draw: None,
+                    probability: one(),
+                    elapsed: zero(),
+                    rewards: Vec::new(),
+                })?;
             }
             for tie in self.complete_free_ties(at)? {
                 let geometry = self.cloned_geometry(at)?;
@@ -649,20 +641,16 @@ where
                     pending: Some((draw.random.clone(), pending)),
                 };
                 let choice = ProductAction::Identity(self.identity(law)?);
-                self.edge(
-        target,
-        false,
-        |to| ProbEdge {
-            from: ProbStateId(at),
-            to,
-            choice: choice,
-            action: None,
-            draw: Some(draw.random.clone()),
-            probability: draw.probability.clone(),
-            elapsed: zero(),
-            rewards: Vec::new(),
-        },
-    )?;
+                self.edge(target, false, |to| ProbEdge {
+                    from: ProbStateId(at),
+                    to,
+                    choice: choice,
+                    action: None,
+                    draw: Some(draw.random.clone()),
+                    probability: draw.probability.clone(),
+                    elapsed: zero(),
+                    rewards: Vec::new(),
+                })?;
             }
         }
         Ok(())
@@ -1012,20 +1000,16 @@ where
             pending: None,
         };
         match action {
-            Some(action) => self.edge(
-        target,
-        false,
-        |to| ProbEdge {
-            from: ProbStateId(at),
-            to,
-            choice: action,
-            action: None,
-            draw: None,
-            probability: one(),
-            elapsed: zero(),
-            rewards: Vec::new(),
-        },
-    ),
+            Some(action) => self.edge(target, false, |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: action,
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed: zero(),
+                rewards: Vec::new(),
+            }),
             None => self.post_action(at, target, zero(), false, None),
         }
     }
@@ -1104,24 +1088,20 @@ where
             let elapsed = one()
                 .div(&Rational::from_integer(Integer::from(self.scale)))
                 .ok_or(ProbabilityDocumentError::MalformedMember("scale"))?;
-            self.edge(
-        target,
-        false,
-        |to| ProbEdge {
-            from: ProbStateId(at),
-            to,
-            choice: if old_tail == DigitalTail::Running {
+            self.edge(target, false, |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: if old_tail == DigitalTail::Running {
                     ProductAction::UnitDelay
                 } else {
                     ProductAction::IdleDelay
                 },
-            action: None,
-            draw: None,
-            probability: one(),
-            elapsed: elapsed,
-            rewards: Vec::new(),
-        },
-    )
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed: elapsed,
+                rewards: Vec::new(),
+            })
         } else {
             self.post_action(at, target, zero(), false, None)
         }
@@ -1168,7 +1148,7 @@ where
         let physical = self.representative_of(&model, &geometry)?;
         let held = self.read(&physical)?;
         self.edge(
-        Position {
+            Position {
                 model,
                 geometry,
                 control: GeneralLongRunControl::Ready { held },
@@ -1176,18 +1156,18 @@ where
                 selected: None,
                 pending: None,
             },
-        true,
-        |to| ProbEdge {
-            from: ProbStateId(at),
-            to,
-            choice: ProductAction::IdleObserve,
-            action: None,
-            draw: None,
-            probability: one(),
-            elapsed: zero(),
-            rewards: Vec::new(),
-        },
-    )
+            true,
+            |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: ProductAction::IdleObserve,
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed: zero(),
+                rewards: Vec::new(),
+            },
+        )
     }
 }
 
@@ -1208,7 +1188,13 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
-    let Subject { timed, claim, instance, binding, grid } = subject;
+    let Subject {
+        timed,
+        claim,
+        instance,
+        binding,
+        grid,
+    } = subject;
     let system = timed.system();
     let Grid { caps, scale } = grid;
     let scale = *scale;
@@ -1376,13 +1362,9 @@ pub(crate) fn every_free_native<'b, 's, 'm, 'a>(
         &mut admission,
         cancel,
     )?;
-    every_free(
-        subject,
-        limits,
-        cancel,
-        admission,
-        |position, budget| keys.key(timed, position, budget, cancel),
-    )
+    every_free(subject, limits, cancel, admission, |position, budget| {
+        keys.key(timed, position, budget, cancel)
+    })
 }
 
 #[cfg(test)]

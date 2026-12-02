@@ -68,7 +68,12 @@ pub(super) fn document(
         &mut CandidateBudget<'_>,
     ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError>,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
-    let Subject { identity, claim, unit, scale } = subject;
+    let Subject {
+        identity,
+        claim,
+        unit,
+        scale,
+    } = subject;
     let ProbForm::LongRunFraction { bound, .. } = &claim.form else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
