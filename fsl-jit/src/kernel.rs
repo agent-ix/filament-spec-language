@@ -9,6 +9,7 @@ use filament_exact::{
     OrderedOperands, Rational, RationalArithmetic, Refusal, Undefined, Value, ValueType,
 };
 use filament_semantic_value::declaration::{operand_value, TypeEnvironment};
+use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
@@ -25,6 +26,8 @@ pub(crate) enum Halt {
     /// The kernel's own stop (`Undefined`, `Refused` or `Incomplete`), passed
     /// up unchanged with the node's location.
     Stop(Stop),
+    /// A collection operation could not evaluate an unavailable source value.
+    FamilyIncomplete(UnavailableObservation),
     /// A backend invariant broke.
     Fault(&'static str),
 }
@@ -783,7 +786,14 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             };
             let result = filament_eval::collection::remove_one(&collection, &item, types, meter)
                 .map_err(|_| Halt::Fault("jit-remove-one-valid-collection"))?;
-            store_value(values, outcome_into_stop(result)?)
+            match result {
+                filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
+                    store_value(values, outcome_into_stop(outcome)?)
+                }
+                filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
+                    Err(Halt::FamilyIncomplete(cause))
+                }
+            }
         }
         OpKind::Flatten { result_type } => {
             let Value::Collection(outer) = value(values, a)? else {
