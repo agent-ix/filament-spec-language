@@ -1492,8 +1492,25 @@ pub fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
+    let mut bindings = claim_bindings(system, claim)?;
+    match bindings.len() {
+        0 => Ok(None),
+        1 => Ok(bindings.pop()),
+        _ => Err(ExactProbabilityGraphError::UnsupportedBinding),
+    }
+}
+
+/// Every `over` instance of a claim and the reference each instance binds.
+///
+/// This is the checker-side population enumeration used when a certificate
+/// contains one independently keyed product root for each binding.
+#[implements("FR-125-AC-9", "FR-204-AC-19")]
+pub(crate) fn claim_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
     let Some(over) = &claim.over else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
@@ -1511,16 +1528,20 @@ pub fn claim_binding(
                 ExactProbabilityGraphError::NoInstance
             }
         })?;
-    let [instance] = instances.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedBinding);
-    };
-    let reference = system
-        .written_reference(object.clone(), instance)
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    Ok(Some(ClaimBinding {
-        instance: instance.clone(),
-        reference,
-    }))
+    instances
+        .as_slice()
+        .iter()
+        .cloned()
+        .map(|instance| {
+            let reference = system
+                .written_reference(object.clone(), &instance)
+                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            Ok(ClaimBinding {
+                instance,
+                reference,
+            })
+        })
+        .collect()
 }
 
 /// The checker's refusal for an instance set the subject could not list.
@@ -2128,6 +2149,47 @@ fn check_reachability_values(
     cancel: &Cancel,
     work: &mut GraphWork<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+    check_reachability_values_for_initials(
+        graph,
+        certificate,
+        ReachabilityCheck {
+            objective,
+            bound,
+            cycles,
+            relation,
+            initials: std::slice::from_ref(&graph.initial),
+        },
+        cancel,
+        work,
+    )
+}
+
+/// Check one full graph certificate and every independently bound root it
+/// names. Bellman rows are checked once across the union of the root graphs;
+/// the bound is then checked at each root.
+struct ReachabilityCheck<'a> {
+    objective: ProbabilityObjective,
+    bound: &'a Bound,
+    cycles: GraphCycles,
+    relation: ValueRelation,
+    initials: &'a [ProbabilityProductKey],
+}
+
+#[implements("FR-204-AC-19")]
+fn check_reachability_values_for_initials(
+    graph: &CheckerGraph,
+    certificate: &ExactProbabilityCertificate,
+    check: ReachabilityCheck<'_>,
+    cancel: &Cancel,
+    work: &mut GraphWork<'_>,
+) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+    let ReachabilityCheck {
+        objective,
+        bound,
+        cycles,
+        relation,
+        initials,
+    } = check;
     poll_cancel(cancel)?;
     if relation.misplaced(bound) {
         return Ok(misplaced_kind());
@@ -2256,22 +2318,34 @@ fn check_reachability_values(
         }
     }
 
-    let Some(initial) = values.get(&graph.initial) else {
+    let Some(first_initial) = initials.first() else {
+        return Err(ExactProbabilityGraphError::UnsupportedInitial);
+    };
+    let Some(initial) = values.get(first_initial) else {
         return Ok(rejected(
             ProbabilityCertificateRule::InequalityFails,
-            graph.initial.clone(),
+            first_initial.clone(),
         ));
     };
-    let meets_bound = !relation.tests_threshold()
-        || match bound {
-            Bound::AtLeast(threshold) => initial >= threshold,
-            Bound::AtMost(threshold) => initial <= threshold,
+    for root in initials {
+        poll_cancel(cancel)?;
+        let Some(value) = values.get(root) else {
+            return Ok(rejected(
+                ProbabilityCertificateRule::InequalityFails,
+                root.clone(),
+            ));
         };
-    if !meets_bound {
-        return Ok(rejected(
-            ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial.clone(),
-        ));
+        let meets_bound = !relation.tests_threshold()
+            || match bound {
+                Bound::AtLeast(threshold) => value >= threshold,
+                Bound::AtMost(threshold) => value <= threshold,
+            };
+        if !meets_bound {
+            return Ok(rejected(
+                ProbabilityCertificateRule::ThresholdMissed,
+                root.clone(),
+            ));
+        }
     }
     poll_cancel(cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(

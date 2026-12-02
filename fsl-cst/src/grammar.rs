@@ -2109,7 +2109,7 @@ fn temporal(g: &mut Grammar) {
         P::TimeDeclaration,
         s(vec![
             literal("time"),
-            ident(),
+            r(P::QualifiedName),
             c(vec![
                 literal("dense"),
                 s(vec![

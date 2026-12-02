@@ -535,6 +535,32 @@ fn each_time_head_dispatches_to_its_one_production_and_the_words_stay_identifier
     assert_eq!(parameters, ["period", "dense"]);
 }
 
+/// FSpec FR-415-AC-29 / AC-31: explicit timed owners retain the model alias
+/// separately from the selected object-type member for both source kinds.
+#[trace("TC-1078", "FSpec-FR-415-AC-29", "FSpec-FR-415-AC-31")]
+#[test]
+fn explicit_timed_owner_forms_keep_alias_and_owner_segments() {
+    for (source, expected_owner) in [
+        ("time M::Pair dense unit ms;", Some("Pair")),
+        (
+            "time M::Pair tick M::Pair::step period 1 ms unit ms;",
+            Some("Pair"),
+        ),
+        ("time M dense unit ms;", None),
+    ] {
+        let (_, unit) = build(source);
+        let [form] = unit.forms() else {
+            panic!("{source}: one declaration: {:?}", unit.forms());
+        };
+        let form = time_source(form.form());
+        assert_eq!(form.model.name, "M", "{source}");
+        assert_eq!(
+            form.owner.as_ref().map(|owner| owner.name.as_str()),
+            expected_owner
+        );
+    }
+}
+
 /// FR-393-AC-3 (TC-1078 step 3): a `[` or `(` followed by a quantity opens a
 /// timed interval with each end's openness and exact magnitudes; a `(`
 /// followed by a formula is the operand; `[0,3]` is FR-325's step interval.

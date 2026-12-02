@@ -50,6 +50,7 @@ pub use admission::timed_certificate_route;
     "FR-201-AC-88",
     "FR-201-AC-89"
 )]
+#[implements("FR-204-AC-19")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -318,43 +319,85 @@ pub(super) fn check(
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let binding = claim_binding(system, claim)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
-        .map(|binding| binding.reference);
-    let graph = match route {
-        TimedProbabilityRoute::Digital => enumerate_digital_deadline(
-            system,
-            &timed,
-            claim,
-            binding.as_ref(),
-            &watch,
-            watch.horizon(),
-            objective.scale,
-            limits,
-            cancel,
-            &mut meter,
-            &mut storage,
-            &mut BTreeMap::new(),
-            &mut BTreeSet::new(),
-        )?,
-        TimedProbabilityRoute::Region => enumerate_region_deadline(
-            system,
-            &timed,
-            claim,
-            binding.as_ref(),
-            &watch,
-            watch.horizon(),
-            grid,
-            grid,
-            limits,
-            cancel,
-            &mut meter,
-            &mut storage,
-            &mut BTreeMap::new(),
-            &mut BTreeSet::new(),
-            tail::tail_maximises(&bound),
-        )?,
+    let bindings = if claim.over.is_some() {
+        super::super::claim_bindings(system, claim)
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?
+            .into_iter()
+            .map(|binding| Some(binding.reference))
+            .collect::<Vec<_>>()
+    } else {
+        vec![None]
     };
+    let mut graph: Option<CheckerGraph> = None;
+    let mut initials = Vec::with_capacity(bindings.len());
+    let mut edge_count = 0_usize;
+    for binding in bindings {
+        poll(cancel)?;
+        let mut root_limits = limits;
+        if let Some(combined) = &graph {
+            root_limits.states = limits.states.saturating_sub(combined.states.len());
+            root_limits.edges = limits.edges.saturating_sub(edge_count);
+        }
+        let root = match route {
+            TimedProbabilityRoute::Digital => enumerate_digital_deadline(
+                system,
+                &timed,
+                claim,
+                binding.as_ref(),
+                &watch,
+                watch.horizon(),
+                objective.scale,
+                root_limits,
+                cancel,
+                &mut meter,
+                &mut storage,
+                &mut BTreeMap::new(),
+                &mut BTreeSet::new(),
+            )?,
+            TimedProbabilityRoute::Region => enumerate_region_deadline(
+                system,
+                &timed,
+                claim,
+                binding.as_ref(),
+                &watch,
+                watch.horizon(),
+                grid,
+                grid,
+                root_limits,
+                cancel,
+                &mut meter,
+                &mut storage,
+                &mut BTreeMap::new(),
+                &mut BTreeSet::new(),
+                tail::tail_maximises(&bound),
+            )?,
+        };
+        edge_count = edge_count.saturating_add(
+            root.states
+                .values()
+                .map(|state| state.choices.iter().map(Vec::len).sum::<usize>())
+                .sum::<usize>(),
+        );
+        initials.push(root.initial.clone());
+        if let Some(combined) = &mut graph {
+            for (key, state) in root.states {
+                if combined.states.insert(key, state).is_some() {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+            }
+            for (key, actions) in root.scheduler_actions {
+                if combined.scheduler_actions.insert(key, actions).is_some() {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+            }
+            if root.actions_by_state.is_some() {
+                return Err(ProbabilityDocumentError::Unsupported);
+            }
+        } else {
+            graph = Some(root);
+        }
+    }
+    let graph = graph.ok_or(ProbabilityDocumentError::Unsupported)?;
     // A workload resolves a tie by its weights and leaves the scheduler only
     // the delay choices FR-204 names; the checker's own graph says whether
     // any remain, and the document's objective must say the same.
@@ -379,13 +422,16 @@ pub(super) fn check(
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
-    let mut checked = super::super::check_reachability_values(
+    let mut checked = super::super::check_reachability_values_for_initials(
         &graph,
         &certificate,
-        scheduler_objective(optimization),
-        &bound,
-        super::super::GraphCycles::CollapseNonprogressive,
-        relation,
+        super::super::ReachabilityCheck {
+            objective: scheduler_objective(optimization),
+            bound: &bound,
+            cycles: super::super::GraphCycles::CollapseNonprogressive,
+            relation,
+            initials: &initials,
+        },
         cancel,
         &mut super::super::GraphWork::default(),
     )

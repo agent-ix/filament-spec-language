@@ -150,6 +150,46 @@ pub(super) fn rpc_document_with(clocks: &[&str], probe: bool) -> Vec<u8> {
         .into_bytes()
 }
 
+/// `rpc_document` with a second checked object type and population, to exercise
+/// explicit timed-root selection without narrowing the selected model.
+fn rpc_with_server_document(clocks: &[&str]) -> Vec<u8> {
+    let mut document: Value =
+        serde_json::from_slice(&rpc_document(clocks)).expect("RPC model JSON");
+    let server = format!("ix://{PACKAGE}/Server");
+    let servers = format!("ix://{PACKAGE}/servers");
+    let mut server_send = call_operation("send", &[]);
+    server_send["identity"] = json!(format!("{server}/send"));
+    document["types"]
+        .as_array_mut()
+        .expect("types")
+        .push(wire_type(
+            &server,
+            "object_type",
+            json!({
+                "supertypes": [],
+                "fields": [wire_field(&format!("{server}/ready"), "ready", "ix://filament/native/Boolean", "required", 1)],
+                "operations": [server_send],
+                "relationships": [],
+            }),
+        ));
+    document["populations"]
+        .as_array_mut()
+        .expect("populations")
+        .push(json!({
+            "identity": servers.clone(),
+            "displayName": servers.clone(),
+            "kind": {"module": PACKAGE, "name": "population"},
+            "members": [server],
+            "extent": "closed",
+            "origin": {"generated": {
+                "generatorIdentity": servers.clone(),
+                "generatorVersion": "1.0.0",
+                "inputIdentities": [servers],
+            }},
+        }));
+    serde_json::to_vec(&document).expect("serializes")
+}
+
 /// ADR-026 §11's `Rpc` members, in the unit's own spelling, under `time`.
 fn rpc(time: &str) -> String {
     format!(
@@ -180,6 +220,97 @@ pub(super) fn check(
 
 pub(super) fn timed(graph: &CheckedGraph) -> &TimedModel {
     graph.timed_model("Config").expect("a timed model")
+}
+
+/// FSpec FR-415's explicit owner selects the timed root while retaining the
+/// rest of the selected package, and names errors at the owner segment.
+#[trace(
+    "FSpec-FR-415-AC-29",
+    "FSpec-FR-415-AC-30",
+    "FSpec-FR-415-AC-31",
+    "FR-230-AC-73",
+    "FR-230-AC-74",
+    "FR-230-AC-75",
+    "FR-230-AC-76"
+)]
+#[test]
+fn explicit_timed_owner_selects_root_and_checks_owner_context() {
+    let document = rpc_with_server_document(&["x"]);
+    let body = format!(
+        "{UNITS}time Config::Call dense unit ms;\n\
+         time invariant Bounded when {{ true }} {{ self.x <= 3 ms }}\n"
+    );
+    let graph = check(&document, &body)
+        .unwrap_or_else(|refusals| panic!("the explicit object root checks: {refusals:?}"));
+    let model = timed(&graph);
+    assert_eq!(graph.time_sources()[0].model_node, *model.model_node());
+    assert_eq!(model.invariants().len(), 1);
+
+    for (time, expected_code, expected_tag, expected_text) in [
+        (
+            "time Config dense unit ms;",
+            Code::AmbiguousDeclaration,
+            "ambiguous-name",
+            "Config",
+        ),
+        (
+            "time Config::Missing dense unit ms;",
+            Code::MissingDeclaration,
+            "missing-name",
+            "Missing",
+        ),
+        (
+            "time Config::VersionNumber dense unit ms;",
+            Code::IllTyped,
+            "type-mismatch",
+            "VersionNumber",
+        ),
+    ] {
+        let (cause, located) = refused(&document, &format!("{UNITS}{time}\n"));
+        assert_eq!(
+            (cause.code(), cause.tag(), located.as_str()),
+            (expected_code, expected_tag, expected_text),
+            "{time}"
+        );
+    }
+
+    let (foreign_text, foreign_checked) =
+        check_with_other(&format!("{UNITS}time Config::Server dense unit ms;\n"));
+    assert_eq!(
+        located(&foreign_text, foreign_checked),
+        (Code::IllTyped, "type-mismatch", "Server".to_owned()),
+        "an object type in another selected model cannot own Config's timed root"
+    );
+
+    let tick_document = String::from_utf8(rpc_with_server_document(&["x"]))
+        .expect("the tick fixture is UTF-8")
+        .replace("ix://filament/native/Clock", "ix://filament/native/Boolean")
+        .into_bytes();
+    let tick = format!("{UNITS}time Config::Call tick Config::Call::send period 1 ms unit ms;\n");
+    let tick_graph = check(&tick_document, &tick).unwrap_or_else(|refusals| {
+        panic!("the explicit root's tick operation resolves: {refusals:?}")
+    });
+    assert_eq!(
+        tick_graph.time_sources()[0].model_node,
+        *timed(&tick_graph).model_node()
+    );
+    assert!(tick_graph.time_sources()[0].tick_operation_anchor.is_some());
+    assert!(matches!(
+        &tick_graph.time_sources()[0].source,
+        TimeSourceKind::Tick { .. }
+    ));
+
+    let wrong_owner =
+        format!("{UNITS}time Config::Call tick Config::Server::send period 1 ms unit ms;\n");
+    let (cause, located) = refused(&tick_document, &wrong_owner);
+    assert_eq!(
+        (cause.code(), cause.tag(), located.as_str()),
+        (
+            Code::MissingDeclaration,
+            "missing-name",
+            "Config::Server::send"
+        )
+    );
 }
 
 pub(super) fn exact(numerator: i64, denominator: i64) -> Rational {
@@ -321,7 +452,7 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
     // The `Call` package under another identity, with its population named
     // `jobs` and no clock, so that `Other` needs no time source.
     let mut jobs: Value = serde_json::from_str(
-        &String::from_utf8(rpc_document(&[]))
+        &String::from_utf8(rpc_with_server_document(&[]))
             .expect("JSON")
             .replace("example/config-version", "example/jobs")
             .replace("/calls", "/jobs"),

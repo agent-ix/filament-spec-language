@@ -4690,6 +4690,9 @@ pub enum TimeSourceSyntax {
 pub struct TimeSourceForm {
     /// The model alias the declaration names.
     pub model: DeclaredName,
+    /// The selected object-type owner of the timed root, when written as
+    /// `Model::Type`; the model alias still scopes the complete state world.
+    pub owner: Option<DeclaredName>,
     /// The time source.
     pub source: TimeSourceSyntax,
     /// The unit's qualified name.

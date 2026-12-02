@@ -788,6 +788,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-1", "FR-204-AC-21")]
+#[implements("FR-204-AC-19")]
 #[implements("FR-875-AC-11")]
 #[implements("FSpec-FR-421-AC-8")]
 fn run_timed(
@@ -1008,7 +1009,7 @@ fn run_timed(
             (None, Bound::AtMost(threshold)) => value <= threshold,
         })
     };
-    let start = if each {
+    let start = if each || claim.over.is_some() {
         starts
             .iter()
             .copied()
@@ -1017,8 +1018,21 @@ fn run_timed(
     } else {
         first_start
     };
-    let Some(holds) = holds_at(start) else {
-        return broken();
+    let holds = if claim.over.is_some() {
+        let Some(holds) = starts
+            .iter()
+            .copied()
+            .map(holds_at)
+            .collect::<Option<Vec<_>>>()
+        else {
+            return broken();
+        };
+        holds.into_iter().all(|holds| holds)
+    } else {
+        let Some(holds) = holds_at(start) else {
+            return broken();
+        };
+        holds
     };
     // A holding `on each` timed Steps claim would need a Proved certificate
     // the checker rebuilds per activation; only refutations (replayable
@@ -1035,7 +1049,7 @@ fn run_timed(
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
-    let binding = match claim_binding(&system, claim) {
+    let binding = match claim_subject::claim_binding_at_initial(&system, claim, &product, start) {
         Ok(binding) => binding,
         Err(error) => return graph_failure(error, &limits, subject),
     };

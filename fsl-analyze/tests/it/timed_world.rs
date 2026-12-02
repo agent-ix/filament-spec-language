@@ -265,7 +265,7 @@ pub(crate) struct World {
     packages: fsl_semantics::model::intake::PackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: DocumentRef,
-    keys: Vec<String>,
+    universes: Vec<PopulationUniverse>,
     /// The package identity the world's model and population are in.
     identity: String,
     /// The bytes of the world's first domain document.
@@ -407,6 +407,24 @@ pub(crate) fn world_built(
     extra: &Json,
 ) -> World {
     world_built_in(PACKAGE, document, profiles, body, keys, armed, extra)
+}
+
+/// [`world_built`] with an explicit multi-population snapshot and matching
+/// finite population universes.
+pub(crate) fn world_built_with_snapshot(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+    snapshot: &Json,
+    universes: Vec<PopulationUniverse>,
+) -> World {
+    let mut world = world_built(document, profiles, body, &[], &[], &json!({}));
+    let bytes = serde_json::to_vec(snapshot).expect("the snapshot serializes");
+    world.initial = fsl_semantics::model::observation::document_reference(&bytes)
+        .expect("the snapshot names itself");
+    world.snapshots = BTreeMap::from([(world.initial.clone(), bytes)]);
+    world.universes = universes;
+    world
 }
 
 /// The source text of a world's unit: the fixed header, `profiles`, the model
@@ -637,7 +655,13 @@ fn world_built_in_with_protocol_selection_and_source(
             authority: "test".to_owned(),
             identity: "s0".to_owned(),
         },
-        keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+        universes: vec![PopulationUniverse {
+            population: DeclarationKey {
+                package: package.to_owned(),
+                node: format!("ix://{package}/calls"),
+            },
+            keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+        }],
         identity: package.to_owned(),
         document: documents[0].to_vec(),
         unit: unit.into_bytes(),
@@ -719,13 +743,7 @@ impl World {
             normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: vec![self.initial.clone()],
-            universes: vec![PopulationUniverse {
-                population: DeclarationKey {
-                    package: self.identity.clone(),
-                    node: format!("ix://{}/calls", self.identity),
-                },
-                keys: self.keys.clone(),
-            }],
+            universes: self.universes.clone(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,

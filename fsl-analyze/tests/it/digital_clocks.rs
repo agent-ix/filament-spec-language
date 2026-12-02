@@ -2129,7 +2129,10 @@ fn settle_trio(
 }
 
 fn exact_value(record: &fsl_analyze::analyze::AnalyzeRecord) -> Rational {
-    match record.terminal().expect("a terminal record").value() {
+    let Some(terminal) = record.terminal() else {
+        panic!("expected an exact terminal record, got {record:#?}");
+    };
+    match terminal.value() {
         fsl_replay::TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::ExactValue { value, .. },
             ..
@@ -2415,44 +2418,162 @@ fn pair_claim(name: &str, bound: &str) -> String {
     )
 }
 
-/// FR-204-AC-19's literal population shape: two `Node` objects, each with a
-/// `fire` identity, and `G` enabled only for `n1`.
+/// FR-204-AC-19's literal Pair shape: a shared Pair state with one clock and
+/// G flag, and two Node objects whose fire identities share that state.
 fn pair_population(claims: &str) -> World {
-    let mut document: serde_json::Value = serde_json::from_slice(&timed_world::scoped_document(
+    let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
         &["x"],
         &[("fire", &["phase", "hit"]), ("G", &["phase", "inflight"])],
     ))
     .expect("the timed fixture is JSON");
-    document["types"][1]["fields"]
+    let pair = timed_world::ident("Pair");
+    let node = timed_world::ident("Node");
+    let calls = timed_world::ident("calls");
+    let pairs = timed_world::ident("pairs");
+
+    // Keep the existing operation declarations, then assign the shared G
+    // operation and its state to Pair. `fire` moves to Node and takes the one
+    // Pair object as an argument, so both fired identities update the same
+    // phase while setting their own Node's hit bit.
+    document["types"][1]["identity"] = json!(pair);
+    document["types"][1]["displayName"] = json!("Pair");
+    let mut pair_fields = document["types"][1]["fields"]
+        .as_array()
+        .expect("Pair fields")
+        .clone();
+    pair_fields.retain(|field| !matches!(field["name"].as_str(), Some("late" | "retried")));
+    if let Some(inflight) = pair_fields
+        .iter_mut()
+        .find(|field| field["name"] == "inflight")
+    {
+        inflight["name"] = json!("g");
+        inflight["identity"] = json!(format!("{pair}/g"));
+    }
+    for field in &mut pair_fields {
+        if field["name"] == "phase" || field["name"] == "x" {
+            field["identity"] = json!(format!("{pair}/{}", field["name"].as_str().unwrap()));
+        }
+    }
+    document["types"][1]["fields"] = json!(pair_fields);
+    let mut operations = document["types"][1]["operations"]
+        .as_array()
+        .expect("Pair operations")
+        .clone();
+    let mut fire = operations.remove(0);
+    fire["identity"] = json!(format!("{node}/fire"));
+    for field in fire["frame"]["modifies"]
         .as_array_mut()
-        .expect("Node fields")
-        .push(timed_world::wire_field(
-            "hit",
-            "ix://filament/native/Boolean",
+        .expect("fire frame")
+    {
+        *field = match field.as_str().expect("a modified field") {
+            "ix://test/timed/Call/phase" => json!(format!("{pair}/phase")),
+            "ix://test/timed/Call/hit" => json!(format!("{node}/hit")),
+            other => panic!("unexpected fire frame member {other}"),
+        };
+    }
+    fire["params"] = json!([{
+        "identity": format!("{node}/fire/p"), "name": "p", "typeRef": pair,
+        "presence": "required", "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let mut g = operations.pop().expect("Pair G operation");
+    g["identity"] = json!(format!("{pair}/G"));
+    for field in g["frame"]["modifies"].as_array_mut().expect("G frame") {
+        *field = match field.as_str().expect("a modified field") {
+            "ix://test/timed/Call/phase" => json!(format!("{pair}/phase")),
+            "ix://test/timed/Call/inflight" => json!(format!("{pair}/g")),
+            other => panic!("unexpected G frame member {other}"),
+        };
+    }
+    document["types"][1]["operations"] = json!([g]);
+    let mut node_fields = vec![
+        timed_world::wire_field("pair", &pair),
+        timed_world::wire_field("hit", "ix://filament/native/Boolean"),
+    ];
+    for field in &mut node_fields {
+        field["identity"] = json!(format!("{node}/{}", field["name"].as_str().unwrap()));
+    }
+    document["types"]
+        .as_array_mut()
+        .expect("model types")
+        .push(timed_world::wire_type(
+            &node,
+            "object_type",
+            json!({"supertypes": [], "fields": node_fields, "operations": [fire],
+                "relationships": []}),
         ));
-    let document = String::from_utf8(serde_json::to_vec(&document).expect("serializes"))
-        .expect("the timed fixture is UTF-8")
-        .replace("Call", "Node")
-        .into_bytes();
-    timed_world::world_built(
-        &document,
+    let mut calls_population = document["populations"][0].clone();
+    calls_population["identity"] = json!(calls);
+    calls_population["displayName"] = json!("calls");
+    calls_population["members"] = json!([node]);
+    calls_population["origin"]["generated"]["generatorIdentity"] = json!(calls);
+    calls_population["origin"]["generated"]["inputIdentities"] = json!([calls]);
+    let pairs_population = json!({
+        "identity": pairs, "displayName": "pairs",
+        "kind": {"module": "test/timed", "name": "population"},
+        "members": [pair], "extent": "closed",
+        "origin": {"generated": {"generatorIdentity": pairs, "generatorVersion": "1.0.0",
+            "inputIdentities": [pairs]}},
+        "symmetric": false,
+    });
+    document["populations"] = json!([calls_population, pairs_population]);
+    let document_bytes = serde_json::to_vec(&document).expect("serializes");
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "s0"},
+        "observation": "current", "model": {"identity": "test/timed"},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [
+            {"population": calls, "complete": true, "objects": [
+                {"key": "n1", "type": node,
+                    "fields": {"hit": {"boolean": false},
+                        "pair": {"reference": {"population": pairs, "key": "p"}}}},
+                {"key": "n2", "type": node,
+                    "fields": {"hit": {"boolean": false},
+                        "pair": {"reference": {"population": pairs, "key": "p"}}}},
+            ]},
+            {"population": pairs, "complete": true, "objects": [
+                {"key": "p", "type": pair,
+                    "fields": {"phase": {"integer": "0"}, "g": {"boolean": false}}},
+            ]},
+        ],
+    });
+    timed_world::world_built_with_snapshot(
+        &document_bytes,
         PROFILES,
         &format!(
             "{}\
-             pre Gfire using v on M::Node::fire {{ self.phase = 0 }}\n\
-             post Pfire using v on M::Node::fire {{ self.phase = 1 and self.hit = true }}\n\
-             pre GG using v on M::Node::G {{ self.phase = 0 and self.inflight }}\n\
-             post PG using v on M::Node::G {{ self.phase = 1 and self.inflight = false }}\n\
+             pre Gfire using v on M::Node::fire {{ p.phase = 0 }}\n\
+             post Pfire using v on M::Node::fire {{ p.phase = 1 and self.hit = true and \
+                 forall(o in allInstances<M::Node>(M::calls) : o = self or not o.hit) }}\n\
+             pre GG using v on M::Pair::G {{ self.phase = 0 }}\n\
+             post PG using v on M::Pair::G {{ self.phase = 1 and self.g = true }}\n\
              time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
              delay M::Node::fire ~ discrete {{ 2 ms: 1 }};\n\
-             delay M::Node::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
-             workload Share on M {{ weight Node::fire = 4; weight Node::G = 1; }}\n\
+             delay M::Pair::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
+             workload Share on M {{ weight Node::fire = 4; weight Pair::G = 1; }}\n\
              {claims}",
-            timed_world::DENSE,
+            timed_world::DENSE.replace("time M dense unit ms;", "time M::Pair dense unit ms;"),
         ),
-        &["n1", "n2"],
-        &["n1"],
-        &json!({"hit": {"boolean": false}}),
+        &snapshot,
+        vec![
+            fsl_eval::simulation::model::PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "test/timed".to_owned(),
+                    node: calls.clone(),
+                },
+                keys: vec!["n1".to_owned(), "n2".to_owned()],
+            },
+            fsl_eval::simulation::model::PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "test/timed".to_owned(),
+                    node: pairs.clone(),
+                },
+                keys: vec!["p".to_owned()],
+            },
+        ],
     )
 }
 
@@ -2478,7 +2599,7 @@ fn no_over_population_predicate_is_admitted() {
     let claim = pair_population_claim("AnyFire", ">= 0.9");
     let world = pair_population(&claim);
     let record = settle_trio(&world, "AnyFire", None);
-    assert_eq!(exact_value(&record), ratio(1, 1));
+    assert_eq!(exact_value(&record), ratio(9, 10));
 }
 
 /// FR-204-AC-19 binds one of the two live objects without collapsing its
@@ -2555,9 +2676,8 @@ fn operation_weight_is_shared_among_tied_identities() {
 
 /// The literal two-object form checks per-object operation identities, edge
 /// masses, both exact bounds and checker rejection for every bound root.
-#[trace("TC-3205", "FR-204-AC-19")]
+#[trace("TC-3205", "FR-204-AC-19", "FR-230-AC-73", "FSpec-FR-415-AC-29")]
 #[test]
-#[ignore = "QSL-3756: waits on #4490"]
 fn pair_population_weight_is_shared_across_all_binding_roots() {
     let world = pair_population(&format!(
         "{}{}",
@@ -2587,9 +2707,9 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
     assert_eq!(
         enabled_identities,
         vec![
-            ("ix://test/timed/Node/G".to_owned(), "n1".to_owned()),
             ("ix://test/timed/Node/fire".to_owned(), "n1".to_owned()),
             ("ix://test/timed/Node/fire".to_owned(), "n2".to_owned()),
+            ("ix://test/timed/Pair/G".to_owned(), "p".to_owned()),
         ],
         "the literal Pair model has F1, F2, and G enabled"
     );
@@ -2633,12 +2753,6 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
             edges,
             vec![
                 (
-                    "ix://test/timed/Node/G".to_owned(),
-                    "n1".to_owned(),
-                    2,
-                    ratio(1, 10),
-                ),
-                (
                     "ix://test/timed/Node/fire".to_owned(),
                     "n1".to_owned(),
                     2,
@@ -2650,6 +2764,12 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
                     2,
                     ratio(9, 20),
                 ),
+                (
+                    "ix://test/timed/Pair/G".to_owned(),
+                    "p".to_owned(),
+                    2,
+                    ratio(1, 10),
+                ),
             ]
         );
     }
@@ -2659,6 +2779,31 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
             ratio(9, 20),
             "{claim}"
         );
+    }
+    let proof = settle_trio(&world, "AtLeast", None);
+    let document: serde_json::Value = serde_json::from_slice(
+        proof
+            .terminal()
+            .and_then(|terminal| terminal.exact_certificate_document())
+            .expect("the checked proof retains its certificate"),
+    )
+    .expect("a JSON proof document");
+    let exact = json!({"numerator": "9", "denominator": "20"});
+    let values = document["values"].as_array().expect("certificate rows");
+    for (_, _, root) in &built.initial {
+        let key = built.states[root.index()]
+            .certificate_state
+            .as_ref()
+            .expect("a timed root has its canonical certificate key");
+        let encoded = {
+            use base64::Engine as _;
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.as_bytes())
+        };
+        let row = values
+            .iter()
+            .find(|row| row["state"] == encoded)
+            .expect("the proof contains every binding root");
+        assert_eq!(row["value"], exact, "binding root {encoded}");
     }
     assert_forged_initial_values_rejected(
         &world,
