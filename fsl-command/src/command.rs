@@ -4930,6 +4930,10 @@ pub struct RequestOverrides<'a> {
     /// setting not named keeps the request's. A run that compiles refuses an
     /// observation setting given beside `clause.observation_limits`.
     pub limits: Option<&'a std::collections::BTreeMap<fsl_foundation::Setting, u64>>,
+    /// An internal plan-search fault used to verify certificate and replay
+    /// rejection through the source command adapter. Never read from a request.
+    #[cfg(feature = "test-support")]
+    pub plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
 
 impl RequestOverrides<'_> {

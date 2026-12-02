@@ -382,6 +382,9 @@ pub(super) fn run(
                 lengths,
                 limits: request.limits,
                 cancel: &cancel,
+                #[cfg(feature = "test-support")]
+                fault: overrides.plan_fault,
+                #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
         )

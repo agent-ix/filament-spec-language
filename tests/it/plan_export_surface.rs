@@ -7,6 +7,7 @@
 //! asserts on the output document. Separately staged extensions retain named ignores.
 
 use crate::support::config_version_spine::{spine, Case};
+use fsl_analyze::plan_search::PlanFault;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -1604,19 +1605,6 @@ const PLANNING_FIXTURES: &str = "proposals/planning-v1/fixtures/";
 const COUNTER_REACH: &str =
     "synthesis Reach using p grammar M::Counter domain Upto5 satisfies { Reach.final.value = 8 };";
 
-/// FR-755's `PlanFault` seam. Until `fsl_analyze` exposes it, this stand-in
-/// carries the fault and [`run_with_plan_fault`] runs the request unfaulted,
-/// so the seam assertions fail as they should.
-#[derive(Debug)]
-#[allow(
-    dead_code,
-    reason = "read once fsl_analyze's PlanFault replaces this stand-in"
-)]
-enum PlanFault {
-    ReportPlan(Vec<&'static str>),
-    DropSuccessor { entry: usize, successor: usize },
-}
-
 /// Writes FSpec's published fixture `case` into a directory, the unit with
 /// `edit` applied, and returns the directory and its `native-run/1` request
 /// whose `synthesis` member is the fixture's `plan.json` merged with
@@ -1635,6 +1623,18 @@ fn fixture_request(
         files += 1;
     }
     assert_eq!(files, 4, "FSpec publishes the {case} fixture's four files");
+    // The planning-v1 fixture labels its seed as observation `initial` at a
+    // handler anchor. Native-run initial states use the FR-106 current role
+    // and initialization anchor, so translate the fixture metadata at this
+    // request boundary while preserving its model state verbatim.
+    let snapshot_path = directory.path().join("snapshot.json");
+    let mut snapshot: Value =
+        serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+    assert_eq!(snapshot["observation"], "initial");
+    assert_eq!(snapshot["anchor"]["kind"], "handler");
+    snapshot["observation"] = json!("current");
+    snapshot["anchor"]["kind"] = json!("initialization");
+    std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let unit_path = directory.path().join("unit.native");
     let unit = std::fs::read_to_string(&unit_path).unwrap();
     std::fs::write(&unit_path, edit(unit)).unwrap();
@@ -1664,8 +1664,20 @@ fn run_plan_path(path: &Path) -> (u8, Value) {
 
 /// FR-755's `run_with_plan_fault`; see [`PlanFault`].
 fn run_with_plan_fault(path: &Path, fault: &PlanFault) -> (u8, Value) {
-    let _ = fault;
-    run_plan_path(path)
+    match fsl_command::command::run_with_overrides(
+        path,
+        &fsl_command::command::RequestOverrides {
+            plan_fault: Some(fault),
+            ..fsl_command::command::RequestOverrides::default()
+        },
+        &crate::negotiation::Fr290,
+    ) {
+        Ok(result) => (
+            result.exit_code,
+            serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
+        ),
+        Err(error) => (error.category().exit_code(), error.value().unwrap()),
+    }
 }
 
 fn fixture(case: &str, edit: &dyn Fn(String) -> String, synthesis: Value) -> (u8, Value) {
@@ -1702,7 +1714,6 @@ fn operations(outcome: &Value) -> Vec<String> {
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-1")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-7")]
-#[ignore = "QSL-2874: plan search over the counter fixture is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_counter_plans_by_length_and_by_step_cost() {
     let (exit, value) = fixture("counter", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1748,7 +1759,6 @@ fn the_counter_plans_by_length_and_by_step_cost() {
 #[trace("TC-2105", "FR-755-AC-2")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-5")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-7")]
-#[ignore = "QSL-2874: the certificate tamper seam is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn a_tampered_certificate_is_rejected_by_the_core() {
     let (_, value) = fixture(
         "counter",
@@ -1801,10 +1811,10 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 #[test]
 #[trace("TC-2105", "FR-755-AC-4")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-6")]
-#[ignore = "QSL-2874: the plan substitution seam is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (exit, value) = run_with_plan_fault(&path, &PlanFault::ReportPlan(vec!["double"; 5]));
+    let (exit, value) =
+        run_with_plan_fault(&path, &PlanFault::ReportPlan(vec!["double".to_owned(); 5]));
     assert_eq!(exit, 30, "{value}");
     names(&value, "double");
     names(&value, "4");
@@ -1816,7 +1826,6 @@ fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
 #[test]
 #[trace("TC-2862", "FR-1012-AC-6")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-8")]
-#[ignore = "QSL-2874: the canonical plan exploration order is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_canonical_exploration_pins_stopped_counts() {
     for (limits, states, work) in [
         (json!({"max_states": 2}), 2, 6),
