@@ -246,14 +246,16 @@ fn a_model_owned_population_still_cannot_carry_a_source_declaration() {
         .insert_domain_package_document("acme/orders", two_populations())
         .unwrap();
     let mut raw: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    assert!(matches!(
-        CheckedPackageV2::read(
-            emission.package().bytes(),
-            CheckedPackageReadLimits::bounded(),
-            &evidence
-        ),
-        CheckedPackageV2ReadResult::Admitted(_)
-    ));
+    let read = CheckedPackageV2::read(
+        emission.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    );
+    assert!(
+        matches!(&read, CheckedPackageV2ReadResult::Admitted(_)),
+        "original strict admission: {read:?}"
+    );
+    drop(read);
     let population = raw["semantic_graph"]["nodes"]
         .as_array_mut()
         .unwrap()

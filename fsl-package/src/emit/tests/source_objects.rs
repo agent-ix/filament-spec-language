@@ -124,17 +124,16 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
                     }),
                 "V4 has its complete consuming channel"
             );
-            assert!(
-                matches!(
-                    CheckedPackageV2::read(
-                        emission.package().bytes(),
-                        CheckedPackageReadLimits::bounded(),
-                        emission.evidence()
-                    ),
-                    CheckedPackageV2ReadResult::Admitted(_)
-                ),
-                "strict admission checks complete provenance"
+            let read = CheckedPackageV2::read(
+                emission.package().bytes(),
+                CheckedPackageReadLimits::bounded(),
+                emission.evidence(),
             );
+            assert!(
+                matches!(&read, CheckedPackageV2ReadResult::Admitted(_)),
+                "original strict admission: {read:?}"
+            );
+            drop(read);
         }
     }
 }
@@ -3109,14 +3108,16 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
             .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
         let package = CheckedPackage::link(graph);
         let emission = emit_checked(&package).expect("both original population reads emit");
-        assert!(matches!(
-            CheckedPackageV2::read(
-                emission.package().bytes(),
-                CheckedPackageReadLimits::bounded(),
-                emission.evidence()
-            ),
-            CheckedPackageV2ReadResult::Admitted(_)
-        ));
+        let read = CheckedPackageV2::read(
+            emission.package().bytes(),
+            CheckedPackageReadLimits::bounded(),
+            emission.evidence(),
+        );
+        assert!(
+            matches!(&read, CheckedPackageV2ReadResult::Admitted(_)),
+            "original strict admission: {read:?}"
+        );
+        drop(read);
         let wire = wire(&emission);
         let population = nodes(&wire)
             .iter()
