@@ -12,7 +12,7 @@ use filament_checked::node::{
     IntegerDivisionOperator, NodeKind, OrderedKind, Visit,
 };
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Arc;
 
@@ -73,13 +73,13 @@ use filament_exact::{
     BoundViolation, CardinalityBound, Charge, ChargePoint, CollectionKind, Incomplete, Integer,
     LimitKind, Meter, PopulationId,
 };
+use filament_exact::{Component, ConstructionCause};
 use filament_exact::{DivisionMember, IntegerDomain, IntegerInterval};
 use filament_exact::{FloatType, Rational};
 use filament_exact::{Outcome, Refusal, Undefined};
-use filament_semantic_value::catalog::{render_identity, InternalFault};
+use filament_semantic_value::catalog::{render_identity, CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::declaration::{
-    operand_value, Component, CompositeShape, ConstructionCause, EqualityOperator,
-    FieldDeclaration, FieldRef, TypeEnvironment,
+    operand_value, CompositeShape, EqualityOperator, FieldDeclaration, FieldRef, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::{compare_enum, EnumMemberIndex};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -92,7 +92,6 @@ use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::stop::{outcome_from_stop, outcome_into_stop, Stop};
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
 use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
@@ -402,10 +401,25 @@ fn unsupported_construct(what: &'static str) -> Halt {
 
 #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
 fn duplicate_map_key_refusal(location: Location) -> Halt {
-    Halt::Family(FamilyResult::Refused(Box::new(SemanticCheckRefusal {
+    Halt::Family(FamilyResult::Refused(Box::new(DuplicateMapKeyRefusal {
         location,
-        cause: Box::new(CheckCause::DuplicateMapKey),
     })))
+}
+
+#[derive(Debug)]
+struct DuplicateMapKeyRefusal {
+    location: Location,
+}
+
+impl CatalogCoded for DuplicateMapKeyRefusal {
+    fn catalog_code(&self) -> CatalogCode {
+        CatalogCode::new("ill_typed", "duplicate-member")
+    }
+
+    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+        let _ = &self.location;
+        None
+    }
 }
 
 /// An FSL-owned invariant at its detecting producer (FR-090).
@@ -4494,9 +4508,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             let Some((key, _)) = entries.get(index) else {
                                 return Err(invariant("map-duplicate-refusal-index-invalid"));
                             };
-                            return Err(duplicate_map_key_refusal(
-                                node.at(*key).location().clone(),
-                            ));
+                            let Some(location) = node.at(*key).location().cloned() else {
+                                return Err(invariant("map-duplicate-key-location-missing"));
+                            };
+                            return Err(duplicate_map_key_refusal(location));
                         }
                         _ => return Err(invariant("map-construction-rejected")),
                     },
