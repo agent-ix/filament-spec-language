@@ -12,9 +12,7 @@ use filament_exact::Cancel;
 use fsl_cst::ParserContext;
 use fsl_foundation::diagnostic::Stopped;
 use fsl_foundation::{Code, Setting, SourceIdentity};
-use fsl_package::{
-    admit_checked_package_with_catalog, read_evaluation_package, EmitLimits, V2ReadLimits,
-};
+use fsl_package::{admit_checked_package_with_catalog, read_evaluation_package, V2ReadLimits};
 use fsl_replay::spine::{
     check, package, parse_with_context, select, CheckedUnit, CompileRefusal, DependencyInput,
     FrontEndFailure, PackageLimits, ParseRequest, SpineLimits,
@@ -349,7 +347,7 @@ impl Input {
             LibraryName::new(emitted.package().name()).expect("emitted name"),
             inputs,
             limits,
-            EmitLimits::default(),
+            PackageLimits::default().emit(),
         )
         .unwrap_or_else(|e| panic!("source package did not admit: {e:?}"));
         assert_eq!(
