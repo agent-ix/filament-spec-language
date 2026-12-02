@@ -5,6 +5,7 @@
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 use filament_exact::{Integer, IntegerInterval, NodeKey};
 use filament_semantic_value::location::ExpressionOwner;
+use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
@@ -217,10 +218,31 @@ pub fn is_plan_synthesis(package: &CheckedPackageV2, declaration: &CheckedNodeId
         return false;
     };
     nodes.iter().any(|node| {
-        &node.node_id == grammar
-            && node.node_tag.as_ref() == "model"
-            && node.semantic_form.as_ref() == "object_type"
+        &node.node_id == grammar && is_plan_grammar(&node.node_tag, &node.semantic_form)
     })
+}
+
+/// Whether a checked grammar node selects either FSpec FR-800's state plan
+/// or FR-819's hybrid schedule plan.
+#[implements("FR-1021-AC-3")]
+fn is_plan_grammar(node_tag: &str, semantic_form: &str) -> bool {
+    matches!(
+        (node_tag, semantic_form),
+        ("model", "object_type") | ("hybrid", "hybrid_model")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plan_grammar;
+
+    #[test]
+    fn both_state_and_hybrid_model_grammars_select_plan_synthesis() {
+        assert!(is_plan_grammar("model", "object_type"));
+        assert!(is_plan_grammar("hybrid", "hybrid_model"));
+        assert!(!is_plan_grammar("hybrid", "hybrid_mode"));
+        assert!(!is_plan_grammar("model", "object_type_member"));
+    }
 }
 
 /// The source-plan binder is a plan record, never its object grammar.

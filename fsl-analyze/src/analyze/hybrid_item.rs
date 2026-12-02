@@ -126,6 +126,7 @@ pub(super) fn hybrid_item<'a>(
                             DeadlineSupply::Unbounded => None,
                             DeadlineSupply::Milliseconds(milliseconds) => Some(milliseconds),
                         },
+                        plan_schedule: None,
                     };
                     provider.solve(&request, cancel)
                 } else if let Some(exchange) = engine.hybrid_exchange() {
