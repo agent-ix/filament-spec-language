@@ -754,6 +754,7 @@ pub(super) fn public_states(graph: &Network) -> BTreeSet<usize> {
 /// Lift rows into independent, private after-given nodes. Each row option is
 /// normalized by its own p(g) before any component or exit calculation.
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22", "FR-921-AC-34")]
+#[implements("FR-203-AC-27")]
 pub(super) fn evaluation<'a>(
     ctx: &mut Context<'_, '_, '_>,
     public: &'a Network,
@@ -770,6 +771,27 @@ pub(super) fn evaluation<'a>(
             .positions
             .len()
             .saturating_mul(std::mem::size_of::<Position>())
+            .saturating_add(
+                public
+                    .initials
+                    .len()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
+            .saturating_add(
+                public
+                    .initial_states
+                    .iter()
+                    .map(|initial| {
+                        std::mem::size_of::<TimedState>().saturating_add(
+                            initial
+                                .clocks()
+                                .values()
+                                .len()
+                                .saturating_mul(std::mem::size_of::<Rational>()),
+                        )
+                    })
+                    .fold(0_usize, usize::saturating_add),
+            )
             .saturating_add(
                 public
                     .actions
@@ -1022,11 +1044,13 @@ pub(super) fn selected_action(
     })
 }
 
-#[implements("FR-877-AC-21", "FR-877-AC-22", "FR-921-AC-35")]
+#[implements("FR-203-AC-27", "FR-877-AC-21", "FR-877-AC-22", "FR-921-AC-35")]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn replay_policy(
     ctx: &mut Context<'_, '_, '_>,
     graph: &Network,
     quotient: &Quotient,
+    root: usize,
     witness: &crate::ProbabilisticCounterexample,
     document: &ProbabilityCertificateDocument,
     maximum: bool,
@@ -1057,8 +1081,8 @@ pub(super) fn replay_policy(
             return Err(WError::Refused);
         }
     }
-    let mut reached = BTreeSet::from([0]);
-    let mut pending = vec![0];
+    let mut reached = BTreeSet::from([root]);
+    let mut pending = vec![root];
     let mut selected = BTreeMap::new();
     let mut summaries = BTreeSet::new();
     while let Some(at) = pending.pop() {
@@ -1115,7 +1139,7 @@ pub(super) fn replay_policy(
         });
     }
     let induced = Quotient {
-        initial: 0,
+        initials: vec![root],
         of: (0..nodes.len()).collect(),
         nodes,
     };
@@ -1158,9 +1182,9 @@ pub(super) fn replay_policy(
         }
     })?;
     if if maximum {
-        values[0] < zero() || activation[0].is_zero()
+        values[root] < zero() || activation[root].is_zero()
     } else {
-        values[0] >= zero()
+        values[root] >= zero()
     } {
         return Ok(Replay::Parity);
     }
@@ -1177,16 +1201,17 @@ pub(super) fn replay_policy(
         }
     })?;
     Ok(Replay::Reproduced(Box::new(
-        crate::ReproducedProbabilityWitness::reproduced(witness.clone(), violating[0].clone()),
+        crate::ReproducedProbabilityWitness::reproduced(witness.clone(), violating[root].clone()),
     )))
 }
 
 /// Price the complete offered finite public prefix tree under one full,
 /// independently checked mixed policy, then replay its exact source runs.
-#[implements("FR-877-AC-20", "FR-877-AC-22", "FR-921-AC-35")]
+#[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22", "FR-921-AC-35")]
 pub(super) fn replay_paths(
     ctx: &mut Context<'_, '_, '_>,
     graph: &Network,
+    root: usize,
     witness: &crate::ProbabilisticCounterexample,
     scheduler: &BTreeMap<usize, &ProductAction>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
@@ -1198,7 +1223,7 @@ pub(super) fn replay_paths(
         .map(|(at, key)| (key, at))
         .collect::<BTreeMap<_, _>>();
     let mut pending = vec![(
-        0,
+        root,
         (0..witness.paths.len())
             .map(|path| (path, 0_usize))
             .collect::<Vec<_>>(),
@@ -1378,7 +1403,8 @@ mod tests {
         }
         let public = Network {
             positions: vec![source.positions[0].clone(); 3],
-            initials: vec![0],
+            initials: vec![2, 0],
+            initial_states: vec![source.initial_states[0].clone(); 2],
             keys: vec![key("root"), key("win"), key("lose")],
             actions: vec![rows, Vec::new(), Vec::new()],
             rewards: vec![None, Some((one(), true)), Some((zero(), false))],
@@ -1391,6 +1417,11 @@ mod tests {
         assert_eq!(public.actions[0].len(), 9);
         assert_eq!(graph.positions.len(), 6);
         assert_eq!(graph.initials, public.initials);
+        assert_eq!(graph.initial_states.len(), public.initial_states.len());
+        for (actual, expected) in graph.initial_states.iter().zip(&public.initial_states) {
+            assert_eq!(actual.clocks(), expected.clocks());
+            assert_eq!(actual.discrete().anchor(), expected.discrete().anchor());
+        }
         assert_eq!(graph.actions[0].len(), 1);
         assert_eq!(graph.actions[3..].iter().map(Vec::len).sum::<usize>(), 9);
         assert_ne!(graph.actions[3..].iter().map(Vec::len).sum::<usize>(), 27);

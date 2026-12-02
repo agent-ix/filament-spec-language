@@ -875,6 +875,7 @@ mod tests {
         };
         let graph = CheckerGraph {
             initial: root.clone(),
+            initial_states: vec![root.clone()],
             states: BTreeMap::from([
                 (
                     root.clone(),
@@ -1222,7 +1223,13 @@ pub(super) fn residual_choices(graph: &CheckerGraph) -> Result<bool, Probability
 
 /// Check public values on a private normalized graph. No private row state
 /// is accepted from, or returned to, a certificate document.
-#[implements("FR-921-AC-29", "FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-7")]
+#[implements(
+    "FR-203-AC-27",
+    "FR-921-AC-29",
+    "FR-204-AC-9",
+    "FR-204-AC-11",
+    "FR-921-AC-7"
+)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_values(
     graph: &CheckerGraph,
@@ -1303,8 +1310,19 @@ pub(super) fn check_values(
             limits,
         )?;
     }
+    for initial in &graph.initial_states {
+        reserve_storage(
+            storage,
+            initial
+                .as_bytes()
+                .len()
+                .saturating_add(std::mem::size_of::<ProbabilityProductKey>()),
+            limits,
+        )?;
+    }
     let mut evaluated = CheckerGraph {
         initial: graph.initial.clone(),
+        initial_states: graph.initial_states.clone(),
         states: graph.states.clone(),
         scheduler_actions: BTreeMap::new(),
         actions_by_state: None,

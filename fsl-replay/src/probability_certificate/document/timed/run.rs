@@ -1537,7 +1537,7 @@ pub(super) fn paths_run(
 /// [`paths_run`], also recording into `finals` each live clock valuation the
 /// run's own replay reaches at the last position of each kept path (the
 /// checker's own clocks, never the witness's).
-#[implements("FR-202-AC-8", "FR-204-AC-38")]
+#[implements("FR-203-AC-27", "FR-202-AC-8", "FR-204-AC-38")]
 pub(super) fn paths_run_clocks(
     subject: &RunSubject<'_, '_, '_>,
     witness: &super::super::super::ProbabilisticCounterexample,
@@ -1546,23 +1546,8 @@ pub(super) fn paths_run_clocks(
     meter: &mut filament_exact::Meter,
     mut finals: Option<&mut Vec<Vec<Rational>>>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let mut initial = subject.timed.initial();
-    let (Some(first), true) = (initial.pop(), initial.is_empty()) else {
-        return Err(ProbabilityDocumentError::Unsupported);
-    };
     let Some(key) = Keyed::read(&witness.initial_key) else {
         return Ok(false);
-    };
-    let steps = match &subject.steps {
-        Some(_) => Some(steps_phase(
-            subject,
-            &StepsPhase::NotActivated,
-            first.discrete(),
-            &zero(),
-            false,
-            cancel,
-        )?),
-        None => None,
     };
     // A deadline clock starts at zero; an elapsed one only where the key
     // holds it.
@@ -1570,21 +1555,46 @@ pub(super) fn paths_run_clocks(
         || key.claim_kind() == Some("window")
         || key.claim_active())
     .then(zero);
-    let first = Reached {
-        discrete: discrete_of(subject.system, first.discrete(), cancel, meter)?,
-        timed: first,
-        claim,
-        elapsed: zero(),
-        steps,
-    };
     let stated = &witness.initial;
-    if stated.anchor() != first.timed.discrete().anchor()
-        || stated.reached_by() != first.timed.discrete().reached_by()
-        || discrete_of(subject.system, stated, cancel, meter)? != first.discrete
-        || !holds(subject, &key, &first, cancel, meter)?
-    {
-        return Ok(false);
+    let stated_discrete = discrete_of(subject.system, stated, cancel, meter)?;
+    let mut selected = None;
+    for initial in subject.timed.initial() {
+        charge_work(meter, cancel, 1)?;
+        if stated.anchor() != initial.discrete().anchor()
+            || stated.reached_by() != initial.discrete().reached_by()
+        {
+            continue;
+        }
+        let discrete = discrete_of(subject.system, initial.discrete(), cancel, meter)?;
+        if discrete != stated_discrete {
+            continue;
+        }
+        let steps = match &subject.steps {
+            Some(_) => Some(steps_phase(
+                subject,
+                &StepsPhase::NotActivated,
+                initial.discrete(),
+                &zero(),
+                false,
+                cancel,
+            )?),
+            None => None,
+        };
+        let reached = Reached {
+            discrete,
+            timed: initial,
+            claim: claim.clone(),
+            elapsed: zero(),
+            steps,
+        };
+        if holds(subject, &key, &reached, cancel, meter)? {
+            selected = Some(reached);
+            break;
+        }
     }
+    let Some(first) = selected else {
+        return Ok(false);
+    };
     for index in kept {
         let Some(path) = witness.paths.get(*index) else {
             return Ok(false);

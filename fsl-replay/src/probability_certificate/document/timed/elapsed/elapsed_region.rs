@@ -2290,6 +2290,7 @@ pub(super) fn check(
 #[string_edge]
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 #[implements("FR-877-AC-19")]
+#[implements("FR-203-AC-27")]
 pub(in super::super) fn replay_subsystem(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -2381,7 +2382,7 @@ pub(in super::super) fn replay_subsystem(
         return Err(WitnessError::Refused);
     }
     if ctx.delays == DelayClass::Mixed {
-        return mixed::replay_policy(&mut ctx, &graph, &q, witness, &document, maximum);
+        return mixed::replay_policy(&mut ctx, &graph, &q, root, witness, &document, maximum);
     }
     let key_indices = graph
         .keys
@@ -2650,6 +2651,7 @@ fn finite_scheduler<'a>(
     "FR-877-AC-13"
 )]
 #[implements("FR-202-AC-2", "FR-202-AC-10", "FR-202-AC-15")]
+#[implements("FR-203-AC-27")]
 pub(super) fn replay_paths(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -2732,7 +2734,7 @@ pub(super) fn replay_paths(
         return Ok(Replay::Parity);
     }
     if ctx.delays == DelayClass::Mixed {
-        return mixed::replay_paths(&mut ctx, &graph, witness, &scheduler);
+        return mixed::replay_paths(&mut ctx, &graph, root, witness, &scheduler);
     }
     let first = Thread {
         timed: initial,
