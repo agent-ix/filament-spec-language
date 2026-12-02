@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned elapsed region continuation, quotient and signed values.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
-use filament_exact::{Cancel, Rational};
+use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+use fsl_replay::ProbabilityKeyAdmission;
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
+use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use serde_json::{json, Value as JsonValue};
 
 use super::{
@@ -32,7 +36,7 @@ struct Choice {
 }
 
 /// Continuation facts derived from the complete source, without a measure.
-pub(super) struct SourceGraph {
+pub(crate) struct SourceGraph {
     lattice: bool,
     keys: Vec<SourceKey>,
     fresh: Vec<bool>,
@@ -120,6 +124,179 @@ fn project(key: &ProbKey) -> Result<SourceKey, ProductRefusal> {
         root.get(7)
     ]))
     .map_err(|_| fault("elapsed-source-projection"))
+}
+
+/// Borrowed ordinary clock metadata; the model and reference owners emit the
+/// same declaring-type/field/receiver triple as the existing source walk.
+struct LegacyClockIdentity<'b, 's, 'm> {
+    timed: &'b TimedSystem<'s, 'm>,
+    at: usize,
+}
+
+impl Encode for LegacyClockIdentity<'_, '_, '_> {
+    #[implements("FR-196-AC-6", "FR-204-AC-45")]
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let malformed =
+            || quire_canonical::Error::Serialize("original source clock identity".into());
+        let place = self.timed.places().get(self.at).ok_or_else(malformed)?;
+        let field = self
+            .timed
+            .model()
+            .clock(place.clock())
+            .ok_or_else(malformed)?;
+        let owner = field.owner();
+        let original = owner.original();
+        let declaring = fsl_semantics::model::key::ModelNodeIdentity::new(
+            original.package(),
+            "model",
+            "object_type",
+            original.node(),
+        )
+        .map_err(|_| malformed())?;
+        writer.begin_array()?;
+        declaring.encode_into(writer)?;
+        writer.string(field.name())?;
+        fsl_eval::simulation::model::encode_reference(place.object(), writer)?;
+        writer.end_array()
+    }
+}
+
+fn source_part<'a>(node: NodeRef<'a>, at: usize) -> Result<NodeRef<'a>, quire_canonical::Error> {
+    match node.node() {
+        Node::Array(parts) => parts.clone().nth(at),
+        _ => None,
+    }
+    .ok_or_else(|| quire_canonical::Error::Serialize("source projection member".into()))
+}
+
+fn source_fraction(row: NodeRef<'_>) -> Result<u64, quire_canonical::Error> {
+    let Node::Array(parts) = row.node() else {
+        return Err(quire_canonical::Error::Serialize("source clock row".into()));
+    };
+    if parts.len() == 3 {
+        return Ok(0);
+    }
+    let Node::String(text) = source_part(row, 3)?.node() else {
+        return Err(quire_canonical::Error::Serialize("source fraction".into()));
+    };
+    text.parse()
+        .map_err(|_| quire_canonical::Error::Serialize("source fraction".into()))
+}
+
+fn source_decimal<S: Sink + ?Sized>(
+    mut value: u64,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), quire_canonical::Error> {
+    let mut digits = [0_u8; 20];
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + u8::try_from(value % 10).expect("one decimal digit");
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    writer.string(std::str::from_utf8(&digits[start..]).expect("decimal digits are ASCII"))
+}
+
+struct SourceProjection<'a> {
+    root: NodeRef<'a>,
+}
+
+impl Encode for SourceProjection<'_> {
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let model = source_part(source_part(self.root, 4)?, 1)?;
+        let Node::Array(clocks) = source_part(model, 4)?.node() else {
+            return Err(quire_canonical::Error::Serialize(
+                "source clock family".into(),
+            ));
+        };
+        writer.begin_array()?;
+        for at in 1..=3 {
+            source_part(model, at)?.encode_into(writer)?;
+        }
+        writer.begin_array()?;
+        for row in clocks.clone() {
+            writer.begin_array()?;
+            for at in 0..3 {
+                source_part(row, at)?.encode_into(writer)?;
+            }
+            let fraction = source_fraction(row)?;
+            let mut rank = 0_u64;
+            if fraction > 0 {
+                for (at, previous) in clocks.clone().enumerate() {
+                    let class = source_fraction(previous)?;
+                    if class == 0 || class > fraction {
+                        continue;
+                    }
+                    let mut repeated = false;
+                    for before in clocks.clone().take(at) {
+                        if source_fraction(before)? == class {
+                            repeated = true;
+                            break;
+                        }
+                    }
+                    if !repeated {
+                        rank += 1;
+                    }
+                }
+            }
+            source_decimal(rank, writer)?;
+            writer.end_array()?;
+        }
+        writer.end_array()?;
+        source_part(self.root, 7)?.encode_into(writer)?;
+        writer.end_array()
+    }
+}
+
+#[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+fn project_admitted(
+    key: &ProbKey,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<SourceKey, ProductRefusal> {
+    let key = key
+        .certificate_state
+        .as_ref()
+        .ok_or_else(|| fault("elapsed-key-exists"))?;
+    let parsed = admission
+        .read_identity(key.as_bytes(), IdentityLimits::default())
+        .map_err(|error| super::source_admission_refusal(admission.refusal(error)))?;
+    let model = source_part(
+        source_part(parsed.root(), 4).map_err(|_| fault("elapsed-model-key"))?,
+        1,
+    )
+    .map_err(|_| fault("elapsed-model-key"))?;
+    let clocks = source_part(model, 4).map_err(|_| fault("elapsed-model-clocks"))?;
+    let Node::Array(clocks) = clocks.node() else {
+        return Err(fault("elapsed-model-clocks"));
+    };
+    let count = u64::try_from(clocks.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    admission
+        .work(count.saturating_mul(count).saturating_mul(count))
+        .map_err(|_| {
+            super::source_admission_refusal(
+                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+            )
+        })?;
+    admission
+        .encode_identity(
+            &SourceProjection {
+                root: parsed.root(),
+            },
+            IdentityLimits::default(),
+        )
+        .map_err(|error| super::source_admission_refusal(admission.refusal(error)))
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
@@ -294,6 +471,148 @@ fn backwards(
 }
 
 impl SourceGraph {
+    /// Build the existing model-only private-tick source for an Every/free
+    /// subject, sharing the caller's original work, storage and cancellation.
+    /// The source derives its own model-only grid. General region keys require
+    /// a separately established projection into that grid before querying it.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Borrow the existing source and original accounting owners directly."
+    )]
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    pub(crate) fn build_admitted(
+        system: &ModelSystem<'_>,
+        claim: &CheckedProbabilisticClaim,
+        limits: &ExactProbLimits,
+        work: &WorkScope,
+        storage: &mut u64,
+        storage_bound: u64,
+        cancel: &Cancel,
+    ) -> Result<Self, ProductRefusal> {
+        let mut meter = work.meter();
+        let mut admission = ProbabilityKeyAdmission::new(
+            &mut meter,
+            storage,
+            storage_bound.min(limits.document.storage_bytes),
+            cancel,
+        );
+        admission.work(1).map_err(|_| {
+            super::source_admission_refusal(
+                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+            )
+        })?;
+        admission
+            .reserve_storage(
+                u64::try_from(
+                    std::mem::size_of::<Builder<'_, '_, '_>>()
+                        + std::mem::size_of::<SourceGraph>()
+                        + std::mem::size_of::<RefCell<ProbabilityKeyAdmission<'_>>>()
+                        + 2 * std::mem::size_of::<usize>(),
+                )
+                .unwrap_or(u64::MAX),
+            )
+            .map_err(|_| {
+                super::source_admission_refusal(
+                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                )
+            })?;
+        if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every) {
+            return Err(ProductRefusal::TimedFormShape {
+                span: claim.span,
+                claim: claim.occurrence().cloned(),
+                member: claim.timed_form_member_path(),
+            });
+        }
+        let scoped = system
+            .scoped_probability_worker(work.clone(), cancel)
+            .map_err(|failure| match failure {
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
+                    ProductRefusal::Admission(failure)
+                }
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(error) => {
+                    ProductRefusal::PredicateRefused(
+                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
+                    )
+                }
+            })?;
+        let timed = TimedSystem::for_subject(&scoped, &claim.subject)
+            .map_err(|_| fault("elapsed-source-timed-system"))?;
+        let form = Form::Labels(Vec::new());
+        let (base_scale, model_subdivisions) =
+            super::scale_of_in(&scoped, &timed, &form, true, Some(&mut admission))?;
+        // The source's one private progress clock takes the same extra joint
+        // fractional rank as the elapsed objective clock in the legacy build.
+        let subdivisions = model_subdivisions
+            .checked_add(1)
+            .ok_or_else(|| fault("elapsed-source-rank-count-fits"))?;
+        let scale = base_scale
+            .checked_mul(subdivisions)
+            .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
+        let caps = super::caps_of_in(&timed, &form, &scale, Some(&mut admission))?;
+        super::region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
+        if u64::try_from(timed.places().len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1)
+            > limits.max_clocks
+        {
+            return Err(ProductRefusal::Stopped(super::super::ProductStop::Limit {
+                limit: fsl_replay::ModelCheckLimit::ExactProbMaxClocks,
+                value: limits.max_clocks,
+            }));
+        }
+        let result = Self::source(
+            &scoped,
+            timed,
+            claim,
+            None,
+            base_scale,
+            subdivisions,
+            caps,
+            limits.max_clocks,
+            limits.model.limits.max_states,
+            limits.model.limits.max_transitions,
+            cancel,
+            false,
+            None,
+            limits.document.storage_bytes,
+            Some(admission),
+        )
+        .and_then(Self::finish_source);
+        result.map_err(|halt| match halt {
+            Halt::Refusal(refusal) => refusal,
+            Halt::Undefined(_) => fault("source-only-graph-has-no-claim-predicates"),
+        })
+    }
+
+    /// A missing source projection is unavailable, rather than a source lock.
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    pub(crate) fn is_locked_admitted(
+        &self,
+        key: &ProbKey,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<Option<bool>, ProductRefusal> {
+        let projected = project_admitted(key, admission)?;
+        admission
+            .work(
+                u64::try_from(self.keys.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(
+                        u64::try_from(projected.len())
+                            .unwrap_or(u64::MAX)
+                            .saturating_add(1),
+                    ),
+            )
+            .map_err(|_| {
+                super::source_admission_refusal(
+                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+                )
+            })?;
+        Ok(self
+            .keys
+            .contains(&projected)
+            .then(|| !self.divergent.contains(&projected)))
+    }
+
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
     pub(super) fn is_locked(&self, key: &ProbKey) -> Result<bool, ProductRefusal> {
         Ok(!self.divergent.contains(&project(key)?))
@@ -313,12 +632,90 @@ impl SourceGraph {
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
         let form = Form::Labels(Vec::new());
         let caps = super::caps_of(&timed, &form, &scale)?;
-        let mut source = Builder {
-            claim: builder.claim,
-            system: builder.system,
+        let source = Self::source(
+            builder.system,
             timed,
-            workload: builder.workload,
-            form,
+            builder.claim,
+            builder.workload,
+            base_scale,
+            subdivisions,
+            caps,
+            builder.max_clocks,
+            builder.max_states,
+            builder.max_transitions,
+            builder.cancel,
+            builder.lattice_elapsed,
+            builder.working_bytes.clone(),
+            builder.max_working_bytes,
+            None,
+        )?;
+        Self::finish_source(source)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Initialize the one existing source builder for both admission paths."
+    )]
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    fn source<'r, 'a, 'c>(
+        system: &'r ModelSystem<'a>,
+        timed: TimedSystem<'r, 'a>,
+        claim: &'c CheckedProbabilisticClaim,
+        workload: Option<&'r filament_checked::model::task::Workload>,
+        base_scale: u64,
+        subdivisions: u64,
+        caps: Vec<u64>,
+        max_clocks: u64,
+        max_states: usize,
+        max_transitions: usize,
+        cancel: &'r Cancel,
+        lattice_elapsed: bool,
+        working_bytes: Option<Rc<Cell<u64>>>,
+        max_working_bytes: u64,
+        admission: Option<ProbabilityKeyAdmission<'r>>,
+    ) -> super::Step<Builder<'r, 'a, 'c>> {
+        let scale = base_scale
+            .checked_mul(subdivisions)
+            .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
+        let mut source_clock_identities = Vec::new();
+        let caller_admission = if let Some(mut admission) = admission {
+            admission
+                .reserve_storage(
+                    u64::try_from(caps.len())
+                        .unwrap_or(u64::MAX)
+                        .saturating_mul(
+                            u64::try_from(std::mem::size_of::<Vec<u8>>()).unwrap_or(u64::MAX),
+                        ),
+                )
+                .map_err(|_| Builder::admission_denied(&mut admission))?;
+            source_clock_identities.reserve_exact(caps.len());
+            for at in 0..caps.len() {
+                let identity = LegacyClockIdentity { timed: &timed, at };
+                source_clock_identities.push(
+                    admission
+                        .encode_identity(&identity, IdentityLimits::default())
+                        .map_err(|error| Builder::admission_error(admission.refusal(error)))?,
+                );
+            }
+            admission
+                .reserve_storage(
+                    u64::try_from(std::mem::size_of::<(
+                        Option<fsl_eval::model_subject::ModelInstance>,
+                        Option<filament_exact::ObjectReference>,
+                    )>())
+                    .unwrap_or(u64::MAX),
+                )
+                .map_err(|_| Builder::admission_denied(&mut admission))?;
+            Some(Rc::new(RefCell::new(admission)))
+        } else {
+            None
+        };
+        Ok(Builder {
+            claim,
+            system,
+            timed,
+            workload,
+            form: Form::Labels(Vec::new()),
             scale,
             base_scale,
             subdivisions,
@@ -326,9 +723,9 @@ impl SourceGraph {
             bindings: vec![(None, None)],
             plain_tail: false,
             maximise: false,
-            max_states: builder.max_states,
-            max_transitions: builder.max_transitions,
-            cancel: builder.cancel,
+            max_states,
+            max_transitions,
+            cancel,
             locals: BTreeMap::new(),
             nodes: Vec::new(),
             index: BTreeMap::new(),
@@ -342,35 +739,67 @@ impl SourceGraph {
             window_reward: None,
             step_weights: None,
             window_formula: None,
-            max_clocks: builder.max_clocks,
+            max_clocks,
             partial: false,
             omitted: Vec::new(),
             observed_goals: Vec::new(),
             symbolic_elapsed: true,
-            lattice_elapsed: builder.lattice_elapsed,
+            lattice_elapsed,
             lattice_probe: false,
             source_mode: true,
             source_graph: None,
-            working_bytes: builder.working_bytes.clone(),
-            max_working_bytes: builder.max_working_bytes,
+            working_bytes,
+            caller_admission,
+            source_clock_identities,
+            max_working_bytes,
             largest_key_bytes: 0,
-        };
+        })
+    }
+
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    fn finish_source(mut source: Builder<'_, '_, '_>) -> super::Step<Self> {
+        let lattice_elapsed = source.lattice_elapsed;
         source.explore()?;
+        if source.caller_admission.is_some() {
+            let key_bytes = source.nodes.iter().fold(0_u64, |sum, node| {
+                sum.saturating_add(u64::try_from(node.key.model.len()).unwrap_or(u64::MAX))
+            });
+            let nodes = u64::try_from(source.nodes.len()).unwrap_or(u64::MAX);
+            let edges = u64::try_from(source.edges.len()).unwrap_or(u64::MAX);
+            source.reserve_working_bytes(
+                key_bytes
+                    .saturating_mul(4)
+                    .saturating_add(nodes.saturating_mul(
+                        64 * u64::try_from(std::mem::size_of::<usize>()).unwrap_or(u64::MAX),
+                    ))
+                    .saturating_add(
+                        edges.saturating_mul(
+                            16 * u64::try_from(
+                                std::mem::size_of::<Choice>() + std::mem::size_of::<Rational>(),
+                            )
+                            .unwrap_or(u64::MAX),
+                        ),
+                    ),
+            )?;
+        }
         let keys = source
             .nodes
             .iter()
-            .map(|node| project(&node.key))
+            .map(|node| match &source.caller_admission {
+                Some(admission) => project_admitted(&node.key, &mut admission.borrow_mut()),
+                None => project(&node.key),
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let fresh = source
             .nodes
             .iter()
-            .map(|node| builder.lattice_elapsed || node.state.deadline == Some(0))
+            .map(|node| lattice_elapsed || node.state.deadline == Some(0))
             .collect();
         let ticks: BTreeSet<_> = source
             .edges
             .iter()
             .filter(|edge| {
-                if builder.lattice_elapsed {
+                if lattice_elapsed {
                     !edge.elapsed.is_zero()
                 } else {
                     matches!(edge.choice, ProductAction::TerminalStutter)
@@ -384,7 +813,7 @@ impl SourceGraph {
         let product = ProbProduct {
             states: source.nodes.iter().map(|node| node.key.clone()).collect(),
             kind: super::ProductKind::Mdp,
-            edges: source.edges,
+            edges: std::mem::take(&mut source.edges),
             initial: Vec::new(),
             decided: Vec::new(),
             labels: Vec::new(),
@@ -404,7 +833,7 @@ impl SourceGraph {
         let domain = (0..keys.len()).collect();
         let mut accepting = BTreeSet::new();
         let mut poll = || {
-            builder.poll().map_err(|halt| match halt {
+            source.poll().map_err(|halt| match halt {
                 Halt::Refusal(refusal) => refusal,
                 Halt::Undefined(_) => fault("elapsed-poll-does-not-read-predicates"),
             })
@@ -423,7 +852,7 @@ impl SourceGraph {
             .map(|state| keys[state].clone())
             .collect();
         Ok(Self {
-            lattice: builder.lattice_elapsed,
+            lattice: lattice_elapsed,
             keys,
             fresh,
             choices,
@@ -597,4 +1026,270 @@ fn is_entry(key: &ProbKey) -> bool {
                 .and_then(JsonValue::as_str)
                 == Some("idle-entry")
         })
+}
+
+#[cfg(test)]
+mod source_admission_tests {
+    use super::*;
+    use crate::exact_probabilistic::{
+        product_construction_counts, reset_product_construction_counts, ProductConstructionCounts,
+        ProductStop,
+    };
+    use filament_exact::{CancelCause, Charge, ChargePoint, Integer, LimitKind};
+    use ix_trace_rs::trace;
+
+    fn world() -> crate::timed_world::World {
+        crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("pulse", &["x"])]),
+            "profile ev = \"filament.temporal.timed/v1\";\n",
+            &format!("{}\n\
+                pre Pulse using v on M::Call::pulse {{ self.x >= 1 ms }}\n\
+                post Pulsed using v on M::Call::pulse {{ self.x = 0 ms }}\n\
+                time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n\
+                probabilistic Q using ev on M over (c: M::Call) under every scheduler on origin {{\
+                quantile rational(1,2) of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) >= 1 ms }}\n",
+                crate::timed_world::DENSE),
+        )
+    }
+
+    fn limits() -> ExactProbLimits {
+        let mut limits = ExactProbLimits::default();
+        limits.document.storage_bytes = 1 << 26;
+        limits
+    }
+
+    #[trace("FR-204-AC-45", "FR-877-AC-10")]
+    #[test]
+    fn source_constructor_preserves_consumed_storage_before_graph_allocation() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let work = WorkScope::new(system.meter_limits());
+        let cancel = Cancel::new();
+        let limits = limits();
+        let mut storage = limits.document.storage_bytes;
+        reset_product_construction_counts();
+        let result = SourceGraph::build_admitted(
+            &system,
+            claim,
+            &limits,
+            &work,
+            &mut storage,
+            limits.document.storage_bytes,
+            &cancel,
+        );
+        assert!(
+            matches!(result, Err(ProductRefusal::Stopped(ProductStop::Limit {
+            limit: fsl_replay::ModelCheckLimit::CertificateMaxWorkingBytes, value,
+        })) if value == limits.document.storage_bytes)
+        );
+        assert_eq!(storage, limits.document.storage_bytes);
+        assert_eq!(
+            product_construction_counts(),
+            ProductConstructionCounts::default()
+        );
+        assert_eq!(work.consumed_work(), 1);
+    }
+
+    #[trace("FR-204-AC-45", "FR-877-AC-10")]
+    #[test]
+    fn source_constructor_cannot_reset_spent_original_work() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let mut accounting = system.meter_limits();
+        accounting.work_units = 5;
+        let work = WorkScope::new(accounting);
+        work.meter()
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(5_u64)))
+            .expect("the caller's earlier phase spent its original allowance");
+        let cancel = Cancel::new();
+        let limits = limits();
+        let mut storage = 17;
+        reset_product_construction_counts();
+        let result = SourceGraph::build_admitted(
+            &system,
+            claim,
+            &limits,
+            &work,
+            &mut storage,
+            limits.document.storage_bytes,
+            &cancel,
+        );
+        assert!(matches!(result, Err(ProductRefusal::PredicateRefused(
+            fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
+        )) if error.limit_kind == LimitKind::WorkUnits));
+        assert_eq!(work.consumed_work(), 5);
+        assert_eq!(storage, 17);
+        assert_eq!(
+            product_construction_counts(),
+            ProductConstructionCounts::default()
+        );
+    }
+
+    #[trace("FR-204-AC-45", "FR-877-AC-10")]
+    #[test]
+    fn source_constructor_keeps_both_stricter_storage_ceilings() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let work = WorkScope::new(system.meter_limits());
+        let cancel = Cancel::new();
+        for (caller_bound, operation_bound) in [(1, 1 << 26), (1 << 26, 1)] {
+            let mut limits = limits();
+            limits.document.storage_bytes = operation_bound;
+            let mut storage = 0;
+            reset_product_construction_counts();
+            let result = SourceGraph::build_admitted(
+                &system,
+                claim,
+                &limits,
+                &work,
+                &mut storage,
+                caller_bound,
+                &cancel,
+            );
+            assert!(matches!(
+                result,
+                Err(ProductRefusal::Stopped(ProductStop::Limit {
+                    limit: fsl_replay::ModelCheckLimit::CertificateMaxWorkingBytes,
+                    value: 1,
+                }))
+            ));
+            assert_eq!(storage, 0);
+            assert_eq!(
+                product_construction_counts(),
+                ProductConstructionCounts::default()
+            );
+        }
+    }
+
+    #[trace("FR-204-AC-45", "FR-877-AC-10")]
+    #[test]
+    fn source_constructor_preserves_original_cancellation_before_allocation() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let work = WorkScope::new(system.meter_limits());
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
+        let limits = limits();
+        let mut storage = 29;
+        reset_product_construction_counts();
+        let result = SourceGraph::build_admitted(
+            &system,
+            claim,
+            &limits,
+            &work,
+            &mut storage,
+            limits.document.storage_bytes,
+            &cancel,
+        );
+        assert!(matches!(
+            result,
+            Err(ProductRefusal::Stopped(ProductStop::Cancelled(
+                CancelCause::Deadline
+            )))
+        ));
+        assert_eq!(storage, 29);
+        assert_eq!(work.consumed_work(), 0);
+        assert_eq!(
+            product_construction_counts(),
+            ProductConstructionCounts::default()
+        );
+    }
+
+    #[trace("FR-196-AC-6", "FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    #[test]
+    fn admitted_source_constructor_preserves_actual_legacy_source_keys_and_divergence() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let work = WorkScope::new(system.meter_limits());
+        let cancel = Cancel::new();
+        let limits = limits();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+        let legacy = SourceGraph::build(&builder).unwrap_or_else(|_| panic!("tiny source builds"));
+        let mut storage = 37;
+        let admitted = SourceGraph::build_admitted(
+            &system,
+            claim,
+            &limits,
+            &work,
+            &mut storage,
+            limits.document.storage_bytes,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(admitted.keys, legacy.keys);
+        assert_eq!(admitted.fresh, legacy.fresh);
+        assert_eq!(admitted.ticks, legacy.ticks);
+        assert_eq!(admitted.divergent, legacy.divergent);
+        assert!(
+            !admitted.divergent.is_empty(),
+            "the actual pulse source diverges"
+        );
+        assert!(storage > 37 && work.consumed_work() > 0);
+        builder
+            .explore()
+            .unwrap_or_else(|_| panic!("tiny objective builds"));
+        let mut meter = work.meter();
+        let mut admission = ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.document.storage_bytes,
+            &cancel,
+        );
+        for node in &builder.nodes {
+            assert_eq!(
+                project_admitted(&node.key, &mut admission).unwrap(),
+                project(&node.key).unwrap()
+            );
+            assert_eq!(
+                admitted
+                    .is_locked_admitted(&node.key, &mut admission)
+                    .unwrap(),
+                Some(legacy.is_locked(&node.key).unwrap())
+            );
+        }
+        let mut unknown = builder.nodes[0].key.clone();
+        let mut wire: JsonValue =
+            serde_json::from_slice(unknown.certificate_state.as_ref().unwrap().as_bytes()).unwrap();
+        wire[4][1][3] = json!("999");
+        unknown.certificate_state = Some(fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+            serde_json::to_vec(&wire).unwrap(),
+        ));
+        assert_eq!(
+            admitted
+                .is_locked_admitted(&unknown, &mut admission)
+                .unwrap(),
+            None
+        );
+    }
 }

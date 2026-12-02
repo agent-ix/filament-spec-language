@@ -15,20 +15,21 @@
 //! when given and free delays race together, the scheduler chooses the free
 //! delays after the given draws (FR-204).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::Workload;
 use filament_exact::{
-    Cancel, Identifier, Integer, ObjectReference, Quantity, Rational, Value, ValueType,
+    Cancel, Identifier, Integer, IntegerDecimalBudget, ObjectReference, Quantity, Rational, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
-    same_rewards, Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, NotMarkov,
-    PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
+    same_rewards, Action, ClockValuation, GuardedStep, ModelKeyError, ModelSimState, ModelSystem,
+    NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
     UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
@@ -60,6 +61,8 @@ use super::{
     MonitorVerdict, PathStep, Pending, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProbStateId,
     ProductAction, ProductKind, ProductRefusal, ProductStop, UndefinedPath, UndefinedRead,
 };
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_replay::{ProbabilityDocumentError, ProbabilityKeyAdmission};
 
 #[path = "elapsed_region.rs"]
 pub(crate) mod elapsed_region;
@@ -278,7 +281,9 @@ fn configured<'s, 'a, 'c>(
         lattice_probe: false,
         source_mode: false,
         source_graph: None,
-        working_bytes: Rc::new(Cell::new(0)),
+        working_bytes: Some(Rc::new(Cell::new(0))),
+        caller_admission: None,
+        source_clock_identities: Vec::new(),
         max_working_bytes: limits.document.storage_bytes,
         largest_key_bytes: 0,
     };
@@ -1394,55 +1399,103 @@ fn scale_of(
     form: &Form<'_>,
     region: bool,
 ) -> Result<(u64, u64), ProductRefusal> {
+    scale_of_in(system, timed, form, region, None)
+}
+
+#[implements("FR-204-AC-1", "FR-204-AC-45")]
+fn scale_of_in(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    form: &Form<'_>,
+    region: bool,
+    mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
+) -> Result<(u64, u64), ProductRefusal> {
+    let constraints = match admission.as_deref_mut() {
+        Some(budget) => {
+            let cancel = budget.cancel();
+            timed
+                .compared_constraints_with_budget(budget, cancel)
+                .map_err(|error| source_admission_refusal(budget.refusal(error)))?
+        }
+        None => model_constraints(timed),
+    };
     let mut denominators: Vec<BigInt> = Vec::new();
-    let mut note = |value: &Rational| denominators.push(value.denominator().as_big().clone());
-    for constraint in model_constraints(timed) {
-        note(constraint.bound());
+    let mut note = |value: &Rational| -> Result<(), ProductRefusal> {
+        if let Some(budget) = admission.as_deref_mut() {
+            use fsl_eval::simulation::model::ModelKeyBudget;
+            budget
+                .integer(value.denominator())
+                .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
+            let bytes = u64::try_from(std::mem::size_of::<BigInt>())
+                .unwrap_or(u64::MAX)
+                .saturating_add(value.denominator().magnitude_bits().div_ceil(8));
+            budget
+                .work(value.denominator().magnitude_bits().max(1))
+                .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
+            budget
+                .reserve_storage(bytes)
+                .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
+            denominators.reserve_exact(1);
+        }
+        denominators.push(value.denominator().as_big().clone());
+        Ok(())
+    };
+    for constraint in constraints {
+        note(constraint.bound())?;
     }
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
             for constraint in part.clocks() {
-                note(constraint.bound());
+                note(constraint.bound())?;
             }
         }
     }
     for resets in timed.model().resets() {
         for reset in resets.resets() {
-            note(reset.value());
+            note(reset.value())?;
         }
     }
     match form {
         Form::Deadline { lower, bound, .. } => {
-            note(lower);
-            note(bound);
+            note(lower)?;
+            note(bound)?;
         }
         Form::WindowFormula { shape, .. } => {
             let mut constants = Vec::new();
             shape.constants(&mut constants);
             for constant in constants {
-                note(constant);
+                note(constant)?;
             }
         }
-        Form::MeanTime { bound, .. } => note(bound),
+        Form::MeanTime { bound, .. } => note(bound)?,
         Form::Elapsed {
             threshold, window, ..
         } => {
-            note(threshold);
-            note(window);
+            note(threshold)?;
+            note(window)?;
         }
-        Form::Window(window) => note(&window.horizon),
+        Form::Window(window) => note(&window.horizon)?,
         Form::Labels(_) => {}
     }
     for delay in system.input().probabilistic.delays() {
         if let DelayDistribution::Discrete(values) = delay.distribution() {
             for (delay, _) in values {
-                note(delay);
+                note(delay)?;
             }
         }
     }
-    let scale = denominators
-        .iter()
-        .fold(BigInt::one(), |factor, denominator| factor.lcm(denominator));
+    drop(note);
+    let mut scale = BigInt::one();
+    for denominator in &denominators {
+        if let Some(budget) = admission.as_deref_mut() {
+            let bits = scale.bits().saturating_add(denominator.bits()).max(1);
+            budget
+                .work(bits.saturating_mul(bits))
+                .and_then(|()| budget.reserve_storage(bits.saturating_mul(8).div_ceil(8)))
+                .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
+        }
+        scale = scale.lcm(denominator);
+    }
     let scale = scale
         .to_u64()
         .filter(|scale| *scale > 0)
@@ -1618,8 +1671,43 @@ fn caps_of(
     form: &Form<'_>,
     scale: &u64,
 ) -> Result<Vec<u64>, ProductRefusal> {
+    caps_of_in(timed, form, scale, None)
+}
+
+#[implements("FR-204-AC-1", "FR-196-AC-20", "FR-204-AC-45")]
+fn caps_of_in(
+    timed: &TimedSystem<'_, '_>,
+    form: &Form<'_>,
+    scale: &u64,
+    mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
+) -> Result<Vec<u64>, ProductRefusal> {
+    if let Some(budget) = admission.as_deref_mut() {
+        budget
+            .reserve_storage(
+                u64::try_from(timed.model().clocks().len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(u64::try_from(std::mem::size_of::<u64>()).unwrap_or(u64::MAX)),
+            )
+            .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
+    }
     let mut largest = vec![0_u64; timed.model().clocks().len()];
-    for constraint in model_constraints(timed) {
+    let constraints = match admission.as_deref_mut() {
+        Some(budget) => {
+            let cancel = budget.cancel();
+            timed
+                .compared_constraints_with_budget(budget, cancel)
+                .map_err(|error| source_admission_refusal(budget.refusal(error)))?
+        }
+        None => model_constraints(timed),
+    };
+    for constraint in constraints {
+        if let Some(budget) = admission.as_deref_mut() {
+            let bits = constraint.bound().max_part_bits().saturating_add(64);
+            budget
+                .work(bits.saturating_mul(bits))
+                .and_then(|()| budget.reserve_storage(bits.saturating_mul(4).div_ceil(8)))
+                .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
+        }
         let constant = units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
         let entry = largest
             .get_mut(constraint.clock().index())
@@ -1638,7 +1726,21 @@ fn caps_of(
             }
         }
     }
-    timed.raise_by_carries(&mut largest);
+    if let Some(budget) = admission.as_deref_mut() {
+        let cancel = budget.cancel();
+        timed
+            .raise_clock_caps_with_budget(&mut largest, budget, cancel)
+            .map_err(|error| source_admission_refusal(budget.refusal(error)))?;
+        budget
+            .reserve_storage(
+                u64::try_from(timed.places().len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(u64::try_from(std::mem::size_of::<u64>()).unwrap_or(u64::MAX)),
+            )
+            .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;
+    } else {
+        timed.raise_by_carries(&mut largest);
+    }
     timed
         .places()
         .iter()
@@ -2098,7 +2200,9 @@ struct Builder<'r, 'a, 'c> {
     lattice_probe: bool,
     source_mode: bool,
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
-    working_bytes: Rc<Cell<u64>>,
+    working_bytes: Option<Rc<Cell<u64>>>,
+    caller_admission: Option<Rc<RefCell<ProbabilityKeyAdmission<'r>>>>,
+    source_clock_identities: Vec<Vec<u8>>,
     max_working_bytes: u64,
     largest_key_bytes: u64,
 }
@@ -2107,6 +2211,24 @@ fn timed_refusal(stop: TimedStop) -> Halt {
     match stop {
         TimedStop::Expansion(stop) => Halt::Refusal(ProductRefusal::Expansion(stop)),
         _ => Halt::Refusal(fault("timed-moves-decide")),
+    }
+}
+
+fn source_admission_refusal(error: ProbabilityDocumentError) -> ProductRefusal {
+    match error {
+        ProbabilityDocumentError::Accounting(error) => ProductRefusal::PredicateRefused(
+            fsl_eval::simulation::model::ClauseOutcome::Incomplete(*error),
+        ),
+        ProbabilityDocumentError::Cancelled(cause) => {
+            ProductRefusal::Stopped(ProductStop::Cancelled(cause))
+        }
+        ProbabilityDocumentError::Limit { bound, .. } => {
+            ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: bound,
+            })
+        }
+        _ => fault("admitted-source-identity-encodes"),
     }
 }
 
@@ -2136,6 +2258,12 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-877-AC-10")]
     fn poll(&self) -> Step<()> {
+        if let Some(admission) = &self.caller_admission {
+            let mut admission = admission.borrow_mut();
+            return admission
+                .work(1)
+                .map_err(|_| Self::admission_denied(&mut admission));
+        }
         if self.cancel.poll() {
             if let Some(cause) = self.cancel.cause() {
                 return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
@@ -2166,9 +2294,17 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-877-AC-10")]
     fn check_working_bytes(&self, extra: u64) -> Step<()> {
+        if let Some(admission) = &self.caller_admission {
+            let mut admission = admission.borrow_mut();
+            return admission
+                .check_storage(extra)
+                .map_err(|_| Self::admission_denied(&mut admission));
+        }
         if (self.symbolic_elapsed || self.lattice_probe)
             && self
                 .working_bytes
+                .as_ref()
+                .ok_or_else(|| fault("legacy-working-storage-exists"))?
                 .get()
                 .checked_add(extra)
                 .is_none_or(|bytes| bytes > self.max_working_bytes)
@@ -2180,6 +2316,53 @@ impl<'c> Builder<'_, '_, 'c> {
             .into());
         }
         Ok(())
+    }
+
+    #[implements("FR-877-AC-10", "FR-204-AC-45")]
+    fn reserve_working_bytes(&self, bytes: u64) -> Step<()> {
+        if let Some(admission) = &self.caller_admission {
+            let mut admission = admission.borrow_mut();
+            return admission
+                .reserve_storage(bytes)
+                .map_err(|_| Self::admission_denied(&mut admission));
+        }
+        self.check_working_bytes(bytes)?;
+        let working_bytes = self
+            .working_bytes
+            .as_ref()
+            .ok_or_else(|| fault("legacy-working-storage-exists"))?;
+        working_bytes.set(working_bytes.get().saturating_add(bytes));
+        Ok(())
+    }
+
+    fn admission_denied(admission: &mut ProbabilityKeyAdmission<'_>) -> Halt {
+        Self::admission_error(admission.refusal(ModelKeyError::Denied))
+    }
+
+    fn admission_error(error: ProbabilityDocumentError) -> Halt {
+        source_admission_refusal(error).into()
+    }
+
+    #[implements("FR-196-AC-6", "FR-204-AC-45")]
+    fn model_key(&self, model: &ModelSimState) -> Step<Vec<u8>> {
+        match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                self.system
+                    .state_key_bytes_with_budget(
+                        model,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))
+            }
+            None => self
+                .system
+                .state_key(model, IdentityLimits::default())
+                .map(|(bytes, _)| bytes)
+                .map_err(|_| fault("state-key-encodes").into()),
+        }
     }
 
     #[implements("FR-877-AC-10")]
@@ -2378,26 +2561,51 @@ impl<'c> Builder<'_, '_, 'c> {
             .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
     }
 
+    #[implements("FR-204-AC-45")]
     fn local(&mut self, model: &ModelSimState) -> Step<Rc<Local>> {
-        let (key, _) = self
-            .system
-            .state_key(
-                model,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| fault("state-key-encodes"))?;
+        let key = self.model_key(model)?;
         if let Some(known) = self.locals.get(&key) {
             return Ok(Rc::clone(known));
         }
         super::observe_relation_construction();
-        let actions = match self.system.actions(model) {
-            Ok(Ok(actions)) => actions,
-            Ok(Err(undecided)) => {
+        let actions = match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                self.system
+                    .actions_with_budget(
+                        model,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.expansion_refusal(error)))?
+            }
+            None => self
+                .system
+                .actions(model)
+                .map_err(ProductRefusal::Expansion)?,
+        };
+        let actions = match actions {
+            Ok(actions) => actions,
+            Err(undecided) => {
                 return Err(ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into());
             }
-            Err(stop) => return Err(ProductRefusal::Expansion(stop).into()),
         };
-        let steps = self.timed.guarded_steps(model).map_err(|stop| match stop {
+        let steps = match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                self.timed
+                    .guarded_steps_with_budget(
+                        model,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?
+            }
+            None => self.timed.guarded_steps(model),
+        }
+        .map_err(|stop| match stop {
             // An undefined step guard leaves the state's successors not
             // exactly known (ADR-018 UE-6); the exact route's refutation of
             // it is its own ticket's.
@@ -2424,7 +2632,19 @@ impl<'c> Builder<'_, '_, 'c> {
             stop => timed_refusal(stop),
         })?;
         let invariants = self.timed.invariants(model).map_err(timed_refusal)?;
-        let urgent = self.timed.is_urgent(model).map_err(timed_refusal)?;
+        let urgent = if self.caller_admission.is_some() {
+            self.timed.is_urgent_with_steps(model, &steps)
+        } else {
+            self.timed.is_urgent(model)
+        }
+        .map_err(timed_refusal)?;
+        if self.caller_admission.is_some() {
+            self.reserve_working_bytes(
+                u64::try_from(std::mem::size_of::<Local>())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(u64::try_from(key.len()).unwrap_or(u64::MAX)),
+            )?;
+        }
         let local = Rc::new(Local {
             actions,
             steps,
@@ -2552,17 +2772,12 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// Retain model-state evidence from the actual filtered draw. Filtering
     /// preserves the source draw's distinct canonical model-state order.
+    #[implements("FR-204-AC-45")]
     fn not_markov_post_keys(&self, posts: &[EnabledPost]) -> Step<Vec<StateKey>> {
         let mut keys: Vec<StateKey> = Vec::with_capacity(posts.len().min(2));
         for post in posts.iter().take(2) {
             self.poll()?;
-            let (_, key) = self
-                .system
-                .state_key(
-                    &post.model,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| fault("state-key-encodes"))?;
+            let key = StateKey::from_canonical_bytes(self.model_key(&post.model)?);
             if keys.last().is_some_and(|previous| previous >= &key) {
                 return Err(fault("filtered-post-model-keys-are-distinct-and-ordered").into());
             }
@@ -2572,6 +2787,76 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     // -- keys and truths ---------------------------------------------------
+
+    /// The source walk has no objective binding, monitor or tied lattice
+    /// control. Only its private progress clock extends the ordinary region.
+    #[implements("FR-196-AC-6", "FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    fn admitted_source_key(&self, state: &DState) -> Step<ProbabilityProductKey> {
+        if !self.source_mode
+            || self.lattice_elapsed
+            || !state.tied.is_empty()
+            || !matches!(self.form, Form::Labels(_))
+            || self.subdivisions == 1
+        {
+            return Err(fault("admitted-source-is-an-ordinary-dense-source").into());
+        }
+        let admission = self
+            .caller_admission
+            .as_ref()
+            .ok_or_else(|| fault("source-caller-admission-exists"))?;
+        let dimensions = self.caps.len().saturating_add(1);
+        self.reserve_working_bytes(
+            u64::try_from(dimensions)
+                .unwrap_or(u64::MAX)
+                .saturating_mul(
+                    u64::try_from(
+                        std::mem::size_of::<RegionClock>()
+                            + std::mem::size_of::<ClaimClock>()
+                            + 4 * std::mem::size_of::<u64>()
+                            + std::mem::size_of::<(JsonValue, u64, u64)>(),
+                    )
+                    .unwrap_or(u64::MAX),
+                ),
+        )?;
+        let clocks = state
+            .clocks
+            .iter()
+            .zip(&self.caps)
+            .map(|(value, cap)| (JsonValue::Null, *value, *cap))
+            .collect();
+        let deadline = state.deadline.map(|elapsed| (self.subdivisions, elapsed));
+        let (clocks, claim_clocks) = self.region_places(clocks, deadline, None, &[])?;
+        let model = self.model_key(&state.model)?;
+        let key = RegionKey {
+            binding: None,
+            discrete: JsonValue::Null,
+            unit: JsonValue::Null,
+            scale: self.base_scale,
+            clocks,
+            claim_clocks,
+            tail: match state.tail {
+                Tail::Running => DigitalTail::Running,
+                Tail::IdleReady => DigitalTail::IdleReady,
+                Tail::IdleDelayed => DigitalTail::IdleDelayed,
+                Tail::IdleEntry => DigitalTail::IdleEntry,
+            },
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            corner: None,
+        };
+        let mut admission = admission.borrow_mut();
+        key.encode_from_canonical_with_budget(
+            &model,
+            &self.source_clock_identities,
+            None,
+            &self.timed.source().unit_node,
+            IdentityLimits::default(),
+            &mut *admission,
+            self.cancel,
+        )
+        .map_err(|error| Self::admission_error(admission.refusal(error)))
+    }
 
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
     #[implements("FR-201-AC-81")]
@@ -2657,6 +2942,9 @@ impl<'c> Builder<'_, '_, 'c> {
     ) -> Step<ProbabilityProductKey> {
         if pending.is_some() {
             return Err(fault("pending-draw-certificate-key-is-not-admitted").into());
+        }
+        if self.caller_admission.is_some() {
+            return self.admitted_source_key(state);
         }
         let (discrete, _) = self
             .system
@@ -2916,19 +3204,15 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+    #[implements("FR-204-AC-45")]
     fn truths(
         &mut self,
         state: &ModelSimState,
         clocks: &[u64],
         binding: usize,
     ) -> Step<Result<Vec<bool>, Hit>> {
-        let (model, state_key) = self
-            .system
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| fault("state-key-encodes"))?;
+        let model = self.model_key(state)?;
+        let state_key = StateKey::from_canonical_bytes(model.clone());
         let valuation = self.valuation(clocks)?;
         let over = self.bindings[binding].1.as_ref();
         let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = self
@@ -3342,9 +3626,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let reserved = bytes
                 .saturating_mul(3)
                 .saturating_add(u64::try_from(std::mem::size_of::<Node>()).unwrap_or(u64::MAX));
-            self.check_working_bytes(reserved)?;
-            self.working_bytes
-                .set(self.working_bytes.get().saturating_add(reserved));
+            self.reserve_working_bytes(reserved)?;
         }
         self.pending_keys.insert(key.clone());
         Ok(())
@@ -3662,9 +3944,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             if self.symbolic_elapsed || self.lattice_probe {
                 let reserved = self.edge_working_bytes();
-                self.check_working_bytes(reserved)?;
-                self.working_bytes
-                    .set(self.working_bytes.get().saturating_add(reserved));
+                self.reserve_working_bytes(reserved)?;
             }
             let zero_delay = edge.zero_delay;
             let elapsed =

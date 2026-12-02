@@ -7,6 +7,7 @@ use filament_exact::{
     ReservationDenied,
 };
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use ix_trace_rs::implements;
 
 /// Admission borrowed from an existing caller meter and cumulative storage count.
 /// Recreating the view never resets either counter or changes the cancellation
@@ -34,6 +35,60 @@ impl<'a> ProbabilityKeyAdmission<'a> {
             cancel,
             stopped: None,
         }
+    }
+
+    /// The original cancellation handle used by every operation in this view.
+    pub fn cancel(&self) -> &'a Cancel {
+        self.cancel
+    }
+
+    /// Check a pending allocation against this original cumulative prefix.
+    /// A successful check does not reserve or refund storage.
+    #[implements("FR-204-AC-45")]
+    pub fn check_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+        self.poll()?;
+        let Some(actual) = self.storage.checked_add(bytes) else {
+            return Err(self.deny(ProbabilityDocumentError::KeySizeOverflow));
+        };
+        if actual > self.storage_bound {
+            return Err(self.deny(ProbabilityDocumentError::Limit {
+                limit: super::ProbabilityDocumentLimit::StorageBytes,
+                bound: self.storage_bound,
+                actual,
+            }));
+        }
+        Ok(())
+    }
+
+    /// Reserve working storage in the same prefix as model identity storage.
+    #[implements("FR-204-AC-45")]
+    pub fn reserve_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+        self.check_storage(bytes)?;
+        *self.storage += bytes;
+        Ok(())
+    }
+
+    /// Encode borrowed identity events through the existing canonical owner.
+    /// Work, writer storage and output all consume this original admission.
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    pub fn encode_identity(
+        &mut self,
+        value: &impl quire_canonical::Encode,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        let cancel = self.cancel;
+        super::ModelKeyScope::new(identity, self, cancel).encode(value)
+    }
+
+    /// Read canonical identity bytes under this same cumulative admission.
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    pub fn read_identity(
+        &mut self,
+        bytes: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<quire_canonical::Document, ModelKeyError> {
+        let cancel = self.cancel;
+        super::ModelKeyScope::new(identity, self, cancel).read(bytes)
     }
 
     /// Resolve an owner denial using the exact cause retained by this scope.
@@ -96,22 +151,11 @@ impl<'a> ProbabilityKeyAdmission<'a> {
 }
 
 impl Reservation for ProbabilityKeyAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.poll()?;
         let bytes = u64::try_from(bytes)
             .map_err(|_| self.deny(ProbabilityDocumentError::KeySizeOverflow))?;
-        let Some(actual) = self.storage.checked_add(bytes) else {
-            return Err(self.deny(ProbabilityDocumentError::KeySizeOverflow));
-        };
-        if actual > self.storage_bound {
-            return Err(self.deny(ProbabilityDocumentError::Limit {
-                limit: super::ProbabilityDocumentLimit::StorageBytes,
-                bound: self.storage_bound,
-                actual,
-            }));
-        }
-        *self.storage = actual;
-        Ok(())
+        self.reserve_storage(bytes)
     }
 }
 impl quire_canonical::Reservation for ProbabilityKeyAdmission<'_> {

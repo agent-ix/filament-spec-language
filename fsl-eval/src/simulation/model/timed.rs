@@ -1978,6 +1978,28 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// [`TimedStop`] when the state cannot be expanded or a predicate has no
     /// truth value.
     pub fn is_urgent(&self, state: &ModelSimState) -> Result<bool, TimedStop> {
+        self.is_urgent_in(state, None)
+    }
+
+    /// Read urgency using the complete guarded steps already reconstructed
+    /// for this source state. No second unadmitted expansion is performed.
+    ///
+    /// # Errors
+    /// The original predicate-evaluation stop.
+    #[implements("FR-204-AC-45")]
+    pub fn is_urgent_with_steps(
+        &self,
+        state: &ModelSimState,
+        steps: &[GuardedStep],
+    ) -> Result<bool, TimedStop> {
+        self.is_urgent_in(state, Some(steps))
+    }
+
+    fn is_urgent_in(
+        &self,
+        state: &ModelSimState,
+        steps: Option<&[GuardedStep]>,
+    ) -> Result<bool, TimedStop> {
         if self.free_delay {
             return Ok(false);
         }
@@ -2002,7 +2024,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
         // An undefined guard reads as a disabled step here; the route that
         // verdicts the state refutes it (ADR-018 UE-6).
-        Ok(self.guarded_expansion(state)?.steps.iter().any(|step| {
+        let expansion;
+        let steps = match steps {
+            Some(steps) => steps,
+            None => {
+                expansion = self.guarded_expansion(state)?;
+                &expansion.steps
+            }
+        };
+        Ok(steps.iter().any(|step| {
             !step.parts.is_empty()
                 && self
                     .urgent_operations
@@ -2031,13 +2061,52 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// predicate has no truth value.
     #[implements("FR-852-AC-9", "FR-852-AC-13")]
     pub fn guarded_steps(&self, state: &ModelSimState) -> Result<Vec<GuardedStep>, TimedStop> {
+        self.decided_guarded_steps(self.guarded_expansion(state)?)
+    }
+
+    fn decided_guarded_steps(
+        &self,
+        expansion: GuardedSteps,
+    ) -> Result<Vec<GuardedStep>, TimedStop> {
         let GuardedSteps {
             steps, undefined, ..
-        } = self.guarded_expansion(state)?;
+        } = expansion;
         match undefined {
             Some(finding) => Err(self.undefined_stop(finding)),
             None => Ok(steps),
         }
+    }
+
+    /// Reconstruct the same complete guarded source steps with original
+    /// caller admission for the expansion's raw identities and frontier.
+    ///
+    /// # Errors
+    /// Identity admission remains separate from the existing timed stop.
+    #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+    pub fn guarded_steps_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Vec<GuardedStep>, TimedStop>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let expansion = self
+            .within_max_clocks(state)
+            .and_then(|()| self.compute_guarded_expansion(state, None, Some(&scope)));
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok(expansion.and_then(|steps| self.decided_guarded_steps(steps)))
     }
 
     /// The stop an undefined finding of an expansion is. A contract
@@ -2136,11 +2205,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 && self.system.probability_work.is_none()
                 && self.system.probability_admission().is_none()
         }) else {
-            return self.compute_guarded_expansion(state, None);
+            return self.compute_guarded_expansion(state, None, None);
         };
         self.poll_source_cancel()?;
         let Some((key, _)) = self.system.optional_source_key(state) else {
-            return self.compute_guarded_expansion(state, None);
+            return self.compute_guarded_expansion(state, None, None);
         };
         if let Some(found) = memo.find(key, state.anchor()) {
             let mut budget = self.system.budget();
@@ -2151,7 +2220,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Ok(found.steps.clone());
         }
         let candidates = std::cell::Cell::new(0);
-        let steps = self.compute_guarded_expansion(state, Some(&candidates))?;
+        let steps = self.compute_guarded_expansion(state, Some(&candidates), None)?;
         if steps.undefined.is_none() && steps.refused.is_none() {
             memo.retain(self.system, key, state.anchor(), &steps, candidates.get());
         }
@@ -2219,6 +2288,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         candidates: Option<&std::cell::Cell<u64>>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<GuardedSteps, TimedStop> {
         #[cfg(feature = "test-support")]
         if let Some(memo) = &self.task_guarded {
@@ -2226,17 +2296,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if self.free_delay {
-            return self.free_delay_steps(state, candidates);
+            return self.free_delay_steps(state, candidates, key_policy);
         }
         // A postcondition's `present(self.v)` reads the candidate's presence
         // bits (FSpec FR-322 `CW-05`).
         let post_presence = |candidate: &ModelState| self.place_presences(candidate);
-        let (expansion, enabled) = super::walk::expand_enabled_counted(
+        let (expansion, enabled) = super::walk::expand_enabled_with_context(
             self.system,
             state,
             Some(&post_presence),
             Some(&self.clock_selectors),
             candidates,
+            None,
+            key_policy,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
@@ -2493,13 +2565,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         candidates: Option<&std::cell::Cell<u64>>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<GuardedSteps, TimedStop> {
-        let (expansion, enabled) = super::walk::expand_enabled_counted(
+        let (expansion, enabled) = super::walk::expand_enabled_with_context(
             self.system,
             state,
             None,
             Some(&self.clock_selectors),
             candidates,
+            None,
+            key_policy,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
