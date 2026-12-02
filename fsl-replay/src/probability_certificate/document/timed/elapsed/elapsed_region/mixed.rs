@@ -1399,25 +1399,25 @@ mod tests {
 
     #[test]
     #[trace("FR-921-AC-29", "FR-921-AC-35")]
-    fn multiple_public_expansions_retain_large_argument_labels_under_the_storage_cap() {
+    fn multiple_public_expansions_retain_large_labels_under_the_storage_cap() {
         use crate::{timed_hand_models::every, timed_world};
 
+        let given = format!("given{}", "g".repeat(8_192));
+        let free = format!("free{}", "f".repeat(8_192));
         let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
             &["x"],
-            &[("given", &["phase", "x"]), ("free", &["phase", "x"])],
+            &[(&given, &["phase", "x"]), (&free, &["phase", "x"])],
         ))
         .expect("the concrete timed package");
-        // A singleton argument has one admitted value, irrespective of its
-        // representation size. It is absent from post-state keys and remains
-        // present in each operation's live schedule label.
-        let digits = "7".repeat(16_384);
+        // The singleton argument stays typed in every label. Long concrete
+        // operation identities make retained labels dominate state keys.
         let mut tag = document["types"][0].clone();
         tag["identity"] = json!(timed_world::ident("Tag"));
         tag["displayName"] = json!("Tag");
         for (at, keyword) in ["min", "max"].iter().enumerate() {
             tag["constraints"][at]["identity"] =
                 json!(timed_world::ident(&format!("Tag/{keyword}")));
-            tag["constraints"][at]["operands"]["value"] = json!(digits);
+            tag["constraints"][at]["operands"]["value"] = json!("7");
         }
         for operation in document["types"][1]["operations"]
             .as_array_mut()
@@ -1436,11 +1436,11 @@ mod tests {
             &serde_json::to_vec(&document).expect("package bytes"),
             crate::timed_hand_models::PROFILES,
             &format!("{}\n\
-                pre Given using v on M::Call::given {{ self.phase < 3 }}\n\
-                post GivenNext using v on M::Call::given {{ self.phase = pre(self.phase) + 1 and self.x = 0 ms }}\n\
-                delay M::Call::given ~ discrete {{ 1 ms: 1 }};\n\
-                pre Free using v on M::Call::free {{ self.phase < 3 }}\n\
-                post FreeNext using v on M::Call::free {{ self.phase = pre(self.phase) + 1 and self.x = 0 ms }}\n\
+                pre Given using v on M::Call::{given} {{ self.phase < 3 }}\n\
+                post GivenNext using v on M::Call::{given} {{ self.phase = pre(self.phase) + 1 and self.x = 0 ms }}\n\
+                delay M::Call::{given} ~ discrete {{ 1 ms: 1 }};\n\
+                pre Free using v on M::Call::{free} {{ self.phase < 3 }}\n\
+                post FreeNext using v on M::Call::{free} {{ self.phase = pre(self.phase) + 1 and self.x = 0 ms }}\n\
                 time invariant Waiting when {{ self.phase < 3 }} {{ self.x <= 1 ms }}\n\
                 {claim_text}", timed_world::DENSE),
         );
@@ -1461,6 +1461,9 @@ mod tests {
         );
         let scale =
             certificate_scale(&system, &timed, claim, TimedProbabilityRoute::Region).expect("LCD");
+        let delays = super::super::super::super::admission::delays_of(&system, claim)
+            .expect("the admitted delay families");
+        assert_eq!(delays, DelayClass::Mixed);
         let run = |storage_bytes| {
             let limits = ProbabilityDocumentLimits {
                 storage_bytes,
@@ -1478,7 +1481,7 @@ mod tests {
                     .map(|b| b.reference),
                 scale,
                 route: TimedProbabilityRoute::Region,
-                delays: DelayClass::Mixed,
+                delays,
                 caps: place_caps(&timed, scale).expect("caps"),
                 window: 4 * scale,
                 threshold: 3 * scale,
