@@ -1591,7 +1591,7 @@ fn nested_window_with_horizon_110_reads_its_closed_end() {
 /// at 110 ms belongs to the inner closed window, whereas the fall at 111 ms
 /// does not. Each phase has one enabled given identity, so both values and
 /// the refutation masses are deterministic.
-#[trace("FR-204-AC-21", "FR-921-AC-5", "FR-196-AC-19")]
+#[trace("FR-204-AC-21", "FR-921-AC-5")]
 #[test]
 fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
     for (fall_ms, holds) in [(11, true), (10, false)] {
