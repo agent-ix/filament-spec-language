@@ -10,6 +10,9 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 use xtask::qualify::{self, QualifyInputs};
 
+#[path = "common/qualification_corpus.rs"]
+mod qualification_corpus;
+
 fn fspec_dir() -> TempDir {
     xtask::published_fspec::directory("proposals/")
 }
@@ -25,37 +28,7 @@ fn inputs<'a>() -> (TempDir, QualifyInputs<'a>) {
     let fixtures = fspec
         .path()
         .join("proposals/conformance-corpus-v1/fixtures");
-    let corpus_path = fixtures.join("complete-v1.json");
-    let mut corpus: Value =
-        serde_json::from_slice(&std::fs::read(&corpus_path).expect("the published corpus fixture"))
-            .expect("the published corpus is JSON");
-
-    // These gate tests exercise their injected matrix and parity behavior over
-    // the formatter case. Keep that fixture stable as the published corpus
-    // grows, and do not retain recorded results for vectors removed here.
-    let formatter = corpus["vectors"]
-        .as_array()
-        .expect("published vectors")
-        .iter()
-        .find(|vector| vector["id"] == "V1-TOOL-004-positive-format")
-        .expect("the pinned corpus has the formatter vector")
-        .clone();
-    let capability = corpus["coverage"]["primary"]
-        .as_array()
-        .expect("primary coverage rows")
-        .iter()
-        .find(|capability| capability["capability_id"] == "V1-TOOL-004")
-        .expect("the pinned corpus has formatter coverage")
-        .clone();
-    corpus["vectors"] = serde_json::json!([formatter]);
-    corpus["coverage"]["primary"] = serde_json::json!([capability]);
-    corpus["coverage"]["consumer_rollups"] = serde_json::json!([{
-        "consumer_type": "tool",
-        "capability_ids": ["V1-TOOL-004"]
-    }]);
-    corpus["coverage"]["criteria_rollups"] = serde_json::json!([]);
-    corpus["results"] = serde_json::json!([]);
-    write_corpus(fixtures.as_path(), &corpus);
+    qualification_corpus::retain_formatter_case(&fixtures);
 
     let inputs = QualifyInputs {
         fspec: fspec.path().to_path_buf(),
@@ -116,6 +89,7 @@ fn decimal_parity_fixture() -> TempDir {
 }
 
 /// Writes `document` as the canonical corpus document in `directory`.
+#[cfg(feature = "test-support")]
 fn write_corpus(directory: &Path, document: &Value) {
     std::fs::write(
         directory.join("complete-v1.json"),
