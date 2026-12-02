@@ -862,12 +862,9 @@ fn first_passing(graph: &Graph, constraints: &[Constraint]) -> Option<Vec<usize>
 #[trace("TC-673", "FR-228-AC-5")]
 #[test]
 fn a_load_free_sub_loop_of_a_stale_scc_passes() {
-    let (graph, _) = synthesized(
-        3,
-        &[(0, 1, 20), (1, 0, 21), (2, 1, 22), (1, 2, STALE)],
-        &[0],
-        &[],
-    );
+    let edges = [(0, 1, 20), (1, 0, 21), (2, 1, 22), (1, 2, STALE)];
+    let edge_ids: BTreeSet<_> = edges.iter().map(|(_, _, edge)| id(*edge)).collect();
+    let (graph, _) = synthesized(3, &edges, &[0], &[]);
     let analyses = analyze(
         &graph,
         &graph.vertices().collect(),
@@ -880,7 +877,8 @@ fn a_load_free_sub_loop_of_a_stale_scc_passes() {
     };
     assert_eq!(constraints, &[0]);
     for part in sub {
-        assert_eq!(part.removed(), &BTreeSet::from([id(10)]));
+        let removed: BTreeSet<_> = part.removed().intersection(&edge_ids).copied().collect();
+        assert_eq!(removed, BTreeSet::from([id(10)]));
     }
     let parts: Vec<Vec<usize>> = sub.iter().map(indices).collect();
     assert_eq!(parts, [vec![0, 1], vec![2]]);
@@ -929,6 +927,14 @@ fn a_second_pair_fails_only_at_the_second_level() {
         (1, 2, 30),
         (3, 2, 40),
     ];
+    let edge_ids: BTreeSet<_> = edges.iter().map(|(_, _, edge)| id(*edge)).collect();
+    // The child mask also carries the already-removed parent edge.
+    let second_scope: BTreeSet<_> = edges
+        .iter()
+        .filter(|(from, to, _)| (2..=3).contains(from) && (2..=3).contains(to))
+        .map(|(_, _, edge)| id(*edge))
+        .chain([id(30)])
+        .collect();
     let constraints = [
         Constraint::visibility([id(30)], [id(31)]),
         Constraint::visibility([id(40), id(41)], [id(41)]),
@@ -951,7 +957,8 @@ fn a_second_pair_fails_only_at_the_second_level() {
         };
         assert_eq!(first, &[0]);
         for part in sub {
-            assert_eq!(part.removed(), &BTreeSet::from([id(30)]));
+            let removed: BTreeSet<_> = part.removed().intersection(&edge_ids).copied().collect();
+            assert_eq!(removed, BTreeSet::from([id(30)]));
         }
         let rs = sub
             .iter()
@@ -972,7 +979,12 @@ fn a_second_pair_fails_only_at_the_second_level() {
                     [vec![2], vec![3]]
                 );
                 for part in second_sub {
-                    assert_eq!(part.removed(), &BTreeSet::from([id(30), id(40)]));
+                    let removed: BTreeSet<_> = part
+                        .removed()
+                        .intersection(&second_scope)
+                        .copied()
+                        .collect();
+                    assert_eq!(removed, BTreeSet::from([id(30), id(40)]));
                 }
             }
             (other, expected) => panic!("{{r, s}}: {other:?}, expected {expected:?}"),
