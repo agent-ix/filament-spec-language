@@ -116,8 +116,8 @@ pub(in super::super) fn eligible(
         )
 }
 
-impl Context<'_, '_, '_> {
-    fn query(&self) -> Result<&Query<'_>, Error> {
+impl<'a, 'm, 's> Context<'a, 'm, 's> {
+    fn query(&self) -> Result<&Query<'a>, Error> {
         self.query.as_ref().ok_or(Error::Unsupported)
     }
 

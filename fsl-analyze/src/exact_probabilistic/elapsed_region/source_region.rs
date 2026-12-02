@@ -47,15 +47,16 @@ impl SourceGraph {
         let Some(clocks) = coarsen(region, &source_grid.caps, divisor, admission)? else {
             return Ok(None);
         };
+        let cancel = admission.cancel();
         for (at, expected) in self.clock_identities.iter().enumerate() {
-            let actual = admission
-                .encode_identity(
-                    &LegacyClockIdentity { timed, at },
-                    IdentityLimits::default(),
-                )
-                .map_err(|error| {
-                    super::super::source_admission_refusal(admission.refusal(error))
-                })?;
+            let actual = RegionClock::identity_from_timed_with_budget(
+                timed,
+                at,
+                IdentityLimits::default(),
+                admission,
+                cancel,
+            )
+            .map_err(|error| super::super::source_admission_refusal(admission.refusal(error)))?;
             admission
                 .work(
                     u64::try_from(actual.len().min(expected.len()))
@@ -71,7 +72,6 @@ impl SourceGraph {
                 return Ok(None);
             }
         }
-        let cancel = admission.cancel();
         let model_bytes = timed
             .system()
             .state_key_bytes_with_budget(model, IdentityLimits::default(), admission, cancel)

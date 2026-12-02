@@ -16,8 +16,10 @@ pub(super) fn derive(
     budget: &mut Budget<'_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     if timed.carries_clocks()
-        || timed::admission::delays_of(timed.system(), original)?
-            != fsl_eval::simulation::model::DelayClass::Free
+        || crate::probability_certificate::document::timed::admission::delays_of(
+            timed.system(),
+            original,
+        )? != fsl_eval::simulation::model::DelayClass::Free
     {
         return Ok(BTreeSet::new());
     }

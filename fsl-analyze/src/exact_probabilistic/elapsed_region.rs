@@ -131,44 +131,6 @@ fn project(key: &ProbKey) -> Result<SourceKey, ProductRefusal> {
     .map_err(|_| fault("elapsed-source-projection"))
 }
 
-/// Borrowed ordinary clock metadata; the model and reference owners emit the
-/// same declaring-type/field/receiver triple as the existing source walk.
-struct LegacyClockIdentity<'b, 's, 'm> {
-    timed: &'b TimedSystem<'s, 'm>,
-    at: usize,
-}
-
-impl Encode for LegacyClockIdentity<'_, '_, '_> {
-    #[implements("FR-196-AC-6", "FR-204-AC-45")]
-    fn encode_into<S: Sink + ?Sized>(
-        &self,
-        writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
-        let malformed =
-            || quire_canonical::Error::Serialize("original source clock identity".into());
-        let place = self.timed.places().get(self.at).ok_or_else(malformed)?;
-        let field = self
-            .timed
-            .model()
-            .clock(place.clock())
-            .ok_or_else(malformed)?;
-        let owner = field.owner();
-        let original = owner.original();
-        let declaring = fsl_semantics::model::key::ModelNodeIdentity::new(
-            original.package(),
-            "model",
-            "object_type",
-            original.node(),
-        )
-        .map_err(|_| malformed())?;
-        writer.begin_array()?;
-        declaring.encode_into(writer)?;
-        writer.string(field.name())?;
-        fsl_eval::simulation::model::encode_reference(place.object(), writer)?;
-        writer.end_array()
-    }
-}
-
 fn source_part<'a>(node: NodeRef<'a>, at: usize) -> Result<NodeRef<'a>, quire_canonical::Error> {
     match node.node() {
         Node::Array(parts) => parts.clone().nth(at),
@@ -780,11 +742,15 @@ impl SourceGraph {
                 .map_err(|_| Builder::admission_denied(&mut admission))?;
             source_clock_identities.reserve_exact(caps.len());
             for at in 0..caps.len() {
-                let identity = LegacyClockIdentity { timed: &timed, at };
                 source_clock_identities.push(
-                    admission
-                        .encode_identity(&identity, IdentityLimits::default())
-                        .map_err(|error| Builder::admission_error(admission.refusal(error)))?,
+                    fsl_replay::RegionClock::identity_from_timed_with_budget(
+                        &timed,
+                        at,
+                        IdentityLimits::default(),
+                        &mut admission,
+                        cancel,
+                    )
+                    .map_err(|error| Builder::admission_error(admission.refusal(error)))?,
                 );
             }
             // The ordinary source identity has no collection-slot component.
