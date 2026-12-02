@@ -9,7 +9,7 @@
 //! `["workload-resolve",schedule,delay]` and
 //! `["free-delays",[[given,free],...]]`, written and read as RFC 8785 JCS
 //! octets through `quire-canonical`. Parsing is syntactic only: it checks the
-//! octets, the tag, the members, the decimal delays and the schedule order
+//! octets, the tag, the members, the decimal delays or class deltas and the schedule order
 //! inside each row, and names schedules by their canonical bytes. Whether a
 //! body is an enabled choice at a state is the checker's: [`FreeDelaysRace`]
 //! admits a `FreeDelays` body against the race the checker rederived, and
@@ -32,15 +32,16 @@ const LIMITS: Limits = Limits::new(u64::MAX);
 const PRODUCT_KEY_TAG: &str = "filament.probability-product-key/v1";
 
 /// One row of a `FreeDelays` action (FR-196): a drawn given-delay vector and
-/// the scheduler's delay for every free racing identity after that draw, in
-/// digital units.
+/// the scheduler's delay for every free racing identity after that draw.
+/// Given delays count the route's LCD units; free entries name ticks on the
+/// digital route and classes on the region route.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeDelayRow {
     /// Each racing identity whose delay a `discrete` distribution gives, with
     /// its drawn delay.
     pub given: Vec<(ScheduledIdentity, u64)>,
-    /// Each racing identity whose delay no distribution gives, with the delay
-    /// the scheduler chooses for it.
+    /// Each racing identity whose delay no distribution gives, with the
+    /// route-specific delay the scheduler chooses for it.
     pub free: Vec<(ScheduledIdentity, FreeDelay)>,
 }
 
