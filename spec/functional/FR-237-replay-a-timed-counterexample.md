@@ -87,8 +87,11 @@ refutation.
   `WitnessEnvelope<CounterexampleDocument>` whose payload is the FSpec
   FR-364 counterexample JSON value.
 - For a non-local time-lock: the request's exploration limits.
-- For a task-derived model trace: FR-249's checked task product and FSpec
-  FR-364's derived-step identities.
+- For a task-derived model trace: the checked package, native schedulability
+  claim occurrence, subject binding and clock bound, together with FSpec
+  FR-364's derived-step identities. Replay derives the selected task set,
+  release model and scheduling policy from that claim and rebuilds its own
+  task product; a producer-built task product is not evidence (FR-1051).
 
 ## Outputs
 
