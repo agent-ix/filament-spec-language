@@ -220,7 +220,7 @@ pub(crate) fn check_forms(
                         .next()
                         .unwrap_or(&form.grammar.name)
         });
-        let grammar = if let Some(hybrid) = hybrid {
+        let grammar = if hybrid.is_some() {
             ValueType::String
         } else {
             let Some(grammar) = named_type(
