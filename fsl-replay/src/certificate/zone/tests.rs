@@ -534,9 +534,7 @@ fn down_and_minus_agree_with_point_membership() {
 #[trace("FR-204-AC-45")]
 #[test]
 fn checker_zone_copy_preserves_actual_limb_storage_and_spent_prefix() {
-    use crate::probability_certificate::document::{
-        ProbabilityDocumentError, ProbabilityDocumentLimit,
-    };
+    use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit};
     let cancel = filament_exact::Cancel::new();
     let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
         .with_cancel(cancel.clone());
