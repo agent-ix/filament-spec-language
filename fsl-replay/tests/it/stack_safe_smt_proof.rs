@@ -12,17 +12,17 @@ use filament_exact::Cancel;
 use fsl_replay::{check_refinement_smt_proof, CertificateCheckLimits, SmtProofCheck};
 use ix_trace_rs::trace;
 
-
 use crate::refinement_fixture::{cas_refines_counter, World};
 use crate::refinement_proofs::{certificate, smt_request, with_request};
 
-/// The depth is 150, the smallest measured to overflow the old body, not
-/// 100,000. With `alethe.rs` as it was before QSL-3859 step 2 (c71bcca594^),
-/// run alone on a 512 KiB stack: 100 levels verify; 125, 150 and 200
-/// overflow (SIGABRT); past 512 the old reader refuses the text `Malformed`.
-/// On current code the same test at 100,000 levels verifies in 1.5 s with a
-/// peak RSS of 195 MB.
-const DEPTH: usize = 150;
+/// The depth is 100,000 (FR-356-AC-5). On current code the test, run alone,
+/// verifies in 1.1 s with a peak RSS of 202 MB. With
+/// `alethe.rs` as it was before QSL-3859 step 2 (c71bcca594^), run alone on a
+/// 512 KiB stack: 100 levels verify; 125, 150 and 200 overflow (SIGABRT), so
+/// the old body fails at depths far below this one; at 100,000 levels the old
+/// reader refuses the text `Malformed` (past 512 levels), a limit outcome
+/// there, so this depth is not run against the old code.
+const DEPTH: usize = 100_000;
 
 #[trace("FR-356-AC-5", "TC-902")]
 #[test]
@@ -55,5 +55,8 @@ fn stack_safe_smt_proof_deep() {
         .expect("the thread starts")
         .join()
         .expect("no overflow or panic on a 512 KiB stack");
-    assert_eq!(checked, format!("{:?}", Ok::<_, ()>(SmtProofCheck::Verified)));
+    assert_eq!(
+        checked,
+        format!("{:?}", Ok::<_, ()>(SmtProofCheck::Verified))
+    );
 }

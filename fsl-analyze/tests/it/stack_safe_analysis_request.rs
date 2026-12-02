@@ -5,7 +5,7 @@
 //!
 //! Public entry: `fsl_analyze::analyze::analyze` over the checked package of
 //! a hybrid unit that imports a chain of libraries `chain0 <- chain1 <- ... <-
-//! chain1499` (each linked with `CheckedPackage::link_with` over the one
+//! chain999` (each linked with `CheckedPackage::link_with` over the one
 //! before it), with an `Engine::hybrid_process` engine whose exchange records
 //! the request frame the closure feeds. The command adapter cannot carry this
 //! chain: a `native-analyze/1` request selects at most 64 files, so its
@@ -144,7 +144,7 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 /// FR-356-AC-9: the closure of a 1,000-link chain reaches the exchange frame
 /// on a 512 KiB stack, every link named in it.
-#[trace("FR-356-AC-9", "FR-640-AC-17", "TC-902")]
+#[trace("FR-356-AC-9", "TC-902")]
 #[test]
 fn stack_safe_analysis_request_deep() {
     let frames = Arc::new(Mutex::new(Vec::new()));

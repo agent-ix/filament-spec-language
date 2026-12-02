@@ -38,7 +38,12 @@ fn deep_filter() -> String {
 
 /// The world of `unit_body` over `document`, checked under limits raised to
 /// fit a [`DEPTH`]-deep clause, on the calling thread.
-pub(super) fn deep_world(document: Vec<u8>, unit_body: &str, objects: Json, levels: usize) -> World {
+pub(super) fn deep_world(
+    document: Vec<u8>,
+    unit_body: &str,
+    objects: Json,
+    levels: usize,
+) -> World {
     let packages = package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -190,7 +195,10 @@ fn generated_write(state: &mut u64, levels: usize) -> String {
     };
     (0..levels).fold(leaf, |inner, level| match pick(state, 3) {
         0 | 1 => format!("map(e{level} in {inner}: e{level})"),
-        _ => format!("filter(e{level} in {inner}: e{level}.n > {})", pick(state, 3)),
+        _ => format!(
+            "filter(e{level} in {inner}: e{level}.n > {})",
+            pick(state, 3)
+        ),
     })
 }
 

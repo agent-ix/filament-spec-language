@@ -25,10 +25,11 @@ use crate::stack_safe_support::on_small_stack;
 /// that still overflows the pre-fix stack). Measured on the parent of the
 /// change that made the walk iterative (dff62e109d^), run alone: 50 levels
 /// pass, 100, 150, 250, 500 and 1,000 overflow the 512 KiB stack (SIGABRT).
-/// On current code the run refuses with `resource_exhausted` below about
-/// 350 levels (the package is not admitted under the default limits: a limit
-/// outcome, not a pass), so 400 is the smallest depth that both overflows the
-/// parent and reaches the walk here. Peak RSS alone: 166 MB, 0.8 s. At 10,000
+/// On current code some depths below about 350 levels end in a
+/// `resource_exhausted` refusal, a limit outcome that does not reach the
+/// walk; the cause of that refusal was not investigated. 400 is the
+/// shallowest depth measured to overflow the parent and to return the
+/// classification asserted here. Peak RSS alone: 166 MB, 0.8 s. At 10,000
 /// levels the run exceeds 14 GiB.
 const DEPTH: usize = 400;
 

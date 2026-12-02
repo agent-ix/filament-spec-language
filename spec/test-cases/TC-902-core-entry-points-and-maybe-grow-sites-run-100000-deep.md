@@ -42,9 +42,11 @@ Run steps 1, 3, 4, 6 and the deep half of step 7 on a thread spawned with a
    statistical window, the operation-contract simulation, the zone-check
    liveness numbering and the SMT certificate checker), run a deep input shaped to
    each recursion edge reachable from its public entry point, under limits
-   raised to fit, at the depth Behavior 10 states for it (100,000 for the first four); a route whose test states a lower depth and
+   raised to fit, at the depth Behavior 10 states for it (100,000 for all but the analysis request, the statistical window, the operation-contract simulation and the zone-check liveness numbering); a route whose test states a lower depth and
    the super-linear cost that sets it runs that depth, which the same test
-   overflows on the parent commit of the change that made the walk iterative.
+   overflows on the parent commit of the change that made the walk iterative
+   (or, where the test says so, on current code with the recursive bodies
+   swapped back in).
 7. For each walk of FR-356 Behavior 11 (in `fsl-eval`, `fsl-analyze` and
    `fsl-semantics`), compare it with the recursive body it replaced, kept as
    a test oracle, on generated inputs; then run it over an input 100,000

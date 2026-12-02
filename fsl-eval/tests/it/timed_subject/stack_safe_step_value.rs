@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-356-AC-9/AC-11 (TC-902), E18: `hyper::step_value::decode` reads the
+//! FR-356-AC-11 (TC-902), E18: `hyper::step_value::decode` reads the
 //! canonical text of a step argument whose declared type is `Option`
 //! layered over a scalar, one layer at a time, and its guard
 //! `decodable_argument` follows the same layers.
@@ -11,24 +11,23 @@
 //! type whose `inner` is an `option` type (directly or through an alias),
 //! and `optional` presence on a parameter whose type is an `option` type,
 //! are both refused at intake. So the deepest argument type a public entry
-//! can supply is `Option<Scalar>`, one layer, and the walks' deep
-//! behaviour is tested where it can be reached: `decodable_argument`
-//! (`stack_safe_decodable_argument_deep`, 100,000 layers on 512 KiB) and
-//! `decode` (`decoding_matches_the_recursive_body`) in their modules.
-//!
-//! E15, `Machine::reads_witnessed`, has the same bound. It looks through
-//! `value(..)` layers for an `Attribute` whose read FR-106 check 6.5
-//! witnessed out of range, and it is asked only about an integer operand
-//! its static type does not admit, which only such a read supplies. Each
-//! `value(..)` layer unwraps one `Option`, so the chain is as deep as the
-//! `Option` nesting of the attribute's declared type: at most one. It has
-//! no public route past one layer.
-//!
-//! The test below pins that argument: the same operation declaring its
+//! can supply is `Option<Scalar>`, one layer. The test below pins that
+//! argument for operation parameters: the same operation declaring its
 //! parameter as `Option<Integer>` is admitted, and each spelling of an
-//! `Option<Option<Integer>>` parameter is refused.
+//! `Option<Option<Integer>>` parameter is refused at intake with the
+//! `INVALID_OPTION_INNER` or `INVALID_OPTION_PRESENCE` rule of the IR.
+//!
+//! Where they are tested: the guard `decodable_argument` in fsl-semantics
+//! (`stack_safe_decodable_argument_deep`, 100,000 layers on 512 KiB, a unit
+//! test of the guard, not a public entry); `decode` only by
+//! `decoding_matches_the_recursive_body` in `hyper/step_value.rs`, an oracle
+//! comparison at depths below 40 on the default stack, not a deep test.
+//! `Machine::reads_witnessed` (E15) has no test here. `decode` and
+//! `reads_witnessed` are tracked by QSL-4047.
 
 use super::*;
+use fsl_foundation::diagnostic::Code;
+use fsl_semantics::model::intake::UnitIntakeCause;
 
 /// The document of [`rpc_document`] with `send` taking one parameter `x`:
 /// `param_type` names its type, `presence` its presence, and `types` are
@@ -63,10 +62,12 @@ fn option_type(suffix: &str, inner: &str) -> Json {
 
 /// An alias type node named `suffix` for `target`.
 fn alias_type(suffix: &str, target: &str) -> Json {
-    wire_type(&ident(suffix), "alias", json!({"target": target}))
+    let mut node = wire_type(&ident(suffix), "alias", json!({"target": target}));
+    node["kind"] = json!("alias");
+    node
 }
 
-/// FR-356-AC-9 (E18): the argument types a public entry reaches have one
+/// FR-356-AC-11 (E18): the argument types a public entry reaches have one
 /// `Option` layer.
 #[trace("TC-902")]
 #[test]
@@ -98,41 +99,60 @@ fn stack_safe_step_value_has_no_public_route_past_one_layer() {
         )
         .err()
     };
+    // The refusal is the `malformed-declaration` of `InvalidModelBinding`, and
+    // its detail names the IR rule that refused, so a fixture the schema
+    // refuses for another reason does not pass.
+    let assert_refused_by = |spelling: &str, document: Vec<u8>, rule: &str| {
+        let refusal = refused(document).unwrap_or_else(|| panic!("{spelling} is refused"));
+        assert_eq!(
+            refusal.cause.code(),
+            Code::InvalidModelBinding,
+            "{spelling}"
+        );
+        assert_eq!(
+            refusal.cause.cause(),
+            Some("malformed-declaration"),
+            "{spelling}"
+        );
+        let UnitIntakeCause::Refused(refusals) = &refusal.cause else {
+            panic!("{spelling}: a refusal, not a limit");
+        };
+        assert!(
+            refusals[0].detail.contains(rule),
+            "{spelling} is refused by {rule}: {}",
+            refusals[0].detail
+        );
+    };
     assert!(
         refused(admitted).is_none(),
         "a parameter of one Option layer is admitted"
     );
     // Refused: the same, one layer deeper, spelled each way a document can.
-    let spellings = [
-        (
-            "an option of an option",
-            document_with_parameter(
-                &ident("Two"),
-                "required",
-                vec![one.clone(), option_type("Two", &ident("One"))],
-            ),
+    assert_refused_by(
+        "an option of an option",
+        document_with_parameter(
+            &ident("Two"),
+            "required",
+            vec![one.clone(), option_type("Two", &ident("One"))],
         ),
-        (
-            "an option of an alias of an option",
-            document_with_parameter(
-                &ident("Two"),
-                "required",
-                vec![
-                    one.clone(),
-                    alias_type("Alias", &ident("One")),
-                    option_type("Two", &ident("Alias")),
-                ],
-            ),
+        "INVALID_OPTION_INNER",
+    );
+    assert_refused_by(
+        "an option of an alias of an option",
+        document_with_parameter(
+            &ident("Two"),
+            "required",
+            vec![
+                one.clone(),
+                alias_type("Alias", &ident("One")),
+                option_type("Two", &ident("Alias")),
+            ],
         ),
-        (
-            "optional presence over an option",
-            document_with_parameter(&ident("One"), "optional", vec![one.clone()]),
-        ),
-    ];
-    for (spelling, document) in spellings {
-        assert!(
-            refused(document).is_some(),
-            "{spelling} is refused at intake"
-        );
-    }
+        "INVALID_OPTION_INNER",
+    );
+    assert_refused_by(
+        "optional presence over an option",
+        document_with_parameter(&ident("One"), "optional", vec![one.clone()]),
+        "INVALID_OPTION_PRESENCE",
+    );
 }

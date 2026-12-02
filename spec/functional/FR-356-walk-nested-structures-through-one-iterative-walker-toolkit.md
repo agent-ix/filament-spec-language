@@ -88,48 +88,51 @@ a hand-written stack in each walk.
     routes take a deep input that the checker produces and run 100,000 deep:
     monitor generation (`spec_from_plan`), the exact finite-horizon decision
     (`decide_bounded_event`), the recording check (`assess_recording`) and
-    the statistical idle-clock route (`monotone`). Five routes run at a lower
-    depth that their test states with the cost that sets it, each past what
-    the recursive code survives on the same stack:
+    the statistical idle-clock route (`monotone`). The certificate checker
+    half of AC-5 also runs 100,000 deep, through
+    `check_refinement_smt_proof` (`stack_safe_smt_proof_deep`): the recursive
+    Alethe body overflows at 125, 150 and 200 levels and passes at 100, and
+    the recursive reader refuses at 512 levels as Malformed, so the old code
+    is not run at 100,000. Four routes run at a lower depth that their test
+    states with the cost that sets it, each past what the recursive code
+    survives on the same stack:
     - the analysis request, `stack_safe_analysis_request_deep`: 1,000 links
       through `fsl_analyze::analyze::analyze` with a hybrid process exchange;
       building the chain costs quadratic work, and the recursive code
-      overflowed at 1,500 links in
+      overflowed at 1,500 and at 1,000 links in
       `fsl_package::emit::collect_dependency_model_selections`;
     - the statistical window, `stack_safe_window_deep`: depth 200 through
       `check_statistical`; reading the formula costs super-linear work (a
-      100,000-deep run took over 9 minutes), and with the recursive bodies
-      swapped in the run overflows at 60 to 2,000 levels and passes at 20;
+      100,000-deep run took over 9 minutes); the overflow evidence is not
+      from the parent commit but from current code with the recursive
+      bodies swapped in, which overflows at 60 to 2,000 levels and passes at
+      20;
     - the operation-contract simulation,
       `stack_safe_operation_contract_deep`: depth 400 through
       `fsl_command::command::analyze_with_providers`; memory grows
       super-linearly in the whole run (10,000 levels ran out of memory at
-      14 GiB), the parent overflows at 100 to 1,000 levels and passes at 50,
-      and below about 350 levels the run on current code ends in a limit
-      outcome;
+      14 GiB), and the parent overflows at 100 to 1,000 levels and passes at
+      50. On current code some depths below about 350 levels end in a
+      `resource_exhausted` refusal, a limit outcome that does not reach the
+      walk; the cause of that refusal was not investigated, and 400 is the
+      shallowest depth measured to overflow the parent and to return the
+      classification the test asserts;
     - zone-check liveness fairness numbering (`numbered`, `lacks_only`),
       `stack_safe_zone_live_deep`: 200 strong-fairness levels through
       `zone_search::claim`, certificate nesting 201; cost grows about cubic
-      in the levels, and the recursive bodies overflow at 175, 200 and 300
-      levels and pass at 100 to 150;
-    - the certificate checker half of AC-5, `stack_safe_smt_proof_deep`:
-      150 levels through `check_refinement_smt_proof`; the recursive Alethe
-      body overflows at 125, 150 and 200 levels and passes at 100, and the
-      recursive reader refuses at 512 levels as Malformed, so a deeper input
-      is a limit outcome there.
+      in the levels, and the overflow evidence is not from the parent
+      commit but from current code with the recursive bodies swapped in,
+      which overflow at 175, 200 and 300 levels and pass at 100 to 150.
 
     A route whose cost is super-linear in a dependency of the walk or in the
     route's own algorithm MAY use a lower depth that the test states together
     with where that cost lies, if that depth overflows the same stack on the
-    parent commit of the change that made the walk iterative. Each test
-    returns its result after its walk has descended the whole input. Five
-    walks have no public route that reaches them at a depth that matters, and
-    run on the toolkit with in-module oracle and deep tests on a 512 KiB
-    stack instead:
-    - `reads_witnessed` and `step_value::decode` with `decodable_argument`:
-      no public route reaches them past one `Option` layer, since documents
-      cannot nest `Option` types and three spellings are refused at
-      `admit_unit`;
+    parent commit of the change that made the walk iterative, or, where the
+    test says so, on current code with the recursive bodies swapped back in.
+    Each test returns its result after its walk has descended the whole
+    input. Four walks have no public route that reaches them at a depth that
+    matters, and run on the toolkit with in-module tests on a 512 KiB stack
+    instead:
     - the zone check's `RegionWalk::regions`: its depth is two diagonals per
       pair of tasks' deadline clocks, the recursive body overflows at 250 to
       300 diagonals (about 1.9 KiB per frame), which needs 9 or more tasks,
@@ -142,16 +145,21 @@ a hand-written stack in each walk.
       N! orderings;
     - the liveness components in `model_check/liveness/component.rs`: cost
       grows about N^3 in the fair operations, and with the pre-iterative code
-      swapped in no depth up to 1,200 overflowed (1,200 took 355 s);
-    - the call-site half of AC-6: `maybe_grow` has no call site outside
-      `fsl-walk-grow`, so there is none to test.
+      swapped in no depth up to 1,200 overflowed (1,200 took 355 s).
+
+    The call-site half of AC-6 is not a walk and has nothing to test:
+    `maybe_grow` has no call site outside `fsl-walk-grow`.
 
     Still without a public-entry deep test, tracked by QSL-4047 and joining
     this behavior when its test lands: the reads `navigated` and `located`
     and the `post_targets` walk with its guard `always_defined` in `fsl-eval`
     (fixtures built through `TimedSystem::steps` hang at every depth, for a
-    cause not yet identified), and AC-5's prove path proper and the closure,
-    component, zone and hybrid certificate checkers.
+    cause not yet identified); `reads_witnessed` and `step_value::decode`
+    with `decodable_argument` (no public route past one `Option` layer, since
+    documents cannot nest `Option` types and three spellings are refused at
+    `admit_unit`; the walks have no 512 KiB deep test of their own and
+    `reads_witnessed` has no oracle yet); and AC-5's prove path proper and
+    the closure, component, zone and hybrid certificate checkers.
 11. **Converted walks keep their behaviour.** A walk of `fsl-eval`,
     `fsl-analyze` or `fsl-semantics` over an input-sized structure that runs
     on `fsl_foundation::walk`, an explicit heap stack or a loop in place of
@@ -161,21 +169,21 @@ a hand-written stack in each walk.
     SHALL run on a thread with a 512 KiB stack over an input 100,000 deep,
     or as deep as the walk's own super-linear work allows where its test
     states that work. The fsl-eval walks named after the acceptance
-    criteria (`located`, `navigated` and `post_targets`) join this item when
-    their tests land.
+    criteria (`located`, `navigated`, `post_targets`, `reads_witnessed` and
+    `step_value::decode`) join this item when their tests land.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-356-AC-1 | arch-lint's direction check admits an IR, RT or CG edge to `filament-walk`, sourced from `agent-ix/filament-walk`, and refuses one to any `fsl-*` crate other than CG's normal edges to `fsl-replay` and `fsl-package` (FB-05). The crate's own `no_std` build, features and dependency tree are AC-1 of `agent-ix/filament-walk` FR-356. | Test (`tools/arch-lint`: `tc_arch_lint_metadata_009`, `tc_arch_lint_direction_004`) |
-| FR-356-AC-5 | Each public entry point of the qualified core (the S0 to S4 checker, the prove path and the certificate checkers) has a test that runs a 100,000-deep input through it on a thread with a 512 KiB stack, under limits raised to fit, and returns its result. No crate in the core depends on `stacker` or on `fsl-walk-grow`, either in its own `cargo tree` or in the resolved workspace build, and arch-lint's direction check refuses a core crate's edge to `fsl-walk-grow`. The certificate checker half is tested through `check_refinement_smt_proof` at the 150 levels stated in Behavior 10; the prove path proper and the closure, component, zone and hybrid certificate checkers are not yet tested at 100,000 levels and stay a stated gap (QSL-4047). | Test (TC-902) |
+| FR-356-AC-5 | Each public entry point of the qualified core (the S0 to S4 checker, the prove path and the certificate checkers) has a test that runs a 100,000-deep input through it on a thread with a 512 KiB stack, under limits raised to fit, and returns its result. No crate in the core depends on `stacker` or on `fsl-walk-grow`, either in its own `cargo tree` or in the resolved workspace build, and arch-lint's direction check refuses a core crate's edge to `fsl-walk-grow`. The certificate checker half is tested through `check_refinement_smt_proof` at 100,000 levels (Behavior 10); the prove path proper and the closure, component, zone and hybrid certificate checkers are not yet tested at 100,000 levels and stay a stated gap (QSL-4047). | Test (TC-902) |
 | FR-356-AC-6 | `fsl-walk-grow`'s `maybe_grow` called on a 100,000-deep native recursion completes on a thread with a 512 KiB stack, and is a plain call of its closure under `cfg(kani)`. Each call site of `maybe_grow` outside the core has a test driving a 100,000-deep recursion through it on a thread with a 512 KiB stack (there is none today), and no code outside `maybe_grow` calls `stacker`. | Test (TC-902) |
 | FR-356-AC-7 | The deep-input fuzz target generates sources nested from 1 to 100,000 levels deep and drives each through the S1 parser and the S3 checker. A run of 10,000 inputs ends with every input returning a result or a stated limit outcome, and no panic, abort or stack overflow. | Test (TC-903) |
 | FR-356-AC-8 | `fsl_foundation::walk::drop_children` and `drop_owned` drop a value whose nesting is 1,000,000 deep, on a thread with a 512 KiB stack, and drop every nested value exactly once; `drop_owned` keeps a link another owner still holds. The type form of `fsl-forms` (children in a `Vec`) drops through `drop_children` at that depth on the same stack. The recursive owned types of `fsl-semantics` drop on the same stack at the depth their test states: `ConvexPart`, `QuantifiedFamily`, `PartDraft`, `Written`, `Known`, `HybridTerm` and `HybridFormula` at 100,000 levels; the other types (the cause enums, `StateGraphCause`, `CheckedPredicate`, `Statement`, `MemberTerm`, `ModelIndex` and `PopulationBinding`) at 1,000,000 levels. Each drops through `drop_children` (children by value, in a `Box` or in a `Vec`) or `drop_owned` (children in an `Arc`: `ModelIndex`), or, for the refusal cause enums, carries the `Edge<T>` edge whose `Drop` drains its payload from a heap stack. | Test (TC-902) |
-| FR-356-AC-9 | Each route FR-356 Behavior 10 lists has a test that runs a deep input through its public entry point on a thread with a 512 KiB stack, under limits raised to fit, and returns its result after its walk has descended the whole input, at the depth Behavior 10 states for it: 100,000 for monitor generation, the exact finite-horizon decision, the recording check and the statistical idle-clock route; 1,000 links for the analysis request, 200 for the statistical window, 400 for the operation-contract simulation, 200 strong-fairness levels for the zone-check liveness numbering and 150 for the SMT certificate checker. A route whose cost is super-linear in a dependency of the walk or in the route's own algorithm, and not in the walk this Block converts, may use a lower depth that the test states together with where that cost lies, provided the depth is past what the recursive code survives on the same stack: the test, run on the parent commit of the change that made the walk iterative, overflows that stack at that depth. A limit outcome is not a pass. | Test (TC-902) |
+| FR-356-AC-9 | Each route FR-356 Behavior 10 lists has a test that runs a deep input through its public entry point on a thread with a 512 KiB stack, under limits raised to fit, and returns its result after its walk has descended the whole input, at the depth Behavior 10 states for it: 100,000 for monitor generation, the exact finite-horizon decision, the recording check, the statistical idle-clock route and the SMT certificate checker (AC-5's certificate half); 1,000 links for the analysis request, 200 for the statistical window, 400 for the operation-contract simulation and 200 strong-fairness levels for the zone-check liveness numbering. A route whose cost is super-linear in a dependency of the walk or in the route's own algorithm, and not in the walk this Block converts, may use a lower depth that the test states together with where that cost lies, provided the depth is past what the recursive code survives on the same stack: the test, run on the parent commit of the change that made the walk iterative, overflows that stack at that depth, or, where the test states it, the same test on current code with the recursive bodies swapped back in does (the statistical window and the zone-check liveness numbering). A limit outcome is not a pass. | Test (TC-902) |
 | FR-356-AC-10 | A walk in `fsl-command`, `fsl-string-edge`, `tools/arch-lint` or `xtask` over a JSON value, a checked term, a formula or TL node arena, a refusal chain, a Rust syntax tree built directly, a token stream, a module, alias or re-export graph, or a directory tree runs on `filament-walk` (or, for a linear chain, a loop with no pending list). On a thread with a 512 KiB stack, a 100,000-deep input (2,000 levels for module-file trees) returns the expected value TC-3246 states for it. A directory tree, as deep as its path allows (its level count derived from the host's `PATH_MAX`, 1,024 bytes on macOS, iOS and the BSDs and 4,096 elsewhere, less the temporary directory's measured length and a 64-byte margin; fewer than 300 levels fails the test), returns its expected value on a stack of 42 bytes per level, rounded up to 16 KiB and at most 64 KiB. Out of scope: syn's own recursion (its parser, the `syn::visit` default traversal and its derived `Drop`, `Clone` and `Debug`). The shared walks keep the behaviour of the copies they replace: the directory walk lists files in path order, lists a symbolic link without following it and names a path it cannot read; the meta-list split reads exactly the members syn's `parse_terminated` reads and fails where it fails; and a module walk refuses a `#[path]` cycle at the declaration that closes it, naming that file. | Test (TC-3246, TC-3247) |
-| FR-356-AC-11 | Each walk of FR-356 Behavior 11, except the three fsl-eval walks named after this table, has a test that compares it on generated inputs with the recursive body it replaced, kept as a test oracle: the same result, the same refusal and the same order of the side effects the walk makes. Each also has a test that runs it on a thread with a 512 KiB stack over an input 100,000 deep, or at a lower depth that the test states together with the super-linear cost that sets it, and returns its result. | Test (TC-902) |
+| FR-356-AC-11 | Each walk of FR-356 Behavior 11, except the five fsl-eval walks named after this table, has a test that compares it on generated inputs with the recursive body it replaced, kept as a test oracle: the same result, the same refusal and the same order of the side effects the walk makes. Each also has a test that runs it on a thread with a 512 KiB stack over an input 100,000 deep, or at a lower depth that the test states together with the super-linear cost that sets it, and returns its result. | Test (TC-902) |
 
 Until ADR-030 slice 1 deletes the S2 forms and S3 checker depth caps, a
 fuzz input nested deeper than either cap ends in that cap's limit outcome,
@@ -185,16 +193,17 @@ closure, component, zone and hybrid certificate checkers are not tested at
 onto the toolkit and is tracked by QSL-4047. The call-site half of AC-6 is
 vacuous, since `maybe_grow` has no call site outside `fsl-walk-grow`.
 
-Three fsl-eval walks stay out of AC-11, each tracked by QSL-4047: the reads
-`located` and `navigated`, and the `post_targets` walk with its guard
-`always_defined`. They have no public-entry deep test yet: fixtures built
-through `TimedSystem::steps` hang at every depth for a cause not yet
-identified. The collection-write `occurrences` walk has an oracle
-(`stack_safe_collection_write_matches_recursive`) and a deep test through the
-model's step route (1,000 filters, the depth its test states with the
-super-linear cost that sets it). `reads_witnessed` and `step_value::decode`
-with `decodable_argument` have in-module oracle and deep tests but no public
-route, as Behavior 10 states.
+Five fsl-eval walks stay out of AC-11, each tracked by QSL-4047: the reads
+`located`, `navigated` and `reads_witnessed`, the `post_targets` walk with
+its guard `always_defined`, and `step_value::decode` with its guard
+`decodable_argument`. The first four have no public-entry deep test yet:
+fixtures built through `TimedSystem::steps` hang at every depth for a cause
+not yet identified. `reads_witnessed` and `decode` have no public route past
+one `Option` layer, no 512 KiB deep test of the walk itself, and
+`reads_witnessed` has no oracle yet. The collection-write `occurrences` walk
+has an oracle (`stack_safe_collection_write_matches_recursive`) and a deep
+test through the model's step route (1,000 filters, the depth its test
+states with the super-linear cost that sets it).
 
 ## Dependencies
 
