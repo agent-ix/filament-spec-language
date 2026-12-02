@@ -80,7 +80,7 @@ impl HybridPlanSchedule {
                 if dwell.numerator().is_negative() {
                     return None;
                 }
-                Some(sum + dwell)
+                Some(sum.add(dwell))
             },
         )
     }
