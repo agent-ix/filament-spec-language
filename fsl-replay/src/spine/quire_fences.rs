@@ -120,7 +120,8 @@ impl QuireFenceCheckCause {
     "FR-355-AC-6",
     "FR-355-AC-7",
     "FR-355-AC-8",
-    "FR-355-AC-9"
+    "FR-355-AC-9",
+    "FR-355-AC-10"
 )]
 pub fn check_fences(
     request: &FenceCheckRequest<'_>,

@@ -1207,6 +1207,7 @@ impl RecordIndex {
 
     /// Authored Filament invariants directly owned by this type, ascending by key.
     #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-208-AC-12")]
     pub(crate) fn sorted_direct_clauses<'r>(
         &self,
         records: &'r [DomainPackageRecord],
