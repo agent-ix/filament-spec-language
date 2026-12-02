@@ -170,6 +170,8 @@ fn always_defined<'a, N: NodeSource<'a>>(mut conjunct: N) -> bool {
         return always_defined_recursive(conjunct);
     }
     loop {
+        #[cfg(feature = "test-support")]
+        super::chain_oracle::note("always_defined");
         match conjunct.kind() {
             NodeKind::Not(operand) => conjunct = conjunct.at(*operand),
             NodeKind::Equality(_, _, left, right) | NodeKind::Order(_, _, left, right) => {

@@ -5501,6 +5501,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return self.reads_witnessed_recursive(operand);
         }
         loop {
+            #[cfg(feature = "test-support")]
+            super::chain_oracle::note("reads_witnessed");
             match operand.kind() {
                 NodeKind::Attribute { .. } => {
                     return operand
@@ -6057,6 +6059,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Self::navigated_recursive(node);
         }
         loop {
+            #[cfg(feature = "test-support")]
+            super::chain_oracle::note("navigated");
             match node.kind() {
                 NodeKind::Navigate { .. } => return true,
                 NodeKind::Value(operand)
@@ -6089,6 +6093,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         // `OptionValue` step once the inner path is known.
         let mut option_layers = 0_usize;
         let mut path = loop {
+            #[cfg(feature = "test-support")]
+            super::chain_oracle::note("located");
             match node.kind() {
                 NodeKind::Local(slot) => {
                     break trail.element_paths.get(slot).cloned().or_else(|| {
@@ -6381,10 +6387,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 }
 
 mod carried_sum;
-#[cfg(feature = "test-support")]
-mod recursive_chains;
 #[cfg(test)]
 mod invariants;
+#[cfg(feature = "test-support")]
+mod recursive_chains;
 mod text_conversion;
 
 /// Convert an admitted text value using the same bounded, metered adapter as

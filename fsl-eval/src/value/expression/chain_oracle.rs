@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 thread_local! {
     static RECURSIVE: Cell<bool> = const { Cell::new(false) };
+    static LOGGING: Cell<bool> = const { Cell::new(false) };
     static REACHED: RefCell<BTreeMap<&'static str, usize>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -40,8 +41,20 @@ pub(super) fn is_recursive() -> bool {
 /// `located`, `reads_witnessed`, `always_defined`) was entered from outside
 /// itself: the evidence that the compared route reaches the walk.
 pub fn reached<T>(run: impl FnOnce() -> T) -> (T, BTreeMap<&'static str, usize>) {
+    observed(|| recursive(run))
+}
+
+/// Run the iterative route and count the chain nodes it actually visits.
+pub fn observed<T>(run: impl FnOnce() -> T) -> (T, BTreeMap<&'static str, usize>) {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LOGGING.with(|flag| flag.set(self.0));
+        }
+    }
+    let _restore = Restore(LOGGING.with(|flag| flag.replace(true)));
     REACHED.with(|reached| reached.borrow_mut().clear());
-    let result = recursive(run);
+    let result = run();
     (
         result,
         REACHED.with(|reached| std::mem::take(&mut *reached.borrow_mut())),
@@ -50,5 +63,7 @@ pub fn reached<T>(run: impl FnOnce() -> T) -> (T, BTreeMap<&'static str, usize>)
 
 /// Notes that the recursive body `site` was entered from its walk.
 pub(super) fn note(site: &'static str) {
-    REACHED.with(|reached| *reached.borrow_mut().entry(site).or_default() += 1);
+    if LOGGING.with(Cell::get) {
+        REACHED.with(|reached| *reached.borrow_mut().entry(site).or_default() += 1);
+    }
 }

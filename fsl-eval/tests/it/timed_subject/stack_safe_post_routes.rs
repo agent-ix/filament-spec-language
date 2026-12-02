@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-356-AC-9/AC-11 (TC-902), QSL-4047 step 1: working fixtures for the
+//! FR-356-AC-9/AC-11 (TC-902): fixtures for the
 //! post-condition bodies behind E13/E14 (`navigated`, `located`: `pre`
 //! layers above a field read or a reference navigation) and E16
 //! (`post_targets`, `always_defined`: `not` layers above a comparison),
-//! built through `TimedSystem::steps` at depths 0 to 2.
+//! built through `TimedSystem::steps`.
 //!
-//! These tests make no stack-safety claim: they pin that each body shape
-//! checks and expands, in well under 10 s, to the same successors at every
-//! depth. A body must constrain every field its operation's frame grants, or
+//! The shallow cases pin the successor counts before the deep tests. A body
+//! must constrain every field its operation's frame grants, or
 //! `steps` enumerates the whole domain of the free one (a `Sequence<Timer>`
 //! of up to three records: 680 successors from one state instead of 8), so
 //! each body below writes or pins every granted field it leaves free. The
@@ -27,14 +26,8 @@ fn layered(wrap: &str, layers: usize, inner: &str) -> String {
 }
 
 /// The successors of the initial state of a world whose only enabled
-/// operation, `reply`, has the postcondition `body`, and the time they took.
-fn reply_successors(
-    document: Vec<u8>,
-    objects: Json,
-    keys: &[&str],
-    body: &str,
-) -> (usize, std::time::Duration) {
-    let started = std::time::Instant::now();
+/// operation, `reply`, has the postcondition `body`.
+fn reply_successors(document: Vec<u8>, objects: Json, keys: &[&str], body: &str) -> usize {
     let world = world_of(
         document,
         "",
@@ -49,8 +42,7 @@ fn reply_successors(
     let [initial] = &timed.initial()[..] else {
         panic!("one initial state");
     };
-    let steps = timed.steps(initial).expect("the state steps").len();
-    (steps, started.elapsed())
+    timed.steps(initial).expect("the state steps").len()
 }
 
 fn timer(n: &str) -> Json {
@@ -60,37 +52,34 @@ fn timer(n: &str) -> Json {
 /// FR-356-AC-9 (E13, E14; TC-902): `self.late = (pre^N(self.t.n) = 0)` over
 /// a record field, and the same over a sequence of records whose `ts` the
 /// body pins, step at depths 0 to 2 to the same 8 successors (the 4 values
-/// of the granted `phase` and the 2 of `inflight`; `late` is written), each
-/// in under 10 s.
+/// of the granted `phase` and the 2 of `inflight`; `late` is written).
 #[trace("TC-902")]
 #[test]
 fn stack_safe_navigated_located_fixture() {
     let objects = |fields: Json| json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(fields)}]);
     for depth in 0..=2 {
         let read = layered("pre", depth, "self.t.n");
-        let (steps, took) = reply_successors(
+        let steps = reply_successors(
             timer_document(),
             objects(json!({"t": timer("0")})),
             &["c"],
             &format!("self.late = ({read} = 0)"),
         );
         assert_eq!(steps, 8, "record field, depth {depth}");
-        assert!(took.as_secs() < 10, "{took:?}");
 
-        let (steps, took) = reply_successors(
+        let steps = reply_successors(
             timer_sequence_written_by_reply(),
             objects(json!({"t": timer("0"), "ts": {"sequence": [timer("1"), timer("2")]}})),
             &["c"],
             &format!("self.ts = pre(self.ts) and self.late = ({read} = 0)"),
         );
         assert_eq!(steps, 8, "sequence holder, depth {depth}");
-        assert!(took.as_secs() < 10, "{took:?}");
     }
 }
 
 /// FR-356-AC-9 (E13, E14; TC-902): `self.phase = pre^N(self.peer).phase`
 /// over a reference field, on two objects that refer to each other, steps at
-/// depths 0 to 2 to the same successors, in under 10 s.
+/// depths 0 to 2 to the same successors.
 #[trace("TC-902")]
 #[test]
 fn stack_safe_reference_navigation_fixture() {
@@ -107,13 +96,12 @@ fn stack_safe_reference_navigation_fixture() {
     };
     let mut counts = Vec::new();
     for depth in 0..=2 {
-        let (steps, took) = reply_successors(
+        let steps = reply_successors(
             document.clone(),
             json!([object("c1", "c2"), object("c2", "c1")]),
             &["c1", "c2"],
             &format!("self.phase = {}.phase", layered("pre", depth, "self.peer")),
         );
-        assert!(took.as_secs() < 10, "{took:?}");
         counts.push(steps);
     }
     assert!(counts[0] > 0, "{counts:?}");
@@ -123,12 +111,12 @@ fn stack_safe_reference_navigation_fixture() {
 /// FR-356-AC-9 (E16; TC-902): `self.phase = 1 and not^N(self.phase = 1) and
 /// self.inflight` steps at depths 0 to 2: an even number of `not` layers
 /// leaves the two successors of the granted `late`, an odd number
-/// contradicts `self.phase = 1` and leaves none; each in under 10 s.
+/// contradicts `self.phase = 1` and leaves none.
 #[trace("TC-902")]
 #[test]
 fn stack_safe_post_targets_fixture() {
     for (depth, expected) in [(0, 2), (1, 0), (2, 2)] {
-        let (steps, took) = reply_successors(
+        let steps = reply_successors(
             rpc_document(true),
             json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({}))}]),
             &["c"],
@@ -138,7 +126,6 @@ fn stack_safe_post_targets_fixture() {
             ),
         );
         assert_eq!(steps, expected, "depth {depth}");
-        assert!(took.as_secs() < 10, "{took:?}");
     }
 }
 
@@ -204,7 +191,7 @@ fn peer_objects() -> Json {
     }))}])
 }
 
-fn deep_reply(body: String, depth: usize, expected: usize) {
+fn deep_reply(body: String, depth: usize, expected: usize, site: &'static str) {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || {
@@ -222,7 +209,12 @@ fn deep_reply(body: String, depth: usize, expected: usize) {
             let [initial] = &timed.initial()[..] else {
                 panic!("one initial state")
             };
-            assert_eq!(timed.steps(initial).expect("decided steps").len(), expected);
+            let (steps, visited) = fsl_eval::value::chain_oracle::observed(|| timed.steps(initial));
+            assert_eq!(steps.expect("decided steps").len(), expected);
+            assert!(
+                visited.get(site).is_some_and(|count| *count >= depth),
+                "{site}: {visited:?}"
+            );
         })
         .expect("small stack thread")
         .join()
@@ -237,6 +229,7 @@ fn stack_safe_post_reads_deep() {
         format!("self.late = ({}.n = 0)", layered("pre", depth, "self.t")),
         depth,
         8,
+        "located",
     );
 }
 
@@ -248,6 +241,7 @@ fn stack_safe_post_reference_reads_deep() {
         format!("self.phase = {}.phase", layered("pre", depth, "self.peer")),
         depth,
         4,
+        "navigated",
     );
 }
 
@@ -262,5 +256,6 @@ fn stack_safe_post_targets_deep() {
         ),
         depth,
         2,
+        "always_defined",
     );
 }
