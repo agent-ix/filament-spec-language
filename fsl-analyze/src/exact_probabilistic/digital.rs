@@ -3415,7 +3415,7 @@ impl<'c> Builder<'_, '_, 'c> {
             } else {
                 None
             };
-            super::product_key::region(&RegionKey {
+            super::product_key::region(RegionKey {
                 binding,
                 discrete,
                 unit,

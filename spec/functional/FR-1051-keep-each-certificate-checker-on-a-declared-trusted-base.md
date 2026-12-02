@@ -682,8 +682,8 @@ key encoding and decoding entries and S-15's entries. EN-5's S-1
 monitor group is removed (QSL-3896); S-1 retains 16 entries for the other
 checkers, with their reduced counts. The
 restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
-and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts"),
-S-2 is removed: the timed-product checker reads nested windows with its own
+and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts")
+is not yet built; S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
 removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3445, QSL-3478), each rejected by the semantic rule its entry states and never settled `proved`.
