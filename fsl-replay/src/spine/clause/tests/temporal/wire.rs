@@ -522,7 +522,7 @@ fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_l
     let mut holds_request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 0]);
     holds_request
         .packages
-        .insert(fixture::base::PACKAGE.to_owned(), package.clone());
+        .insert(fixture::base::PACKAGE.to_owned(), package.clone().into());
     let holds = report(holds_request);
     assert_eq!(
         holds.disposition.exit_code(),
@@ -538,7 +538,7 @@ fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_l
     let mut request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 2]);
     request
         .packages
-        .insert(fixture::base::PACKAGE.to_owned(), package);
+        .insert(fixture::base::PACKAGE.to_owned(), package.into());
     let source = match &request.source {
         ClauseRunSource::Program { bytes, .. } => {
             std::str::from_utf8(bytes).expect("the test unit is UTF-8")
