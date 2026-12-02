@@ -243,7 +243,7 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
     }
 }
 
-#[trace("FR-204-AC-9", "FR-204-AC-11", "FR-196-AC-19", "FR-877-AC-10")]
+#[trace("FR-204-AC-9", "FR-204-AC-11")]
 #[test]
 fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
     for (world, rows) in [

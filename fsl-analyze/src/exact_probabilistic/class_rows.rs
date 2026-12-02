@@ -276,7 +276,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-204-AC-11", "FR-196-AC-19")]
+    #[trace("FR-204-AC-11")]
     #[test]
     fn class_admission_stops_before_the_row_past_the_bound_is_stored() {
         let (chain, enabled) = race();
