@@ -303,7 +303,7 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
 /// limit and value, and with `max_certificate_bytes` 1 at that one. Not
 /// covered: the source edit, whose FR-098 recompile waits on S4 writing a
 /// timed model's members (QSL-580).
-#[trace("TC-700")]
+#[trace("TC-700", "FR-245-AC-3")]
 #[test]
 fn identity_and_budgets_are_checked_first() {
     let (world, certificate) = no_late_reply();
