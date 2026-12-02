@@ -281,10 +281,15 @@ impl PlanStep {
             )
             .map_err(|incomplete| match system.plan_cancel_cause() {
                 Some(cause) => RuleStop::Cancelled(cause),
-                None => RuleStop::Accounting {
-                    counter: incomplete.limit_kind.as_str(),
-                    value: incomplete.limit,
-                },
+                None => {
+                    eprintln!(
+                        "QSL-2874 diagnostic: plan-step meter charge stopped: {incomplete:?}"
+                    );
+                    RuleStop::Accounting {
+                        counter: incomplete.limit_kind.as_str(),
+                        value: incomplete.limit,
+                    }
+                }
             })?;
         Ok(Self {
             invocation,
@@ -949,6 +954,7 @@ pub(crate) fn admission(
                     if let fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) =
                         evaluation
                     {
+                        eprintln!("QSL-2874 diagnostic: state admission stopped: {incomplete:?}");
                         return Err(ExpansionStop {
                             cause: filament_semantic_value::catalog::CatalogCode::new(
                                 "resource_exhausted",
@@ -1356,6 +1362,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                             }
                         }
                         fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) => {
+                            eprintln!(
+                                "QSL-2874 diagnostic: candidate transition stopped: {incomplete:?}"
+                            );
                             Err(Stop::Cause(PlanStopCause::LimitReached {
                                 limit: incomplete.limit_kind.as_str(),
                                 value: incomplete.limit,
@@ -1869,6 +1878,7 @@ pub(crate) fn limit_reached(limit: PlanLimit, value: u64) -> PlanStopCause {
 fn expansion_stop(stop: ExpansionStop, system: &ModelSystem<'_>) -> Stop {
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(kind)) => {
+            eprintln!("QSL-2874 diagnostic: expansion stop: {kind:?}");
             let counter = kind.as_str();
             let value = accounting_limit(system, kind);
             Stop::Cause(PlanStopCause::LimitReached {
