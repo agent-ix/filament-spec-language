@@ -1577,7 +1577,7 @@ fn package_handoff(ws: &Workspace, path: &std::path::Path) -> PathBuf {
 /// items, records and exit: every composition not under `assume-guarantee`
 /// (the cyclic ones settled by their cycle), each derived premise item once
 /// and the subject's derived item.
-#[trace("FR-1044-AC-10")]
+#[trace("TC-3220", "FR-1044-AC-10", "FR-1044-AC-16")]
 #[test]
 fn the_package_default_items_settle_every_composition_as_the_source_does() {
     let ws = Workspace::new("compose-package-default");

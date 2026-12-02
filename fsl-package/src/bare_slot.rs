@@ -85,6 +85,9 @@ pub enum BareSelectionFailure {
     /// The equality rows of the supply are absent, foreign or join no
     /// equality application of the slot's walk (FR-531 "Refusals").
     Equality(EqualityWitnessRefusal),
+    /// A caller-owned native work charge was denied while constructing the
+    /// package's owning type environment.
+    NativeJoin(crate::NativeJoinFailure),
     /// The descriptor names no slot (FR-390 "Selection and supply admission",
     /// rules 1 and 2).
     Slot(SlotSelectionFailure),
@@ -146,6 +149,9 @@ impl BareSelectionFailure {
         match self {
             Self::Identity(refusal) => Ok(UnsupportedView::witness(package, refusal.into())),
             Self::Equality(refusal) => Ok(UnsupportedView::witness(package, refusal.into())),
+            Self::NativeJoin(_) => Err(SlotSelectionFailure::Fault(fault(
+                "native-world-work-denial-is-not-a-slot-selection",
+            ))),
             Self::Slot(failure) => Err(failure),
             Self::Unsupported(view) => Ok(*view),
             Self::FunctionParameterType { view, .. } | Self::FunctionResultType { view, .. } => {

@@ -517,7 +517,7 @@ pub fn settle_package_call(
 #[implements("FR-940-AC-57")]
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
 #[implements("FR-620-AC-17")]
-#[implements("FR-1048-AC-4")]
+#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -640,29 +640,8 @@ fn with_package_settlement<R>(
         })
         .into());
     }
-    let runnable = named
-        .iter()
-        .any(|named| !matches!(named, Named::Settled(_)));
-    // The input is built only for an item that runs, so a request whose
-    // items all settle by name settles as the source route's does.
-    let mut input = runnable
-        .then(|| {
-            if source_object_probability {
-                PackageModelInput::of_source_objects(
-                    package,
-                    binding.packages,
-                    limits.normalization,
-                )
-            } else {
-                PackageModelInput::of(package, binding.packages, limits.normalization)
-            }
-        })
-        .transpose()
-        .map_err(input_refusal)?;
-    // FR-1044: each composition the default items select, read from its
-    // admitted facts, and each component package its premise items run over:
-    // the package view the request's own join already authenticated (no
-    // component is joined again).
+    // FR-1044: admit each selected composition's facts before constructing
+    // owning worlds, so their native work and world work share this ledger.
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
         BTreeMap::new();
     for item in &named {
@@ -676,6 +655,48 @@ fn with_package_settlement<R>(
             );
         }
     }
+    let runnable = named
+        .iter()
+        .any(|named| !matches!(named, Named::Settled(_)));
+    let composition_selected = named
+        .iter()
+        .any(|named| matches!(named, Named::Composition { .. }));
+    // The input is built only for an item that runs, so a request whose
+    // items all settle by name settles as the source route's does.
+    let mut input = runnable
+        .then(|| {
+            if source_object_probability {
+                if composition_selected {
+                    PackageModelInput::of_source_objects_with_native_budget(
+                        package,
+                        binding.packages,
+                        limits.normalization,
+                        &mut budget,
+                    )
+                } else {
+                    PackageModelInput::of_source_objects(
+                        package,
+                        binding.packages,
+                        limits.normalization,
+                    )
+                }
+            } else {
+                if composition_selected {
+                    PackageModelInput::of_with_native_budget(
+                        package,
+                        binding.packages,
+                        limits.normalization,
+                        &mut budget,
+                    )
+                } else {
+                    PackageModelInput::of(package, binding.packages, limits.normalization)
+                }
+            }
+        })
+        .transpose()
+        .map_err(input_refusal)?;
+    // Component packages below are the already joined views authenticated by
+    // the request's own dependency closure; none is joined again.
     let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
@@ -701,16 +722,25 @@ fn with_package_settlement<R>(
             package: component,
         });
     }
-    let component_inputs = component_packages
-        .iter()
-        .map(|component| {
+    let mut component_inputs = Vec::with_capacity(component_packages.len());
+    for component in &component_packages {
+        let input = if composition_selected {
+            let mut budget = reference_budget
+                .lock()
+                .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+            PackageModelInput::of_with_native_budget(
+                component.package,
+                binding.packages,
+                limits.normalization,
+                &mut budget,
+            )
+        } else {
             PackageModelInput::of(component.package, binding.packages, limits.normalization)
-                .map(|input| {
-                    input.with_reference_budget(reference_budget.clone(), reference_identity)
-                })
-                .map_err(input_refusal)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        }
+        .map_err(input_refusal)?
+        .with_reference_budget(reference_budget.clone(), reference_identity);
+        component_inputs.push(input);
+    }
     let mut registry = Registry::new();
     for descriptor in engines.registrations() {
         registry
@@ -1487,7 +1517,7 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
-#[implements("FR-1048-AC-4")]
+#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
 #[implements("FR-940-AC-64")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
@@ -1925,7 +1955,7 @@ fn protocol_member<'a>(
 }
 
 /// Resolve an admitted repeat with checker premises, independently of their value form.
-#[implements("FR-1048-AC-4")]
+#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
 fn protocol_proof_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<String> {
     let (protocol, path) = name.split_once("::")?;
     let form = view.protocol_execution_named(protocol).ok().flatten()?;
@@ -4757,7 +4787,7 @@ fn is_component_composition(view: &dyn AnalysisView, node: &CheckedNodeId) -> bo
 /// the published default of every setting.
 #[implements("FR-620-AC-5", "FR-620-AC-10", "FR-1044-AC-10")]
 #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
-#[implements("FR-1048-AC-4")]
+#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
 fn default_selections(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,
@@ -4868,7 +4898,7 @@ fn default_selections(
 }
 
 /// Derive protocol obligations from the admitted tree, after authored items.
-#[implements("FR-1048-AC-4")]
+#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
 fn append_protocol_defaults(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,

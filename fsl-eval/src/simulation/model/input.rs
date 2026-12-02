@@ -663,14 +663,21 @@ impl ProbabilisticParts {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61")]
+    #[implements("FR-940-AC-61", "FR-1044-AC-16")]
     fn read(
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         source_objects: bool,
+        native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
-        let world = if source_objects {
+        let world = if let Some(budget) = native_budget {
+            if source_objects {
+                package.world_with_source_objects_and_native_budget(budget)
+            } else {
+                package.world_with_native_budget(budget)
+            }
+        } else if source_objects {
             package.world_with_source_objects()
         } else {
             package.world()
@@ -871,7 +878,19 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false, false)
+        Self::of_trace_input(package, packages, normalization, false, false, None)
+    }
+
+    /// [`Self::of`] using the invocation's cumulative native ledger for the
+    /// package world's actual type-environment work.
+    #[implements("FR-1044-AC-16")]
+    pub fn of_with_native_budget(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input(package, packages, normalization, false, false, Some(budget))
     }
 
     /// Build a probabilistic model-check input over source-object rows and
@@ -886,7 +905,19 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false, true)
+        Self::of_trace_input(package, packages, normalization, false, true, None)
+    }
+
+    /// [`Self::of_source_objects`] using the invocation's cumulative native
+    /// ledger for the package world's actual type-environment work.
+    #[implements("FR-1044-AC-16")]
+    pub fn of_source_objects_with_native_budget(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input(package, packages, normalization, false, true, Some(budget))
     }
 
     /// Build the model world for supplied timed observations, without simulating time.
@@ -900,16 +931,18 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, true, false)
+        Self::of_trace_input(package, packages, normalization, true, false, None)
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-1044-AC-16")]
     fn of_trace_input(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         timed_trace: bool,
         source_objects: bool,
+        native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
         // Timed nodes are validated in full below before a simulation input
         // is published. Supplied trace stamps keep their existing route.
@@ -931,7 +964,13 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic: mut source_probabilistic,
             unit_names,
-        } = ProbabilisticParts::read(package, packages, normalization, source_objects)?;
+        } = ProbabilisticParts::read(
+            package,
+            packages,
+            normalization,
+            source_objects,
+            native_budget,
+        )?;
         for row in package.package().claim_names().unwrap_or_default() {
             if !package.package().resolved_graph().nodes.iter().any(|node| {
                 node.node_id == row.declaration
