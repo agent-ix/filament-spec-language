@@ -149,10 +149,10 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
             selected.occurrence.ordinal,
         ),
     );
-    let (source_clause, _) = input
+    let (source_clause, clause) = input
         .temporal_run_clause_with_source(&occurrence, 1000)
         .expect("package timed clause");
-    let clause = source_clause.evaluator_view();
+    let clause: filament_checked::model::temporal::CheckedTemporalClause = clause;
     assert_eq!(
         clause.over(),
         source_clause.over(),
