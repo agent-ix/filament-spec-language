@@ -185,6 +185,7 @@ fn rpc_time(source: TimeSourceKind) -> ModelTimeSource {
 
 /// FR-233-AC-1: actual Rpc clauses default to model time under the timed
 /// profile, while NoLateReply and the untimed Counter count model steps.
+#[trace("TC-688", "FR-233-AC-1")]
 #[test]
 fn model_clock_defaults_equal_explicit_bindings_and_refuse_untimed_time() {
     let rpc_document = crate::timed_model::rpc_document(&["x"]);
@@ -277,6 +278,7 @@ fn model_clock_defaults_equal_explicit_bindings_and_refuse_untimed_time() {
 
 /// FR-233-AC-3: actual binding keys distinguish dense from tick and tick
 /// periods; public interval keys distinguish equal numeric step/time bounds.
+#[trace("TC-688", "FR-233-AC-3")]
 #[test]
 fn model_time_source_and_period_change_binding_keys_and_time_differs_from_steps() {
     let document = crate::timed_model::rpc_document(&["x"]);
