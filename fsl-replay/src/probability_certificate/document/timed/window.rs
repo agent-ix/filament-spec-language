@@ -1930,7 +1930,11 @@ pub(in crate::probability_certificate) fn replay_undefined(
         .fold(int(0), |total, step| total.add(&step.elapsed));
     // The site's clock valuation is the final product key's own live clocks
     // (UE-2): a forged valuation under a true timestamp is refused.
-    let Some(key_clocks) = crate::digital_key_clocks(system, claim, &witness.product_state) else {
+    let Some(key_clocks) = checker_measure_key(&witness.product_state)
+        .ok()
+        .and_then(|flat| crate::digital_key_clocks(system, claim, &flat))
+        .or_else(|| crate::digital_key_clocks(system, claim, &witness.product_state))
+    else {
         return Ok(None);
     };
     let live_clocks = key_clocks.values().to_vec();
