@@ -19,6 +19,12 @@ use std::marker::PhantomData;
 use std::str::FromStr;
 use std::sync::Arc;
 
+#[path = "domain/arrangements.rs"]
+mod arrangements_impl;
+use arrangements_impl::arrangements;
+#[cfg(test)]
+use arrangements_impl::arrangements_multiply_step;
+
 /// Selector maxima authenticated by a timed subject's live-clock bound.
 pub(super) type ClockSelectorMaxima = BTreeMap<NodeKey, Vec<u64>>;
 
@@ -2332,57 +2338,6 @@ fn entries_size(keys: u128, values: u128, min: u64, max: u64) -> u128 {
         }
     }
     total
-}
-
-/// The number of `length`-element sequences of distinct values drawn from
-/// `base` values, P(`base`, `length`), saturating at `u128::MAX`; 0 when
-/// `length` exceeds `base`.
-#[implements("FR-120-AC-28")]
-#[inline(always)]
-fn arrangements(base: u128, length: u128) -> u128 {
-    if length > base {
-        return 0;
-    }
-    let mut total = 1_u128;
-    let mut step = 0_u128;
-    let mut remaining = length;
-    while remaining != 0 {
-        let factor = base - step;
-        total = arrangements_multiply_step(total, factor);
-        if total == u128::MAX {
-            return total;
-        }
-        step += 1;
-        remaining -= 1;
-    }
-    total
-}
-
-/// One full-width saturating product in the arrangements recurrence.
-#[implements("FR-120-AC-28")]
-#[cfg_attr(kani, inline(never))]
-fn arrangements_multiply_step(current: u128, factor: u128) -> u128 {
-    let product = current.saturating_mul(factor);
-    #[cfg(kani)]
-    {
-        // Verus proves this exact postcondition over all u128 inputs,
-        // including overflow; keep the matching assumption at the real step.
-        assert!(
-            product == current.saturating_mul(factor)
-                && match current.checked_mul(factor) {
-                    Some(exact) => product == exact,
-                    None => product == u128::MAX,
-                }
-        );
-        kani::assume(
-            product == current.saturating_mul(factor)
-                && match current.checked_mul(factor) {
-                    Some(exact) => product == exact,
-                    None => product == u128::MAX,
-                },
-        );
-    }
-    product
 }
 
 /// The number of `count`-element subsets of `base` values, or of
