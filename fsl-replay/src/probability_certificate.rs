@@ -3420,7 +3420,8 @@ mod tests {
 
     /// FR-920-AC-13: a time-window-measure key reads back to the members
     /// that write it byte for byte; the same key with FR-196's untimed
-    /// measure key written around it, or with noncanonical bytes, is not a
+    /// measure key written around it, with noncanonical bytes, with its clocks
+    /// out of identity order, or with an instance or activation, is not a
     /// digital key.
     #[trace("FR-196-AC-6", "FR-920-AC-13")]
     #[test]
@@ -3430,11 +3431,18 @@ mod tests {
             discrete: json!([["phase", "1"]]),
             unit: json!(["declared", ["package", "model", "unit", 0]]),
             scale: 1,
-            clocks: vec![DigitalClockKey {
-                identity: json!([["package", "model", "object_type", 1], "x", ["c"]]),
-                value: 2,
-                cap: 3,
-            }],
+            clocks: vec![
+                DigitalClockKey {
+                    identity: json!([["package", "model", "object_type", 1], "a", ["c"]]),
+                    value: 0,
+                    cap: 3,
+                },
+                DigitalClockKey {
+                    identity: json!([["package", "model", "object_type", 1], "x", ["c"]]),
+                    value: 2,
+                    cap: 3,
+                },
+            ],
             deadline: None,
             tail: DigitalTail::IdleEntry,
             monitor: Some(json!(["measure", null, "censored"]).into()),
@@ -3447,7 +3455,7 @@ mod tests {
         assert_eq!(DigitalProductKeyInput::read(&key), Some(input));
         let flat: Value = serde_json::from_slice(key.as_bytes()).expect("JSON");
         let mut wrapped = flat.clone();
-        wrapped[4] = json!(["filament.simulation.state-key/v1", flat]);
+        wrapped[4] = json!(["filament.simulation.state-key/v1", flat.clone()]);
         wrapped[5] = json!(["measure", "0", "censored"]);
         wrapped[6] = json!(["steps", true, ["censored"]]);
         let wrapped = ProbabilityProductKey(canonical_json(&wrapped).expect("JCS"));
@@ -3456,6 +3464,19 @@ mod tests {
         padded.insert(1, ' ');
         let padded = ProbabilityProductKey(padded.into_bytes());
         assert!(DigitalProductKeyInput::read(&padded).is_none());
+        let altered = |change: &dyn Fn(&mut Value)| {
+            let mut altered = flat.clone();
+            change(&mut altered);
+            ProbabilityProductKey(canonical_json(&altered).expect("JCS"))
+        };
+        let reversed = altered(&|key| {
+            key[4][1][4].as_array_mut().expect("clocks").reverse();
+        });
+        let instance = altered(&|key| key[2] = json!(["c"]));
+        let activation = altered(&|key| key[3] = json!(["c"]));
+        for other in [reversed, instance, activation] {
+            assert!(DigitalProductKeyInput::read(&other).is_none());
+        }
     }
 
     #[test]

@@ -182,6 +182,18 @@ fn assert_digital_key(claim: &str, key: &fsl_replay::ProbabilityProductKey) {
         Ok(key),
         "{claim}"
     );
+    // FR-920-AC-13's member forms: the window clock in the claim-clock slot,
+    // the monitor's `remaining` null, and an amount that is a decimal or
+    // `["above-bound"]`, never `["censored"]`.
+    let member: Json = serde_json::from_slice(key.as_bytes()).expect("key JSON");
+    assert_eq!(member[4][1][5][0], "window", "{claim}: {member}");
+    assert_eq!(member[5][0], "measure", "{claim}: {member}");
+    assert!(member[5][1].is_null(), "{claim}: {member}");
+    let amount = &member[6][2];
+    assert!(
+        amount.is_string() || *amount == json!(["above-bound"]),
+        "{claim}: {member}"
+    );
 }
 
 /// FR-920-AC-13: every key of FR-204-AC-56's `<= 2` quantile certificate and
