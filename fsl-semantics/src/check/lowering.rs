@@ -2637,6 +2637,7 @@ impl<'a> Lowering<'a> {
         self.captured_edge_with_walk(record, children, parts, true, location)
     }
 
+    #[implements("FR-531-AC-65")]
     fn captured_edge_with_walk(
         &mut self,
         record: Option<usize>,
