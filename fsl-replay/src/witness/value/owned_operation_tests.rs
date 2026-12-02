@@ -182,7 +182,7 @@ fn witness_owned_operations_keep_generated_shapes_and_redacted_debug() {
                 value.to_value_text().map_err(|error| error.to_string())
             );
             let (wrapped, kind, added) = wrap(value, seed + depth);
-            let nodes = 1 + copied.node_count() - 1 + added;
+            let nodes = copied.node_count() + added;
             assert_redacted_modes(&wrapped, kind, nodes);
             value = wrapped;
         }
