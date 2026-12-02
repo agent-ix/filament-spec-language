@@ -559,7 +559,7 @@ fn run_hybrid_plan(
         return Err(refusal(
             "/provider/trace",
             "invalid-result",
-            format!("{}: {}", trace_error.code.name(), trace_error.pointer),
+            format!("{}: {}", trace_error.code.as_str(), trace_error.pointer),
         ));
     }
     let elapsed = schedule
@@ -598,7 +598,7 @@ fn run_hybrid_plan(
             .iter()
             .zip(&schedule.target_modes)
             .map(|(dwell, target)| RenderedStep {
-                operation: model.modes[target.get()].name.to_string(),
+                operation: model.modes[target.get()].name.as_str().to_owned(),
                 arguments: Vec::new(),
                 receiver: None,
                 outcome_ordinal: None,
