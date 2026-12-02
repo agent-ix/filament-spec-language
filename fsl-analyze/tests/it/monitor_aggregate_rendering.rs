@@ -194,7 +194,7 @@ fn authored_uses(
                 .remove(&(span.start, span.end))
                 .expect("each captured use identifies one independent literal expression site");
             assert!(
-                candidates.contains(&&oracle.region),
+                candidates.contains(&oracle.region),
                 "the exact site has an original expression association"
             );
             (atom, oracle)
