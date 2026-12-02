@@ -62,7 +62,13 @@ fn denominator(
             return Err(error.into());
         }
     };
-    let ranks = ranks(&part.post, &solved.policy, &committed, candidate);
+    let ranks = crate::analyze::exact::candidate::ranks_where(
+        &part.post,
+        &solved.policy,
+        &committed,
+        |state| part.can_activate[part.original[state.index()]],
+        candidate,
+    );
     part.post.decided = decided;
     let ranks = ranks?;
     candidate.reserve(count.saturating_mul(
@@ -82,7 +88,11 @@ fn denominator(
         )?;
         ranking.push((
             row.state.clone(),
-            ranks[at.index()].ok_or(ProbabilityDocumentError::Malformed)?,
+            if part.can_activate[part.original[at.index()]] {
+                ranks[at.index()].ok_or(ProbabilityDocumentError::Malformed)?
+            } else {
+                0
+            },
         ));
         values.push(row);
     }

@@ -229,12 +229,36 @@ pub(super) fn ranks(
     committed: &[bool],
     candidate: &mut CandidateBudget<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
+    ranks_where(product, policy, committed, |_| true, candidate)
+}
+
+/// Positive-support ranks within a caller-established state domain. Excluded
+/// zero-probability event states supply no shortcut to positive event progress.
+#[implements("FR-196-AC-15", "FR-920-AC-8", "FR-920-AC-11")]
+pub(super) fn ranks_where(
+    product: &ProbProduct,
+    policy: &[Option<usize>],
+    committed: &[bool],
+    included: impl Fn(ProbStateId) -> bool,
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     let count = product.states.len();
+    if committed.len() != count || policy.len() != count {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    candidate.reserve(count.saturating_mul(
+        std::mem::size_of::<Vec<usize>>()
+            + std::mem::size_of::<Option<u64>>()
+            + std::mem::size_of::<usize>(),
+    ))?;
     let mut reverse = vec![Vec::new(); count];
     let mut rank: Vec<Option<u64>> = vec![None; count];
     let mut queue = VecDeque::new();
     for state in product.ids() {
         tick(candidate)?;
+        if !included(state) {
+            continue;
+        }
         if committed[state.index()]
             || product
                 .decided
@@ -251,7 +275,28 @@ pub(super) fn ranks(
             action_steps(product, state, &choice).ok_or(ProbabilityDocumentError::Malformed)?
         {
             tick(candidate)?;
-            if step.probability > Rational::from_integer(filament_exact::Integer::from(0_u64)) {
+            if step.probability > Rational::from_integer(filament_exact::Integer::from(0_u64))
+                && included(step.to)
+            {
+                let targets = &mut reverse[step.to.index()];
+                if targets.len() == targets.capacity() {
+                    let capacity = targets
+                        .capacity()
+                        .checked_mul(2)
+                        .unwrap_or(usize::MAX)
+                        .max(1);
+                    let requested = capacity
+                        .checked_mul(std::mem::size_of::<usize>())
+                        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+                    candidate.reserve(requested)?;
+                    targets
+                        .try_reserve_exact(capacity - targets.len())
+                        .map_err(|_| {
+                            ProbabilityDocumentError::KeyEncoding(
+                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            )
+                        })?;
+                }
                 reverse[step.to.index()].push(state.index());
             }
         }
@@ -269,7 +314,10 @@ pub(super) fn ranks(
             }
         }
     }
-    if rank.iter().any(Option::is_none) {
+    if product
+        .ids()
+        .any(|state| included(state) && rank[state.index()].is_none())
+    {
         return Err(ProbabilityDocumentError::Malformed);
     }
     Ok(rank)
