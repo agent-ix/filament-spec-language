@@ -6132,6 +6132,7 @@ fn inspection_source_map(
     ids: &StructuralIds,
     entries: &[CheckedSourceMapEntry],
     mut use_source_keys: Option<&mut Vec<NodeKey>>,
+    original_roots: Option<&original_roots::OriginalRoots<'_>>,
     use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<PackageSourceMap, EmitRefusal> {
     let mut mapped = Vec::with_capacity(entries.len());
@@ -6139,9 +6140,20 @@ fn inspection_source_map(
     // map is linear in the package, not in the sum of each id's depth.
     let mut keys = ids.key_reader();
     for (index, entry) in entries.iter().enumerate() {
-        let node = keys
-            .key(&entry.node_id)
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+        let original = match original_roots {
+            Some(roots) => roots.key(
+                &entry.node_id,
+                use_budget,
+                fsl_semantics::check::SourceUseLocus::SourceMap(index),
+            )?,
+            None => None,
+        };
+        let node = match original {
+            Some(key) => key,
+            None => keys
+                .key(&entry.node_id)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+        };
         if let Some(retained) = use_source_keys.as_deref_mut() {
             let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
             use fsl_semantics::check::SourceUseBudget;
@@ -8408,7 +8420,8 @@ pub fn emit_timed_models(
         &mut checked_term_data,
         &mut use_budget,
     )?;
-    let inspection_source_map = inspection_source_map(ids, &source_map, None, &mut use_budget)?;
+    let inspection_source_map =
+        inspection_source_map(ids, &source_map, None, None, &mut use_budget)?;
     write_index_segments(
         IndexSegmentInput {
             ids,
@@ -8420,6 +8433,8 @@ pub fn emit_timed_models(
             foreign: &ForeignNodes::default(),
         },
         &mut probe,
+        None,
+        &mut use_budget,
     )?;
     order_dependencies(&mut nodes, EmitRefusal::TimedModelWriterInvariant)?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
@@ -9842,11 +9857,17 @@ fn emit_package_nodes(
         .next_root(&mut use_budget)
         .map_err(source_use_refusal)?
         .is_some();
+    let original_roots = if has_consuming_roots {
+        Some(original_roots::OriginalRoots::new(&order, &mut use_budget)?)
+    } else {
+        None
+    };
     let mut use_source_keys = Vec::new();
     let inspection_source_map = inspection_source_map(
         ids,
         &source_map,
         has_consuming_roots.then_some(&mut use_source_keys),
+        original_roots.as_ref(),
         &mut use_budget,
     )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Inspection));
@@ -9867,6 +9888,8 @@ fn emit_package_nodes(
             foreign: &foreign,
         },
         probe,
+        original_roots.as_ref(),
+        &mut use_budget,
     )?;
     let correspondence_views_by_id = correspondence_nodes
         .into_iter()
@@ -13527,6 +13550,8 @@ fn component_target_packages(
 fn write_index_segments(
     input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
+    original_roots: Option<&original_roots::OriginalRoots<'_>>,
+    use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
     let IndexSegmentInput {
         ids,
@@ -13555,9 +13580,25 @@ fn write_index_segments(
     // key table makes every later source-key equality walk its full depth.
     let mut keys = ids.key_reader();
     let invariant = |_| EmitRefusal::SourceMapInvariant;
+    // The graph-key vector keeps its existing ordinary collect policy. Only
+    // the new guarded root-index operations use the producer allowance here.
     let graph_keys = nodes
         .iter()
-        .map(|node| keys.key(&node.node_id).map_err(invariant))
+        .enumerate()
+        .map(|(index, node)| {
+            let original = match original_roots {
+                Some(roots) => roots.key(
+                    &node.node_id,
+                    use_budget,
+                    fsl_semantics::check::SourceUseLocus::CanonicalNode(index),
+                )?,
+                None => None,
+            };
+            match original {
+                Some(key) => Ok(key),
+                None => keys.key(&node.node_id).map_err(invariant),
+            }
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let index: HashMap<&NodeKey, u64> = graph_keys
         .iter()
@@ -13932,6 +13973,7 @@ pub(crate) mod body_locations;
 mod id_map;
 mod identity_rows;
 mod location_paths;
+mod original_roots;
 mod use_budget;
 mod use_locations;
 use use_budget::{source_use_refusal, UseEmissionBudget};
