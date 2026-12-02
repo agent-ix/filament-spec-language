@@ -7488,7 +7488,7 @@ mod tests {
                 clock_binders.push(binding.clone());
             }
         }
-        let _binders = part
+        let binders = part
             .elements
             .iter()
             .map(|(binding, span)| {
@@ -7496,8 +7496,30 @@ mod tests {
                 Ok((binding.name.clone(), element))
             })
             .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-        assert!(part.data.is_none(), "the oracle reads no data predicate");
-        let _ = (operation, declarations, &mut *cx, &mut *nodes_used);
+        let data = match &part.data {
+            None => None,
+            Some(form) => {
+                let view = ClauseView {
+                    source_owner: clause.source_owner.as_ref(),
+                    kind: StateClauseKind::Precondition,
+                    complete_value: crate::check::state_clause::is_complete_value(&clause.selection),
+                    context: Some(clause.context.clone()),
+                    receiver: Some(("self", ValueType::Reference(clause.context.clone()))),
+                    operation: Some(operation),
+                    authored_operation: clause.authored_operation.as_deref(),
+                    context_population: clause.context_population.clone(),
+                    frame_population: clause.frame_population.clone(),
+                    binders: &binders,
+                    presence_places: checking.presence_places,
+                    body: &form.expression,
+                };
+                let named =
+                    NamedScope::of(declarations.models, declarations.scope, declarations.unit);
+                let (predicate, used) = typed_in(&view, form, declarations, cx, Some(named))?;
+                *nodes_used = (*nodes_used).max(used);
+                Some(predicate)
+            }
+        };
         let mut part = part;
         let families = std::mem::take(&mut part.families)
             .into_iter()
@@ -7520,7 +7542,7 @@ mod tests {
             })
             .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
         Ok(ConvexPart {
-            data: None,
+            data,
             presences: std::mem::take(&mut part.presences),
             element_presences: std::mem::take(&mut part.element_presences),
             elements: std::mem::take(&mut part.elements)
@@ -7552,9 +7574,9 @@ mod tests {
         )
     }
 
-    /// Drafts of up to `depth` levels of families, no part of which reads
-    /// data. A part that reads an element is refused: the scope has no such
-    /// collection.
+    /// Drafts of up to `depth` levels of families, some of whose leaves read
+    /// a data predicate. A part that reads an element is refused: the scope
+    /// has no such collection.
     fn drafts(depth: usize) -> Vec<PartDraft> {
         let leaf = |presence: bool, elements: Vec<usize>, clocks: Vec<ClockConstraint>| PartDraft {
             data: None,
@@ -7573,6 +7595,11 @@ mod tests {
             leaf(false, Vec::new(), vec![element_constraint(0, 1), element_constraint(1, 2)]),
             leaf(true, vec![21], Vec::new()),
             leaf(true, vec![22], Vec::new()),
+            data_leaf(data_form(Data::Literal)),
+            data_leaf(data_form(Data::Negated)),
+            data_leaf(data_form(Data::Unknown)),
+            data_leaf(data_form(Data::Equal)),
+            data_leaf(data_form(Data::Integer)),
         ];
         for _ in 0..depth {
             let below: Vec<PartDraft> = all.iter().map(clone_draft).collect();
@@ -7593,9 +7620,62 @@ mod tests {
         all
     }
 
+    /// A data predicate of each kind: one that types, one that types at a
+    /// greater node count, and one the clause checker refuses.
+    enum Data {
+        Literal,
+        Negated,
+        Unknown,
+        Equal,
+        Integer,
+    }
+
+    fn data_form(kind: Data) -> ExpressionForm {
+        let mut tree = Tree::new();
+        match kind {
+            Data::Literal => {
+                tree.push(ExprNode::Boolean(true));
+            }
+            Data::Negated => {
+                let inner = tree.push(ExprNode::Boolean(true));
+                let inner = tree.push(ExprNode::Not(inner));
+                tree.push(ExprNode::Not(inner));
+            }
+            Data::Unknown => {
+                tree.name("unknown_name");
+            }
+            Data::Equal => {
+                let one = tree.push(ExprNode::Integer(filament_exact::Integer::from(1_i64)));
+                let two = tree.push(ExprNode::Integer(filament_exact::Integer::from(1_i64)));
+                tree.push(ExprNode::Binary {
+                    operator: BinaryOperator::Equal,
+                    left: one,
+                    right: two,
+                });
+            }
+            Data::Integer => {
+                tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64)));
+            }
+        }
+        tree.form()
+    }
+
+    /// A part that reads only the data predicate `form`.
+    fn data_leaf(form: ExpressionForm) -> PartDraft {
+        PartDraft {
+            data: Some(form),
+            presences: Vec::new(),
+            element_presences: Vec::new(),
+            elements: Vec::new(),
+            empty_collection_branch: false,
+            clocks: Vec::new(),
+            families: Vec::new(),
+        }
+    }
+
     fn clone_draft(part: &PartDraft) -> PartDraft {
         PartDraft {
-            data: None,
+            data: part.data.clone(),
             presences: part.presences.clone(),
             element_presences: part.element_presences.clone(),
             elements: part.elements.clone(),
@@ -7621,6 +7701,7 @@ mod tests {
         let fixture = Fixture::new();
         let all = drafts(2);
         assert!(all.len() > 20);
+        let (mut most_nodes, mut data_refused) = (0, 0);
         let (mut accepted, mut refused) = (0, 0);
         with_checking(&fixture, |checking, clause, operation, declarations, cx| {
             for part in &all {
@@ -7646,6 +7727,10 @@ mod tests {
                 );
                 assert_eq!(format!("{old:?}"), format!("{new:?}"));
                 assert_eq!(old_used, new_used);
+                most_nodes = most_nodes.max(new_used);
+                if part.data.is_some() && old.is_err() {
+                    data_refused += 1;
+                }
                 if old.is_ok() {
                     accepted += 1;
                 } else {
@@ -7654,6 +7739,10 @@ mod tests {
             }
         });
         assert!(accepted > 5 && refused > 5, "{accepted} {refused}");
+        // The data predicates were typed, and refused at the clause checker:
+        // the fixture's empty scope has no type for the receiver, so none
+        // types (the success path of data typing is not reached here).
+        assert!(data_refused >= 5, "{data_refused} {most_nodes}");
     }
 
     /// FR-356-AC-11: `check_part` of a part 100,000 families deep runs on a
