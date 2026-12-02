@@ -512,16 +512,30 @@ fn enumerate_classes(
     cancel: &Cancel,
     out: &mut Vec<Vec<ClassDelta>>,
 ) -> Result<(), ProbabilityDocumentError> {
-    fn visit(
-        identity: usize,
-        instants: &[bool],
-        sets: &[Vec<u32>],
-        chosen: &mut Vec<ClassDelta>,
+    fn keep(
+        pending: &mut Vec<Vec<ClassDelta>>,
+        completed: usize,
+        next: Vec<ClassDelta>,
         limit: usize,
-        cancel: &Cancel,
-        out: &mut Vec<Vec<ClassDelta>>,
     ) -> Result<(), ProbabilityDocumentError> {
+        let actual = pending.len().saturating_add(completed).saturating_add(1);
+        if actual > limit {
+            return Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                bound: u64::try_from(limit).unwrap_or(u64::MAX),
+                actual: u64::try_from(actual).unwrap_or(u64::MAX),
+            });
+        }
+        pending.push(next);
+        Ok(())
+    }
+    if sets.iter().any(Vec::is_empty) {
+        return Ok(());
+    }
+    let mut pending: Vec<Vec<ClassDelta>> = vec![Vec::new()];
+    'prefix: while let Some(chosen) = pending.pop() {
         poll(cancel)?;
+        let identity = chosen.len();
         if identity == sets.len() {
             if out.len() >= limit {
                 return Err(ProbabilityDocumentError::Limit {
@@ -530,13 +544,22 @@ fn enumerate_classes(
                     actual: u64::try_from(out.len().saturating_add(1)).unwrap_or(u64::MAX),
                 });
             }
-            out.push(chosen.clone());
-            return Ok(());
+            out.push(chosen);
+            continue;
         }
         for step in &sets[identity] {
             let instant = *instants
                 .get(usize::try_from(*step).map_err(|_| ProbabilityDocumentError::Malformed)?)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
+            if instant && sets[identity].len() == 1 {
+                let mut next = chosen;
+                next.push(ClassDelta {
+                    steps: *step,
+                    rank: 0,
+                });
+                keep(&mut pending, out.len(), next, limit)?;
+                continue 'prefix;
+            }
             let members = chosen.iter().filter(|class| class.steps == *step).count();
             let top = chosen
                 .iter()
@@ -544,43 +567,35 @@ fn enumerate_classes(
                 .map(|class| class.rank)
                 .max();
             if instant || members == 0 {
-                chosen.push(ClassDelta {
+                let mut next = chosen.clone();
+                next.push(ClassDelta {
                     steps: *step,
                     rank: 0,
                 });
-                visit(identity + 1, instants, sets, chosen, limit, cancel, out)?;
-                chosen.pop();
+                keep(&mut pending, out.len(), next, limit)?;
                 continue;
             }
             // Join an existing block, or insert a new block before, between,
             // or after the blocks already assigned to this class.
             let blocks = top.unwrap_or(0) + 1;
             for rank in 0..blocks {
-                chosen.push(ClassDelta { steps: *step, rank });
-                visit(identity + 1, instants, sets, chosen, limit, cancel, out)?;
-                chosen.pop();
+                let mut next = chosen.clone();
+                next.push(ClassDelta { steps: *step, rank });
+                keep(&mut pending, out.len(), next, limit)?;
             }
             for rank in 0..=blocks {
-                for earlier in chosen
+                let mut next = chosen.clone();
+                for earlier in next
                     .iter_mut()
                     .filter(|class| class.steps == *step && class.rank >= rank)
                 {
                     earlier.rank += 1;
                 }
-                chosen.push(ClassDelta { steps: *step, rank });
-                visit(identity + 1, instants, sets, chosen, limit, cancel, out)?;
-                chosen.pop();
-                for earlier in chosen
-                    .iter_mut()
-                    .filter(|class| class.steps == *step && class.rank > rank)
-                {
-                    earlier.rank -= 1;
-                }
+                next.push(ClassDelta { steps: *step, rank });
+                keep(&mut pending, out.len(), next, limit)?;
             }
         }
-        Ok(())
     }
-    visit(0, instants, sets, &mut Vec::new(), limit, cancel, out)?;
     out.sort();
     Ok(())
 }
@@ -643,6 +658,26 @@ fn combine(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-204-AC-11")]
+    fn a_large_deterministic_class_row_uses_no_recursive_call_stack() {
+        let identities = 100_000;
+        let mut rows = Vec::new();
+        enumerate_classes(
+            &[true],
+            &vec![vec![0]; identities],
+            1,
+            &Cancel::new(),
+            &mut rows,
+        )
+        .expect("one joint instantaneous row");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].len(), identities);
+        assert!(rows[0]
+            .iter()
+            .all(|class| *class == ClassDelta { steps: 0, rank: 0 }));
+    }
 
     #[test]
     #[trace("FR-204-AC-9", "FR-204-AC-11")]
