@@ -64,6 +64,21 @@ impl Interval {
         })
     }
 
+    pub(super) fn covers(&self, cell: &Self, budget: &mut Budget<'_>) -> Result<bool, Error> {
+        let lower = budget.compare(&self.lower, &cell.lower)?;
+        let above =
+            lower.is_lt() || (lower.is_eq() && (self.lower_included || !cell.lower_included));
+        let below = match (&self.upper, &cell.upper) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some((left, left_included)), Some((right, right_included))) => {
+                let order = budget.compare(left, right)?;
+                order.is_gt() || (order.is_eq() && (*left_included || !*right_included))
+            }
+        };
+        Ok(above && below && !self.empty(budget)? && !cell.empty(budget)?)
+    }
+
     /// Intersect an advancing clock `d` with its source-derived constraint.
     /// All model clocks at a U0 root are exactly zero, so no representative
     /// subtraction or rounding enters the interval endpoints.
@@ -228,18 +243,7 @@ fn complete(
         let mut covered = false;
         for interval in draw {
             budget.work(1)?;
-            let lower_order = budget.compare(&interval.lower, &cell.lower)?;
-            let lower = lower_order.is_lt()
-                || (lower_order.is_eq() && (interval.lower_included || !cell.lower_included));
-            let upper = match (&interval.upper, &cell.upper) {
-                (None, _) => true,
-                (Some(_), None) => false,
-                (Some((left, left_included)), Some((right, right_included))) => {
-                    let order = budget.compare(left, right)?;
-                    order.is_gt() || (order.is_eq() && (*left_included || !*right_included))
-                }
-            };
-            covered |= lower && upper && !interval.empty(budget)?;
+            covered |= interval.covers(cell, budget)?;
         }
         if !covered {
             return Ok(false);
