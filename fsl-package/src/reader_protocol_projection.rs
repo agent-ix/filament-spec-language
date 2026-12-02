@@ -2640,7 +2640,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
-    #[implements("FR-940-AC-30")]
+    #[implements("FR-940-AC-30", "FR-940-AC-29")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
@@ -2927,6 +2927,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     #[ix_trace_rs::string_edge]
     #[implements("FR-390-AC-17")]
     #[implements("FR-940-AC-30")]
+    #[implements("FR-940-AC-29")]
     fn project_application(
         &mut self,
         id: &CheckedNodeId,
@@ -3233,6 +3234,61 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 ))
             }
             Some("filament.op.option.present") => {
+                if let Some(CheckedTerm::Reference { target: place }) = arguments.first() {
+                    if self.index.admitted.node_kind(place)
+                        == Some(filament_contract_model::CheckedNodeKind::TimedModel(
+                            filament_contract_model::TimedModelForm::Place,
+                        ))
+                    {
+                        if let Some((field, case)) = self.index.node(place).and_then(|node| {
+                            crate::CheckedClockPlace::direct_union_presence_path(node)
+                                .ok()
+                                .flatten()
+                        }) {
+                            let children =
+                                self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
+                            let [reference] = children.as_slice() else {
+                                return Err(fault("reader-clock-place-presence-has-owner").into());
+                            };
+                            let projected_reference =
+                                self.nodes.get(*reference).ok_or_else(|| {
+                                    fault("reader-clock-place-presence-owner-retained")
+                                })?;
+                            let ValueType::Reference(owner) = &projected_reference.value_type
+                            else {
+                                return Err(fault(
+                                    "reader-clock-place-presence-owner-is-reference",
+                                )
+                                .into());
+                            };
+                            return Ok((
+                                NodeKind::PlacePresence {
+                                    reference: *reference,
+                                    field: FieldRef::new(owner.clone(), field),
+                                    case: Some(case),
+                                },
+                                children,
+                            ));
+                        }
+                        let place = self.index.key(place)?;
+                        let children =
+                            self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
+                        let Some((&reference, slots)) = children.split_first() else {
+                            return Err(fault("reader-clock-place-presence-has-owner").into());
+                        };
+                        let mut place_reference = ReaderProjectedNode::leaf(
+                            NodeKind::PlaceReference {
+                                reference,
+                                place,
+                                slots: slots.to_vec(),
+                            },
+                            fsl_semantics::model::clock_reference::reference_type(),
+                        );
+                        place_reference.children = children;
+                        let place_reference = self.push(place_reference);
+                        return Ok((NodeKind::Present(place_reference), vec![place_reference]));
+                    }
+                }
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-presence-test-has-one-operand").into());
