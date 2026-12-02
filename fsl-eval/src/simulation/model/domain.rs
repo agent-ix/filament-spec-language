@@ -26,7 +26,6 @@ use arrangements_impl::arrangements;
 use arrangements_impl::arrangements_multiply_step;
 #[path = "domain/gcd_step.rs"]
 mod gcd_step_impl;
-use gcd_step_impl::greatest_common_divisor;
 #[cfg(any(test, kani))]
 use gcd_step_impl::greatest_common_divisor_step;
 
@@ -2395,12 +2394,13 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
             return u128::MAX;
         }
 
-        let common = greatest_common_divisor(total, denominator);
+        let (reduced_total, reduced_denominator, common) =
+            gcd_step_impl::divide_gcd_factors(total, denominator);
+        total = reduced_total;
+        denominator = reduced_denominator;
         if common == 0 {
             return u128::MAX;
         }
-        total /= common;
-        denominator /= common;
         if denominator != 1 {
             return u128::MAX;
         }
