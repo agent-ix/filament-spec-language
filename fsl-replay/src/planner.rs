@@ -40,7 +40,7 @@ mod step_for_step;
 mod transfer;
 
 #[cfg(test)]
-use request::{read_declared, read_declared_with_budget};
+use request::read_declared;
 #[cfg(test)]
 use settle::settle_declared;
 
@@ -81,10 +81,9 @@ pub use mismatch::{
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
 pub use request::{
-    dependency_graphs, read_settlement_request, read_settlement_request_with_budget,
-    DependencyGraphs, DependencyGraphsRefusal, Discharge, Discharger, EnvironmentRecord, ItemRef,
-    PremiseResult, ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest,
-    SlotFill, DEFAULT_MAX_WORK, FORMAT,
+    dependency_graphs, read_settlement_request, DependencyGraphs, DependencyGraphsRefusal,
+    Discharge, Discharger, EnvironmentRecord, ItemRef, PremiseResult, ReadLimits, RecordSupplies,
+    RequestRefusal, RequestSlot, SettlementRequest, SlotFill, DEFAULT_MAX_WORK, FORMAT,
 };
 pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,

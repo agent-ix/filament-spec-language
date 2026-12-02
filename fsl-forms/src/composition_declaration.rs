@@ -9,7 +9,6 @@
 
 use fsl_cst::{CstNode, LosslessCst, Production, TokenKind};
 use fsl_foundation::Span;
-use ix_trace_rs::implements;
 
 use super::dispatch::{Construct, FormsRefusal};
 use super::guarantee_declaration::GuaranteeEnvironmentForm;
@@ -96,7 +95,7 @@ pub enum CompositionMemberForm {
     Environment(GuaranteeEnvironmentForm),
 }
 
-/// A `compose S rule R [using P] { ... }` declaration (FSpec FR-491).
+/// A `compose S rule R { ... }` declaration (FSpec FR-491).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CompositionDeclarationForm {
     /// The declared composition name `S`.
@@ -105,8 +104,6 @@ pub struct CompositionDeclarationForm {
     pub rule: CompositionRuleForm,
     /// The span of the rule spelling.
     pub rule_span: Span,
-    /// The selected header profile alias after `using`, when present.
-    pub using: Option<DeclaredName>,
     /// The `component` members in source order.
     pub components: Vec<CompositionComponentForm>,
     /// The other members in source order.
@@ -115,8 +112,7 @@ pub struct CompositionDeclarationForm {
     pub span: Span,
 }
 
-/// `compose S rule R [using P] { ... }` (FSpec FR-491).
-#[implements("FR-530-AC-11")]
+/// `compose S rule R { ... }` (FSpec FR-491).
 pub(crate) fn declaration(construct: Construct<'_>) -> Result<DeclarationForm, FormsRefusal> {
     let cst = construct.cst;
     let node = production_node(construct)?;
@@ -136,17 +132,6 @@ pub(crate) fn declaration(construct: Construct<'_>) -> Result<DeclarationForm, F
         return Err(unexpected(node));
     };
     let rule_spelling = text(rule, node)?;
-    let using = declaration_items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Token(token) => Some(*token),
-            Item::Node(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .windows(2)
-        .find(|pair| text(pair[0], node).ok().as_deref() == Some("using"))
-        .map(|pair| declared(pair[1], node))
-        .transpose()?;
     let mut components = Vec::new();
     let mut members = Vec::new();
     for item in declaration_items.iter().copied() {
@@ -190,7 +175,6 @@ pub(crate) fn declaration(construct: Construct<'_>) -> Result<DeclarationForm, F
             name: declared(name, node)?,
             rule: rule_of(&rule_spelling).ok_or_else(|| unexpected(node))?,
             rule_span: rule.span(),
-            using,
             components,
             members,
             span: node.span(),
