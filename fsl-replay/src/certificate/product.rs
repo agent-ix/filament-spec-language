@@ -194,6 +194,7 @@ pub type ModelRelationClosureRequest<'a> = ProductClosureRequest<'a>;
 pub type PackageHyperClosureRequest<'a> = ProductClosureRequest<'a>;
 
 impl<'a> ProductClosureRequest<'a> {
+    #[implements("FR-1051-AC-4")]
     pub(crate) fn model_subjects(&self) -> Vec<ModelSubject<'a>> {
         self.subject
             .subjects
@@ -202,6 +203,7 @@ impl<'a> ProductClosureRequest<'a> {
             .collect()
     }
 
+    #[implements("FR-1051-AC-4")]
     pub(crate) fn hyper_clause(
         &self,
     ) -> Result<std::borrow::Cow<'a, CheckedHyperClause>, ProductClosureRefusal> {
@@ -209,6 +211,7 @@ impl<'a> ProductClosureRequest<'a> {
             .map_err(|_| ProductClosureRefusal::Input("checked-hyper-clause"))
     }
 
+    #[implements("FR-1051-AC-4", "FR-163-AC-1")]
     fn with_hyper<T>(
         &self,
         read: impl FnOnce(&HyperOriginals<'_, 'a>) -> Result<T, ProductClosureRefusal>,
@@ -297,6 +300,7 @@ pub fn check_package_hyper_closure(
     request.with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel))
 }
 
+#[implements("FR-163-AC-1")]
 pub(crate) fn complete_package_hyper_scope(
     request: &PackageHyperClosureRequest<'_>,
     certificates: &[ProductClosureCertificate],
@@ -382,6 +386,7 @@ fn alias_systems<'a>(
 }
 
 /// Require one certificate for every admitted parameter binding, in order.
+#[implements("FR-163-AC-1", "FR-163-AC-6")]
 pub(crate) fn complete_scope(
     request: &ProductClosureRequest<'_>,
     certificates: &[ProductClosureCertificate],

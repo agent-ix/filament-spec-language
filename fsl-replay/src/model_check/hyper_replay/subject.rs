@@ -56,6 +56,7 @@ pub(super) fn with_replay<T>(
     })
 }
 
+#[implements("FR-1051-AC-4")]
 pub(crate) fn hyper_clause<'a>(
     request: &CheckedProductSubject<'a>,
 ) -> Result<Cow<'a, CheckedHyperClause>, ReplayRefusal> {
@@ -244,6 +245,7 @@ fn read_instance<T>(
     })
 }
 
+#[implements("FR-1051-AC-4", "FR-179-AC-2")]
 pub(crate) fn relation_descriptor(
     request: &CheckedProductSubject<'_>,
 ) -> Result<fsl_eval::simulation::model::ModelRelationDescriptor, ReplayRefusal> {

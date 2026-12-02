@@ -106,6 +106,7 @@ impl ExistentialRequest<'_, '_> {
     }
 }
 
+#[implements("FR-1051-AC-4", "FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17")]
 fn settle_existential_from(
     original: &ProductClosureRequest<'_>,
     instance: &ExistentialInstanceOutcome,

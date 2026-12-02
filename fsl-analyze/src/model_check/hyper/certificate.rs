@@ -21,6 +21,7 @@ use fsl_replay::{
 /// # Errors
 ///
 /// Refuses graphs that contain a fair accepting component or invalid edges.
+#[implements("FR-163-AC-1")]
 pub fn product_certificate(
     evidence: ProductEvidence<'_, '_>,
 ) -> Result<ProductClosureCertificate, ProductClosureRefusal> {
@@ -259,6 +260,7 @@ fn components_of<A: Refined>(
     }
 }
 
+#[implements("FR-163-AC-1")]
 fn fairness_graph(
     clause: &CheckedHyperClause,
     systems: &[&ModelSystem<'_>],
