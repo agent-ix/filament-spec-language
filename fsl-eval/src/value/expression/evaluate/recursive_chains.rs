@@ -145,6 +145,14 @@ mod tests {
         nodes.extend((0..depth).map(NodeKind::Value));
         let mut non_attribute = nodes.clone();
         non_attribute[0] = NodeKind::Local(0);
+        let mut navigation = nodes.clone();
+        navigation[0] = NodeKind::Navigate {
+            reference: 0,
+            relationship: filament_checked::key::DeclarationKey::fixture("relationship"),
+            role: "target".into(),
+            near: filament_checked::node::EndSide::Source,
+            unique: true,
+        };
         let root = Chain {
             nodes: &nodes,
             index: depth,
@@ -207,6 +215,16 @@ mod tests {
         assert!(!machine.reads_witnessed(root));
         if compare {
             assert!(!machine.reads_witnessed_recursive(root));
+        }
+        assert!(!Machine::navigated(root));
+        let root = Chain {
+            nodes: &navigation,
+            index: depth,
+            location: &location,
+        };
+        assert!(Machine::navigated(root));
+        if compare {
+            assert!(Machine::navigated_recursive(root));
         }
     }
 

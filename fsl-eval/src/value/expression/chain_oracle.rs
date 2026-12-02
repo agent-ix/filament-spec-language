@@ -61,7 +61,7 @@ pub fn observed<T>(run: impl FnOnce() -> T) -> (T, BTreeMap<&'static str, usize>
     )
 }
 
-/// Notes that the recursive body `site` was entered from its walk.
+/// Record a visited iterative node or an entry into a recursive oracle.
 pub(super) fn note(site: &'static str) {
     if LOGGING.with(Cell::get) {
         REACHED.with(|reached| *reached.borrow_mut().entry(site).or_default() += 1);
