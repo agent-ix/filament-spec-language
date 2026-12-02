@@ -3340,7 +3340,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
                 Err(ProtocolLoopProofFailure::Undefined)
             }
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
+            FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+            | FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(_)) => {
                 Err(ProtocolLoopProofFailure::EvaluationIncomplete)
             }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
