@@ -243,7 +243,7 @@ fn a_model_owned_population_still_cannot_carry_a_source_declaration() {
     let emission = emit_checked(&lowered.package).expect("the original package emits");
     let mut evidence = read_evidence(&emission);
     evidence
-        .insert_domain_package_document("acme/orders", &two_populations())
+        .insert_domain_package_document("acme/orders", two_populations())
         .unwrap();
     let mut raw: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
     assert!(matches!(
