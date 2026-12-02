@@ -422,7 +422,7 @@ fn check_exact_plan_certificate(
                 .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
                 != (Tri::True, true)
             || !reader
-                .picard_holds(mode, &state, &tube, dwell)
+                .picard_holds(mode, &state, &tube, &dwell)
                 .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
         {
             return Err(certificate_refusal(&format!(
