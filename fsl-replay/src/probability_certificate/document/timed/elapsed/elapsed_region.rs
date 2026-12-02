@@ -733,17 +733,18 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         } else {
                             current.phase
                         };
+                        let state = if self.query.is_none() {
+                            self.source_model_copy(&current.state)?
+                        } else {
+                            current.state.clone()
+                        };
                         let target = self.admit(
                             &mut graph,
                             &mut indices,
                             Position {
                                 region,
                                 phase,
-                                state: if self.query.is_none() {
-                                    self.source_model_copy(&current.state)?
-                                } else {
-                                    current.state.clone()
-                                },
+                                state,
                                 tail: current.tail,
                                 pending: current.pending.clone(),
                             },
