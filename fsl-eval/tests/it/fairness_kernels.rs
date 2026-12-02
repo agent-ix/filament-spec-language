@@ -878,8 +878,7 @@ fn a_load_free_sub_loop_of_a_stale_scc_passes() {
         panic!("a visibility refinement, got {:?}", analyses[0].outcome());
     };
     assert_eq!(constraints, &[0]);
-    let mut parts: Vec<Vec<usize>> = sub.iter().map(indices).collect();
-    parts.sort();
+    let parts: Vec<Vec<usize>> = sub.iter().map(indices).collect();
     assert_eq!(parts, [vec![0, 1], vec![2]]);
     assert_eq!(first_passing(&graph, &[visibility()]), Some(vec![0, 1]));
     let pq = [
@@ -956,11 +955,18 @@ fn a_second_pair_fails_only_at_the_second_level() {
             (
                 Outcome::UnfairVisibility {
                     constraints: second,
-                    ..
+                    sub: second_sub,
                 },
                 Some(expected),
             ) => {
                 assert_eq!(second, &expected);
+                assert_eq!(
+                    second_sub.iter().map(indices).collect::<Vec<_>>(),
+                    [vec![2], vec![3]]
+                );
+                assert!(second_sub
+                    .iter()
+                    .all(|analysis| analysis.removed().contains(&id(40))));
             }
             (other, expected) => panic!("{{r, s}}: {other:?}, expected {expected:?}"),
         }
