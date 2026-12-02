@@ -3,6 +3,7 @@
 
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{Integer, Rational, RationalArithmetic};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelRestoreBudget;
 use fsl_replay::{ClockPlace, DigitalTail, GeneralLongRunControl};
 use ix_trace_rs::implements;
@@ -411,7 +412,7 @@ where
         }
     }
 
-    #[implements("FR-196-AC-28", "FR-196-AC-31", "FR-922-AC-13")]
+    #[implements("FR-196-AC-28", "FR-196-AC-31", "FR-922-AC-13", "FR-204-AC-45")]
     pub(super) fn wait_given(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
@@ -429,7 +430,10 @@ where
                 model: std::rc::Rc::clone(&self.source.positions[fire_at].model),
                 geometry,
                 phase: self.source.positions[fire_at].phase,
-                control: self.source.positions[fire_at].control.clone(),
+                control: self.source.positions[fire_at]
+                    .control
+                    .clone_with_budget(IdentityLimits::default(), &mut self.admission, self.cancel)
+                    .map_err(|error| Error::Document(self.admission.refusal(error)))?,
                 tail: DigitalTail::Running,
                 selected: None,
                 pending: None,
@@ -466,7 +470,10 @@ where
             model,
             geometry,
             phase: self.source.positions[at].phase,
-            control: self.source.positions[at].control.clone(),
+            control: self.source.positions[at]
+                .control
+                .clone_with_budget(IdentityLimits::default(), &mut self.admission, self.cancel)
+                .map_err(|error| Error::Document(self.admission.refusal(error)))?,
             tail: DigitalTail::Running,
             selected: None,
             pending: None,

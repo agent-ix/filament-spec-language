@@ -587,11 +587,57 @@ struct PhysicalDraw {
     posts: Vec<GuardedStep>,
 }
 
+impl PhysicalDraw {
+    #[implements("FR-204-AC-45")]
+    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        budget.work(1)?;
+        Ok(Self {
+            probability: budget.rational_copy(timed, &self.probability)?,
+            pending: budget.copy_slice(&self.pending)?,
+            posts: Payload::fork_posts(&self.posts, timed, budget)?,
+        })
+    }
+}
+
 #[derive(Clone)]
 struct PhysicalChoice {
     schedule: Schedule,
     identity: ScheduledIdentity,
     draws: Vec<PhysicalDraw>,
+}
+
+impl PhysicalChoice {
+    #[implements("FR-204-AC-45")]
+    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        budget.work(1)?;
+        let schedule = SourceAction::fork_schedule(&self.schedule, budget)?;
+        let identity = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            timed
+                .system()
+                .clone_scheduled_identity_with_budget(
+                    &self.identity,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    budget.cancel,
+                )
+                .map_err(|error| admission.refusal(error))?
+        };
+        let mut draws = budget.vector(self.draws.len())?;
+        for draw in &self.draws {
+            draws.push(draw.fork(timed, budget)?);
+        }
+        Ok(Self {
+            schedule,
+            identity,
+            draws,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -602,6 +648,71 @@ enum Payload {
         continuation: Option<(ProbabilityProductKey, Vec<Schedule>)>,
         posts: Vec<GuardedStep>,
     },
+}
+
+impl Payload {
+    #[implements("FR-204-AC-45")]
+    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        budget.work(1)?;
+        Ok(match self {
+            Self::None => Self::None,
+            Self::Fire(choices) => {
+                let mut copied = budget.vector(choices.len())?;
+                for choice in choices {
+                    copied.push(choice.fork(timed, budget)?);
+                }
+                Self::Fire(copied)
+            }
+            Self::Operation {
+                continuation,
+                posts,
+            } => Self::Operation {
+                continuation: continuation
+                    .as_ref()
+                    .map(|(fire, remaining)| -> Result<_, Error> {
+                        let fire = ProbabilityProductKey::from_canonical_bytes(
+                            budget.copy_slice(fire.as_bytes())?,
+                        );
+                        let mut copied = budget.vector(remaining.len())?;
+                        for identity in remaining {
+                            copied.push(SourceAction::fork_schedule(identity, budget)?);
+                        }
+                        Ok((fire, copied))
+                    })
+                    .transpose()?,
+                posts: Self::fork_posts(posts, timed, budget)?,
+            },
+        })
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn fork_posts(
+        posts: &[GuardedStep],
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_>,
+    ) -> Result<Vec<GuardedStep>, Error> {
+        let mut copied = budget.vector(posts.len())?;
+        for post in posts {
+            budget.work(1)?;
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            copied.push(
+                timed
+                    .clone_guarded_step_with_budget(
+                        post,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &mut admission,
+                        budget.cancel,
+                    )
+                    .map_err(|error| admission.refusal(error))?,
+            );
+        }
+        Ok(copied)
+    }
 }
 
 #[derive(Clone)]
@@ -740,6 +851,83 @@ struct SourceNode {
 }
 
 impl SourceNode {
+    /// Fork the complete original node without dropping expansion history.
+    #[implements("FR-204-AC-45")]
+    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        budget.work(1)?;
+        let frame = self.frame.fork(timed, budget)?;
+        let control = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            self.control
+                .clone_with_budget(
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    budget.cancel,
+                )
+                .map_err(|error| admission.refusal(error))?
+        };
+        let binding = self
+            .binding
+            .as_ref()
+            .map(|reference| Self::fork_reference(reference, timed, budget))
+            .transpose()?;
+        let activation = self
+            .activation
+            .as_ref()
+            .map(|(reference, phase)| {
+                Self::fork_reference(reference, timed, budget).map(|reference| (reference, *phase))
+            })
+            .transpose()?;
+        let pending = self
+            .pending
+            .as_ref()
+            .map(|bytes| budget.copy_slice(bytes))
+            .transpose()?;
+        let payload = self.payload.fork(timed, budget)?;
+        let mut actions = budget.vector(self.actions.len())?;
+        for action in &self.actions {
+            actions.push(action.fork(timed, budget)?);
+        }
+        Ok(Self {
+            frame,
+            control,
+            binding,
+            activation,
+            pending,
+            tail: self.tail,
+            payload,
+            actions,
+        })
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn fork_reference(
+        reference: &ObjectReference,
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_>,
+    ) -> Result<ObjectReference, Error> {
+        let mut admission = ProbabilityKeyAdmission::new(
+            budget.meter,
+            budget.storage,
+            budget.limits.storage_bytes,
+            budget.cancel,
+        );
+        timed
+            .system()
+            .clone_reference_with_budget(
+                reference,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                budget.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
     #[implements("FR-196-AC-31", "FR-921-AC-33")]
     fn selected_action(&self, choice: &ProductAction) -> Result<&SourceAction, Error> {
         self.actions
@@ -1719,30 +1907,8 @@ fn enumerate_stages(
     }
     while let Some(key) = graph.pending_nodes.pop_front() {
         budget.work(1)?;
-        budget.retain(
-            key.as_bytes()
-                .len()
-                .saturating_mul(4)
-                .saturating_add(std::mem::size_of::<SourceNode>()),
-        )?;
         let original = graph.nodes.get(&key).ok_or_else(unavailable)?;
-        let current = SourceNode {
-            frame: original.frame.fork(timed_system, budget)?,
-            control: original.control.clone(),
-            binding: original.binding.clone(),
-            activation: original.activation.clone(),
-            pending: original.pending.clone(),
-            tail: original.tail,
-            payload: original.payload.clone(),
-            actions: {
-                let mut actions = budget.vector(original.actions.len())?;
-                for action in &original.actions {
-                    budget.work(1)?;
-                    actions.push(action.fork(timed_system, budget)?);
-                }
-                actions
-            },
-        };
+        let current = original.fork(timed_system, budget)?;
         let held = current.control.held();
         let zero = Rational::from_integer(Integer::from(0_u64));
         match &current.control {
@@ -1965,7 +2131,7 @@ fn enumerate_stages(
                 }
             }
             GeneralLongRunControl::Fire { .. } => {
-                let Payload::Fire(choices) = current.payload.clone() else {
+                let Payload::Fire(choices) = current.payload.fork(timed_system, budget)? else {
                     return Err(unavailable());
                 };
                 given::dispatch(
@@ -1986,7 +2152,7 @@ fn enumerate_stages(
                 let Payload::Operation {
                     continuation,
                     posts,
-                } = current.payload.clone()
+                } = current.payload.fork(timed_system, budget)?
                 else {
                     return Err(unavailable());
                 };
@@ -2559,6 +2725,304 @@ mod tests {
             admission.refusal(error),
             Error::Cancelled(filament_exact::CancelCause::Deadline)
         ));
+    }
+
+    fn original_node_copy_source(
+        cancel: &crate::Cancel,
+        check: impl FnOnce(&SourceGraph, &SourceContext<'_, '_, '_>, &mut Budget<'_>),
+    ) {
+        let world = crate::timed_world::general_original_share_world(
+            true,
+            ">= rational(1,10)",
+            "<= rational(1,4)",
+        );
+        let system = world.system();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let limits = crate::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = limits.accounting_meter(cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        check(
+            &graph,
+            &SourceContext {
+                timed: &timed,
+                caps: &grid.caps,
+                scale: grid.scale,
+            },
+            &mut budget,
+        );
+    }
+
+    fn assert_forked_posts(
+        source: &[GuardedStep],
+        copied: &[GuardedStep],
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_>,
+    ) {
+        assert_eq!(copied.len(), source.len());
+        for (source, copied) in source.iter().zip(copied) {
+            assert_eq!(copied.transition(), source.transition());
+            assert_eq!(copied.receiver(), source.receiver());
+            assert_eq!(copied.operation(), source.operation());
+            assert_eq!(copied.parts(), source.parts());
+            assert_eq!(copied.resets(), source.resets());
+            assert_eq!(copied.carries(), source.carries());
+            assert_eq!(copied.guards(), source.guards());
+            assert_eq!(copied.task_releases(), source.task_releases());
+            assert_eq!(copied.post().anchor(), source.post().anchor());
+            assert_eq!(copied.post().reached_by(), source.post().reached_by());
+            assert_eq!(
+                discrete_key(timed, copied.post(), budget).unwrap(),
+                discrete_key(timed, source.post(), budget).unwrap()
+            );
+        }
+    }
+
+    fn assert_forked_node(
+        source: &SourceNode,
+        copied: &SourceNode,
+        context: &SourceContext<'_, '_, '_>,
+        budget: &mut Budget<'_>,
+    ) {
+        assert_eq!(copied.control, source.control);
+        assert_eq!(copied.binding, source.binding);
+        assert_eq!(copied.activation, source.activation);
+        assert_eq!(copied.pending, source.pending);
+        assert_eq!(copied.tail, source.tail);
+        assert_eq!(copied.frame.live_slots, source.frame.live_slots);
+        assert_eq!(copied.frame.region, source.frame.region);
+        assert_eq!(copied.frame.corner, source.frame.corner);
+        assert_eq!(copied.frame.commit, source.frame.commit);
+        assert_eq!(copied.frame.state.anchor(), source.frame.state.anchor());
+        assert_eq!(
+            copied.frame.state.reached_by(),
+            source.frame.state.reached_by()
+        );
+        assert_eq!(
+            copied
+                .frame
+                .key(context.timed, context.caps, context.scale, copied, budget)
+                .unwrap(),
+            source
+                .frame
+                .key(context.timed, context.caps, context.scale, source, budget)
+                .unwrap()
+        );
+        assert_eq!(copied.actions.len(), source.actions.len());
+        for (source, copied) in source.actions.iter().zip(&copied.actions) {
+            assert_eq!(copied.choice, source.choice);
+            assert_eq!(copied.successors, source.successors);
+            assert_eq!(copied.elapsed, source.elapsed);
+            assert_eq!(copied.taken, source.taken);
+            assert_eq!(copied.observed, source.observed);
+        }
+        match (&source.payload, &copied.payload) {
+            (Payload::None, Payload::None) => {}
+            (Payload::Fire(source), Payload::Fire(copied)) => {
+                assert_eq!(copied.len(), source.len());
+                for (source, copied) in source.iter().zip(copied) {
+                    assert_eq!(copied.schedule, source.schedule);
+                    assert_eq!(copied.identity, source.identity);
+                    assert_eq!(copied.draws.len(), source.draws.len());
+                    for (source, copied) in source.draws.iter().zip(&copied.draws) {
+                        assert_eq!(copied.probability, source.probability);
+                        assert_eq!(copied.pending, source.pending);
+                        assert_forked_posts(&source.posts, &copied.posts, context.timed, budget);
+                    }
+                }
+            }
+            (
+                Payload::Operation {
+                    continuation: source,
+                    posts: source_posts,
+                },
+                Payload::Operation {
+                    continuation: copied,
+                    posts: copied_posts,
+                },
+            ) => {
+                assert_eq!(copied, source);
+                assert_forked_posts(source_posts, copied_posts, context.timed, budget);
+            }
+            _ => panic!("copy changed the original expansion payload variant"),
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_node_fork_preserves_controls_payloads_and_complete_history() {
+        let cancel = crate::Cancel::new();
+        original_node_copy_source(&cancel, |graph, context, budget| {
+            let mut seen = [false; 7];
+            for node in graph.nodes.values() {
+                let stage = match &node.control {
+                    GeneralLongRunControl::Ready { .. } => 0,
+                    GeneralLongRunControl::Free { .. } => 1,
+                    GeneralLongRunControl::Given { .. } => 2,
+                    GeneralLongRunControl::Fire { .. } => 3,
+                    GeneralLongRunControl::Wait { .. } => 4,
+                    GeneralLongRunControl::Tied { .. } => 5,
+                    GeneralLongRunControl::Operation { .. } => 6,
+                };
+                if !seen[stage] {
+                    let copied = node.fork(context.timed, budget).unwrap();
+                    assert_forked_node(node, &copied, context, budget);
+                    seen[stage] = true;
+                }
+            }
+            assert!(
+                seen.into_iter().all(|present| present),
+                "all seven real control shapes are reached"
+            );
+            let fire = graph.nodes.values().find(|node| matches!(&node.payload,
+                Payload::Fire(choices) if !choices.is_empty() && choices.iter().any(|choice|
+                    !choice.identity.arguments.is_empty() && choice.draws.iter().any(|draw| !draw.posts.is_empty())))).unwrap();
+            assert_forked_node(
+                fire,
+                &fire.fork(context.timed, budget).unwrap(),
+                context,
+                budget,
+            );
+            let operation = graph
+                .nodes
+                .values()
+                .find(|node| {
+                    matches!(&node.payload,
+                Payload::Operation { continuation: Some((_, remaining)), posts }
+                    if !remaining.is_empty() && !posts.is_empty())
+                })
+                .unwrap();
+            assert!(
+                operation.binding.is_some()
+                    && operation.activation.is_some()
+                    && operation.pending.is_some()
+            );
+            assert_forked_node(
+                operation,
+                &operation.fork(context.timed, budget).unwrap(),
+                context,
+                budget,
+            );
+        });
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_node_fork_keeps_original_spent_prefix_denial_and_late_cancel() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, OnceLock, Weak};
+        let armed = Arc::new(AtomicBool::new(false));
+        let polls = Arc::new(AtomicUsize::new(0));
+        let stop_at = Arc::new(AtomicUsize::new(usize::MAX));
+        let token = Arc::new(OnceLock::<Weak<crate::Cancel>>::new());
+        let cancel = Arc::new(crate::Cancel::observing({
+            let armed = armed.clone();
+            let polls = polls.clone();
+            let stop_at = stop_at.clone();
+            let token = token.clone();
+            move || {
+                if armed.load(Ordering::SeqCst)
+                    && polls.fetch_add(1, Ordering::SeqCst) == stop_at.load(Ordering::SeqCst)
+                {
+                    token
+                        .get()
+                        .unwrap()
+                        .upgrade()
+                        .unwrap()
+                        .cancel(filament_exact::CancelCause::Deadline);
+                }
+            }
+        }));
+        token.set(Arc::downgrade(&cancel)).unwrap();
+        original_node_copy_source(&cancel, |graph, context, budget| {
+            let node = graph
+                .nodes
+                .values()
+                .find(|node| {
+                    matches!(&node.payload,
+                Payload::Operation { continuation: Some((_, remaining)), posts }
+                    if !remaining.is_empty() && !posts.is_empty())
+                })
+                .unwrap();
+            budget.work(7).unwrap();
+            let original_ceiling = budget.limits.storage_bytes;
+            let prefix = *budget.storage;
+            assert!(prefix > 0);
+            armed.store(true, Ordering::SeqCst);
+            let copied = node.fork(context.timed, budget).unwrap();
+            armed.store(false, Ordering::SeqCst);
+            let copy_polls = polls.load(Ordering::SeqCst);
+            let copy_bytes = *budget.storage - prefix;
+            assert!(copy_polls > 1 && copy_bytes > 0);
+            assert_forked_node(node, &copied, context, budget);
+            let spent = *budget.storage;
+            budget.limits.storage_bytes = spent + copy_bytes - 1;
+            assert!(matches!(node.fork(context.timed, budget),
+                Err(Error::Limit { limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual })
+                    if bound == spent + copy_bytes - 1 && actual == spent + copy_bytes));
+            assert!(*budget.storage >= spent && *budget.storage < spent + copy_bytes);
+            let exact_ceiling = *budget.storage + copy_bytes;
+            assert!(exact_ceiling <= original_ceiling);
+            budget.limits.storage_bytes = exact_ceiling;
+            node.fork(context.timed, budget).unwrap();
+            assert_eq!(*budget.storage, exact_ceiling);
+            let spent = *budget.storage;
+            budget.limits.storage_bytes = spent;
+            assert!(matches!(
+                node.fork(context.timed, budget),
+                Err(Error::Limit {
+                    limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                    ..
+                })
+            ));
+            assert_eq!(
+                *budget.storage, spent,
+                "first denial precedes every owned copy allocation"
+            );
+            budget.limits.storage_bytes = original_ceiling;
+            polls.store(0, Ordering::SeqCst);
+            stop_at.store(copy_polls / 2, Ordering::SeqCst);
+            armed.store(true, Ordering::SeqCst);
+            assert!(matches!(
+                node.fork(context.timed, budget),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            assert!(
+                *budget.storage > spent,
+                "late cancellation keeps already-paid fields"
+            );
+            let spent = *budget.storage;
+            budget.limits.storage_bytes = spent;
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            assert!(matches!(
+                node.fork(context.timed, budget),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            assert_eq!(
+                *budget.storage, spent,
+                "the first cancellation precedes further copies and the ceiling"
+            );
+            assert_eq!(node.control, copied.control);
+            assert_eq!(node.pending, copied.pending);
+        });
     }
 
     fn original_action_copy_source(

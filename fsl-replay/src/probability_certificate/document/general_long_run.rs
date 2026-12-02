@@ -137,6 +137,106 @@ impl Stage {
 }
 
 impl GeneralLongRunControl {
+    /// Copy every owned control member through the original caller's key
+    /// admission and the existing canonical Schedule constructor.
+    ///
+    /// # Errors
+    /// Original work, storage, capacity, encoding and cancellation refusals.
+    /// As in ordinary Clone, the admitted operation's Box allocation remains
+    /// subject to the host allocator's behavior.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_with_budget(
+        &self,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ModelKeyError> {
+        let scope = ModelKeyScope::new(identity, budget, cancel);
+        scope.work(1)?;
+        let key = |key: &ProbabilityProductKey| -> Result<ProbabilityProductKey, ModelKeyError> {
+            scope.work(key.as_bytes().len())?;
+            let mut bytes = scope.vector(key.as_bytes().len())?;
+            bytes.extend_from_slice(key.as_bytes());
+            Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+        };
+        let schedule = |schedule: &Schedule| -> Result<Schedule, ModelKeyError> {
+            let document = scope.read(schedule.as_bytes())?;
+            Schedule::from_node_with_scope(document.root(), &scope)
+        };
+        let given = |rows: &[(Schedule, u64)]| -> Result<Vec<(Schedule, u64)>, ModelKeyError> {
+            let mut copied = scope.vector(rows.len())?;
+            for (identity, delay) in rows {
+                scope.work(1)?;
+                copied.push((schedule(identity)?, *delay));
+            }
+            Ok(copied)
+        };
+        let due = |identities: &[Schedule]| -> Result<Vec<Schedule>, ModelKeyError> {
+            let mut copied = scope.vector(identities.len())?;
+            for identity in identities {
+                scope.work(1)?;
+                copied.push(schedule(identity)?);
+            }
+            Ok(copied)
+        };
+        let copied = match self {
+            Self::Ready { held } => Self::Ready { held: *held },
+            Self::Free { held, ready } => Self::Free {
+                held: *held,
+                ready: key(ready)?,
+            },
+            Self::Given {
+                held,
+                ready,
+                given: rows,
+            } => Self::Given {
+                held: *held,
+                ready: key(ready)?,
+                given: given(rows)?,
+            },
+            Self::Fire {
+                held,
+                ready,
+                given: rows,
+                tie,
+            } => Self::Fire {
+                held: *held,
+                ready: key(ready)?,
+                given: given(rows)?,
+                tie: due(tie)?,
+            },
+            Self::Wait { held, fire } => Self::Wait {
+                held: *held,
+                fire: key(fire)?,
+            },
+            Self::Tied {
+                held,
+                fire,
+                remaining,
+            } => Self::Tied {
+                held: *held,
+                fire: key(fire)?,
+                remaining: due(remaining)?,
+            },
+            Self::Operation {
+                held,
+                physical_pre,
+                identity,
+            } => {
+                let physical_pre = key(physical_pre)?;
+                let identity = schedule(identity)?;
+                scope.reserve(std::mem::size_of::<Schedule>())?;
+                Self::Operation {
+                    held: *held,
+                    physical_pre,
+                    identity: Box::new(identity),
+                }
+            }
+        };
+        scope.poll()?;
+        Ok(copied)
+    }
+
     /// The held predicate; an inactive instance uses the false sentinel.
     #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub fn held(&self) -> bool {
