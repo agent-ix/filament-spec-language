@@ -1018,3 +1018,41 @@ fn a_synthesis_run_refuses_the_requests_clocks() {
     assert_eq!(found["code"], "invalid-request", "{found}");
     names(&found["message"], "reads no clocks selection");
 }
+
+/// FR-255-AC-52: a value synthesis given an observation setting is refused
+/// naming it before package admission: the same run also given `i2.nodes=1`,
+/// which alone fails the package admission, is refused naming the observation
+/// setting and not the admission failure.
+#[test]
+#[trace("FR-255-AC-52")]
+fn a_value_synthesis_refuses_an_observation_override_before_admission() {
+    let unit = pick("Pick = 7", "");
+    let members = || json!({"synthesis": {"declaration": "Pick"}});
+    let admission = std::collections::BTreeMap::from([(Setting::I2Nodes, 1)]);
+    let (_, control) = run_overridden(
+        &unit,
+        false,
+        members(),
+        &RequestOverrides {
+            limits: Some(&admission),
+            ..Default::default()
+        },
+    );
+    names(&control, "package admission failed");
+    let both = std::collections::BTreeMap::from([
+        (Setting::I2Nodes, 1),
+        (Setting::ObservationInputBytes, 1_048_576),
+    ]);
+    let (exit, found) = run_overridden(
+        &unit,
+        false,
+        members(),
+        &RequestOverrides {
+            limits: Some(&both),
+            ..Default::default()
+        },
+    );
+    assert_eq!(exit, 20, "{found}");
+    assert_eq!(found["code"], "invalid-request", "{found}");
+    names(&found["message"], "observation.input_bytes override");
+}
