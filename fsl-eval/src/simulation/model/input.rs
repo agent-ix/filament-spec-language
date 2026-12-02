@@ -2240,6 +2240,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     ///
     /// # Errors
     /// Retains the package type-selection refusal.
+    #[implements("FR-1048-AC-5")]
     fn package_protocol_activation_record_type(
         &self,
         binder: &CheckedNodeId,
@@ -4010,6 +4011,7 @@ impl ModelEvaluator for BarePackage<'_> {
         self.protocol_parameter_type(binder)
     }
 
+    #[implements("FR-1048-AC-5")]
     fn package_protocol_activation_record_type(
         &self,
         binder: &CheckedNodeId,

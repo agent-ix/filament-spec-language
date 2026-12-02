@@ -750,6 +750,7 @@ impl<'p> BarePackage<'p> {
     ///
     /// # Errors
     /// Retains the original selection or declaration-type reader refusal.
+    #[implements("FR-1048-AC-5")]
     pub fn protocol_activation_record_type(
         &self,
         binder: &CheckedNodeId,
@@ -757,6 +758,7 @@ impl<'p> BarePackage<'p> {
         self.read_protocol_parameter_type(binder, true)
     }
 
+    #[implements("FR-1048-AC-5")]
     fn read_protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
