@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf};
 
 use filament_semantic_value::catalog::Category;
@@ -13,6 +14,7 @@ use fsl_foundation::{AccountingSetting, SettingLimits};
 use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
 use fsl_semantics::model::{intake, observation};
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -347,25 +349,46 @@ fn safe_input_path(value: &str, pointer: &str) -> Result<PathBuf, Failure> {
     Ok(path.to_path_buf())
 }
 
+#[implements("FR-350-AC-1", "FR-356-AC-10")]
 fn collect_file_references(value: &Value, references: &mut Vec<String>) {
-    match value {
-        Value::Array(values) => {
-            for value in values {
-                collect_file_references(value, references);
-            }
-        }
-        Value::Object(object) => {
-            for (name, value) in object {
-                if name == "file" {
-                    if let Some(file) = value.as_str() {
-                        references.push(file.to_owned());
-                    }
+    struct FileReferences<'a>(&'a mut Vec<String>);
+
+    impl<'v> filament_walk::Walk for FileReferences<'v> {
+        type Node = (Option<&'v str>, &'v Value);
+        type Frame = ();
+        type Stop = std::convert::Infallible;
+
+        #[implements("FR-350-AC-1", "FR-356-AC-10")]
+        fn enter(
+            &mut self,
+            (name, value): Self::Node,
+            children: &mut filament_walk::Children<'_, Self::Node>,
+        ) -> ControlFlow<Self::Stop> {
+            if name == Some("file") {
+                if let Some(file) = value.as_str() {
+                    self.0.push(file.to_owned());
                 }
-                collect_file_references(value, references);
             }
+            match value {
+                Value::Array(values) => children.extend(values.iter().map(|value| (None, value))),
+                Value::Object(object) => children.extend(
+                    object
+                        .iter()
+                        .map(|(name, value)| (Some(name.as_str()), value)),
+                ),
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+            }
+            ControlFlow::Continue(())
         }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+
+        #[implements("FR-356-AC-10")]
+        fn exit(&mut self, (): ()) -> ControlFlow<Self::Stop> {
+            ControlFlow::Continue(())
+        }
     }
+
+    let ControlFlow::Continue(()) =
+        filament_walk::walk(&mut FileReferences(references), (None, value));
 }
 
 fn document(bytes: &[u8], schema: &jsonschema::JSONSchema) -> Result<Deep, Failure> {
@@ -1108,5 +1131,140 @@ mod native_compile_request_tests {
             "{actual:?}"
         );
         assert_eq!(actual["locus"], actual["details"]["locus"], "{actual:?}");
+    }
+}
+
+#[cfg(test)]
+mod file_reference_tests {
+    use super::{collect_file_references, Deep, Value};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn recursive(value: &Value, references: &mut Vec<String>) {
+        match value {
+            Value::Array(values) => {
+                for value in values {
+                    recursive(value, references);
+                }
+            }
+            Value::Object(object) => {
+                for (name, value) in object {
+                    if name == "file" {
+                        if let Some(file) = value.as_str() {
+                            references.push(file.to_owned());
+                        }
+                    }
+                    recursive(value, references);
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+
+    fn generated(seed: &mut u64, depth: usize) -> Value {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        match *seed % if depth == 0 { 5 } else { 8 } {
+            0 => Value::Null,
+            1 => Value::Bool(*seed & 8 != 0),
+            2 => Value::from(*seed % 100),
+            3 => Value::String("not-a-file-member".to_owned()),
+            4 => json!({"file":"duplicate.native"}),
+            5 => Value::Array(vec![generated(seed, depth - 1), generated(seed, depth - 1)]),
+            6 => {
+                let child = generated(seed, depth - 1);
+                json!({"a":child, "file":"duplicate.native", "z":generated(seed, depth - 1)})
+            }
+            _ => {
+                json!({"file":generated(seed, depth - 1), "files":["not-a-file-member"], "File":"wrong-case"})
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn file_reference_walk_matches_recursive_order_on_generated_inputs() {
+        let mut seed = 0x9e3779b97f4a7c15;
+        for _ in 0..400 {
+            let value = generated(&mut seed, 7);
+            let mut actual = vec!["already-collected".to_owned()];
+            let mut expected = actual.clone();
+            collect_file_references(&value, &mut actual);
+            recursive(&value, &mut expected);
+            assert_eq!(actual, expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn file_reference_walk_keeps_duplicates_and_selects_only_exact_string_members() {
+        let value = json!([
+            {"file":"first.native"},
+            {"file":null},
+            {"file":false},
+            {"file":42},
+            {"file":[{"file":"duplicate.native"}, {"file":"duplicate.native"}, "ignored.native"]},
+            {"file":{"file":"nested.native"}},
+            {"File":"wrong-case.native", "files":"wrong-name.native"},
+            "ignored.native",
+            {"file":""},
+            {"file":"last.native"}
+        ]);
+        let mut actual = vec!["prefix.native".to_owned()];
+        collect_file_references(&value, &mut actual);
+        assert_eq!(
+            actual,
+            [
+                "prefix.native",
+                "first.native",
+                "duplicate.native",
+                "duplicate.native",
+                "nested.native",
+                "",
+                "last.native"
+            ]
+        );
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn file_reference_walk_handles_deep_mixed_containers_on_a_small_stack() {
+        const DEPTH: usize = 100_000;
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = json!({"file":"deepest.native"});
+                for level in 0..DEPTH {
+                    value = if level % 2 == 0 {
+                        Value::Array(vec![value, json!({"file":"array-tail.native"})])
+                    } else {
+                        let mut object = serde_json::Map::new();
+                        object.insert("a_child".to_owned(), value);
+                        object.insert(
+                            "file".to_owned(),
+                            Value::String("object-tail.native".to_owned()),
+                        );
+                        Value::Object(object)
+                    };
+                }
+                let value = Deep::new(value);
+                let mut actual = Vec::new();
+                collect_file_references(&value, &mut actual);
+                assert_eq!(actual.len(), DEPTH + 1);
+                assert_eq!(actual[0], "deepest.native");
+                for (index, file) in actual[1..].iter().enumerate() {
+                    assert_eq!(
+                        file,
+                        if index % 2 == 0 {
+                            "array-tail.native"
+                        } else {
+                            "object-tail.native"
+                        }
+                    );
+                }
+                drop(value);
+            })
+            .expect("thread starts")
+            .join()
+            .expect("collector and existing Deep disposal fit a 512 KiB stack");
     }
 }
