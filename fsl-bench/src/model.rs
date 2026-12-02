@@ -520,13 +520,13 @@ mod tests {
         assert!(refusal.detail.contains("presence is a closed enumeration"));
     }
 
-    /// FR-154: a typed declaration refusal that the shared reader does not
+    /// A typed declaration refusal that the shared reader does not
     /// raise is retained on the package, and normalization charges every
     /// source record before it reports it. A frame entry naming no
     /// declaration is such a refusal: `intake` returns the package, the
-    /// refusal arrives from normalization after all five source records (the
-    /// type, its field, the population and the operation with its frame) are
-    /// charged.
+    /// refusal arrives from normalization after all four declaration records
+    /// (the type, its field, the population and the operation) are charged.
+    /// The operation's frame entry adds no declaration-record charge.
     #[test]
     fn source_byte_intake_retains_declaration_refusals_until_normalization_charges_records() {
         let mut value: Value = serde_json::from_slice(&document(ModelShape { types: 1, depth: 0 }))
@@ -548,13 +548,13 @@ mod tests {
         let (outcome, meter) = normalize_with_meter(&package, ModelNormalizationLimits::default());
         assert_eq!(
             meter.admission_count(),
-            5,
-            "every source record, the operation's two included, is charged before the refusal"
+            4,
+            "every declaration record is charged before the refusal; frame entries add no charge"
         );
         assert_eq!(
             meter.consumed(NormalizationLimitKind::DeclarationRecords),
-            5,
-            "all five source records are charged before refusal"
+            4,
+            "all four declaration records are charged before refusal"
         );
         let NormalizeOutcome::Refused(refusals) = outcome else {
             panic!("normalization reports the retained declaration refusal");
