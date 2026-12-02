@@ -69,6 +69,12 @@ pub(crate) fn greatest_common_divisor(initial_left: u128, initial_right: u128) -
                 next.0,
                 next.1,
             );
+            gcd_verus::euclidean_gcd_int_step_preserves_gcd(
+                previous_left,
+                previous_right,
+                next.0,
+                next.1,
+            );
             assert(right < previous_right);
         }
     }

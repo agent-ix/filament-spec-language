@@ -88,6 +88,27 @@ pub proof fn u128_remainder_cast(left: u128, right: u128)
 {
 }
 
+pub proof fn euclidean_gcd_int_step_preserves_gcd(
+    left: u128,
+    right: u128,
+    next_left: u128,
+    next_right: u128,
+)
+    requires
+        right > 0,
+        next_left == right,
+        next_right == left % right,
+    ensures
+        euclidean_gcd_int(left as int, right as int)
+            == euclidean_gcd_int(next_left as int, next_right as int),
+{
+    u128_remainder_cast(left, right);
+    assert(euclidean_gcd_int(left as int, right as int)
+        == euclidean_gcd_int(right as int, (left as int) % (right as int)));
+    assert(next_left as int == right as int);
+    assert(next_right as int == (left as int) % (right as int));
+}
+
 pub open spec fn divides(divisor: nat, value: nat) -> bool {
     exists|quotient: nat| value == #[trigger] (divisor * quotient)
 }
