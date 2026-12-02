@@ -3,8 +3,9 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_forms::{ExpressionForm, HybridForm, SynthesisForm};
-use fsl_semantics::check::HybridPlanGoal;
+use fsl_semantics::check::{Capability, HybridPlanGoal};
 use ix_trace_rs::{implements, trace};
+use serde_json::{json, Value};
 
 /// One transition and exact dwell in a candidate hybrid schedule.
 #[derive(Clone, Debug)]
@@ -96,6 +97,75 @@ pub(super) fn candidate_source(
         model.profile.alias, model.name.name,
     ));
     Some(output)
+}
+
+/// Return the specified unsupported result when the caller's engine set has
+/// no provider for hybrid temporal satisfaction.
+#[implements("FSpec-FR-819-AC-3")]
+pub(super) fn run_unsupported_if_missing_provider(
+    package: &str,
+    declaration: &str,
+    member: &Value,
+    settle: &super::settle::Settle<'_>,
+) -> super::Result<super::RunResult> {
+    let request = super::plan_request::PlanRequest::read(member, "/request/synthesis").map_err(
+        |refusal| super::RunCause::SynthesisRequest {
+            reason: refusal.to_string(),
+            path: refusal.pointer,
+            code: fsl_foundation::Code::InvalidRuntimeInput,
+            cause: refusal.cause.name(),
+        },
+    )?;
+    request
+        .check_grammar(true, "/request/synthesis")
+        .map_err(|refusal| super::RunCause::SynthesisRequest {
+            reason: refusal.to_string(),
+            path: refusal.pointer,
+            code: fsl_foundation::Code::InvalidRuntimeInput,
+            cause: refusal.cause.name(),
+        })?;
+    let supported = settle.engines.registrations().any(|descriptor| {
+        descriptor.advertises().any(|(kind, mode)| {
+            kind == Capability::TemporalSatisfaction && mode == fsl_route::Mode::Bounded
+        }) && descriptor
+            .dynamics()
+            .is_some_and(|dynamics| dynamics.contains(&fsl_route::DynamicsKind::Hybrid))
+    });
+    if supported {
+        return Err(super::RunCause::AnalyzeNotYetImplemented {
+            member: "synthesis",
+            detail:
+                "the registered hybrid provider cannot be called before a scheduled item is built"
+                    .to_owned(),
+            locus: None,
+        });
+    }
+    let objective = super::plan_request::PlanObjective {
+        direction: fsl_analyze::plan_search::Direction::Minimize,
+        expression: "elapsed".to_owned(),
+        form: super::plan_request::ValueForm::Rational,
+    };
+    let document = super::plan_request::unsupported_outcome(
+        super::plan_request::OutcomeHeader {
+            package,
+            declaration,
+            objective: &objective,
+            limits: &request.limits,
+        },
+        json!({
+            "code": "unsupported_projection",
+            "cause": "unsupported-requested-capability",
+            "capability": "temporal-satisfaction",
+            "dynamics": "hybrid-dynamics",
+        }),
+    );
+    Ok(super::RunResult {
+        exit_code: super::plan_request::UNSUPPORTED_EXIT,
+        value: super::output::NativeResult::synthesis_document(json!({"synthesis": document})),
+        outcome: None,
+        requirements: None,
+        sources: crate::Sources::default(),
+    })
 }
 
 #[implements("FSpec-FR-819-AC-1")]

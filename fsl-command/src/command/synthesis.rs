@@ -720,6 +720,7 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
+    settle: &super::settle::Settle<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
     let started = Instant::now();
@@ -895,6 +896,19 @@ pub(super) fn run_bytes(
                 && u64::try_from(synthesis.span().end).ok() == Some(claim.declaration_region.end)
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
+    if graph.hybrid_syntheses().iter().any(|synthesis| {
+        synthesis.name() == claim.name.as_ref()
+            && u64::try_from(synthesis.span().start).ok() == Some(claim.declaration_region.start)
+            && u64::try_from(synthesis.span().end).ok() == Some(claim.declaration_region.end)
+    }) {
+        return super::hybrid_plan_synthesis::run_unsupported_if_missing_provider(
+            package_name,
+            claim.name.as_ref(),
+            &requested.member,
+            settle,
+        )
+        .map(Some);
+    }
     if matches!(checked.grammar(), ValueType::Reference(_)) {
         let (exit_code, document) = super::plan_synthesis::run(
             super::plan_synthesis::PlanRun {
