@@ -6,10 +6,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Integer, Rational};
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, ModeIndex, VariableIndex};
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::{SolverBudget, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop};
@@ -46,6 +47,102 @@ pub struct HybridSolveRequest<'a> {
     /// The request's own deadline in milliseconds (`AnalyzeLimits.deadline`),
     /// `None` when the caller supplied none.
     pub deadline_ms: Option<u64>,
+    /// The open-loop schedule a hybrid plan asks the provider to validate.
+    /// Ordinary hybrid analysis leaves this absent. Its exact dwell times
+    /// and elapsed horizon are carried as FR-331 Rational objects by
+    /// [`HybridPlanSchedule::to_wire`].
+    pub plan_schedule: Option<&'a HybridPlanSchedule>,
+}
+
+/// One candidate schedule for FSpec FR-819 hybrid plan synthesis.
+///
+/// Each target is the index of the transition's target mode in the checked
+/// model. The dwell at that position is the exact time spent in the current
+/// mode before taking that transition.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HybridPlanSchedule {
+    /// One exact dwell per transition.
+    pub dwells: Vec<Rational>,
+    /// Target mode indices, in transition order.
+    pub target_modes: Vec<ModeIndex>,
+}
+
+impl HybridPlanSchedule {
+    /// Exact elapsed time of this candidate, if the schedule is well formed.
+    #[implements("FR-1021-AC-3")]
+    pub fn elapsed(&self) -> Option<Rational> {
+        if self.dwells.is_empty() || self.dwells.len() != self.target_modes.len() {
+            return None;
+        }
+        self.dwells.iter().try_fold(
+            Rational::new(Integer::from(0), Integer::from(1)).ok()?,
+            |sum, dwell| {
+                if dwell.numerator().is_negative() {
+                    return None;
+                }
+                Some(sum + dwell)
+            },
+        )
+    }
+
+    /// The exact schedule members on the provider wire (FR-331): dwell and
+    /// elapsed values are Rational objects, never JSON numbers or typed
+    /// FR-181 request values.
+    #[implements("FR-1021-AC-3")]
+    pub fn to_wire(&self) -> Option<Value> {
+        let elapsed = self.elapsed()?;
+        let steps = self
+            .dwells
+            .iter()
+            .zip(&self.target_modes)
+            .map(|(dwell, target)| {
+                serde_json::json!({
+                    "delay": rational_wire(dwell),
+                    "operation": target.get(),
+                })
+            })
+            .collect::<Vec<_>>();
+        Some(serde_json::json!({
+            "steps": steps,
+            "elapsed": rational_wire(&elapsed),
+        }))
+    }
+}
+
+fn rational_wire(value: &Rational) -> Value {
+    serde_json::json!({
+        "numerator": value.numerator().as_big().to_string(),
+        "denominator": value.denominator().as_big().to_string(),
+    })
+}
+
+#[cfg(test)]
+mod plan_schedule_tests {
+    use filament_exact::{Integer, Rational};
+    use ix_trace_rs::trace;
+
+    use super::{HybridPlanSchedule, ModeIndex};
+
+    #[test]
+    #[trace("FR-1021-AC-3")]
+    fn a_plan_schedule_spells_exact_dwell_and_elapsed_rationals() {
+        let eight = Rational::new(Integer::from(8), Integer::from(1)).unwrap();
+        let schedule = HybridPlanSchedule {
+            dwells: vec![eight],
+            target_modes: vec![ModeIndex::new(1)],
+        };
+
+        assert_eq!(
+            schedule.to_wire().unwrap(),
+            serde_json::json!({
+                "steps": [{
+                    "delay": {"numerator": "8", "denominator": "1"},
+                    "operation": 1,
+                }],
+                "elapsed": {"numerator": "8", "denominator": "1"},
+            })
+        );
+    }
 }
 
 /// What a provider returns for one request (FR-750): its verdict and, when
