@@ -6752,6 +6752,7 @@ impl<'a> Lowering<'a> {
     /// Descend into `frame`'s next operand, or key its node once every
     /// operand is lowered.
     #[implements("FR-531-AC-65")]
+    #[implements("FSpec-FR-322-AC-659")]
     fn next_operand<'n>(
         &mut self,
         mut frame: Box<OperandsFrame<'n>>,
@@ -6891,8 +6892,8 @@ impl<'a> Lowering<'a> {
                     .chunks_exact(2)
                     .map(|pair| {
                         MemberTerm::Group(GroupTerm::new(vec![
-                            GroupMember::Leaf(pair[0].term.clone()),
-                            GroupMember::Leaf(pair[1].term.clone()),
+                            GroupMember::Binding(Binding::new("key", pair[0].term.clone())),
+                            GroupMember::Binding(Binding::new("value", pair[1].term.clone())),
                         ]))
                     })
                     .collect();
@@ -9649,8 +9650,8 @@ mod stack_safe {
                         .chunks_exact(2)
                         .map(|pair| {
                             MemberTerm::Group(GroupTerm::new(vec![
-                                GroupMember::Leaf(pair[0].term.clone()),
-                                GroupMember::Leaf(pair[1].term.clone()),
+                                GroupMember::Binding(Binding::new("key", pair[0].term.clone())),
+                                GroupMember::Binding(Binding::new("value", pair[1].term.clone())),
                             ]))
                         })
                         .collect();
