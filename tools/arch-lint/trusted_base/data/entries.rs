@@ -451,7 +451,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-12",
         "fsl_replay::product_action::ProductAction::free_delays",
-        3,
+        1,
     ),
     shared(
         "S-12",
@@ -463,7 +463,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::product_action::ProductAction::to_bytes",
         1,
     ),
-    shared("S-12", "fsl_replay::product_action::Schedule::of", 25),
+    shared("S-12", "fsl_replay::product_action::Schedule::of", 23),
     shared(
         "S-12",
         "fsl_replay::product_action::Schedule::read_transition",
