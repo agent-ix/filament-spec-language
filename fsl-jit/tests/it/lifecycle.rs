@@ -2,8 +2,8 @@
 //! FR-294, FR-561, FR-568: prepare limits, cancellation, kernel statuses
 //! passed up unchanged, and the confinement of `unsafe`.
 
-use filament_eval::{CallFailure, UnsupportedCause, UntranslatableConstruct};
-use filament_exact::{Cancel, CancelCause, Integer, Value, ValueType};
+use filament_eval::CallFailure;
+use filament_exact::{Cancel, CancelCause, Integer, Value};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries};
 use fsl_jit::Jit;
@@ -167,17 +167,18 @@ const EDGE_SOURCE: &str = "\
 
 /// The remainder is not monotone: `a mod 5` is 0 at both ends of `[0, 10]`
 /// and 4 between them, so a product with `b` must not be judged to fit 64
-/// bits from the ends. The entry is listed unsupported instead of faulting
-/// at run time where the interpreter completes.
-#[trace("TC-1385")]
+/// bits from the ends. Exact values retain the result outside that interval.
+#[trace("FR-560-AC-2", "FR-295-AC-1")]
 #[test]
 fn a_remainder_times_a_large_operand_is_not_judged_to_fit_from_the_interval_ends() {
     let package = package_of(EDGE_SOURCE);
     let prepared = prepare(&package, &["narrow_mod", "fitting_mod"]);
-    assert_eq!(
-        crate::common::unsupported_names(&prepared),
-        vec!["narrow_mod".to_owned()]
-    );
+    assert!(crate::common::unsupported_names(&prepared).is_empty());
+    let wide_arguments = [int(9), int(4_000_000_000_000_000_000)];
+    let want = interpreted(&package, "narrow_mod", &wide_arguments, UNLIMITED);
+    let got = jitted(&prepared, "narrow_mod", &wide_arguments, UNLIMITED);
+    assert_eq!(got.result, want.result);
+    assert_eq!(got.charges, want.charges);
     let arguments = [int(9), int(1_000_000_000_000_000_000)];
     let want = interpreted(&package, "fitting_mod", &arguments, UNLIMITED);
     let got = jitted(&prepared, "fitting_mod", &arguments, UNLIMITED);
@@ -213,33 +214,30 @@ const WIDE_SOURCE: &str = "\
  record Wide { w: Int[0, 100000000000000000000]; }\n\
  function wide_read using v(a: Int[0, 100000000000000000000]): Boolean pure { a > 0 }\n\
  function calls_wide using v(): Boolean pure { wide_read(5) }\n\
- function wide_field using v(r: Wide): Boolean pure { r.w > 0 }\n";
+ function wide_field using v(r: Wide): Boolean pure { r.w > 0 }\n\
+ function calls_wide_field using v(): Boolean pure { wide_field(Wide{w: 9223372036854775808}) }\n";
 
-/// A value of an integer type wider than 64 bits has no register image, so a
-/// body that reads one is not translated. It is never read as another value.
-#[trace("TC-1385")]
+/// Wide bounded values and their callers use the same exact representation.
+#[trace("FR-560-AC-2", "FR-295-AC-1")]
 #[test]
-fn a_read_wide_integer_is_unsupported_and_never_substituted() {
+fn a_read_wide_integer_is_translated_without_substitution() {
     let package = package_of(WIDE_SOURCE);
-    let names = ["wide_read", "calls_wide", "wide_field"];
+    let names = ["wide_read", "calls_wide", "wide_field", "calls_wide_field"];
     let prepared = prepare(&package, &names);
-    let result = jitted_call(&prepared, "wide_read", &[int(5)]);
-    assert!(
-        matches!(result, Err(CallFailure::Unsupported(_))),
-        "{result:?}"
-    );
-    assert_eq!(crate::common::unsupported_names(&prepared), names);
-    let cause = &prepared.unsupported()[0].1.cause;
-    assert!(
-        matches!(
-            cause,
-            UnsupportedCause::Untranslatable {
-                construct: UntranslatableConstruct::ValueType(value_type),
-                ..
-            } if matches!(**value_type, ValueType::Int(_))
+    assert!(crate::common::unsupported_names(&prepared).is_empty());
+    for (name, arguments) in [
+        (
+            "wide_read",
+            vec![Value::Integer(Integer::from(1_i128 << 65))],
         ),
-        "{cause:?}"
-    );
+        ("calls_wide", vec![]),
+        ("calls_wide_field", vec![]),
+    ] {
+        let want = interpreted(&package, name, &arguments, UNLIMITED);
+        let got = jitted(&prepared, name, &arguments, UNLIMITED);
+        assert_eq!(got.result, want.result);
+        assert_eq!(got.charges, want.charges);
+    }
 }
 
 const GUARDED_SOURCE: &str = "\
@@ -251,24 +249,17 @@ const GUARDED_SOURCE: &str = "\
 
 /// A guarded divisor that spans 0 reaches its extreme quotients at -1 and 1,
 /// not at its ends, so the product is not judged to fit 64 bits from the ends.
-#[trace("TC-1385")]
+#[trace("FR-560-AC-2", "FR-295-AC-1")]
 #[test]
 fn a_quotient_by_a_divisor_spanning_zero_is_bounded_at_both_signs() {
     let package = package_of(GUARDED_SOURCE);
     let prepared = prepare(&package, &["narrow_div", "fitting_div", "from_zero"]);
-    let result = jitted_call(
-        &prepared,
-        "narrow_div",
-        &[int(1), int(4_000_000_000_000_000_000)],
-    );
-    assert!(
-        matches!(result, Err(CallFailure::Unsupported(_))),
-        "{result:?}"
-    );
-    assert_eq!(
-        crate::common::unsupported_names(&prepared),
-        vec!["narrow_div".to_owned()]
-    );
+    assert!(crate::common::unsupported_names(&prepared).is_empty());
+    let arguments = [int(1), int(4_000_000_000_000_000_000)];
+    let want = interpreted(&package, "narrow_div", &arguments, UNLIMITED);
+    let got = jitted(&prepared, "narrow_div", &arguments, UNLIMITED);
+    assert_eq!(got.result, want.result);
+    assert_eq!(got.charges, want.charges);
     for b in -5..=5 {
         let arguments = [int(b), int(900_000_000_000_000_000)];
         let want = interpreted(&package, "fitting_div", &arguments, UNLIMITED);

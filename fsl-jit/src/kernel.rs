@@ -21,6 +21,17 @@ use fsl_eval::value::composite::{construct_record, construct_tuple};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
 
+#[cfg(feature = "test-support")]
+std::thread_local! {
+    static INTEGER_ARITHMETIC_CALLS: std::cell::RefCell<Vec<(Arithmetic, Integer, Integer)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Drain the current thread's exact integer arithmetic calls through the fixed shim.
+#[cfg(feature = "test-support")]
+pub fn take_integer_arithmetic_calls_for_test() -> Vec<(Arithmetic, Integer, Integer)> {
+    INTEGER_ARITHMETIC_CALLS.with(|calls| std::mem::take(&mut *calls.borrow_mut()))
+}
+
 /// Why a kernel operation did not return a value.
 pub(crate) enum Halt {
     /// The kernel's own stop (`Undefined`, `Refused` or `Incomplete`), passed
@@ -44,8 +55,11 @@ impl From<fsl_eval::value::collections::Halt> for Halt {
     }
 }
 
-fn integer(_values: &[Value], handle: i64) -> Result<Integer, Halt> {
-    Ok(Integer::from(handle))
+fn integer(values: &[Value], handle: i64) -> Result<Integer, Halt> {
+    match value(values, handle)? {
+        Value::Integer(integer) => Ok(integer),
+        _ => Err(Halt::Fault("jit-integer-handle-is-valid")),
+    }
 }
 
 fn value(values: &[Value], handle: i64) -> Result<Value, Halt> {
@@ -77,15 +91,10 @@ fn decimal(values: &[Value], handle: i64) -> Result<Decimal, Halt> {
 }
 
 fn store_integer(values: &mut Vec<Value>, value: Integer) -> Result<i64, Halt> {
-    let _ = values;
-    crate::translate::integer_to_i64(&value).ok_or(Halt::Fault("jit-integer-result-fits-register"))
+    store_value(values, Value::Integer(value))
 }
 
 fn store_value(values: &mut Vec<Value>, value: Value) -> Result<i64, Halt> {
-    let value = match value {
-        Value::Integer(integer) => return store_integer(values, integer),
-        value => value,
-    };
     let handle =
         i64::try_from(values.len()).map_err(|_| Halt::Fault("jit-value-handle-overflow"))?;
     values.push(value);
@@ -386,6 +395,12 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         OpKind::Arithmetic(operator) => {
             let left = integer(values, a)?;
             let right = integer(values, b)?;
+            #[cfg(feature = "test-support")]
+            INTEGER_ARITHMETIC_CALLS.with(|calls| {
+                calls
+                    .borrow_mut()
+                    .push((*operator, left.clone(), right.clone()))
+            });
             let operation = match operator {
                 Arithmetic::Add => IntegerArithmetic::Add(&left, &right),
                 Arithmetic::Subtract => IntegerArithmetic::Subtract(&left, &right),
@@ -512,11 +527,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 let Value::Integer(converted) = converted else {
                     return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
                 };
-                let register = converted
-                    .to_string()
-                    .parse::<i64>()
-                    .map_err(|_| Halt::Fault("jit-convert-scalar-integer-fits-register"))?;
-                Ok(register)
+                store_integer(values, converted)
             } else {
                 store_value(values, converted)
             }

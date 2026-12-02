@@ -398,12 +398,17 @@ fn a_parameter_of_an_unlisted_type_is_listed_with_that_type_and_the_rest_are_pre
     assert!(jitted_call(&prepared, "ok", &[int(4)]).is_ok());
 }
 
-#[trace("TC-1381")]
+#[trace("FR-560-AC-2", "FR-295-AC-1")]
 #[test]
-fn an_operation_whose_result_does_not_fit_64_bits_is_listed_unsupported() {
+fn an_operation_whose_result_does_not_fit_64_bits_uses_exact_values() {
     let package = package_of(SOURCE);
     let prepared = prepare(&package, &["wide"]);
-    assert_eq!(unsupported_names(&prepared), vec!["wide".to_owned()]);
+    assert!(unsupported_names(&prepared).is_empty());
+    let result =
+        jitted_call(&prepared, "wide", &[int(i64::MAX), int(i64::MAX)]).expect("wide call");
+    assert!(
+        matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(i128::from(i64::MAX) * 2))
+    );
 }
 
 /// TC-1381 FR-560-AC-6: host executable-memory refusal is attached to every

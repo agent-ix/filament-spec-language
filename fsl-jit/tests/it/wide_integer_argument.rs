@@ -5,9 +5,8 @@ use crate::common::{interpreted, jitted, package_of, prepare, UNLIMITED};
 use filament_exact::{Integer, Value};
 use ix_trace_rs::trace;
 
-/// FR-562-AC-5: an unbounded Integer argument remains valid when its value
-/// exceeds the JIT's machine-width fast path.
-#[trace("FR-560-AC-1", "FR-562-AC-5", "FR-563-AC-2")]
+/// An unbounded Integer argument remains valid beyond machine width.
+#[trace("FR-295-AC-1", "FR-560-AC-2")]
 #[test]
 fn a_wide_unbounded_integer_argument_matches_the_interpreter() {
     let package = package_of("function echoValue using v(x: Integer): Integer pure { x }\n");
@@ -24,4 +23,109 @@ fn a_wide_unbounded_integer_argument_matches_the_interpreter() {
 
     assert_eq!(actual.result, reference.result);
     assert!(actual.result.contains(expected), "{}", actual.result);
+    assert_eq!(actual.charges, reference.charges);
+}
+
+/// The actual fixed shim sees exact operands even when a machine word would fit.
+#[trace("FR-561-AC-1", "FR-562-AC-5")]
+#[test]
+fn unbounded_addition_calls_the_exact_kernel_with_full_operands() {
+    let package =
+        package_of("function add using v(a: Integer, b: Integer): Integer pure { a + b }\n");
+    let prepared = prepare(&package, &["add"]);
+    for (left, right, expected) in [
+        ("1", "2", "3"),
+        (
+            "1267650600228229401496703205376",
+            "1",
+            "1267650600228229401496703205377",
+        ),
+        (
+            "-1267650600228229401496703205376",
+            "-1",
+            "-1267650600228229401496703205377",
+        ),
+    ] {
+        let left = left.parse::<Integer>().expect("integer");
+        let right = right.parse::<Integer>().expect("integer");
+        let arguments = [Value::Integer(left.clone()), Value::Integer(right.clone())];
+        fsl_jit::take_integer_arithmetic_calls_for_test();
+        let reference = interpreted(&package, "add", &arguments, UNLIMITED);
+        let actual = jitted(&prepared, "add", &arguments, UNLIMITED);
+        assert_eq!(actual.result, reference.result);
+        assert!(actual.result.contains(expected), "{}", actual.result);
+        assert_eq!(actual.charges, reference.charges);
+        assert_eq!(
+            fsl_jit::take_integer_arithmetic_calls_for_test(),
+            vec![(filament_checked::node::Arithmetic::Add, left, right)]
+        );
+    }
+}
+
+#[trace("FR-295-AC-1", "FR-560-AC-2")]
+#[test]
+fn wide_integer_producers_consumers_and_calls_match_the_interpreter() {
+    let package = package_of(
+        "\
+ profile law = \"filament.value.integer-division.euclidean/v1\";\n\
+ record Wide { x: Integer; }\n\
+ function echo using v(a: Integer): Integer pure { a }\n\
+ function negate using v(a: Integer): Integer pure { -a }\n\
+ function multiply using v(a: Integer): Integer pure { a * 2 }\n\
+ function quotient using v(a: Integer): Integer pure { a div 1 }\n\
+ function remainder using v(a: Integer): Integer pure { a mod 5 }\n\
+ function field using v(a: Integer): Integer pure { let r = Wide{x: a} in r.x }\n\
+ function compare using v(a: Integer): Boolean pure { a > 9223372036854775807 }\n\
+ function equal using v(a: Integer): Boolean pure { a = echo(a) }\n\
+ function branch using v(a: Integer): Integer pure { if a > 0 then echo(a) else -a }\n\
+ function literal using v(): Integer pure { 1267650600228229401496703205376 }\n\
+ function sizeValue using v(a: Integer): Integer pure { size(sequence[a, echo(a)]) }\n\
+ function project using v(a: Integer): Integer pure { sequence[a, echo(a)][1] }\n",
+    );
+    let names = [
+        "echo",
+        "negate",
+        "multiply",
+        "quotient",
+        "remainder",
+        "field",
+        "compare",
+        "equal",
+        "branch",
+        "literal",
+        "sizeValue",
+        "project",
+    ];
+    let prepared = prepare(&package, &names);
+    assert!(crate::common::unsupported_names(&prepared).is_empty());
+    for name in names {
+        for value in [
+            "1267650600228229401496703205376",
+            "-1267650600228229401496703205376",
+        ] {
+            let arguments = if name == "literal" {
+                vec![]
+            } else {
+                vec![Value::Integer(value.parse().expect("integer"))]
+            };
+            for work_units in [0, 1, 2, 10, u64::MAX] {
+                let mut limits = UNLIMITED;
+                limits.work_units = work_units;
+                let reference = interpreted(&package, name, &arguments, limits);
+                let actual = jitted(&prepared, name, &arguments, limits);
+                if work_units == u64::MAX {
+                    assert!(
+                        reference.result.contains("Completed"),
+                        "{name}: {}",
+                        reference.result
+                    );
+                }
+                assert_eq!(
+                    actual.result, reference.result,
+                    "{name} {value} work={work_units}"
+                );
+                assert_eq!(actual.charges, reference.charges, "{name} charges");
+            }
+        }
+    }
 }
