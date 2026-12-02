@@ -139,7 +139,7 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
     }
 
     // Root zero never activates and has value zero. The second root must
-    // start its mixed race, whose hand probability at one ms is at least1/2.
+    // start its mixed race, whose hand probability at one ms is at least 1/2.
     let doc = proof(&world, "Proved", ratio(0, 1), "lower");
     for (semantic, expected) in semantics.iter().zip([
         json!({"numerator": "0", "denominator": "1"}),
