@@ -188,7 +188,7 @@ fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
 }
 
 pub(super) fn candidate() -> super::ProtocolCandidate {
-    use fsl_eval::simulation::explore::TransitionSystem;
+    use fsl_eval::simulation::TransitionSystem;
     let fixture = fixture();
     let system = system(&fixture);
     let state = system
