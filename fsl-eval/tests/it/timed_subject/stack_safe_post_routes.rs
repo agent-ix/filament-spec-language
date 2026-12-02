@@ -141,3 +141,89 @@ fn stack_safe_post_targets_fixture() {
         assert!(took.as_secs() < 10, "{took:?}");
     }
 }
+
+/// Compare complete successor records, including refusals and read provenance,
+/// over generated pre and not chains; each named recursive body must be reached.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn stack_safe_post_routes_match_recursive() {
+    use fsl_eval::value::chain_oracle;
+    let mut reached = BTreeMap::<&str, usize>::new();
+    for depth in 0..12 {
+        for body in [
+            format!("self.late = ({} = 0)", layered("pre", depth, "self.t.n")),
+            format!(
+                "self.phase = 1 and {} and self.inflight",
+                layered("not", depth, "self.phase = 1")
+            ),
+        ] {
+            let world = world_of(
+                timer_document(),
+                "",
+                &only(
+                    &["reply"],
+                    &format!("post Reply using v on M::Call::reply {{ {body} }}\n"),
+                ),
+                json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({"t": timer("0")}))}]),
+            );
+            let held = system(&world);
+            let timed = TimedSystem::new(&held, "M").expect("timed subject");
+            let [initial] = &timed.initial()[..] else {
+                panic!("one initial state")
+            };
+            let run = || format!("{:?}", timed.steps(initial));
+            let walk = run();
+            let (recursive, sites) = chain_oracle::reached(run);
+            assert_eq!(walk, recursive, "{body}");
+            for (site, calls) in sites {
+                *reached.entry(site).or_default() += calls;
+            }
+        }
+    }
+    for site in ["navigated", "located", "always_defined"] {
+        assert!(
+            reached.get(site).is_some_and(|calls| *calls > 0),
+            "{site}: {reached:?}"
+        );
+    }
+}
+
+fn deep_reply(body: String, depth: usize, expected: usize) {
+    std::thread::Builder::new().stack_size(512 * 1024).spawn(move || {
+        let world = super::stack_safe_collection_write::deep_world(
+            timer_document(),
+            &only(&["reply"], &format!("post Reply using v on M::Call::reply {{ {body} }}\n")),
+            json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({"t": timer("0")}))}]),
+            depth,
+        );
+        let held = system(&world);
+        let timed = TimedSystem::new(&held, "M").expect("timed subject");
+        let [initial] = &timed.initial()[..] else { panic!("one initial state") };
+        assert_eq!(timed.steps(initial).expect("decided steps").len(), expected);
+    }).expect("small stack thread").join().expect("deep route completes");
+}
+
+#[trace("FR-356-AC-9", "TC-902")]
+#[test]
+fn stack_safe_post_reads_deep() {
+    let depth = 1_000;
+    deep_reply(
+        format!("self.late = ({} = 0)", layered("pre", depth, "self.t.n")),
+        depth,
+        8,
+    );
+}
+
+#[trace("FR-356-AC-9", "TC-902")]
+#[test]
+fn stack_safe_post_targets_deep() {
+    let depth = 1_000;
+    deep_reply(
+        format!(
+            "self.phase = 1 and {} and self.inflight",
+            layered("not", depth, "self.phase = 1")
+        ),
+        depth,
+        2,
+    );
+}
