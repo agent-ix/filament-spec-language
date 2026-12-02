@@ -1122,34 +1122,32 @@ fn execute_inner(
     // A `{file}` selection has no handoff rows. Reuse the selected-model
     // admission producer for the package's declared models so bare function
     // projection sees the same authenticated declaration identities as the
-    // source call route. If that admission refuses, leave its rows absent;
-    // the normal model admission below retains the typed refusal.
-    let identities = identities.unwrap_or_else(|| {
-        let selections: Vec<_> = package
-            .selected_model_packages()
-            .map(|identity| fsl_foundation::selection::ModelSelection {
-                alias: identity.to_owned(),
-                identity: identity.to_owned(),
-                span: fsl_foundation::Span { start: 0, end: 0 },
-                identity_span: fsl_foundation::Span { start: 0, end: 0 },
-            })
-            .collect();
-        let selected =
-            fsl_semantics::model::intake::admit_unit(&selections, &packages, model_limits).ok();
-        fsl_package::ReadIdentityRows::of_rows(
-            &package,
-            selected
-                .as_ref()
-                .map(|selected| selected.exact_declaration_rows().to_vec())
-                .unwrap_or_default(),
-            selected
-                .as_ref()
-                .map(|selected| selected.exact_field_rows().to_vec())
-                .unwrap_or_default(),
-            Vec::new(),
-            Vec::new(),
-        )
-    });
+    // source call route. Propagate its original typed refusal before any
+    // projection rows are constructed.
+    let identities = match identities {
+        Some(identities) => identities,
+        None => {
+            let selections: Vec<_> = package
+                .selected_model_packages()
+                .map(|identity| fsl_foundation::selection::ModelSelection {
+                    alias: identity.to_owned(),
+                    identity: identity.to_owned(),
+                    span: fsl_foundation::Span { start: 0, end: 0 },
+                    identity_span: fsl_foundation::Span { start: 0, end: 0 },
+                })
+                .collect();
+            let selected =
+                fsl_semantics::model::intake::admit_unit(&selections, &packages, model_limits)
+                    .map_err(|refusal| RunCause::UnitIntake(Box::new(refusal)))?;
+            fsl_package::ReadIdentityRows::of_rows(
+                &package,
+                selected.exact_declaration_rows().to_vec(),
+                selected.exact_field_rows().to_vec(),
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+    };
     let bare = fsl_package::BarePackage::new(&package)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {

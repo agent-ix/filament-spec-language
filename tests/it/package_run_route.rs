@@ -6,8 +6,6 @@
 
 use std::path::Path;
 
-use filament_exact::Cancel;
-use filament_semantic_value::supplied_stop::SuppliedLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -97,6 +95,66 @@ fn a_package_only_run_uses_the_recorded_law_without_source() {
     let (exit, value) = run(directory.path(), json!({"models": [], "call": call}));
     assert_eq!(exit, 20, "{value}");
     names(&value, "program");
+}
+
+/// FR-945-AC-1: a `{file}` package run admits the model identity rows from its
+/// selected domain package and returns the same typed refusal as source.
+#[test]
+#[trace("FR-945-AC-1")]
+#[trace("FR-1039-AC-1")]
+fn a_config_version_file_call_preserves_the_source_refusal() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("model.semantic-ir.json"),
+        config_version_seed::DOMAIN_PACKAGE,
+    )
+    .unwrap();
+    let models = json!([{"format": "semantic-ir/2.0.0", "source": {
+        "file": "model.semantic-ir.json", "authority": "agent-ix",
+        "identity": config_version_seed::PACKAGE_IDENTITY,
+        "document": "ConfigVersion", "formal_revision": 1
+    }}]);
+    let call = json!({"function": "sameIdentity", "arguments": []});
+    let source_unit = config_version_seed::unit_text();
+    std::fs::write(directory.path().join("unit.native"), &source_unit).unwrap();
+    let (source_exit, source_value) = run(
+        directory.path(),
+        json!({"models": models, "program": {"source": source("unit.native")}, "call": call}),
+    );
+    assert_eq!(source_exit, 20, "source call: {source_value}");
+    assert_eq!(
+        source_value["code"], "invalid_runtime_input",
+        "{source_value}"
+    );
+    assert_eq!(source_value["stage"], "call", "{source_value}");
+    assert_eq!(source_value["details"]["parameter"], "a", "{source_value}");
+
+    compile(directory.path(), &source_unit, json!({"models": models}));
+    let (package_exit, package_value) = run(
+        directory.path(),
+        json!({
+            "models": models,
+            "package": {"file": "package.json", "equality": "handoff/equality.json"},
+            "call": call
+        }),
+    );
+    assert_eq!(package_exit, source_exit, "package call: {package_value}");
+    assert_eq!(
+        package_value["code"], source_value["code"],
+        "{package_value}"
+    );
+    assert_eq!(
+        package_value["stage"], source_value["stage"],
+        "{package_value}"
+    );
+    assert_eq!(
+        package_value["cause"], source_value["cause"],
+        "{package_value}"
+    );
+    assert_eq!(
+        package_value["details"]["parameter"], source_value["details"]["parameter"],
+        "{package_value}"
+    );
 }
 
 /// FR-1039-AC-2: a value synthesis runs from the handoff directory and from
