@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use super::{
     advance, chain_sum, decimal, encode, encode_bytes, has_clock_atom, has_operator, jcs,
     monitor_key, nnf, normalize, read as read_at, read_member, read_obligation, retag, shape,
-    start, tail_truth, time_lock_value, Formula, KeyRefusal, Kind, Nnf, Obligation, Operands,
-    Operator, Place, Residual, Source, Window,
+    start, tail_truth, time_lock_value, EncodedBytes, Formula, KeyRefusal, Kind, Nnf, Obligation,
+    Operands, Operator, Place, Residual, Source, Window,
 };
 
 const DEPTH: usize = 100_000;
@@ -1329,4 +1329,92 @@ fn a_deep_residual_with_two_obligations_per_level_normalizes_on_a_small_stack() 
         encode_bytes(&new),
         encode_bytes(&pending_chain(2_000, true))
     );
+}
+
+/// Comparing and equating residuals through [`EncodedBytes`] gives what
+/// comparing and equating their full `encode_bytes` outputs gives, for
+/// hand-picked pairs (equal, differing early, differing late, a shared
+/// prefix that ends one operand, nested shared prefixes) and generated ones.
+#[trace("FR-356-AC-11")]
+#[test]
+fn streamed_byte_order_equals_the_order_of_the_encoded_bytes() {
+    let pending = |kind: Kind, occurrence: u64, integer: u64, class: u32| {
+        Residual::Pending(Obligation {
+            kind,
+            occurrence,
+            place: Place { integer, class },
+            tag: (),
+        })
+    };
+    let and = |operands: Vec<Residual<()>>| Residual::And(Operands(operands));
+    let or = |operands: Vec<Residual<()>>| Residual::Or(Operands(operands));
+    let mut pool = vec![
+        Residual::Accept,
+        Residual::Reject,
+        pending(Kind::Always, 0, 0, 0),
+        pending(Kind::Always, 0, 0, 1),
+        pending(Kind::Always, 0, 1, 0),
+        pending(Kind::Always, 1, 0, 0),
+        pending(Kind::Always, 10, 0, 0),
+        pending(Kind::Eventually, 0, 0, 0),
+        pending(Kind::Until, 0, 0, 0),
+        and(vec![]),
+        or(vec![]),
+        and(vec![pending(Kind::Always, 0, 0, 0)]),
+        and(vec![
+            pending(Kind::Always, 0, 0, 0),
+            pending(Kind::Until, 0, 0, 0),
+        ]),
+        and(vec![
+            pending(Kind::Always, 0, 0, 0),
+            pending(Kind::Until, 0, 0, 1),
+        ]),
+        or(vec![
+            pending(Kind::Always, 0, 0, 0),
+            pending(Kind::Until, 0, 0, 0),
+        ]),
+        and(vec![
+            pending(Kind::Always, 0, 0, 0),
+            or(vec![
+                pending(Kind::Eventually, 0, 0, 0),
+                pending(Kind::Until, 3, 0, 0),
+            ]),
+        ]),
+        and(vec![
+            pending(Kind::Always, 0, 0, 0),
+            or(vec![
+                pending(Kind::Eventually, 0, 0, 0),
+                pending(Kind::Until, 3, 0, 1),
+            ]),
+        ]),
+        pending_chain(50, true),
+        pending_chain(50, false),
+        pending_chain(51, true),
+    ];
+    let mut rng = Rng(0x51ed_270b_a5d2_c9a1);
+    let source = generated(&mut rng, 6);
+    let formula = Formula::of(&Source::Until(
+        Window::closed(0, 3),
+        Box::new(source.clone()),
+        Box::new(source),
+    ));
+    for _ in 0..40 {
+        pool.push(generated_residual(&mut rng, 4, &formula));
+    }
+    for left in &pool {
+        let left_bytes = encode_bytes(left);
+        assert_eq!(EncodedBytes::of(left).collect::<Vec<_>>(), left_bytes);
+        for right in &pool {
+            let right_bytes = encode_bytes(right);
+            assert_eq!(
+                EncodedBytes::of(left).cmp(EncodedBytes::of(right)),
+                left_bytes.cmp(&right_bytes),
+                "{left_bytes:?} against {right_bytes:?}"
+            );
+            assert_eq!(
+                EncodedBytes::of(left).eq(EncodedBytes::of(right)),
+                left_bytes == right_bytes
+            );
+        }
+    }
 }
