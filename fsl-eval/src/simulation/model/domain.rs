@@ -29,8 +29,6 @@ mod gcd_step_impl;
 use gcd_step_impl::greatest_common_divisor;
 #[cfg(any(test, kani))]
 use gcd_step_impl::greatest_common_divisor_step;
-#[path = "domain/exact_division.rs"]
-mod exact_division_impl;
 
 /// Selector maxima authenticated by a timed subject's live-clock bound.
 pub(super) type ClockSelectorMaxima = BTreeMap<NodeKey, Vec<u64>>;
@@ -2389,11 +2387,12 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
     while remaining != 0 {
         let mut numerator = pool - step;
         let mut denominator = step + 1;
-        let common = greatest_common_divisor(numerator, denominator);
+        let (reduced_numerator, common) =
+            gcd_step_impl::divide_numerator_by_gcd(numerator, denominator);
+        numerator = reduced_numerator;
         if common == 0 {
             return u128::MAX;
         }
-        numerator /= common;
         denominator /= common;
 
         let common = greatest_common_divisor(total, denominator);
