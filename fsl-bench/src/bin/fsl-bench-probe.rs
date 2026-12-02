@@ -548,9 +548,25 @@ fn run_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> Result<(Work
             let world = mc::ring_state_graph(at(0)?, at(1)?, symmetric, parser)?;
             timed(&mut || mc::run_state_graph(&world, symmetric))
         }
-        "safety" | "deadlock" => {
+        "safety" | "safety_spill" | "deadlock" => {
             let world = mc::ring_safety(at(0)?, at(1)?, parser)?;
-            timed(&mut || mc::run_safety(&world, axis == "deadlock").map(|(work, _)| work))
+            timed(&mut || {
+                if axis == "safety_spill" {
+                    mc::run_safety_spill(&world, false).map(|(work, _)| work)
+                } else {
+                    mc::run_safety(&world, axis == "deadlock").map(|(work, _)| work)
+                }
+            })
+        }
+        "safety_fingerprint64" | "safety_fingerprint64_spill" => {
+            let world = mc::ring_safety(at(0)?, at(1)?, parser)?;
+            timed(&mut || {
+                if axis == "safety_fingerprint64_spill" {
+                    mc::run_safety_spill(&world, true).map(|(work, _)| work)
+                } else {
+                    mc::run_safety_fingerprint64(&world).map(|(work, _)| work)
+                }
+            })
         }
         "liveness" => {
             let world = mc::ring_liveness(at(0)?, at(1)?, parser)?;
@@ -631,7 +647,10 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
     match mc::run_engine_probe(axis, objects, values, parser) {
         Ok(counts) => {
             let atom_evaluations = match axis {
-                "safety" => counts.safety_atom_evaluations,
+                "safety"
+                | "safety_spill"
+                | "safety_fingerprint64"
+                | "safety_fingerprint64_spill" => counts.safety_atom_evaluations,
                 "liveness" => counts.liveness_atom_evaluations,
                 _ => 0,
             };
@@ -640,7 +659,7 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
             let per_model_key = (axis == "liveness" && counts.distinct_model_keys != 0)
                 .then(|| counts.raw_liveness_expansions as f64 / counts.distinct_model_keys as f64);
             println!(
-                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={}",
+                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={} fingerprint_key_inputs={} stored_state_bytes={} stored_identity_bytes={} non_identity_charged_bytes={}",
                 per_product_state.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
                 counts.safety_atom_evaluations,
                 counts.liveness_atom_evaluations,
@@ -648,6 +667,10 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
                 per_model_key.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
                 counts.product_states,
                 counts.distinct_model_keys,
+                counts.fingerprint_key_inputs,
+                counts.stored_state_bytes,
+                counts.stored_identity_bytes,
+                counts.stored_state_bytes.saturating_sub(counts.stored_identity_bytes),
             );
             ExitCode::SUCCESS
         }
@@ -703,8 +726,16 @@ fn rates(work: &Work, seconds: f64) -> String {
         }
     };
     format!(
-        "states={} edges={} samples={} key_bytes={} states_per_s={:.1} edges_per_s={:.1} samples_per_s={:.1}",
-        work.states, work.edges, work.samples, work.key_bytes, per(work.states), per(work.edges), per(work.samples)
+        "states={} edges={} samples={} key_bytes={} fingerprint_key_inputs={} stored_state_bytes={} states_per_s={:.1} edges_per_s={:.1} samples_per_s={:.1}",
+        work.states,
+        work.edges,
+        work.samples,
+        work.key_bytes,
+        work.fingerprint_key_inputs,
+        work.stored_state_bytes,
+        per(work.states),
+        per(work.edges),
+        per(work.samples)
     )
 }
 
@@ -814,7 +845,17 @@ fn main() -> ExitCode {
             size(arguments.get(2)),
             size(arguments.get(3)),
         ) {
-            (Some(axis @ ("safety" | "liveness")), Some(objects), Some(values)) => {
+            (
+                Some(
+                    axis @ ("safety"
+                    | "safety_fingerprint64"
+                    | "safety_spill"
+                    | "safety_fingerprint64_spill"
+                    | "liveness"),
+                ),
+                Some(objects),
+                Some(values),
+            ) => {
                 #[cfg(feature = "engine-probe")]
                 {
                     probe_engine_mc(axis, objects, values, parser.context())

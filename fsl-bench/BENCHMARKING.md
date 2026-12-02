@@ -359,3 +359,62 @@ expansions and their emitted successor counts include revisits before
 explorer deduplication. The returned `Work` reports the engine's stored graph
 or product states and edges separately. Existing generator fingerprints are
 not engine encode counts.
+
+### QSL-1838/1839 fingerprint and spill evidence
+
+These one-shot measurements use the same `ring_safety` model, 4 objects × 8
+values (4,096 product states and 16,384 edges), in four separate fresh
+processes per probe family. Fingerprint mode uses the fixed `0x11` × 32-byte
+seed from `run_engine_probe`; spill mode uses a 1,024-byte resident
+frontier/seen-set ceiling. Each command was admitted with
+`ix-build run --class block --ticket QSL-1839`.
+
+The engine probe reports bytes charged by EN-1, not process RSS. The identity
+column counts retained canonical keys in exact mode and fixed-width identity
+buffers in fingerprint mode, including the SeenSet identity (which spill may
+write to disk). The other 320 bytes per state are the fixed state and monitor
+charge; fingerprinting does not reduce that amount.
+
+| Mode | Product states | Total charged | Identity charged | Other charged | States/s | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exact, memory | 4,096 | 18,833,408 B (4,598 B/state) | 17,522,688 B (4,278 B/state) | 1,310,720 B (320 B/state) | 896.3 | 195,168 KiB |
+| Fingerprint64, memory | 4,096 | 1,712,128 B (418 B/state) | 401,408 B (98 B/state) | 1,310,720 B (320 B/state) | 876.8 | 53,664 KiB |
+| Exact, spill | 4,096 | 18,833,408 B (4,598 B/state) | 17,522,688 B (4,278 B/state) | 1,310,720 B (320 B/state) | 730.7 | 183,856 KiB |
+| Fingerprint64, spill | 4,096 | 1,712,128 B (418 B/state) | 401,408 B (98 B/state) | 1,310,720 B (320 B/state) | 720.2 | 52,720 KiB |
+
+The fingerprint memory run used 16,385 key inputs. Compared with exact memory,
+fingerprint memory charged about 90.9% fewer bytes and used about 72.5% less
+peak RSS; this single run was about 2.2% slower. With spill enabled, the
+single-run throughput was about 22.7% slower in exact mode and 21.7% slower in
+fingerprint mode than the corresponding memory run. Peak RSS was 5.8% lower
+for exact spill and 1.8% lower for fingerprint spill. These are individual
+samples, not multi-round estimates.
+
+Exact command axes were `mc-engine-probe safety 4 8` and `mc safety 4 8`;
+fingerprint axes were `safety_fingerprint64`; the spill axes append `_spill`.
+The exact/fingerprint timing commands were respectively:
+
+```sh
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_fingerprint64 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_fingerprint64_spill 4 8
+```
+
+The matching storage commands were:
+
+```sh
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64_spill 4 8
+```
+
+The final timing and storage requests were r2300, r2304–r2310.
+
+For a larger bounded comparison, the same 8-object × 4-value model has 65,536
+states and 524,288 edges. Under the same explicit 256 MiB ix-build lease, exact
+mode stopped at 270,368,768 bytes with `IB_RSS_CAP` against the 268,435,456-byte
+cap (r2311). Fingerprint64 completed in 167.191575 s at 392.0 states/s and
+242,432 KiB peak RSS (r2312). The lease cap is the process bound for this
+experiment; it is separate from the 1,024-byte spill threshold above.

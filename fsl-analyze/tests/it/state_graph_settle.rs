@@ -196,6 +196,8 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         reductions: Default::default(),
         deadlock_freedom: false,
         max_depth: None,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         limits: no_samples(),
         workers: 1,
         seed: None,
@@ -288,6 +290,8 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     let keys = ["a", "b", "c", "d"];
     let world = config_world_over("", REACHES_TWO, &keys, &[vec![0, 0, 0, 0]]);
     let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(&keys, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
@@ -357,6 +361,8 @@ fn state_graph_worker_counts_preserve_ordered_results() {
 fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(AB, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],

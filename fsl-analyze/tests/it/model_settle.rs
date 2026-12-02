@@ -19,7 +19,9 @@ use filament_exact::{Cancel, CancelCause, Origin, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_analyze::model_check::{
+    check_model, FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRequest,
+};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Setting;
@@ -791,6 +793,8 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
         .expect("the invariant is checked");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -900,6 +904,71 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
             }
             other => panic!("expected an invalid-value refusal, got {other:?}"),
         }
+    }
+}
+
+/// FR-126-AC-33/34 (TC-3245): the invariant EN-1 route spills its frontier
+/// and seen set without changing the exact counterexample reconstructed from
+/// parent links in fingerprint mode.
+#[trace("FR-126-AC-33", "FR-126-AC-34", "TC-3245")]
+#[test]
+fn invariant_en1_spill_preserves_fingerprinted_violation_replay() {
+    let body = format!(
+        "{CONTRACT}invariant AtMostZero using v on M::Counter at current {{ self.value <= 0 }}\n"
+    );
+    let case = case(&body, &[0]);
+    let clause = case
+        .checked
+        .graph()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "AtMostZero")
+        .expect("the invariant is checked");
+    let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid fingerprint seed");
+    let run = |fingerprint, spill_memory_ceiling_bytes| {
+        let outcome = check_model(
+            ModelCheckRequest {
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                workers: 1,
+                temporal_clock_selections: &[],
+                subject: subject(
+                    &case.checked,
+                    &case.documents,
+                    case.initial.clone(),
+                    &["c"],
+                    UNLIMITED,
+                ),
+                item: ModelCheckItem::Invariant {
+                    clause: fsl_replay::InvariantClause::of(clause),
+                },
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+                reductions: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect("the invariant is decided");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the invariant refutes: {outcome:?}");
+        };
+        *counterexample
+    };
+
+    let exact = run(None, None);
+    let exact_spill = run(None, Some(1024));
+    let fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed,
+    });
+    let fingerprinted = run(fingerprint, None);
+    let fingerprinted_spill = run(fingerprint, Some(1024));
+    for replay in [exact_spill, fingerprinted, fingerprinted_spill] {
+        assert_eq!(replay.kind, exact.kind);
+        assert_eq!(replay.prefix, exact.prefix);
+        assert_eq!(replay.over_binding, exact.over_binding);
     }
 }
 
