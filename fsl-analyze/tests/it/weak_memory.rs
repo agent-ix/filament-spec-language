@@ -16,14 +16,14 @@ use crate::weak_memory_support::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
-use fsl_analyze::model_check::{ProtocolCheckRequest, SubjectContext};
+use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest, SubjectContext};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState};
 use ix_trace_rs::trace;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Meter;
+use filament_exact::{Cancel, Meter};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -40,9 +40,10 @@ use fsl_replay::{
     replay_protocol_trace, IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember,
     MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReplayLimits,
-    ReplayRefusal, ResultLabel, StatedMemoryBound, TemporalCounterexample, TerminalValue,
-    UndecidedCause,
+    ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
+    TerminalValue, UndecidedCause,
 };
+use fsl_route::deadlock::{ItemObligation, ProtocolTemporalItem};
 use fsl_route::model_request::ModelRequest;
 use serde_json::{json, Value as Json};
 
@@ -133,37 +134,110 @@ fn the_request_selects_the_model_of_an_outermost_parallel() {
     }
 }
 
-/// TC-664 steps 3 and 5 (FR-219-AC-3, AC-5, `sc` and `tso`; `ra` is not
-/// stepped): the `sc` and `tso` subjects of `SB` resolve different models,
-/// so their obligations differ, and settle `proved` and `refuted`. A defaulted
-/// `sc` is written as explicitly as a selected one, and `SB` with source
-/// `memory tso` and no member resolves as `SB` with a `tso` selection.
+fn sb_protocol_obligation(
+    case: &Case,
+    selection: &[MemorySelection],
+) -> ItemObligation<SubjectIdentity> {
+    let [clause] = case.checked().graph().temporal_clauses() else {
+        panic!("SB has one temporal claim");
+    };
+    let subject = case.subject(selection);
+    let context = SubjectContext::new(&subject.model).expect("the subject has an identity");
+    let occurrence = fsl_replay::node_occurrence(clause);
+    let models: Vec<_> = subject
+        .memory
+        .parallels()
+        .iter()
+        .map(|resolved| (resolved.parallel.clone(), resolved.model))
+        .collect();
+    ProtocolTemporalItem {
+        occurrence: &occurrence,
+        subject: context.identity(),
+        protocol: case.checked().graph().protocol("SB").expect("SB"),
+        models: &models,
+        non_atomic_access: !case.accesses(selection).non_atomic().is_empty(),
+    }
+    .obligation()
+}
+
+/// TC-664 step 3: the full protocol obligations retain each effective
+/// memory model; the same SB claim holds under SC and is violated under
+/// TSO and RA. Source TSO and selected TSO identify the same obligation.
 #[trace("TC-664")]
 #[test]
 fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
     let sc = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let tso = Case::new(&sb_unit(&sb_run("memory tso", "release", "acquire")));
-    let defaulted = sc.subject(&[]).memory;
-    assert_eq!(
-        defaulted,
-        sc.subject(&[select("SB::Both", MemoryModelName::Sc)])
-            .memory
-    );
-    assert_eq!(defaulted.model_of("SB::Both"), Some(MemoryModelName::Sc));
-    let selected_tso = sc
-        .subject(&[select("SB::Both", MemoryModelName::Tso)])
-        .memory;
-    assert_ne!(defaulted, selected_tso);
-    assert_eq!(tso.subject(&[]).memory, selected_tso);
-
+    let selected_tso = [select("SB::Both", MemoryModelName::Tso)];
+    let selected_ra = [select("SB::Both", MemoryModelName::Ra)];
+    let sc_identity = sb_protocol_obligation(&sc, &[]);
+    let tso_identity = sb_protocol_obligation(&sc, &selected_tso);
+    let ra_identity = sb_protocol_obligation(&sc, &selected_ra);
+    assert_ne!(sc_identity, tso_identity);
+    assert_ne!(sc_identity, ra_identity);
+    assert_ne!(tso_identity, ra_identity);
+    assert_eq!(sb_protocol_obligation(&tso, &[]), tso_identity);
     assert!(matches!(
         sc.claim(&[], None),
         ModelCheckOutcome::Holds { .. }
     ));
     assert!(matches!(
-        sc.claim(&[select("SB::Both", MemoryModelName::Tso)], None),
+        sc.claim(&selected_tso, None),
         ModelCheckOutcome::Violated { .. }
     ));
+    assert!(matches!(
+        sc.claim(&selected_ra, None),
+        ModelCheckOutcome::Violated { .. }
+    ));
+}
+
+/// TC-664 step 5: default SC is explicit in the resolved request. Changing
+/// source memory or an attempt name changes the checked package value,
+/// while the native package name and lock stay the same.
+#[trace("TC-664")]
+#[test]
+fn source_memory_and_attempt_names_change_the_checked_package_value() {
+    let body = sb_unit(&sb_run("", "release", "acquire"));
+    let sc = Case::new(&body);
+    let tso = Case::new(&sb_unit(&sb_run("memory tso", "release", "acquire")));
+    let renamed_body = body.replace("attempt Sx by", "attempt StoreX by");
+    assert_ne!(renamed_body, body);
+    let renamed = Case::new(&renamed_body);
+    let selected_sc = [select("SB::Both", MemoryModelName::Sc)];
+    let selected_tso = [select("SB::Both", MemoryModelName::Tso)];
+    for selection in [&[][..], &selected_sc[..]] {
+        assert_eq!(
+            sc.subject(selection).memory.model_of("SB::Both"),
+            Some(MemoryModelName::Sc)
+        );
+    }
+    assert_eq!(
+        sb_protocol_obligation(&sc, &[]),
+        sb_protocol_obligation(&sc, &selected_sc)
+    );
+    assert_eq!(
+        sb_protocol_obligation(&sc, &selected_tso),
+        sb_protocol_obligation(&tso, &[])
+    );
+    let checked_value = |case: &Case| {
+        let emitted = fsl_package::emit_checked_with_temporal_selections(
+            case.checked(),
+            case.temporal_clock_selections(),
+            fsl_package::EmitLimits::default(),
+        )
+        .expect("the checked SB package emits");
+        let value: Json =
+            serde_json::from_slice(emitted.package().bytes()).expect("the checked package is JSON");
+        (emitted.package().identity().clone(), value)
+    };
+    let (identity, sc_value) = checked_value(&sc);
+    let (tso_identity, tso_value) = checked_value(&tso);
+    let (renamed_identity, renamed_value) = checked_value(&renamed);
+    assert_eq!(identity.name.as_ref(), sc.checked().graph().package_name());
+    assert_eq!(identity, tso_identity);
+    assert_eq!(identity, renamed_identity);
+    assert_ne!(sc_value, tso_value);
+    assert_ne!(sc_value, renamed_value);
 }
 
 /// FR-225-AC-1 (TC-670 step 1): `SB`'s `sc`, `tso` and `ra` requests, with
@@ -2558,11 +2632,14 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
     );
 }
 
-/// Part of FR-209-AC-4 (TC-654, ADR-025 MB-4): a run over an `on each`
+/// FR-209-AC-4 (TC-654, ADR-025 MB-4): a run over an `on each`
 /// protocol under `tso` where both the store buffer bound and the instance
 /// bound limited a state, with no counterexample, settles
 /// `MemoryBoundReached`; with the store buffer bound out of reach, the
-/// same run settles `InstanceBoundReached`.
+/// same run settles `InstanceBoundReached`, including at a completed depth
+/// horizon. A shallower horizon reached before either bound is ordinary
+/// `BoundReached`.
+#[trace("TC-654")]
 #[test]
 fn the_memory_bound_settles_before_the_instance_bound() {
     let run = format!(
@@ -2589,27 +2666,117 @@ fn the_memory_bound_settles_before_the_instance_bound() {
         None,
         Some(1),
     );
-    assert!(
-        matches!(
-            both,
-            ModelCheckOutcome::Memory {
-                cause: MemoryCause::BoundReached { .. },
-                ..
-            }
-        ),
-        "{both:?}"
-    );
+    let ModelCheckOutcome::Memory {
+        cause: MemoryCause::BoundReached { bound, states },
+        stats,
+    } = &both
+    else {
+        panic!("{both:?}");
+    };
+    assert_eq!(bound.member, MemoryBoundMember::MaxStoreBuffer);
+    assert_eq!(bound.value, 1);
+    assert!(*states > 0);
+    assert_eq!(*states, stats.bound_limited);
+    assert!(stats.instance_limited > 0);
     let instances = two.check_bounded(&tso, ModelCheckItem::DeadlockFreedom, None, None, Some(1));
+    let ModelCheckOutcome::Undecided {
+        cause: UndecidedCause::InstanceBoundReached { bound, states },
+        stats,
+    } = &instances
+    else {
+        panic!("{instances:?}");
+    };
+    assert_eq!(bound.value, 1);
+    assert!(*states > 0);
+    assert_eq!(*states, stats.instance_limited);
+    assert_eq!(stats.bound_limited, 0);
+
+    let at_depth = |max_depth, max_live_instances| {
+        check_protocol(
+            ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                workers: 1,
+                temporal_clock_selections: two.temporal_clock_selections(),
+                subject: two.subject(&tso),
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: Some(max_depth),
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: Some(max_live_instances),
+                limits: ModelCheckLimits::default(),
+                ignore_memory_constraints: false,
+            },
+            &Cancel::new(),
+        )
+        .expect("the depth-bounded protocol checks")
+    };
+    let horizon_only = at_depth(2, 4);
     assert!(
         matches!(
-            instances,
-            ModelCheckOutcome::Undecided {
-                cause: UndecidedCause::InstanceBoundReached { .. },
-                ..
-            }
+            horizon_only,
+            ModelCheckOutcome::BoundReached { depth: 2, .. }
         ),
-        "{instances:?}"
+        "{horizon_only:?}"
     );
+    assert_eq!(horizon_only.stats().depth, 2);
+    assert_eq!(horizon_only.stats().instance_limited, 0);
+    assert_eq!(horizon_only.stats().bound_limited, 0);
+
+    let instance_and_horizon = at_depth(2, 1);
+    let ModelCheckOutcome::Undecided {
+        cause: UndecidedCause::InstanceBoundReached { bound, states },
+        stats,
+    } = &instance_and_horizon
+    else {
+        panic!("{instance_and_horizon:?}");
+    };
+    assert_eq!(bound.value, 1);
+    assert!(*states > 0);
+    assert_eq!(*states, stats.instance_limited);
+    assert_eq!(stats.depth, 2);
+    assert_eq!(stats.bound_limited, 0);
+
+    let shallow = at_depth(0, 1);
+    assert!(
+        matches!(shallow, ModelCheckOutcome::BoundReached { depth: 0, .. }),
+        "{shallow:?}"
+    );
+    assert_eq!(shallow.stats().depth, 0);
+    assert_eq!(shallow.stats().instance_limited, 0);
+    assert_eq!(shallow.stats().bound_limited, 0);
+
+    let memory_record = two.settle(&tso, &both, true, Some(1));
+    assert!(
+        matches!(
+            memory_record.value,
+            TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
+        ),
+        "{memory_record:?}"
+    );
+    assert!(memory_record.counterexample.is_none());
+    for outcome in [&instances, &instance_and_horizon] {
+        let record = two.settle(&tso, outcome, true, None);
+        assert!(
+            matches!(
+                record.value,
+                TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
+            ),
+            "{record:?}"
+        );
+        assert!(record.counterexample.is_none());
+    }
+    for outcome in [&horizon_only, &shallow] {
+        let record = two.settle(&tso, outcome, true, None);
+        assert!(
+            matches!(
+                record.value,
+                TerminalValue::Inconclusive(InconclusiveCause::BoundReached { .. })
+            ),
+            "{record:?}"
+        );
+        assert!(record.counterexample.is_none());
+    }
 }
 
 /// FR-225-AC-3 (TC-670 step 3): the SB counterexample remains visible under
