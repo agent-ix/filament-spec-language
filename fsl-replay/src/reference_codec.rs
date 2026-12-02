@@ -4017,8 +4017,12 @@ mod tests {
                 &mut joins,
             )
             .unwrap();
-        let input =
-            PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default()).unwrap();
+        let input = PackageModelInput::of_source_objects(
+            &bare,
+            &packages,
+            ModelNormalizationLimits::default(),
+        )
+        .unwrap();
         let admitted = ModelSystem::new(request(
             input.input(),
             &packages,
