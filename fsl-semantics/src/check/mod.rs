@@ -963,6 +963,21 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
     index
 }
 
+/// Retain producer facts at the same canonical sites as their expression
+/// occurrences. Canonical duplicate ends share the first retained fact.
+#[implements("FR-1048-AC-1", "FR-1048-AC-8")]
+fn relocate_application_rows<T>(
+    rows: BTreeMap<(filament_exact::NodeKey, Location), T>,
+    relocate: impl Fn(&Location) -> Option<Location>,
+) -> BTreeMap<(filament_exact::NodeKey, Location), T> {
+    let mut relocated = BTreeMap::new();
+    for ((node, location), fact) in rows {
+        let location = relocate(&location).unwrap_or(location);
+        relocated.entry((node, location)).or_insert(fact);
+    }
+    relocated
+}
+
 /// S3's stage output (ADR-013 T-1): a package whose every function is
 /// admitted. Its constructor and every field are private to this module
 /// (ADR-011 §4): `package`'s S4 link step (which builds the *different*
@@ -2161,23 +2176,28 @@ fn verification_plan_cycle(
 /// The first S3 refusal in one plan's source order. These checks resolve
 /// references that do not require the completed clause graph; the graph
 /// itself is checked separately before clause assembly (FR-753/FSpec FR-192).
-fn verification_plan_claim_exists(package: &PackageDeclarations, name: &str) -> bool {
-    package
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
+fn verification_plan_claim_exists(
+    package: &PackageDeclarations,
+    step: &fsl_forms::VerificationStepForm,
+) -> bool {
+    let name = step.claim.name.as_str();
+    let local = package
         .state_clauses
         .iter()
-        .any(|clause| clause.name == name)
+        .any(|clause| clause.name.as_str() == name)
         || package
             .temporal_clauses
             .iter()
-            .any(|clause| clause.form.name.name == name)
+            .any(|clause| clause.form.name.name.as_str() == name)
         || package
             .state_graph_claims
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .hybrid_claims
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .hyper_clauses
             .iter()
@@ -2185,17 +2205,46 @@ fn verification_plan_claim_exists(package: &PackageDeclarations, name: &str) -> 
         || package
             .refinements
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .probabilistic
             .iter()
             .any(|declaration| match declaration {
-                ProbabilisticDeclaration::Claim(claim) => claim.name.name == name,
+                ProbabilisticDeclaration::Claim(claim) => claim.name.name.as_str() == name,
                 ProbabilisticDeclaration::Random(_)
                 | ProbabilisticDeclaration::Reward(_)
                 | ProbabilisticDeclaration::Delay(_)
                 | ProbabilisticDeclaration::Workload(_) => false,
             })
+        || package
+            .functions
+            .iter()
+            .any(|function| function.name == name);
+    if local {
+        return true;
+    }
+    match &step.claim.segments[..] {
+        [qualifier, imported_name] => package.imports.get(qualifier).is_some_and(|import| {
+            import.graph.state_clause(imported_name).is_some()
+                || import.graph.callable(imported_name).is_some()
+        }),
+        [model_alias, object_name, operation_name] if step.method.name == "model_based_test" => {
+            let object = fsl_forms::NameForm::new(object_name.clone(), step.claim.span);
+            package.models.iter().any(|model| {
+                model.alias() == Some(model_alias.as_str())
+                    && model.object_type_named(&object).is_some_and(|object| {
+                        model.operation_effect_inputs().any(|(_, operation)| {
+                            model.effective_id(&operation.owner).as_ref() == Some(&object)
+                                && crate::model::intake::member_identity_name(
+                                    &operation.owner.node,
+                                    &operation.key.node,
+                                ) == Some(operation_name.as_str())
+                        })
+                    })
+            })
+        }
+        _ => false,
+    }
 }
 
 #[ix_trace_rs::string_edge]
@@ -2214,7 +2263,7 @@ fn verification_plan_refusal(
         }
     }
     for step in &plan.steps {
-        if !verification_plan_claim_exists(package, &step.claim.name) {
+        if !verification_plan_claim_exists(package, step) {
             return Some(CheckCause::MissingQualifiedName(step.claim.clone()));
         }
         if !matches!(
@@ -2244,6 +2293,10 @@ fn verification_plan_refusal(
             });
         }
         if !package.declared_type_spans.contains_key(&step.domain.name)
+            && !package
+                .unit_alias_names
+                .iter()
+                .any(|name| name == &step.domain.name)
             && !package
                 .models
                 .iter()
@@ -2624,7 +2677,13 @@ impl PackageDeclarations {
         clippy::too_many_arguments,
         reason = "one internal pipeline entry whose callers pass the stage flags; a parameter struct is a separate refactor"
     )]
-    #[implements("FR-503-AC-5", "FR-503-AC-6", "FR-531-AC-65")]
+    #[implements(
+        "FR-503-AC-5",
+        "FR-503-AC-6",
+        "FR-531-AC-65",
+        "FR-1048-AC-1",
+        "FR-1048-AC-8"
+    )]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -7594,9 +7653,9 @@ impl PackageDeclarations {
         // conflicting entry refused the lowering above (FR-303).
         let (
             semantic_graph,
-            equality_producer_data,
-            equality_producer_identities,
-            dispatch_producer_decisions,
+            mut equality_producer_data,
+            mut equality_producer_identities,
+            mut dispatch_producer_decisions,
             model_correspondence,
             identities,
             binders,
@@ -7683,6 +7742,14 @@ impl PackageDeclarations {
                 _ => None,
             };
             occurrences.relocate(moved);
+            equality_producer_data = relocate_application_rows(equality_producer_data, moved);
+            for identity in equality_producer_identities.values_mut() {
+                identity.relocate(moved);
+            }
+            equality_producer_identities =
+                relocate_application_rows(equality_producer_identities, moved);
+            dispatch_producer_decisions =
+                relocate_application_rows(dispatch_producer_decisions, moved);
             // Duplicate authored `related by` rows that canonicalize to the
             // same emitted record share one source occurrence, just as the
             // lowering's canonical record array does.
@@ -8935,7 +9002,19 @@ impl PackageDeclarations {
                             .unwrap_or(("", step.domain.name.as_str()));
                         let object = Identifier::new(object.to_owned()).ok()?;
                         let package = scope.model_spellings().package_identity(unit, alias);
-                        model_objects.read(alias, package)?.get(&object).cloned()
+                        model_objects
+                            .read(alias, package)
+                            .and_then(|objects| objects.get(&object))
+                            .cloned()
+                            .or_else(|| {
+                                self.unit_alias_names
+                                    .iter()
+                                    .any(|name| name == &step.domain.name)
+                                    .then(|| filament_checked::key::DeclarationKey {
+                                        package: package_name.clone(),
+                                        node: step.domain.name.clone(),
+                                    })
+                            })
                     })
                     .collect()
             })
@@ -10377,6 +10456,20 @@ impl FslCheckedGraph {
             .map(|import| import.graph.as_ref())
     }
 
+    /// The source unit's checked import selected by its authored qualifier.
+    /// Verification-plan claim resolution uses the qualifier rather than a
+    /// declaration's final name, which may be exported by several libraries.
+    #[implements("FSpec-FR-192-AC-13")]
+    pub fn imported_graph_for_source(
+        &self,
+        source: &fsl_foundation::source::provenance::RawSourceRef,
+        qualifier: &str,
+    ) -> Option<&Self> {
+        self.scope()
+            .imported_for_source(Some(source), qualifier)
+            .map(|import| import.graph.as_ref())
+    }
+
     /// FR-753: the source-ordered verification plans that passed this
     /// package's S3 name, applicability, bound and cycle checks.
     pub fn verification_plans(&self) -> &[fsl_forms::VerificationPlanForm] {
@@ -10465,6 +10558,7 @@ impl FslCheckedGraph {
     }
 
     /// FR-192: the domain key already resolved for a checked plan step.
+    #[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
     pub fn verification_plan_domain_key(
         &self,
         plan_index: usize,

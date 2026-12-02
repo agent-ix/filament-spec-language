@@ -300,27 +300,27 @@ pub(crate) fn check_forms(
         };
         let scope = plan.as_ref().map_or(scope, |plan| &plan.scope);
         let parameters = vec![(form.name.name.clone(), candidate_type)];
-        let (satisfies, slot_names) = check_expression(
+        let mut expression_context = ExpressionCheckContext {
             scope,
             signatures,
+            limits,
+            nodes: &mut nodes_used,
+        };
+        let (satisfies, slot_names) = check_expression(
+            &mut expression_context,
             &form.satisfies.expression,
             &parameters,
             Some(&ValueType::Boolean),
             &satisfies_location,
-            limits,
-            &mut nodes_used,
         )
         .map_err(|refusal| vec![refusal])?;
         let (objective, objective_slot_names) = if let Some(objective) = &form.objective {
             let (body, objective_slot_names) = check_expression(
-                scope,
-                signatures,
+                &mut expression_context,
                 &objective.expression.expression,
                 &parameters,
                 None,
                 &objective_location,
-                limits,
-                &mut nodes_used,
             )
             .map_err(|refusal| vec![refusal])?;
             if !is_numeric(body.root().value_type()) {
@@ -375,32 +375,36 @@ fn is_numeric(value_type: &ValueType) -> bool {
     )
 }
 
+struct ExpressionCheckContext<'a> {
+    scope: &'a Scope,
+    signatures: &'a Signatures,
+    limits: super::CheckingLimits,
+    nodes: &'a mut u64,
+}
+
 #[implements("FR-255-AC-41", "FR-255-AC-54")]
 fn check_expression(
-    scope: &Scope,
-    signatures: &Signatures,
+    context: &mut ExpressionCheckContext<'_>,
     expression: &fsl_forms::Expression,
     parameters: &[(String, ValueType)],
     expected: Option<&ValueType>,
     location: &Location,
-    limits: super::CheckingLimits,
-    nodes: &mut u64,
 ) -> Result<(CheckedBody, Vec<String>), SemanticCheckRefusal> {
     let typer = Typer::new(
-        scope,
-        signatures,
-        limits,
-        nodes,
+        context.scope,
+        context.signatures,
+        context.limits,
+        context.nodes,
         fsl_forms::ClauseKind::Body,
     );
     let mut meter = filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED);
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut typer = typer.with_context(CheckContext::new(
-        scope,
+        context.scope,
         StageLimits {
-            input_bytes: limits.input_bytes(),
-            node_count: limits.nodes(),
+            input_bytes: context.limits.input_bytes(),
+            node_count: context.limits.nodes(),
         },
         &mut meter,
         &mut diagnostics,

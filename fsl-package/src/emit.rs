@@ -5248,7 +5248,7 @@ fn checked_dispatch_tables(
     clippy::too_many_arguments,
     reason = "one internal combinator of the independently retained producer decision families"
 )]
-#[implements("FR-531-AC-65", "FR-531-AC-68")]
+#[implements("FR-383-AC-38", "FR-531-AC-65", "FR-531-AC-68")]
 fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -5310,7 +5310,7 @@ fn checked_term_data(
         || !term_data.dispatch_tables.is_empty()
         || !term_data.probabilistic_claims.is_empty()
         || !term_data.body_locations.is_empty()
-        || term_data.use_locations.is_some())
+        || term_data.use_locations.as_ref().is_some_and(|rows| !rows.is_empty()))
     .then_some(term_data))
 }
 
@@ -7877,13 +7877,15 @@ pub fn emit_timed_models(
     )?;
     let inspection_source_map = inspection_source_map(ids, &source_map)?;
     write_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut [],
-        &mut [],
-        &HashMap::new(),
-        &ForeignNodes::default(),
+        IndexSegmentInput {
+            ids,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
         &mut probe,
     )?;
     order_dependencies(&mut nodes, EmitRefusal::TimedModelWriterInvariant)?;
@@ -9263,13 +9265,15 @@ fn emit_package_nodes(
         .map(|interned| (interned.source_key.clone(), interned.key.clone()))
         .collect();
     let (emitted_node_ids, canonical_keys) = write_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut step_rows,
-        &mut schedulability_claim_rows,
-        &interned_aliases,
-        &foreign,
+        IndexSegmentInput {
+            ids,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+            step_rows: &mut step_rows,
+            schedulability_rows: &mut schedulability_claim_rows,
+            interned_aliases: &interned_aliases,
+            foreign: &foreign,
+        },
         probe,
     )?;
     let correspondence_views_by_id = correspondence_nodes
@@ -12737,6 +12741,17 @@ fn collect_dependency_model_selections<'g>(
     }
 }
 
+/// The mutable graph data and lookup tables used by the index writer.
+struct IndexSegmentInput<'a> {
+    ids: &'a StructuralIds,
+    nodes: &'a mut [CheckedSemanticNodeV2],
+    source_map: &'a mut [CheckedSourceMapEntry],
+    step_rows: &'a mut [filament_contract_model::CheckedRefinementStepRowRegion],
+    schedulability_rows: &'a mut [filament_contract_model::CheckedSchedulabilityClaimRow],
+    interned_aliases: &'a HashMap<NodeKey, NodeKey>,
+    foreign: &'a ForeignNodes,
+}
+
 /// The package whose graph resolves each component-scoped subject or clause
 /// id written by a composition node.
 #[implements("FSpec-FR-322-AC-137")]
@@ -12801,15 +12816,18 @@ fn component_target_packages(
 /// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
 #[implements("FSpec-FR-322-AC-137", "FR-869-AC-11")]
 fn write_index_segments(
-    ids: &StructuralIds,
-    nodes: &mut [CheckedSemanticNodeV2],
-    source_map: &mut [CheckedSourceMapEntry],
-    step_rows: &mut [filament_contract_model::CheckedRefinementStepRowRegion],
-    schedulability_rows: &mut [filament_contract_model::CheckedSchedulabilityClaimRow],
-    interned_aliases: &HashMap<NodeKey, NodeKey>,
-    foreign: &ForeignNodes,
+    input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
+    let IndexSegmentInput {
+        ids,
+        nodes,
+        source_map,
+        step_rows,
+        schedulability_rows,
+        interned_aliases,
+        foreign,
+    } = input;
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_operand = |segment: &Segment| matches!(segment, Segment::Node(_));
     // Retain the encoder's original operand keys. Rebuilding an independent

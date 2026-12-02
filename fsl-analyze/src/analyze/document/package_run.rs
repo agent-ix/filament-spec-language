@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::model_subject::{CapacityBinding, RoleBinding};
+use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
@@ -497,6 +497,7 @@ pub fn settle_package_call(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
+#[implements("FR-1048-AC-4")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -518,7 +519,7 @@ fn settle_package_run_inner(
     let explicit_items = items.is_some();
     let defaults = items
         .is_none()
-        .then(|| default_selections(package, &binding))
+        .then(|| default_selections(package, &binding, &subject, &limits))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
     let source_object_probability =
@@ -918,7 +919,14 @@ fn settle_package_run_inner(
                 .as_ref()
                 .is_some_and(|temporal| temporal.item_kind.is_some());
             if let (true, ResolvedItem::Claim(claim)) = (derived, item) {
-                claim.claim_name.clear();
+                if let Some(protocol) = subject.protocol.as_ref() {
+                    claim.claim_name.clone_from(&protocol.protocol);
+                    claim.item.extent = ExtentClassification::Unbounded {
+                        finite_bound_available: false,
+                    };
+                } else {
+                    claim.claim_name.clear();
+                }
             }
         }
     }
@@ -1338,6 +1346,7 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
+#[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
@@ -1371,9 +1380,9 @@ fn resolve_names<'s>(
                 .and_then(|temporal| temporal.item_kind)
                 .map(super::ItemKindSelection::kind);
             match item_kind {
-                Some(ItemKind::LoopInvariant) => {
+                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination) => {
                     if let Some(name) = selection.claim.as_deref() {
-                        if let Some(protocol) = protocol_literal_repeat_name(view, name) {
+                        if let Some(protocol) = protocol_proof_repeat_name(view, name) {
                             return Ok(Named::ProtocolFreedom {
                                 index,
                                 name,
@@ -1382,10 +1391,10 @@ fn resolve_names<'s>(
                             });
                         }
                     }
-                    return Err(pending(PendingFamily::LoopInvariant));
-                }
-                Some(ItemKind::LoopTermination) => {
-                    return Err(pending(PendingFamily::LoopTermination));
+                    return Ok(Named::Settled(unknown_claim(
+                        index,
+                        selection.claim.as_deref().unwrap_or_default(),
+                    )));
                 }
                 Some(
                     ItemKind::Formula
@@ -1475,6 +1484,14 @@ fn resolve_names<'s>(
                 });
             }
             if item_kind == Some(ItemKind::RaceFreedom) {
+                if view.protocol_execution_named(name).ok().flatten().is_some() {
+                    return Ok(Named::ProtocolFreedom {
+                        index,
+                        name,
+                        protocol: name.to_owned(),
+                        selection,
+                    });
+                }
                 if let Some(protocol) = protocol_parallel_name(view, name) {
                     return Ok(Named::ProtocolFreedom {
                         index,
@@ -1707,77 +1724,55 @@ fn protocol_parallel_name(view: &dyn AnalysisView, name: &str) -> Option<String>
         .then(|| protocol.to_owned())
 }
 
-/// Resolve only literal Boolean invariants, before model/type work begins.
-fn protocol_literal_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<String> {
-    fn member<'a>(
-        term: &'a fsl_package::CheckedTerm,
-        selected: &str,
-    ) -> Option<&'a fsl_package::CheckedTerm> {
-        use fsl_package::CheckedTerm;
-        let terms = match term {
-            CheckedTerm::Application { arguments, .. } => arguments,
-            CheckedTerm::Aggregate { members, .. } => members,
-            _ => return None,
-        };
-        terms.iter().find_map(|term| match term {
-            CheckedTerm::Binding { name, value, .. } if &**name == selected => Some(&**value),
-            _ => None,
-        })
-    }
+fn protocol_member<'a>(
+    term: &'a fsl_package::CheckedTerm,
+    selected: &str,
+) -> Option<&'a fsl_package::CheckedTerm> {
+    use fsl_package::CheckedTerm;
+    let terms = match term {
+        CheckedTerm::Application { arguments, .. } => arguments,
+        CheckedTerm::Aggregate { members, .. } => members,
+        _ => return None,
+    };
+    terms.iter().find_map(|term| match term {
+        CheckedTerm::Binding { name, value, .. } if &**name == selected => Some(&**value),
+        _ => None,
+    })
+}
+
+/// Resolve an admitted repeat with checker premises, independently of their value form.
+#[implements("FR-1048-AC-4")]
+fn protocol_proof_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<String> {
     let (protocol, path) = name.split_once("::")?;
     let form = view.protocol_execution_named(protocol).ok().flatten()?;
     let repeat = form.controls.iter().find(|control| {
         control.operation == fsl_package::protocol_view::ControlOperation::Repeat
             && control.path.join("::") == path
     })?;
-    let invariant =
-        member(&repeat.node.body, "proof").and_then(|proof| member(proof, "invariant"))?;
-    let invariant = match invariant {
-        fsl_package::CheckedTerm::Reference { target } => {
-            if view.package().node_kind(target)
-                != Some(fsl_package::CheckedNodeKind::Value(
-                    fsl_package::ValueForm::Literal,
-                ))
-            {
-                return None;
-            }
-            view.package().term(target)?
-        }
-        term => term,
-    };
-    matches!(
-        invariant.literal_read()?.value,
-        fsl_package::CheckedLiteralValue::Boolean(_)
-    )
-    .then(|| protocol.to_owned())
+    let proof = protocol_member(&repeat.node.body, "proof")?;
+    protocol_member(proof, "invariant")?;
+    protocol_member(proof, "variant")?;
+    Some(protocol.to_owned())
 }
 
 /// The checked protocol binding carried by an item subject, if it is a
 /// protocol subject. `None` distinguishes a model subject; malformed
 /// capacities or role bindings name the member for the request's ordinary
 /// invalid-value disposition.
-#[implements("FR-1050-AC-8")]
+#[implements("FR-1050-AC-8", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 fn protocol_binding(
     subject: &SubjectSelection,
     input: &PackageModelInput<'_>,
-) -> Result<Option<ProtocolBinding>, &'static str> {
+) -> Result<Option<ProtocolBinding>, super::ProtocolBindingRefusal> {
     let Some(selection) = subject.protocol.as_ref() else {
         return Ok(None);
     };
     selection
         .validate_quire_assignments()
-        .map_err(|_| "subject.protocol.roles")?;
+        .map_err(|_| super::ProtocolBindingRefusal::Member("subject.protocol.roles"))?;
     let capacities = selection
-        .capacities
-        .iter()
-        .map(|(name, value)| {
-            value.parse().ok().map(|value| CapacityBinding {
-                name: name.clone(),
-                value,
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or("capacities")?;
+        .capacity_bindings()
+        .map_err(super::ProtocolBindingRefusal::Capacity)?;
     let memory: Vec<_> = subject
         .memory
         .iter()
@@ -2141,7 +2136,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -2177,6 +2172,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// source route's `resolve_one` resolves an authored clause: its claim
     /// occurrence from the clause's name row, the record's kind, extent and
     /// candidates from the package form's claim.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     fn clause(
         &self,
         index: RequestIndex,
@@ -2191,10 +2187,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let protocol = match protocol_binding(&own_subject, input) {
             Ok(protocol) => protocol,
-            Err(member) => {
-                return Ok(Resolution::Settled(super::invalid_value(
-                    index, name, member,
-                )));
+            Err(refusal) => {
+                return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
         if temporal
@@ -2324,7 +2318,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -2575,7 +2569,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -2595,6 +2589,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// Resolve conformance or supplied replay/recording over a package protocol.
     #[implements("FR-896-AC-8", "FR-896-AC-9", "FR-896-AC-10", "FR-990-AC-11")]
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     fn supplied_protocol(
         &self,
         index: RequestIndex,
@@ -2667,10 +2662,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             form.protocol = match protocol_binding(&own_subject, input) {
                 Ok(protocol) => protocol,
-                Err(member) => {
-                    return Ok(Resolution::Settled(super::invalid_value(
-                        index, name, member,
-                    )));
+                Err(refusal) => {
+                    return Ok(Resolution::Settled(refusal.settled(index, name)));
                 }
             };
         }
@@ -2714,6 +2707,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     }
 
     /// A native projection or realizability item over an admitted protocol declaration.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     fn protocol_analysis(
         &self,
         index: RequestIndex,
@@ -2773,10 +2767,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     "temporal.subject.protocol",
                 )));
             }
-            Err(member) => {
-                return Ok(Resolution::Settled(super::invalid_value(
-                    index, name, member,
-                )));
+            Err(refusal) => {
+                return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
         let form = input
@@ -2824,6 +2816,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// A protocol's deadlock-freedom item or a parallel's race-freedom item,
     /// anchored at that protocol's declaration occurrence.
+    #[implements("FR-1048-AC-4", "FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     fn protocol_freedom(
         &self,
         index: RequestIndex,
@@ -2873,10 +2866,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let protocol = match protocol_binding(&own_subject, input) {
             Ok(Some(protocol)) => protocol,
             Ok(None) => return Ok(Resolution::Settled(unknown_claim(index, name))),
-            Err(member) => {
-                return Ok(Resolution::Settled(super::invalid_value(
-                    index, name, member,
-                )));
+            Err(refusal) => {
+                return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
         let Some(form) = input
@@ -2891,12 +2882,35 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .package()
             .node_key(form.protocol.clause())
             .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
-        let claim = if selection
+        let loop_kind = selection
             .temporal
             .as_ref()
-            .and_then(|temporal| temporal.item_kind)
-            == Some(super::ItemKindSelection::LoopInvariant)
-        {
+            .and_then(|temporal| temporal.item_kind);
+        let claim = if matches!(
+            loop_kind,
+            Some(
+                super::ItemKindSelection::LoopInvariant | super::ItemKindSelection::LoopTermination
+            )
+        ) {
+            let Some((_, path)) = name.split_once("::") else {
+                return Ok(Resolution::Settled(unknown_claim(index, name)));
+            };
+            let Some(repeat) = form.controls.iter().find(|control| {
+                control.operation == fsl_package::protocol_view::ControlOperation::Repeat
+                    && control.path.join("::") == path
+            }) else {
+                return Ok(Resolution::Settled(unknown_claim(index, name)));
+            };
+            if loop_kind == Some(super::ItemKindSelection::LoopTermination)
+                && matches!(protocol_member(&repeat.node.body, "maximum"),
+                    Some(fsl_package::CheckedTerm::Aggregate { members, .. }) if !members.is_empty())
+            {
+                return Ok(Resolution::Settled(invalid_kind(
+                    index,
+                    Some(name),
+                    "inapplicable-kind",
+                )));
+            }
             if selection
                 .temporal
                 .as_ref()
@@ -2908,15 +2922,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     "temporal.max_depth",
                 )));
             }
-            let Some((_, path)) = name.split_once("::") else {
-                return Ok(Resolution::Settled(unknown_claim(index, name)));
-            };
-            let Some(repeat) = form.controls.iter().find(|control| {
-                control.operation == fsl_package::protocol_view::ControlOperation::Repeat
-                    && control.path.join("::") == path
-            }) else {
-                return Ok(Resolution::Settled(unknown_claim(index, name)));
-            };
             let ordinal = u64::try_from(repeat.id.0)
                 .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
             OccurrenceKey::new(
@@ -2969,7 +2974,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 claim_name: name.to_owned(),
                 candidates,
                 subject: own_subject.clone(),
-                unrouted: selection.unrouted() || !own_subject.same_model(self.subject),
+                unrouted: selection.unrouted_routing_options(false, false)
+                    || !own_subject.same_model(self.subject),
             }),
             protocol,
         ))
@@ -3096,7 +3102,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -3332,7 +3338,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -3474,7 +3480,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -3806,7 +3812,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || reads_no_clocks(selection)
             || temporal
                 .limits
-                .is_some_and(|limits| limits.sets_memory_limits())
+                .is_some_and(|limits| limits.sets_protocol_limits())
             || !own_subject.same_model(self.subject);
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
@@ -4006,22 +4012,25 @@ impl<'a> WorkInputs<'_, 'a> {
                             item.request_index,
                             backend.id(),
                             std::sync::Arc::clone(admitted),
-                            family,
-                            self.binding.packages,
-                            routed,
-                            (self.limits.emit, self.limits.read),
-                            crate::provider::CompositionTarget::new(
-                                item.claim.clone(),
-                                form.premises.clone(),
-                                form.assumptions.clone(),
-                                form.components.clone(),
-                            )
-                            .with_declared_mismatch(
-                                self.declared_mismatches
-                                    .get(&item.request_index)
-                                    .cloned()
-                                    .flatten(),
-                            ),
+                            crate::provider::PackageCompositionProviderInput {
+                                family,
+                                packages: self.binding.packages,
+                                routed,
+                                emit: self.limits.emit,
+                                read: self.limits.read,
+                                target: crate::provider::CompositionTarget::new(
+                                    item.claim.clone(),
+                                    form.premises.clone(),
+                                    form.assumptions.clone(),
+                                    form.components.clone(),
+                                )
+                                .with_declared_mismatch(
+                                    self.declared_mismatches
+                                        .get(&item.request_index)
+                                        .cloned()
+                                        .flatten(),
+                                ),
+                            },
                         )
                     }
                     _ => AnalyzeItem::unadapted(item.request_index, item.kind, family),
@@ -4542,9 +4551,12 @@ fn is_component_composition(view: &dyn AnalysisView, node: &CheckedNodeId) -> bo
 /// the published default of every setting.
 #[implements("FR-620-AC-5", "FR-620-AC-10", "FR-1044-AC-10")]
 #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+#[implements("FR-1048-AC-4")]
 fn default_selections(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,
+    subject: &SubjectSelection,
+    limits: &AnalyzeLimits,
 ) -> Result<Vec<ItemSelection>, PackageRunError> {
     use filament_contract_model::CheckedSourceRegion;
 
@@ -4629,6 +4641,17 @@ fn default_selections(
             .into_iter()
             .map(|(_, name)| item(name, Some(Capability::Schedulability))),
     );
+    if let Some(selected) = subject.protocol.as_ref() {
+        append_protocol_defaults(
+            view,
+            binding,
+            subject,
+            limits,
+            &selected.protocol,
+            &mut items,
+        )?;
+        return Ok(items);
+    }
     let read = model_read_identities(view, binding);
     if let [identity] = read.as_slice() {
         if !model_opts_out(view, identity)? {
@@ -4636,6 +4659,133 @@ fn default_selections(
         }
     }
     Ok(items)
+}
+
+/// Derive protocol obligations from the admitted tree, after authored items.
+#[implements("FR-1048-AC-4")]
+fn append_protocol_defaults(
+    view: &BarePackage<'_>,
+    binding: &SubjectBinding<'_>,
+    subject: &SubjectSelection,
+    limits: &AnalyzeLimits,
+    protocol: &str,
+    items: &mut Vec<ItemSelection>,
+) -> Result<(), PackageRunError> {
+    let has_formula = items.iter().any(|selection| {
+        view.clause_names()
+            .iter()
+            .any(|row| Some(row.name.as_ref()) == selection.claim.as_deref())
+    });
+    if !has_formula {
+        return Ok(());
+    }
+    let Some(form) = view
+        .protocol_execution_named(protocol)
+        .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?
+    else {
+        return Ok(());
+    };
+    let derived = |name: String, kind| ItemSelection {
+        claim: Some(name),
+        kind: Some(Capability::TemporalSatisfaction.to_wire().to_owned()),
+        temporal: Some(super::TemporalSelection {
+            item_kind: Some(kind),
+            ..super::TemporalSelection::default()
+        }),
+        ..ItemSelection::default()
+    };
+    let terminal_any = form
+        .protocol
+        .terminal()
+        .and_then(|id| view.package().term(id))
+        .and_then(|term| protocol_member(term, "mode"))
+        .and_then(|term| term.literal_read())
+        .is_some_and(|literal| {
+            matches!(literal.value, fsl_package::CheckedLiteralValue::Text("any"))
+        });
+    if !terminal_any {
+        items.push(derived(
+            protocol.to_owned(),
+            super::ItemKindSelection::DeadlockFreedom,
+        ));
+    }
+    if package_non_atomic_access(view, binding, subject, limits) {
+        items.push(derived(
+            protocol.to_owned(),
+            super::ItemKindSelection::RaceFreedom,
+        ));
+    }
+    let mut repeats = form
+        .controls
+        .iter()
+        .filter(|control| control.operation == fsl_package::protocol_view::ControlOperation::Repeat)
+        .collect::<Vec<_>>();
+    repeats.sort_by_key(|repeat| repeat.id.0);
+    for repeat in repeats {
+        let name = format!("{protocol}::{}", repeat.path.join("::"));
+        if protocol_proof_repeat_name(view, &name).is_none() {
+            continue;
+        }
+        items.push(derived(
+            name.clone(),
+            super::ItemKindSelection::LoopInvariant,
+        ));
+        if matches!(protocol_member(&repeat.node.body, "maximum"),
+            Some(fsl_package::CheckedTerm::Aggregate { members, .. }) if members.is_empty())
+        {
+            items.push(derived(name, super::ItemKindSelection::LoopTermination));
+        }
+    }
+    Ok(())
+}
+
+/// Use the same enabled-access classifier that decides native protocol items.
+fn package_non_atomic_access(
+    view: &BarePackage<'_>,
+    binding: &SubjectBinding<'_>,
+    subject: &SubjectSelection,
+    limits: &AnalyzeLimits,
+) -> bool {
+    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, SubjectMemory};
+
+    let classify = || {
+        let input = PackageModelInput::of(view, binding.packages, limits.normalization).ok()?;
+        let protocol = protocol_binding(subject, &input).ok()??;
+        if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
+            return Some(false);
+        }
+        let over = super::super::protocol_item::over_instance(binding, protocol.over.as_ref()?);
+        let selected = super::super::protocol_item::subject_of(
+            &input.input(),
+            binding,
+            limits,
+            super::super::clause_item::DEFAULT_MAX_CANDIDATES,
+            &protocol,
+            &over,
+        )
+        .ok()?;
+        let model = ModelSystem::new(selected.model.simulation.clone()).ok()?;
+        let non_atomic = match SubjectMemory::of(&selected.memory, None, None) {
+            SubjectMemory::Sc => !ProtocolSystem::new_package(model, &selected, Sc)
+                .ok()?
+                .weak_accesses()
+                .non_atomic()
+                .is_empty(),
+            SubjectMemory::Tso(memory) => !ProtocolSystem::new_package(model, &selected, memory)
+                .ok()?
+                .weak_accesses()
+                .non_atomic()
+                .is_empty(),
+            SubjectMemory::Ra(memory) => !ProtocolSystem::new_package(model, &selected, memory)
+                .ok()?
+                .weak_accesses()
+                .non_atomic()
+                .is_empty(),
+        };
+        Some(non_atomic)
+    };
+    classify().unwrap_or(false)
 }
 
 /// Whether the model `identity` declares `terminal any`, which opts its

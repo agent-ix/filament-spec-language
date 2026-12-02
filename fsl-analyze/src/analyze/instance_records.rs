@@ -22,6 +22,7 @@ pub(super) fn undecided(
 ) -> EngineReport {
     let record = StateGraphRecord {
         value: TerminalValue::Inconclusive(cause),
+        state_constraint: method.state_constraint,
         label: ResultLabel::Inconclusive,
         basis: SettlementBasis::Unsettled,
         execution: Execution::Completed,

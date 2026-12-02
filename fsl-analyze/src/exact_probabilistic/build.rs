@@ -2016,3 +2016,29 @@ impl Builder<'_, '_, '_, '_> {
         })
     }
 }
+
+/// Key a window claim's first state with a residual `depth` levels deep
+/// through the builder's own `check_window_key` and `certificate_key`, for a
+/// test on a small stack (QSL-3996).
+///
+/// # Errors
+///
+/// [`ProductRefusal`] when the subject does not admit or is not timed.
+#[cfg(feature = "test-support")]
+pub fn probe_deep_window_keys(
+    request: ProductRequest<'_>,
+    depth: usize,
+    sorted: bool,
+    cancel: &Cancel,
+) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {
+    let ProductRequest {
+        subject,
+        claim,
+        limits,
+    } = request;
+    let work = WorkScope::new(subject.simulation.meter);
+    let system = admit_in_scope(subject.simulation, work, cancel)?;
+    let timed = TimedSystem::for_subject(&system, &claim.subject)
+        .map_err(|_| fault("a-key-probe-subject-is-timed"))?;
+    super::digital::probe_window_keys(&system, timed, claim, &limits, cancel, depth, sorted)
+}

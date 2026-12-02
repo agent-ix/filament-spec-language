@@ -423,11 +423,31 @@ fn consumes_initial(package: &CheckedPackage, node: &VerificationPlanNode) -> bo
                     | fsl_semantics::check::DeclarationFamily::RelationClaim
             )
         });
-    state_subject
-        && matches!(
-            node.method.name.as_str(),
-            "model_check" | "model_based_test" | "simulate" | "contract_check"
-        )
+    let frame_subject = node.method.name == "model_based_test" && selected_frame(package, node);
+    frame_subject
+        || state_subject
+            && matches!(
+                node.method.name.as_str(),
+                "model_check" | "model_based_test" | "simulate" | "contract_check"
+            )
+}
+
+#[implements("FSpec-FR-192-AC-14")]
+fn selected_frame(package: &CheckedPackage, node: &VerificationPlanNode) -> bool {
+    let Ok(requested) = serde_json::to_value(&node.claim.node) else {
+        return false;
+    };
+    std::iter::once(package)
+        .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+        .flat_map(|candidate| candidate.graph().semantic_graph().nodes())
+        .any(|selected| {
+            serde_json::to_value(fsl_semantics::check::wire_id::structural_id(
+                &selected.key(),
+            ))
+            .is_ok_and(|identity| identity == requested)
+                && selected.node_tag() == fsl_semantics::check::NodeTag::State
+                && selected.semantic_form() == "frame"
+        })
 }
 
 fn execution_order(plan: &VerificationPlan) -> Result<Vec<usize>, StageFailure<PlanRefusal>> {
@@ -453,17 +473,26 @@ fn execution_order(plan: &VerificationPlan) -> Result<Vec<usize>, StageFailure<P
     Ok(order)
 }
 
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
 fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<OccurrenceKey> {
-    package.graph().occurrences().find_map(|(key, origin, _)| {
-        let structural =
-            serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&key)).ok()?;
-        let requested = serde_json::to_value(&node.claim.node).ok()?;
-        let requested_role = serde_json::to_value(&node.claim.occurrence.role).ok()?;
-        (structural == requested
-            && requested_role.as_str() == Some(origin.role().as_str())
-            && origin.ordinal() == node.claim.occurrence.ordinal)
-            .then(|| OccurrenceKey::new(key, origin))
-    })
+    let requested = serde_json::to_value(&node.claim.node).ok()?;
+    let requested_role = serde_json::to_value(&node.claim.occurrence.role).ok()?;
+    std::iter::once(package)
+        .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+        .find_map(|candidate| {
+            candidate
+                .graph()
+                .occurrences()
+                .find_map(|(key, origin, _)| {
+                    let structural =
+                        serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&key))
+                            .ok()?;
+                    (structural == requested
+                        && requested_role.as_str() == Some(origin.role().as_str())
+                        && origin.ordinal() == node.claim.occurrence.ordinal)
+                        .then(|| OccurrenceKey::new(key, origin))
+                })
+        })
 }
 
 fn status(record: &TerminalRecord) -> PlanStatus {

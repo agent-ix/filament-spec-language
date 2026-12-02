@@ -12,11 +12,22 @@ use crate::{Certification, ProofBasis, StateGraphRecord, TerminalRecord, Termina
 pub trait InstanceRecord {
     /// The terminal value settled for this instance.
     fn terminal_value(&self) -> &TerminalValue;
+
+    /// Whether the instance's proof run used a state constraint
+    /// (FR-621-AC-25(k)).
+    fn state_constraint(&self) -> bool {
+        false
+    }
 }
 
 impl InstanceRecord for StateGraphRecord {
     fn terminal_value(&self) -> &TerminalValue {
         &self.value
+    }
+
+    #[implements("FR-621-AC-25")]
+    fn state_constraint(&self) -> bool {
+        self.state_constraint
     }
 }
 
@@ -29,6 +40,10 @@ impl InstanceRecord for TerminalRecord {
 impl<T: InstanceRecord + ?Sized> InstanceRecord for &T {
     fn terminal_value(&self) -> &TerminalValue {
         (*self).terminal_value()
+    }
+
+    fn state_constraint(&self) -> bool {
+        (*self).state_constraint()
     }
 }
 
@@ -207,12 +222,15 @@ pub fn combine_instance_records<T: InstanceRecord>(records: &[T]) -> usize {
         Ok(Combined::Proved { proofs }) => {
             let proofs: Vec<_> = proofs
                 .into_iter()
-                .filter_map(|index| match records.get(index)?.terminal_value() {
-                    TerminalValue::Proved {
-                        basis,
-                        certification,
-                    } => Some((basis, *certification)),
-                    _ => None,
+                .filter_map(|index| {
+                    let record = records.get(index)?;
+                    match record.terminal_value() {
+                        TerminalValue::Proved {
+                            basis,
+                            certification,
+                        } => Some((basis, *certification, record.state_constraint())),
+                        _ => None,
+                    }
                 })
                 .collect();
             weakest(&proofs)
@@ -257,12 +275,13 @@ fn narrow(kept: &mut Vec<usize>, wanted: impl Fn(usize) -> bool) {
     }
 }
 
-fn weakest(proofs: &[(&ProofBasis, Certification)]) -> usize {
-    let Some(worst_certification) = proofs.iter().map(|(_, c)| weakness(*c)).max() else {
+#[implements("FR-621-AC-25")]
+fn weakest(proofs: &[(&ProofBasis, Certification, bool)]) -> usize {
+    let Some(worst_certification) = proofs.iter().map(|(_, c, _)| weakness(*c)).max() else {
         return 0;
     };
-    let basis = |i: usize| proofs.get(i).map(|(basis, _)| *basis);
-    let certification = |i: usize| proofs.get(i).map(|(_, certification)| *certification);
+    let basis = |i: usize| proofs.get(i).map(|(basis, _, _)| *basis);
+    let certification = |i: usize| proofs.get(i).map(|(_, certification, _)| *certification);
     let mut kept: Vec<usize> = (0..proofs.len())
         .filter(|&i| certification(i).is_some_and(|c| weakness(c) == worst_certification))
         .collect();
@@ -299,7 +318,7 @@ fn weakest(proofs: &[(&ProofBasis, Certification)]) -> usize {
         }
     }
     narrow(&mut kept, |i| {
-        basis(i).is_some_and(|basis| matches!(basis, ProofBasis::Reduced { .. }))
+        proofs[i].2 || basis(i).is_some_and(|basis| matches!(basis, ProofBasis::Reduced { .. }))
     });
     kept.first().copied().unwrap_or(0)
 }
@@ -314,6 +333,7 @@ mod tests {
     fn record(value: TerminalValue) -> StateGraphRecord {
         StateGraphRecord {
             value,
+            state_constraint: false,
             label: crate::ResultLabel::Inconclusive,
             basis: crate::SettlementBasis::Unsettled,
             execution: crate::Execution::Completed,
@@ -356,12 +376,14 @@ mod tests {
 
     /// The instance, 0 for `p` and 1 for `q`, a proved item over the two
     /// takes its record from.
-    fn pick(p: (ProofBasis, Certification), q: (ProofBasis, Certification)) -> usize {
-        let records = [p, q].map(|(basis, certification)| {
-            record(TerminalValue::Proved {
+    fn pick(p: (ProofBasis, Certification, bool), q: (ProofBasis, Certification, bool)) -> usize {
+        let records = [p, q].map(|(basis, certification, state_constraint)| {
+            let mut record = record(TerminalValue::Proved {
                 basis,
                 certification,
-            })
+            });
+            record.state_constraint = state_constraint;
+            record
         });
         combine_instance_records(&records)
     }
@@ -384,54 +406,110 @@ mod tests {
             jumps: 1,
             exhaustive: BTreeSet::new(),
         };
-        // (a) to (j) and (l) of FR-621-AC-25, `p` first. Case (k), a state
-        // constraint on `q`'s run, has no input: no engine reports one.
+        // (a) to (j) and (l) of FR-621-AC-25, `p` first.
         // (a)
         assert_eq!(
-            pick((exhaustive(), Certified), (exhaustive(), Uncertified)),
+            pick(
+                (exhaustive(), Certified, false),
+                (exhaustive(), Uncertified, false)
+            ),
             1
         );
         // (b)
         assert_eq!(
-            pick((bounded(3), Certified), (exhaustive(), Uncertified)),
+            pick(
+                (bounded(3), Certified, false),
+                (exhaustive(), Uncertified, false)
+            ),
             1
         );
         // (c)
         assert_eq!(
-            pick((exhaustive(), Uncertified), (exhaustive(), Trusted)),
+            pick(
+                (exhaustive(), Uncertified, false),
+                (exhaustive(), Trusted, false)
+            ),
             1
         );
         // (d)
-        assert_eq!(pick((reduced(), Uncertified), (bounded(5), Uncertified)), 1);
+        assert_eq!(
+            pick(
+                (reduced(), Uncertified, false),
+                (bounded(5), Uncertified, false)
+            ),
+            1
+        );
         // (e)
         assert_eq!(
-            pick((bounded(5), Uncertified), (bounded(3), Uncertified)),
+            pick(
+                (bounded(5), Uncertified, false),
+                (bounded(3), Uncertified, false)
+            ),
             1
         );
         // (f)
         assert_eq!(
-            pick((exhaustive(), Uncertified), (reduced(), Uncertified)),
+            pick(
+                (exhaustive(), Uncertified, false),
+                (reduced(), Uncertified, false)
+            ),
             1
         );
         // (g)
         assert_eq!(
-            pick((exhaustive(), Certified), (exhaustive(), Certified)),
+            pick(
+                (exhaustive(), Certified, false),
+                (exhaustive(), Certified, false)
+            ),
             0
         );
         // (h)
         assert_eq!(
-            pick((exhaustive(), Uncertified), (inductive(), Uncertified)),
+            pick(
+                (exhaustive(), Uncertified, false),
+                (inductive(), Uncertified, false)
+            ),
             0
         );
         // (i)
         assert_eq!(
-            pick((inductive(), Uncertified), (bounded(5), Uncertified)),
+            pick(
+                (inductive(), Uncertified, false),
+                (bounded(5), Uncertified, false)
+            ),
             1
         );
         // (j)
-        assert_eq!(pick((witness(), Certified), (bounded(5), Certified)), 1);
+        assert_eq!(
+            pick(
+                (witness(), Certified, false),
+                (bounded(5), Certified, false)
+            ),
+            1
+        );
         // (l)
-        assert_eq!(pick((bounded(5), Uncertified), (solver, Uncertified)), 0);
+        assert_eq!(
+            pick(
+                (bounded(5), Uncertified, false),
+                (solver, Uncertified, false)
+            ),
+            0
+        );
+    }
+
+    #[trace("TC-3219", "FR-621-AC-25")]
+    #[test]
+    fn a_state_constrained_proof_is_selected_over_an_unconstrained_one() {
+        use Certification::Uncertified;
+
+        assert_eq!(
+            pick(
+                (ProofBasis::Exhaustive, Uncertified, false),
+                (ProofBasis::Exhaustive, Uncertified, true),
+            ),
+            1,
+            "FR-621-AC-25(k) selects q's state-constrained proof record"
+        );
     }
 
     #[trace("FR-621-AC-25")]

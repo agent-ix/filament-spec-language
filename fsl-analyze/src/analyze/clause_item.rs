@@ -1235,12 +1235,14 @@ pub(super) fn package_protocol_freedom_item<'a>(
 
 impl<'a> PackageProtocolWork<'a> {
     #[ix_trace_rs::string_edge]
+    #[implements("FR-1048-AC-4")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let family = match self.form.item_kind {
             fsl_route::request::ItemKind::Formula => CLAUSE_FAMILY,
             fsl_route::request::ItemKind::DeadlockFreedom
             | fsl_route::request::ItemKind::LoopInvariant
+            | fsl_route::request::ItemKind::LoopTermination
             | fsl_route::request::ItemKind::RaceFreedom => {
                 Some(fsl_semantics::check::DeclarationFamily::Protocol)
             }
@@ -1266,6 +1268,7 @@ impl<'a> PackageProtocolWork<'a> {
                     fsl_route::request::ItemKind::Formula
                         | fsl_route::request::ItemKind::DeadlockFreedom
                         | fsl_route::request::ItemKind::LoopInvariant
+                        | fsl_route::request::ItemKind::LoopTermination
                         | fsl_route::request::ItemKind::RaceFreedom
                 ) || !self.form.reductions.symmetry.is_empty()
                     || self.form.reductions.partial_order
@@ -1390,7 +1393,7 @@ impl<'a> PackageProtocolWork<'a> {
                     }
                 };
                 let resolved_memory = program.memory.clone();
-                let loop_repeat = if self.form.item_kind == fsl_route::request::ItemKind::LoopInvariant {
+                let loop_repeat = if matches!(self.form.item_kind, fsl_route::request::ItemKind::LoopInvariant | fsl_route::request::ItemKind::LoopTermination) {
                     let repeat = usize::try_from(self.occurrence.origin().ordinal()).ok()
                         .map(fsl_semantics::check::ProtocolNodeId);
                     match repeat.filter(|repeat| self.occurrence.origin().role().as_str() == "repeat"
@@ -1419,6 +1422,9 @@ impl<'a> PackageProtocolWork<'a> {
                 };
                 let make_item = || match self.clause.as_ref() {
                     Some(clause) => ModelCheckItem::Clause { clause, letters },
+                    None if loop_repeat.is_some() && self.form.item_kind == fsl_route::request::ItemKind::LoopTermination => ModelCheckItem::LoopTermination {
+                        repeat: loop_repeat.expect("the admitted repeat was validated"),
+                    },
                     None if loop_repeat.is_some() => ModelCheckItem::LoopInvariant {
                         repeat: loop_repeat.expect("the admitted repeat was validated"),
                     },

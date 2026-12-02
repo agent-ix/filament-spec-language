@@ -951,7 +951,8 @@ pub enum UnavailabilityCause {
     ContractCrossModelState {
         /// The claim form.
         form: crate::contract_check::ContractForm,
-        /// The context model's name, then every other model's.
+        /// The context model's name, then each other model's the item reads,
+        /// in ascending declaration key.
         models: Vec<String>,
     },
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
@@ -3417,6 +3418,7 @@ mod tests {
             },
             tests: Vec::new(),
             witnesses: Vec::new(),
+            witnesses_found: 0,
         }
     }
 

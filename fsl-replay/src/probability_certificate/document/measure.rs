@@ -79,6 +79,23 @@ pub(super) enum Conditional {
     ),
     Vacuous,
 }
+
+impl Drop for MeasureProbabilityDocument {
+    /// A conditional ratio nests whole documents; the nested documents move
+    /// onto a heap stack so a chain of any depth drops without recursion
+    /// (FR-356-AC-8).
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, |document, out| {
+            if let Some(conditional) = document.conditional.take() {
+                if let Conditional::Ratio(numerator, denominator) = *conditional {
+                    out.push(*numerator);
+                    out.push(*denominator);
+                }
+            }
+        });
+    }
+}
 /// A finite-horizon measure document's objective members (FR-1043
 /// "Objective"). It is shared data: the checker derives its own from the
 /// checked claim and compares, and the producer fills one with the members
@@ -1721,14 +1738,14 @@ pub(super) fn identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    Ok(decode_measure_probability_certificate(
+    let document = decode_measure_probability_certificate(
         bytes,
         limits,
         cancel,
         &mut limits.accounting_meter(cancel),
         &mut 0,
-    )?
-    .identity)
+    )?;
+    Ok(document.identity.clone())
 }
 fn validate_ranges(
     document: &MeasureProbabilityDocument,
@@ -3230,9 +3247,9 @@ mod deep_conditional_tests {
     }
 
     /// FR-356-AC-5: `validate_ranges` checks a 100,000-deep chain of
-    /// conditional ratios on a 512 KiB stack. The document is leaked:
-    /// dropping the boxed ratio chain is a derived recursion of its own.
-    #[trace("FR-356-AC-5")]
+    /// conditional ratios on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
     #[test]
     fn validate_ranges_walks_a_deep_ratio_chain_on_a_small_stack() {
         std::thread::Builder::new()
@@ -3250,7 +3267,6 @@ mod deep_conditional_tests {
                 let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
                 let result = validate_ranges(&document, &Cancel::new(), &mut meter);
                 assert_eq!(result, Ok(()));
-                std::mem::forget(document);
             })
             .expect("the thread starts")
             .join()

@@ -191,6 +191,8 @@ pub fn route_conditions(
 }
 
 pub use build::build_product;
+#[cfg(feature = "test-support")]
+pub use build::probe_deep_window_keys;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use build::BudgetedProductError;
 pub(crate) use build::{
@@ -205,6 +207,8 @@ pub use build::{
 pub(crate) use digital::elapsed_region;
 pub(crate) use digital::model_constraints;
 pub(crate) use digital::symbolic_elapsed_claim;
+#[cfg(feature = "test-support")]
+pub use digital::WindowKeyProbe;
 pub(crate) use digital::ELAPSED_REWARD;
 pub(crate) use digital::{is_window_claim, is_window_mean, is_window_quantile};
 pub(crate) use fair::bottom_components;

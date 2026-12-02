@@ -2366,7 +2366,7 @@ fn the_two_ms_claim_keeps_its_first_violating_behaviours() {
             WitnessValue::Measure(MeasureValue::Value(latency)) => {
                 assert!(*latency > ratio(2, 1), "{latency:?}");
             }
-            WitnessValue::Measure(MeasureValue::Censored) => {}
+            WitnessValue::Measure(MeasureValue::Censored { .. }) => {}
             other => panic!("a measured witness: {other:?}"),
         }
         let product = witness
