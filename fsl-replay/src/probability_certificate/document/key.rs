@@ -319,7 +319,9 @@ impl Encode for RootIndexedProduct<'_> {
         writer: &mut Writer<'_, S>,
     ) -> Result<(), quire_canonical::Error> {
         let Node::Array(parts) = self.key.node() else {
-            return Err(quire_canonical::Error::Serialize("a key is an array".into()));
+            return Err(quire_canonical::Error::Serialize(
+                "a key is an array".into(),
+            ));
         };
         writer.begin_array()?;
         for part in parts {
@@ -335,21 +337,26 @@ pub(super) fn with_root_index(
     root: usize,
     limits: ProbabilityDocumentIoLimits,
     cancel: &Cancel,
+    storage_used: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
         cancel,
-        0,
+        *storage_used,
     ));
     let parsed = read(key.as_bytes(), limits.bytes, &admission)?;
     let root = u64::try_from(root).map_err(|_| ProbabilityDocumentError::Malformed)?;
     let bytes = writer::encode_reserved(
-        &RootIndexedProduct { key: parsed.root(), root },
+        &RootIndexedProduct {
+            key: parsed.root(),
+            root,
+        },
         limits.bytes,
         &admission,
     )?;
     poll(cancel)?;
+    *storage_used = admission.borrow().used();
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 impl Encode for Product<'_> {
@@ -1327,6 +1334,34 @@ mod tests {
             )
             .is_ok());
         }
+    }
+
+    #[trace("FR-196-AC-18")]
+    #[test]
+    fn root_index_key_admission_shares_its_storage_ceiling() {
+        let model = super::super::tests::model_bytes(0);
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentIoLimits::default();
+        let key = model_product_key(None, model, None, limits, &cancel).unwrap();
+        let mut first_storage = 0;
+        with_root_index(&key, 0, limits, &cancel, &mut first_storage).unwrap();
+        assert!(first_storage > 0);
+
+        let limits = ProbabilityDocumentIoLimits {
+            storage_bytes: first_storage,
+            ..limits
+        };
+        let mut used = 0;
+        with_root_index(&key, 0, limits, &cancel, &mut used).unwrap();
+        assert_eq!(used, first_storage);
+        assert!(matches!(
+            with_root_index(&key, 1, limits, &cancel, &mut used),
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                actual,
+            }) if bound == first_storage && actual > bound
+        ));
     }
 
     #[trace("FR-196-AC-6", "FR-201-AC-9", "FR-255-AC-1")]

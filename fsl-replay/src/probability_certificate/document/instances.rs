@@ -344,18 +344,14 @@ struct Spent {
 }
 
 impl Spent {
-    fn state(
+    fn storage(
         &mut self,
-        key: &Key,
+        bytes: usize,
         limits: ProbabilityDocumentLimits,
     ) -> Result<(), ProbabilityDocumentError> {
-        self.states = self.states.saturating_add(1);
-        if self.states > limits.states {
-            return Err(ExactProbabilityGraphError::LimitReached.into());
-        }
         let actual = self
             .storage
-            .saturating_add(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX));
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         if actual > limits.storage_bytes {
             return Err(exceeded(
                 ProbabilityDocumentLimit::StorageBytes,
@@ -365,6 +361,18 @@ impl Spent {
         }
         self.storage = actual;
         Ok(())
+    }
+
+    fn state(
+        &mut self,
+        key: &Key,
+        limits: ProbabilityDocumentLimits,
+    ) -> Result<(), ProbabilityDocumentError> {
+        self.states = self.states.saturating_add(1);
+        if self.states > limits.states {
+            return Err(ExactProbabilityGraphError::LimitReached.into());
+        }
+        self.storage(key.as_bytes().len(), limits)
     }
 
     fn edge(&mut self, limits: ProbabilityDocumentLimits) -> Result<(), ProbabilityDocumentError> {
@@ -523,7 +531,18 @@ fn phase_key(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Key, ProbabilityDocumentError> {
-    phase_key_with_root(system, over, instance, state, phase, None, limits, cancel)
+    let mut storage_used = 0;
+    phase_key_with_root(
+        system,
+        over,
+        instance,
+        state,
+        phase,
+        None,
+        limits,
+        cancel,
+        &mut storage_used,
+    )
 }
 
 fn phase_key_with_root(
@@ -535,6 +554,7 @@ fn phase_key_with_root(
     root: Option<usize>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    storage_used: &mut u64,
 ) -> Result<Key, ProbabilityDocumentError> {
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.bytes,
@@ -549,7 +569,7 @@ fn phase_key_with_root(
     let key = ProbabilityProductKey::for_model_state_with_limits(over, &model, io, cancel)?
         .with_activation(instance, phase, io, cancel)?;
     match root {
-        Some(root) => key::with_root_index(&key, root, io, cancel),
+        Some(root) => key::with_root_index(&key, root, io, cancel, storage_used),
         None => Ok(key),
     }
 }
@@ -1385,6 +1405,14 @@ fn reset_optimum_outcome(
         .collect::<BTreeSet<_>>()
         .len();
     let root_qualified = initial_count > 1 && reset_process;
+    let mut indexed_spent = Spent::default();
+    if root_qualified {
+        for root in roots {
+            for key in root.walk.states.keys() {
+                indexed_spent.state(key, limits)?;
+            }
+        }
+    }
     for root in roots {
         poll(cancel)?;
         let starts_waiting = root
@@ -1396,7 +1424,13 @@ fn reset_optimum_outcome(
             continue;
         }
         let walk = if root_qualified {
-            indexed_walk(&root.walk, root.initial_index, limits, cancel)?
+            indexed_walk(
+                &root.walk,
+                root.initial_index,
+                limits,
+                &mut indexed_spent,
+                cancel,
+            )?
         } else {
             root.walk.clone()
         };
@@ -1475,6 +1509,7 @@ fn indexed_walk(
     source: &Walk,
     initial_index: usize,
     limits: ProbabilityDocumentLimits,
+    spent: &mut Spent,
     cancel: &Cancel,
 ) -> Result<Walk, ProbabilityDocumentError> {
     let io = ProbabilityDocumentIoLimits {
@@ -1484,7 +1519,18 @@ fn indexed_walk(
     let mut mapped = BTreeMap::new();
     for key in source.states.keys() {
         poll(cancel)?;
-        mapped.insert(key.clone(), key::with_root_index(key, initial_index, io, cancel)?);
+        spent.storage(key.as_bytes().len(), limits)?;
+        let mut admission_used = spent.storage;
+        let indexed = key::with_root_index(
+            key,
+            initial_index,
+            io,
+            cancel,
+            &mut admission_used,
+        )?;
+        spent.storage = admission_used;
+        spent.state(&indexed, limits)?;
+        mapped.insert(key.clone(), indexed);
     }
     let remap = |key: &Key| {
         mapped
@@ -1497,22 +1543,31 @@ fn indexed_walk(
         poll(cancel)?;
         let mut state = state.clone();
         for edge in &mut state.edges {
-            edge.to = remap(&edge.to)?;
+            let indexed = remap(&edge.to)?;
+            spent.storage(indexed.as_bytes().len(), limits)?;
+            edge.to = indexed;
         }
         for choice in &mut state.choices {
             for (to, _) in choice {
-                *to = remap(to)?;
+                let indexed = remap(to)?;
+                spent.storage(indexed.as_bytes().len(), limits)?;
+                *to = indexed;
             }
         }
-        states.insert(remap(key)?, state);
+        let indexed = remap(key)?;
+        spent.storage(indexed.as_bytes().len(), limits)?;
+        states.insert(indexed, state);
     }
-    let models = source
-        .models
-        .iter()
-        .map(|(key, model)| Ok((remap(key)?, model.clone())))
-        .collect::<Result<BTreeMap<_, _>, ProbabilityDocumentError>>()?;
+    let mut models = BTreeMap::new();
+    for (key, model) in &source.models {
+        let indexed = remap(key)?;
+        spent.storage(indexed.as_bytes().len(), limits)?;
+        models.insert(indexed, model.clone());
+    }
+    let root = remap(&source.root)?;
+    spent.storage(root.as_bytes().len(), limits)?;
     Ok(Walk {
-        root: remap(&source.root)?,
+        root,
         states,
         models,
     })
@@ -4089,6 +4144,7 @@ mod rebuilt {
             root_index,
             limits,
             cancel,
+            &mut spent.storage,
         )?;
         let mut visited: BTreeSet<Key> = BTreeSet::from([root.clone()]);
         spent.state(&root, limits)?;
@@ -4126,6 +4182,7 @@ mod rebuilt {
                     root_index,
                     limits,
                     cancel,
+                    &mut spent.storage,
                 )?;
                 spent.edge(limits)?;
                 if visited.insert(to.clone()) {
@@ -5400,6 +5457,44 @@ mod tests {
             scalar_bits: 512,
             accounting: crate::AccountingLimits::default().0,
         }
+    }
+
+    #[trace("FR-196-AC-18")]
+    #[test]
+    fn root_indexed_walk_charges_cumulative_key_storage() {
+        let first = ProbabilityProductKey::for_model_state(
+            None,
+            super::super::tests::model_bytes(0),
+        )
+        .unwrap();
+        let second = ProbabilityProductKey::for_model_state(
+            None,
+            super::super::tests::model_bytes(1),
+        )
+        .unwrap();
+        let states = BTreeMap::from([
+            (first.clone(), active_state(Vec::new(), Some(true))),
+            (second, active_state(Vec::new(), Some(false))),
+        ]);
+        let walk = test_walk(states, first);
+        let mut full_spent = Spent::default();
+        indexed_walk(&walk, 0, test_limits(), &mut full_spent, &Cancel::new())
+            .expect("the complete indexed walk fits the full budget");
+        assert!(full_spent.storage > 1);
+
+        let limits = ProbabilityDocumentLimits {
+            storage_bytes: full_spent.storage - 1,
+            ..test_limits()
+        };
+        let mut bounded_spent = Spent::default();
+        assert!(matches!(
+            indexed_walk(&walk, 0, limits, &mut bounded_spent, &Cancel::new()),
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                actual,
+            }) if bound == limits.storage_bytes && actual > bound
+        ));
     }
 
     fn active_state(choices: Vec<Vec<(Key, Rational)>>, terminal: Option<bool>) -> WalkState {
