@@ -32,6 +32,17 @@ pub(super) struct ClauseFact {
     /// Whether a `bound` declaration bounds a population the clause ranges
     /// over (FSpec FR-812 "State and actions").
     pub(super) bounded: bool,
+    /// Authored population maxima selected by this clause, when the source
+    /// route retained their original declaration identities.
+    pub(super) population_bounds: Vec<PopulationBound>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PopulationBound {
+    pub(super) label: String,
+    pub(super) population: String,
+    pub(super) maximum: u64,
+    pub(super) source_region: Option<String>,
 }
 
 /// Resolve export obligations from the admitted V2 package's name rows.
@@ -76,6 +87,7 @@ pub(super) fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFa
             obligation,
             construct,
             bounded: false,
+            population_bounds: Vec::new(),
         });
     }
     for row in package.temporal_clause_names().unwrap_or_default() {
@@ -88,6 +100,7 @@ pub(super) fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFa
             obligation: Some(key),
             construct: "temporal/temporal_clause",
             bounded: false,
+            population_bounds: Vec::new(),
         });
     }
     Ok(clauses)
@@ -560,7 +573,7 @@ pub(super) fn run(
                 clause.construct,
                 "state/state_clause" | "temporal/temporal_clause"
             ) {
-                if clause.bounded {
+                if clause.bounded && clause.population_bounds.is_empty() {
                     if unlowered.is_none() {
                         unlowered = Some(graph.unlowered(
                             name,
@@ -606,7 +619,22 @@ pub(super) fn run(
             .iter()
             .map(|(name, root, _)| (name.clone(), *root))
             .collect();
-        match lower::lower(&graph, models, initial, request.target, &module, &wanted) {
+        let selected_obligations: BTreeSet<&str> =
+            lowerable.iter().map(|(name, _, _)| name.as_str()).collect();
+        let population_bounds = clauses
+            .iter()
+            .filter(|clause| selected_obligations.contains(clause.name.as_str()))
+            .flat_map(|clause| clause.population_bounds.iter().cloned())
+            .collect::<Vec<_>>();
+        match lower::lower(
+            &graph,
+            models,
+            initial,
+            request.target,
+            &module,
+            &wanted,
+            &population_bounds,
+        ) {
             Ok(done) => {
                 for (name, _, index) in &lowerable {
                     if let Some(record) = records.get_mut(*index) {
@@ -642,14 +670,23 @@ pub(super) fn run(
     }
     let (text, name_map, regions_written) = match lowered {
         Some(done) => (done.text, done.name_map, done.definitions as u64),
-        None => (
-            match request.target {
-                Target::Tla => format!("---- MODULE {module} ----\n====\n"),
-                Target::Lean => format!("namespace {module}\nend {module}\n"),
-            },
-            Vec::new(),
-            0,
-        ),
+        None => match hybrid_mode_skeleton(
+            &graph,
+            clauses,
+            &request.obligations,
+            request.target,
+            &module,
+        )? {
+            Some((text, name_map, definitions)) => (text, name_map, definitions),
+            None => (
+                match request.target {
+                    Target::Tla => format!("---- MODULE {module} ----\n====\n"),
+                    Target::Lean => format!("namespace {module}\nend {module}\n"),
+                },
+                Vec::new(),
+                0,
+            ),
+        },
     };
     Ok(Mapped::Assembled {
         text,
@@ -659,6 +696,85 @@ pub(super) fn run(
         work: meter.work,
         regions_written,
     })
+}
+
+/// Keep a hybrid model's declared mode space in a TLA+ export even when the
+/// selected claim depends on flow equations this mapper cannot state.
+#[implements("FSpec-FR-811-AC-7")]
+fn hybrid_mode_skeleton(
+    graph: &Graph<'_>,
+    clauses: &[ClauseFact],
+    requested: &[String],
+    target: Target,
+    module: &str,
+) -> Result<Option<(String, Vec<Value>, u64)>> {
+    if target != Target::Tla {
+        return Ok(None);
+    }
+    let selected: BTreeSet<&str> = requested.iter().map(String::as_str).collect();
+    let model_positions: BTreeSet<usize> = clauses
+        .iter()
+        .filter(|clause| selected.contains(clause.name.as_str()))
+        .filter_map(|clause| clause.obligation.as_ref())
+        .filter_map(|key| graph.by_key.get(key).copied())
+        .flat_map(|root| graph.closure(root))
+        .filter(|&position| {
+            let node = graph.node(position);
+            &*node.node_tag == "hybrid" && &*node.semantic_form == "hybrid_model"
+        })
+        .collect();
+    if model_positions.len() != 1 {
+        return Ok(None);
+    }
+    let Some(&model_position) = model_positions.iter().next() else {
+        return Ok(None);
+    };
+    let model_node = graph.node(model_position);
+    let body = serde_json::to_value(&model_node.body)
+        .map_err(|_| internal("a hybrid model does not serialize"))?;
+    let references = body["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|member| member["name"] == "modes")
+        .and_then(|member| member["value"]["members"].as_array())
+        .ok_or_else(|| internal("a hybrid model has no mode list"))?;
+    let mut modes = Vec::new();
+    for reference in references {
+        let position = graph
+            .position_of(&reference["target"])
+            .ok_or_else(|| internal("a hybrid model mode names no node"))?;
+        let node = graph.node(position);
+        let declaration = serde_json::to_value(&node.declaration)
+            .map_err(|_| internal("a hybrid mode declaration does not serialize"))?;
+        let name = declaration["qualified_name"]
+            .as_array()
+            .and_then(|names| names.last())
+            .and_then(Value::as_str)
+            .ok_or_else(|| internal("a hybrid mode has no name"))?;
+        let (node_id, locus) = graph.locate(position)?;
+        modes.push((name.to_owned(), position, node_id, locus));
+    }
+    if modes.is_empty() {
+        return Err(internal("a hybrid model has no modes"));
+    }
+    let values = modes
+        .iter()
+        .map(|(name, _, _, _)| format!("\"{name}\""))
+        .collect::<Vec<_>>();
+    let mut name_map = Vec::with_capacity(modes.len());
+    let mut comments = Vec::with_capacity(modes.len());
+    for (name, _, node, locus) in &modes {
+        name_map.push(json!({"name": mangle("mode_", name), "node": node,
+            "region": [locus["start"], locus["end"]]}));
+        comments.push(format!("\\* fsl: {node} {}", locus));
+    }
+    let text = format!(
+        "---- MODULE {module} ----\n\n{}\nModes == {{{}}}\n\n====\n",
+        comments.join("\n"),
+        values.join(", ")
+    );
+    Ok(Some((text, name_map, 1)))
 }
 
 /// Ensure a protocol-required temporal subject has the static role bindings
