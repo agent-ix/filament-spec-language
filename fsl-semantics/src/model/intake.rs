@@ -799,6 +799,7 @@ impl PackageDocument {
         })
     }
 
+    #[implements("FR-056-AC-2")]
     fn from_prepared(
         bundle: Arc<agent_ix_semantic_ir::json::Json>,
         prepared: PreparedPackageDocument,

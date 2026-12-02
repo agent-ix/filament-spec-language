@@ -544,6 +544,7 @@ impl<'a> Fold for CopyTerm<'a> {
         })
     }
 
+    #[implements("FR-356-AC-11")]
     fn exit(
         &mut self,
         node: &'a HybridTerm,

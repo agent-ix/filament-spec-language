@@ -2748,7 +2748,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
     type Out = ValueType;
     type Err = Unmapped;
 
-    #[implements("FR-056-AC-63")]
+    #[implements("FR-056-AC-63", "FR-356-AC-11")]
     fn enter(
         &mut self,
         (value_type, multiplicity): Self::Node,
@@ -2955,6 +2955,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
         Ok(fsl_foundation::walk::Flow::Continue)
     }
 
+    #[implements("FR-356-AC-11")]
     fn exit(&mut self, frame: Self::Frame, kids: &mut [ValueType]) -> Result<ValueType, Unmapped> {
         // The child values are moved out; `Boolean` is the cheap stand-in.
         let last = kids.len().saturating_sub(1);

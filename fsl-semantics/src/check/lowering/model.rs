@@ -2060,6 +2060,7 @@ impl AdmittedModel {
     /// identity, a package type by its identity, an alias as the type it
     /// aliases, a package sequence type as `Sequence<items>`, and a package
     /// map type as `Map<keys, values>`.
+    #[implements("FR-356-AC-11")]
     fn rendered(&self, value_type: &crate::model::domain_package::ValueTypeRef) -> Option<String> {
         use crate::model::domain_package::ValueTypeRef;
         // The key types of the map types met on the way down, outermost
