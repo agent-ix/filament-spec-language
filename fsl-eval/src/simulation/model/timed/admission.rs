@@ -397,12 +397,13 @@ pub enum RouteChoice {
 /// source time-locks. Workload and fairness capabilities remain distinct. A
 /// claim named and not built stays `incomplete`.
 /// Mixed-delay regions build reward-free reachability, deadline and window
-/// formulas. Elapsed and reward measures, and fairness sets, keep their typed
-/// unavailable-region outcome.
+/// formulas and elapsed quantiles. Expected elapsed and reward measures, and
+/// fairness sets, keep their typed unavailable-region outcome.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 #[implements("FR-204-AC-21")]
 #[implements("FR-204-AC-47")]
 #[implements("FR-204-AC-9", "FR-204-AC-10", "FR-204-AC-11")]
+#[implements("FR-877-AC-20", "FR-877-AC-21")]
 pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bool {
     match cause {
         RegionCause::Strict => true,
@@ -434,13 +435,17 @@ pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bo
         }
         RegionCause::MixedDelays => {
             !conditions.fairness
-                && matches!(
+                && (matches!(
                     conditions.form,
                     ClaimForm::Reachability
                         | ClaimForm::DeadlineEvent
                         | ClaimForm::SingleWindow
                         | ClaimForm::NestedWindow
-                )
+                ) || conditions.elapsed_quantile
+                    && matches!(
+                        conditions.form,
+                        ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
+                    ))
         }
         RegionCause::Fairness
         | RegionCause::OtherFormula
@@ -993,7 +998,7 @@ mod tests {
 
     #[trace("FR-204-AC-9", "FR-204-AC-37", "FR-877-AC-19")]
     #[test]
-    fn mixed_regions_admit_only_the_reward_free_forms_without_fairness() {
+    fn mixed_regions_admit_reward_free_formulas_and_elapsed_quantiles_without_fairness() {
         for form in [
             F::Reachability,
             F::DeadlineEvent,
@@ -1012,8 +1017,6 @@ mod tests {
         }
         for form in [
             F::ExpectedElapsed,
-            F::ElapsedAtMost,
-            F::OtherElapsed,
             F::TimeHorizonMeasure,
             F::ExpectedAccumulate,
             F::DelayWeightedFraction,
@@ -1026,6 +1029,37 @@ mod tests {
                     ..closed(DelayClass::Mixed, form, Origin)
                 }
             ));
+        }
+    }
+
+    #[trace("FR-877-AC-20", "FR-877-AC-21")]
+    #[test]
+    fn mixed_elapsed_admission_requires_the_quantile_form_and_no_fairness() {
+        let never = || -> Result<bool, ()> { panic!("mixed admission reads no time-lock fact") };
+        for form in [F::ElapsedAtMost, F::OtherElapsed] {
+            for workload in [false, true] {
+                let conditions = RouteConditions {
+                    elapsed_quantile: true,
+                    workload,
+                    ..closed(DelayClass::Mixed, form, Origin)
+                };
+                assert!(region_built(RegionCause::MixedDelays, conditions));
+                assert_eq!(en5_route(conditions, never), Ok(RouteChoice::Region));
+                assert!(!region_built(
+                    RegionCause::MixedDelays,
+                    RouteConditions {
+                        elapsed_quantile: false,
+                        ..conditions
+                    }
+                ));
+                assert!(!region_built(
+                    RegionCause::MixedDelays,
+                    RouteConditions {
+                        fairness: true,
+                        ..conditions
+                    }
+                ));
+            }
         }
     }
 
