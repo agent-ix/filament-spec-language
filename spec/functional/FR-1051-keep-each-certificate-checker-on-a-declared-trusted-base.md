@@ -308,8 +308,11 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   dependency abstract package, ADR-020 RM-1, is not served, so such a
   refinement does not open and no certificate of it is accepted), and
   refuses a certificate that does not name the refinement of the claim it
-  settles (FR-149-AC-12). O-9 otherwise stays as written, for the model
-  evaluator of the zone checkers. The model and protocol closure,
+  settles (FR-149-AC-12). The zone checkers now read their model input and
+  temporal clause letters from the checked package as well. Their obligation
+  identity is read by checker code from the shared `ItemObligation` or the
+  schedulability claim occurrence, with no producer-supplied callback; O-8
+  and O-9 are removed. The model and protocol closure,
   SCC-components and SMT proof checkers read their model input, clause,
   letters and invariant name from the checked package: their request names
   the package and the item by its claim occurrence, and a clause the package
@@ -375,13 +378,11 @@ item a row already records raises the count and fails the check (AC-23).
 | P-12 | Producer call into checker | `contract_check.rs` | The operation-contract arm in `fsl-analyze` selects the claim, builds the target, enumerates declared and initial cases, evaluates each case and writes and reads its counterexample with the code its replay uses. On the package route and for refinement simulation items the producer writes the claim and the target itself, as data, and derives each step row's operation and each occurrence's extent with its own code; the package route reads the refinement rows with `PackageRefinement::read` (P-6) | QSL-3501 |
 | P-13 | Producer call into checker | `certificate/zone.rs` | Zone construction and DBM closure (`Zone::zero`, `Zone::from_matrix`), used by the zone producers to write certificates | QSL-3501 |
 | P-14 | Producer call into checker | `certificate/zone_certificate/task_check.rs` | The checker's task-product exploration and recomputed `task_product` member (`explore_task_product`, `recomputed_member`), re-exported at the `fsl-replay` crate root, whose only other callers are tests | QSL-3501 |
-| O-2 | Producer object | `model_check/replay.rs`, `certificate/zone_certificate.rs` | Counterexample replay and the zone checker read atoms through the producer's letters, and the reference-literal and timed replays step the producer's system | QSL-3501 |
+| O-2 | Producer object | `model_check/replay.rs` | Counterexample replay reads atoms through the producer's letters, and the reference-literal and timed replays step the producer's system | QSL-3501 |
 | O-3 | Producer object | `outcome/counterexample.rs` | Task-product trace replay checks keys of the producer's own product object | QSL-3501 |
 | O-4 | Producer object | `model_check/refinement_replay.rs` | Refinement replay steps the systems the producer opened | QSL-3501 |
 | O-5 | Producer object | `model_check/hyper_replay.rs`, `model_check/finite_hyper_replay.rs`, `certificate/product.rs` | Hyper trace and match-witness replay take the producer's systems, letters and step matcher; model-relation replay takes its systems and evaluator; finite hyper replay decides with the producer's population, body closure and quantifier list; the package-hyper and model-relation closure requests carry the producer's evaluator | QSL-3501 |
 | O-6 | Producer object | `contract_check.rs` | The operation-contract replay reads the `ModelSystem` the producer opened through `self` | QSL-3501 |
-| O-8 | Producer object | `certificate/zone_certificate.rs` | `check_zone_certificate`, `check_state_graph_certificate` and `check_free_delay_zone_certificate` take the producer's `item_of` closure, which maps the certificate's obligation to the item identity the FR-245 identity check compares | QSL-3501 |
-| O-9 | Producer object | `certificate/zone_certificate.rs` | The zone checkers take the producer's model evaluator in the request's subject and evaluate the model's values with it | QSL-3501 |
 
 ### Routes
 
@@ -684,8 +685,8 @@ and P-12's (five entries, QSL-3751). QSL-3656 removes P-2's remaining timed
 key encoding and decoding entries and S-15's entries. EN-5's S-1
 monitor group is removed (QSL-3896); S-1 retains 16 entries for the other
 checkers, with their reduced counts. The
-restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
-and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts")
+restructuring that removes S-1 and S-3 to S-14, P-6 to P-14 and O-2 to O-6
+(QSL-3501, in row groups; see "Removal order and call-site counts")
 is not yet built; S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already

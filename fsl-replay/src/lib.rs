@@ -253,13 +253,13 @@ pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     explore_task_product, recomputed_member, AcceptanceSet, CertEdge, CertNode,
-    CertificateCheckLimits, CertificateItem, CertifiedItem, CheckerFault, ComponentReason,
-    Components, DivergenceWitness, DivergentTarget, FairnessMember, ItemIdentity, NonZeno,
-    ProductMark, QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
+    CertificateCheckLimits, CertifiedItem, CheckerFault, ComponentReason, Components,
+    DivergenceWitness, DivergentTarget, FairnessMember, ItemIdentity, NonZeno, ProductMark,
+    QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
     RefinementIdentity, RefinementPart, SilentMove, StateGraphCertificateDecision,
     StateGraphCertificateForm, StateGraphPart, TaskProductQuotient, ZoneCertificate,
     ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,
-    ZoneCertificateVerdict, ZoneCertificateWireError, UNDEFINED_POSITION_STATE,
+    ZoneCertificateVerdict, ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.

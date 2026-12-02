@@ -730,9 +730,12 @@ fn prove<'a>(
     let Some((wire, read)) = transported else {
         return fault();
     };
+    let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
+        return fault();
+    };
     let verdict = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation,
+            subject,
             model,
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Schedulability {
@@ -740,7 +743,6 @@ fn prove<'a>(
             },
         },
         claim,
-        |obligation: &OccurrenceKey| fsl_replay::CertificateItem::Schedulability(obligation),
         &read,
         limits,
         cancel,

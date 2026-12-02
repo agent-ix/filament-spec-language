@@ -539,8 +539,7 @@ impl World {
         let certificate = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             &self.subject(),
             &[],
-            &certificate_item,
-            Some(&claim),
+            &Some(&claim),
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause");

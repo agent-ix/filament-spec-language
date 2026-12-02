@@ -20,10 +20,9 @@ use fsl_eval::simulation::model::{
 };
 use fsl_replay::{
     check_zone_certificate, explore_task_product, recomputed_member, CertEdge, CertNode,
-    CertificateCheckLimits, CertificateItem, CertificateLocus, CertificateMember, CertificateRule,
-    CertifiedItem, DivergenceWitness, DivergentTarget, QuotientIdentity, QuotientStop,
-    TaskProductQuotient, Zone, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest,
-    ZoneCertificateVerdict,
+    CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRule, CertifiedItem,
+    DivergenceWitness, DivergentTarget, QuotientIdentity, QuotientStop, TaskProductQuotient, Zone,
+    ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use ix_trace_rs::trace;
 
@@ -327,7 +326,8 @@ fn verdict_with(
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
     check_zone_certificate(
         ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Schedulability {
@@ -335,7 +335,6 @@ fn verdict_with(
             },
         },
         &certificate.obligation,
-        |obligation: &OccurrenceKey| CertificateItem::Schedulability(obligation),
         certificate,
         limits,
         cancel,

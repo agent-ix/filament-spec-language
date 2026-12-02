@@ -7,9 +7,7 @@
 //! part of a valid certificate.
 
 use filament_exact::Cancel;
-use fsl_analyze::zone_check::{
-    certificate_item, settle_zone_check, ZoneCheckLimits, ZoneCheckOutcome, ZoneItem,
-};
+use fsl_analyze::zone_check::{settle_zone_check, ZoneCheckLimits, ZoneCheckOutcome, ZoneItem};
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::{
     CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
@@ -190,16 +188,15 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         .expect("the claim has letters");
     let check = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: refused.request(),
+            subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Clause {
-                clause: clause_node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(clause_node),
             },
         },
         &certificate.obligation,
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -320,13 +317,13 @@ fn identity_and_budgets_are_checked_first() {
     };
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -1004,13 +1001,13 @@ fn an_identity_mismatch_names_both_identities() {
     let (world, certificate) = no_late_reply();
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &certificate.obligation,
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -1495,16 +1492,15 @@ pub(crate) fn verdict_within(
     let letters = system.clause_letters(node).expect("letters");
     fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks,
             item: fsl_replay::CertifiedItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(node),
             },
         },
         &certificate.obligation,
-        certificate_item,
         certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),

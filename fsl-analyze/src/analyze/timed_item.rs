@@ -168,6 +168,12 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         stutter_closure: false,
     };
     let reductions = form.reductions.clone();
+    let Some(certificate_subject) = fsl_replay::checked_subject(
+        &certificate_simulation(input, binding, limits, form),
+        Vec::new(),
+    ) else {
+        return EngineReport::Refused(Refusal::Failed(BROKEN));
+    };
     let item = TimedItem {
         request: ZoneCheckRequest {
             subject: &timed,
@@ -184,12 +190,11 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             reductions: &reductions,
         },
         certificate: ZoneCertificateRequest {
-            simulation: certificate_simulation(input, binding, limits, form),
+            subject: certificate_subject,
             model,
             max_clocks,
             item: CertifiedItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(node),
             },
         },
         certificate_limits: certificate_limits(&limits.engines),
@@ -428,6 +433,12 @@ pub(super) fn zone_derived_item<'a>(
                         ObligationKind::DeadlockFreedom,
                     ),
                 };
+                let Some(certificate_subject) = fsl_replay::checked_subject(
+                    &certificate_simulation(&input, &binding, limits, &form),
+                    Vec::new(),
+                ) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
                 let item = TimedItem {
                     request: ZoneCheckRequest {
                         subject: &timed,
@@ -441,7 +452,7 @@ pub(super) fn zone_derived_item<'a>(
                         reductions: &reductions,
                     },
                     certificate: ZoneCertificateRequest {
-                        simulation: certificate_simulation(&input, &binding, limits, &form),
+                        subject: certificate_subject,
                         model: &model,
                         max_clocks,
                         item: certified,

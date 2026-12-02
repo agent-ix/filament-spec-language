@@ -10,8 +10,8 @@ use filament_exact::{Cancel, Meter, Rational, Undefined};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
-    certificate_item, check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits,
-    ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
+    check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
+    ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedBehaviour, TimedSystem};
@@ -1017,19 +1017,18 @@ pub(crate) fn check_over(
         ObligationKind::DeadlockFreedom => CertifiedItem::DeadlockFreedom,
         ObligationKind::TimeLockFreedom => CertifiedItem::TimeLockFreedom,
         _ => CertifiedItem::Clause {
-            clause: node.clause(),
-            letters: &letters,
+            claim: fsl_replay::node_occurrence(node),
         },
     };
     check_zone_certificate(
         ZoneCertificateRequest {
-            simulation,
+            subject: fsl_replay::checked_subject(&simulation, Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item,
         },
         &certificate.obligation,
-        certificate_item,
         certificate,
         limits,
         &Cancel::new(),

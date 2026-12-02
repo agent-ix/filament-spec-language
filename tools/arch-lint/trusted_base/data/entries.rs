@@ -726,24 +726,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     object(
         "O-2",
-        "fsl_replay::certificate::zone_certificate::check_free_delay_zone_certificate",
-        "ModelLetters",
-        1,
-    ),
-    object(
-        "O-2",
-        "fsl_replay::certificate::zone_certificate::check_state_graph_certificate",
-        "ModelLetters",
-        1,
-    ),
-    object(
-        "O-2",
-        "fsl_replay::certificate::zone_certificate::check_zone_certificate",
-        "ModelLetters",
-        1,
-    ),
-    object(
-        "O-2",
         "fsl_replay::model_check::replay::replay_checked_source_model_trace",
         "ModelLetters",
         1,
@@ -945,41 +927,5 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::contract_check::ContractTarget::replay",
         "ModelSystem",
         2,
-    ),
-    object(
-        "O-8",
-        "fsl_replay::certificate::zone_certificate::check_free_delay_zone_certificate",
-        "closure",
-        1,
-    ),
-    object(
-        "O-8",
-        "fsl_replay::certificate::zone_certificate::check_state_graph_certificate",
-        "closure",
-        1,
-    ),
-    object(
-        "O-8",
-        "fsl_replay::certificate::zone_certificate::check_zone_certificate",
-        "closure",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::zone_certificate::check_free_delay_zone_certificate",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::zone_certificate::check_state_graph_certificate",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::zone_certificate::check_zone_certificate",
-        "ModelEvaluator",
-        1,
     ),
 ];

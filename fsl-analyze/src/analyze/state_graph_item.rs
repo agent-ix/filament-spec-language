@@ -54,8 +54,8 @@ use crate::model_check::{
     check_and_settle_state_graph, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest,
 };
 use crate::zone_check::{
-    certificate_item, explore_timed_state_graph, undecided_cause, TimedStateGraphDecision,
-    ZoneCheckLimit, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
+    explore_timed_state_graph, undecided_cause, TimedStateGraphDecision, ZoneCheckLimit,
+    ZoneCheckRefusal, ZoneStop, ZoneUndecided,
 };
 
 /// The property form of a checked claim.
@@ -1348,9 +1348,12 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             Ok(certificate) => certificate,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
+        let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
+            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        };
         let check = fsl_replay::check_state_graph_certificate(
             ZoneCertificateRequest {
-                simulation: simulation.clone(),
+                subject,
                 model: &model,
                 max_clocks,
                 item: CertifiedItem::StateGraph {
@@ -1359,7 +1362,6 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                 },
             },
             &obligation,
-            certificate_item,
             &certificate,
             super::timed_item::certificate_limits(&bounds),
             cancel,

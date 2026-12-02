@@ -47,7 +47,7 @@ use crate::statistical::{
     StatisticalRequest,
 };
 use crate::zone_check::{
-    certificate_item, check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
+    check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
     settle_timed_refinement, settle_zone_check, TimedLivenessHalf, TimedRefinementOutcome,
     TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome, ZoneCheckItem,
     ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest, ZoneItem,
@@ -564,7 +564,6 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                     check_zone_certificate(
                         certificate,
                         &obligation,
-                        certificate_item,
                         proof,
                         certificate_limits,
                         cancel,
@@ -1055,7 +1054,10 @@ pub fn derived_zone_item<'a, S: Clone + Eq + 'a>(
             derived,
         )?),
         JoinPackage::Source(source(
-            item.certificate.simulation.source_package(),
+            match item.certificate.subject.package {
+                fsl_replay::SubjectPackage::Source { package, .. } => Some(package),
+                fsl_replay::SubjectPackage::Package(_) => None,
+            },
             derived,
         )?),
     ];
@@ -1161,7 +1163,6 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                     check_zone_certificate(
                         certificate,
                         &obligation,
-                        certificate_item,
                         proof,
                         certificate_limits,
                         cancel,
