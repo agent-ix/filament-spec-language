@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The class rows of a mixed given/free race on the region route (FR-204
-//! "Class rows", ADR-038 Argument M): the chain of regions a delay passes
+//! "ClassDelta rows", ADR-038 Argument M): the chain of regions a delay passes
 //! over the model clocks and the race timer `w`, each free identity's enabled
 //! classes along it, and the joint classes of a row.
 //!
@@ -10,6 +10,7 @@
 //! share nothing but the wire type.
 
 use super::region::Region;
+use fsl_replay::ClassDelta;
 use ix_trace_rs::implements;
 
 /// The selected region of a mixed race for the concrete witness realiser.
@@ -25,15 +26,6 @@ pub(crate) fn target(
         region = region.successor();
     }
     Some(region.places())
-}
-
-/// One class of a free identity's delay in a joint class: the number of region
-/// time successors from the state's region, and the rank among the identities
-/// of equal `steps` (dense from 0; all 0 at an instant).
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct Class {
-    pub(super) steps: u32,
-    pub(super) rank: u32,
 }
 
 /// The regions a delay passes from `start`, in order, while the invariants
@@ -70,7 +62,7 @@ impl Chain {
         &self,
         per_identity: &[Vec<u32>],
         mut admit: impl FnMut(usize) -> Result<(), E>,
-    ) -> Result<Vec<Vec<Class>>, E> {
+    ) -> Result<Vec<Vec<ClassDelta>>, E> {
         let mut out = Vec::new();
         if per_identity.iter().any(Vec::is_empty) {
             return Ok(out);
@@ -103,7 +95,7 @@ impl Chain {
                         steps
                             .iter()
                             .zip(&ranks)
-                            .map(|(steps, rank)| Class {
+                            .map(|(steps, rank)| ClassDelta {
                                 steps: *steps,
                                 rank: *rank,
                             })
@@ -189,7 +181,7 @@ impl Chain {
     /// of their delays (before, equal, after), numbered densely from 0, except
     /// at an instant, where their delays are equal and every rank is 0.
     #[cfg(test)]
-    pub(super) fn joint(&self, per_identity: &[Vec<u32>]) -> Vec<Vec<Class>> {
+    pub(super) fn joint(&self, per_identity: &[Vec<u32>]) -> Vec<Vec<ClassDelta>> {
         self.joint_bounded(per_identity, |_| Ok::<_, std::convert::Infallible>(()))
             .expect("infallible admission")
     }
@@ -265,7 +257,7 @@ mod tests {
         let joint = chain.joint(&[enabled.clone(), enabled]);
         assert_eq!(joint.len(), 29);
         // Both at an instant: 3 x 3 = 9 (the integer-tick rows).
-        let instant = |class: &Class| {
+        let instant = |class: &ClassDelta| {
             chain
                 .region(class.steps as usize)
                 .is_some_and(Region::is_instant)
@@ -308,7 +300,7 @@ mod tests {
         );
     }
 
-    /// FR-204 "Class rows": the weak orders of 1, 2 and 3 identities.
+    /// FR-204 "ClassDelta rows": the weak orders of 1, 2 and 3 identities.
     #[trace("FR-204-AC-35")]
     #[test]
     fn identities_in_one_region_have_the_weak_orders_as_classes() {

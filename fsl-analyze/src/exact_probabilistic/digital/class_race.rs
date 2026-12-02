@@ -3,7 +3,7 @@
 //! clocks and a reset race timer; no grid delay names an action.
 
 use super::*;
-use crate::exact_probabilistic::class_rows::{Chain, Class};
+use crate::exact_probabilistic::class_rows::Chain;
 use fsl_replay::{ClassDelta, FreeDelay};
 
 impl Builder<'_, '_, '_> {
@@ -220,7 +220,7 @@ impl Builder<'_, '_, '_> {
                 drawn.push((identity.clone(), *delay));
                 given_steps.push((
                     identity.clone(),
-                    Class {
+                    ClassDelta {
                         steps: *steps,
                         rank: 0,
                     },
