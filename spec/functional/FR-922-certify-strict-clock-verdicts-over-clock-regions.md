@@ -196,6 +196,54 @@ cap, and its corner uses the destination's own `cap-1`. A larger destination cap
 cannot recover an age discarded by saturation. A newly live coordinate without
 a qualified old-coordinate source or reset cannot be invented as zero.
 
+### U0 elapsed correspondence and selected-side attainment
+
+For [FR-198](FR-198-decide-unbounded-reachability-and-expected-rewards.md)'s
+U0 profile, EN-5 and the independent checker SHALL each establish that every
+pretarget corner/control fragment between actual operation positions has the
+same complete identity/draw/post law and total elapsed reward as the reset
+root kernel's interval closure endpoints. The fragment's guards and laws are
+read on the actual symbolic region, not its closure corner; a distinct
+singleton law is not substituted for the interval law.
+
+All unsaturated model clocks start together at zero after every operation.
+A live applying upper-bound clock stays unsaturated throughout legal
+pretarget waiting and fixes each compatible nonnegative corner difference.
+Its differences telescope to the total operation delay. Internal delay
+steps advance the ordered punctual/open cells even when their corner reward
+is zero; no all-saturated pretarget self-successor is legal under the active
+bound. Actual operation edges keep the original draw probability, cost zero
+elapsed, and apply effective full resets after carries. Pure delay creates
+no target observation. Both sides SHALL authenticate these facts on their
+own complete construction before accepting numeric U0 evidence; a passing
+representative, chosen path or selected policy is insufficient.
+
+For the exact reset-root endpoint value vector V, a legal action is tight
+when its total elapsed plus expected successor V equals V at its root.
+EN-5 and the checker SHALL establish attainment over all included-endpoint
+tight actions: start with all roots and targets, then repeatedly remove a
+non-target root with no such action whose entire positive support remains
+retained. The original initial root attains exactly when it remains. The
+uniform all-policy properness bound ensures that a retained tight policy
+reaches target almost surely and telescopes to V. Conversely, an attaining
+history-dependent or randomized policy has zero expected nonnegative
+Bellman slack (reverse the slack for maximum), so its reachable support
+supplies a retained set. A same-law interval has elapsed slope one; a tight
+legal delay is its appropriate included endpoint, not a missed interior
+choice. Another included tight action may attain a value first found through
+an excluded endpoint.
+
+This U0 increment SHALL certify only the selected attained side, through the
+existing ordinary document; it adds no attainment member or strict MeanTime
+threshold syntax. A selected unattained side SHALL retain the existing
+unbuilt fairness-region stop with no numeric verdict or accepted document.
+The general unattained-bound and strict-comparison obligations above remain
+required and unfinished for that side. An attainment scan stopped by limits
+or cancellation retains its actual stop, not a finding of nonattainment.
+Existing [FR-921](FR-921-check-a-timed-product-certificate-without-the-engine.md)
+identity, route, completeness and arithmetic checks and the concrete witness
+rules above continue to apply.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -214,6 +262,8 @@ a qualified old-coordinate source or reset cannot be invented as zero.
 | FR-922-AC-12 | In FR-204-AC-41, A delays tending to 1 from above and B=1 realize the long-run lower value 1/2 under the reset-epsilon recipe; A=3,B=1 realize maximum 3/4 under fixed/v1. The accepted bound is not classified unattained solely because a stationary A=1 is excluded. | Test |
 | FR-922-AC-13 | In the region 0<x<y<1, the unit primitive maps corner (0,0) to (1,1), rejects (0,1) as a unit source, and preserves the actual region label. The zero primitive from (1,1) reaches only 0<x<1,y=1, never x=y=1. For a mixed saturated/open region only the open coordinate advances; saturated-only and empty-live regions retain unit self-loops. Invalid corners, mismatched dimensions and arithmetic overflow cannot create a primitive. Producer and independent checker satisfy the hand-computed cases. | Test |
 | FR-922-AC-14 | A simultaneous swap of two open coordinates preserves their opposite order and swaps their corner coordinates; deleting a fraction class renumbers the survivor to class1. A reset overrides a carry and a freshly live reset coordinate has fraction0. Copying a saturated source to a smaller-cap destination uses that destination's cap-1 corner; copying it to a larger-cap destination, an uninitialized live coordinate, an invalid source corner or a mismatched map refuses. Producer and independent checker derive these post images separately. | Test |
+| FR-922-AC-15 | In the two-clock `Reset` of FR-198-AC-11, change the send window to 1<x<=2 ms. The macro elapsed infimum is 2 ms and supremum 4 ms. Each side's pretarget corner fragments advance region order, including zero-reward corner steps, and their elapsed sums equal the tracking-clock endpoint delay; full operation resets return both corners to zero. No zero-cost control cycle, invented target position or zero-cost operation is accepted. The attained maximum can be certified with the unchanged ordinary document; the selected unattained minimum retains the unbuilt fairness-region stop. | Test |
+| FR-922-AC-16 | In AC-15's strict-only fixture the legal-tight scan finds the minimum 2 ms unattained and maximum 4 ms attained; schedules choosing delay 1+epsilon have expectation 2+2epsilon, demonstrating the infimum without an unattained certificate in the current format. Add an identity enabled exactly at x=1 with the same 1/2 success law and full resets: minimum 2 ms is now attained and can be independently certified, even if the optimizer first examines the excluded endpoint of the original identity. Removing that legal identity restores the selected-minimum incomplete stop. No new field or `<`/`>` claim syntax is introduced, and a stopped scan is not classified as unattained. | Test |
 
 ## Dependencies
 
