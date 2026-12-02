@@ -5817,7 +5817,9 @@ mod tests {
         let root = root_walk(workspace_root(), "fsl-conformance/tests/it/main.rs")
             .expect("the conformance target's shared replay fixture resolves its modules");
         assert!(root.files.iter().any(|module| {
-            module.path.ends_with("fsl-replay/tests/it/vault_world/tp4/false_claim.rs")
+            module
+                .path
+                .ends_with("fsl-replay/tests/it/vault_world/tp4/false_claim.rs")
         }));
     }
 

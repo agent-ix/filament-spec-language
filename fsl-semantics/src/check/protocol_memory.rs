@@ -10,6 +10,7 @@
 //! identity belong to the model checker, not to S3 (FR-219 "Request
 //! selection", "Identity").
 
+use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_semantic_value::memory::MemoryModelName;
@@ -98,7 +99,7 @@ pub struct CheckedMemory {
 fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

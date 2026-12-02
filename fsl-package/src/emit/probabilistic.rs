@@ -981,8 +981,7 @@ mod stack_safety {
     }
 
     /// A statement nested 100,000 aggregates deep is written on a 512 KiB
-    /// stack. `Statement` belongs to `fsl-semantics`, whose drop recurses,
-    /// so the test leaks the source statement.
+    /// stack.
     #[test]
     fn statement_term_writes_a_deep_statement_on_a_small_stack() {
         on_small_stack(|| {
@@ -997,7 +996,6 @@ mod stack_safety {
                 .expect("a writable statement");
             assert!(matches!(term, CheckedTerm::Aggregate { .. }));
             dismantle(term);
-            std::mem::forget(statement);
         });
     }
 }

@@ -714,11 +714,13 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 
 /// Run the native-run/1 synthesis selection when present.
 #[implements("FR-255-AC-32", "FR-255-AC-33")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
     run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
+    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
     let started = Instant::now();
     let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
@@ -842,6 +844,16 @@ pub(super) fn run_bytes(
         },
         other => refused("/request/synthesis", other.to_string()),
     })?;
+    // The checked graph already says whether the named synthesis is a value
+    // synthesis, so a caller override a value synthesis cannot apply is
+    // refused here, before package admission and identity rows. A declaration
+    // the graph does not name exactly once is decided after admission.
+    if names_one_value_synthesis(
+        compiled.checked.package().graph().syntheses(),
+        requested.declaration.as_deref(),
+    ) {
+        admit(RunRoute::ValueSynthesis, overrides)?;
+    }
     let model_documents = super::package_input_from_selected_models(
         intake.parser_context(),
         &request.models,
@@ -857,10 +869,7 @@ pub(super) fn run_bytes(
                 )
             })?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = read_limits
-        .native_join_limits()
-        .budget()
-        .with_read_storage_limit(u64::MAX);
+    let mut budget = read_limits.native_join_budget();
     let admitted = fsl_package::admit_checked_package_with_catalog(
         compiled.emitted.package().bytes(),
         &evidence,
@@ -899,6 +908,8 @@ pub(super) fn run_bytes(
             },
             overrides,
             requested.started,
+            #[cfg(feature = "test-support")]
+            plan_fault,
         )?;
         return Ok(Some(super::RunResult {
             exit_code,
@@ -1038,7 +1049,7 @@ impl CandidateEvaluator for SourceEvaluator<'_> {
     }
 }
 
-#[implements("FR-255-AC-32", "FR-255-AC-33")]
+#[implements("FR-255-AC-32", "FR-255-AC-33", "FR-255-AC-51")]
 fn run_package_synthesis(
     directory: &Path,
     request: &super::wire::Request,
@@ -1476,6 +1487,22 @@ fn exclusive_member(request: &super::wire::Request) -> super::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Whether the one synthesis `declaration` names, or the only synthesis when
+/// no declaration is named, is a value synthesis.
+#[implements("FR-255-AC-53")]
+fn names_one_value_synthesis(
+    syntheses: &[fsl_semantics::check::CheckedSynthesis],
+    declaration: Option<&str>,
+) -> bool {
+    let mut named = syntheses
+        .iter()
+        .filter(|synthesis| declaration.is_none_or(|name| synthesis.name() == name));
+    match (named.next(), named.next()) {
+        (Some(synthesis), None) => !matches!(synthesis.grammar(), ValueType::Reference(_)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

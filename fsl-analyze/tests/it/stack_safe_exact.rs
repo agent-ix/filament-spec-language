@@ -19,6 +19,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 fn key(id: usize) -> ProbKey {
     ProbKey {
         binding: None,
+        activation_binding: None,
         model: id.to_le_bytes().to_vec(),
         monitor: None,
         accumulator: None,

@@ -713,6 +713,7 @@ fn an_unschedulable_set_refutes_with_its_first_missed_deadline() {
 /// FR-249-AC-11/FR-237: a one-shot release settles through a replayed
 /// positive-delay terminal-stutter loop after the missed job completes.
 #[trace("TC-704", "FR-249-AC-11", "FR-940-AC-61")]
+#[trace("FSpec-FR-181-AC-21")]
 #[test]
 fn one_shot_miss_refutes_with_terminal_stutter_replay() {
     let run = run_once(
@@ -734,8 +735,10 @@ fn one_shot_miss_refutes_with_terminal_stutter_replay() {
         ] {
             if source["type"] == "transition" {
                 reference_steps += 1;
-                assert!(
-                    source["receiver"]["object_type"]["path"].is_array(),
+                assert_eq!(
+                    source["receiver"]["object_type"],
+                    json!({"owner_effective_type": null, "original": {
+                        "package": "test/timed", "node": "ix://test/timed/Call"}}),
                     "{source}"
                 );
             }

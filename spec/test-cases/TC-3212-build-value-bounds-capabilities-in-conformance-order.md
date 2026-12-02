@@ -9,6 +9,8 @@ relationships:
     type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-1042-AC-34
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-1042-AC-35
+    type: verifies
 ---
 # TC-3212: Build value-bounds capabilities in conformance order
 
@@ -16,7 +18,8 @@ relationships:
 
 Verify the remaining value-bounds capabilities from checker roles through
 bounded measure and quantile products. Scope: FR-1042-AC-16 to FR-1042-AC-24.
-It also checks the state-predicate and bounded-fair bases in FR-1042-AC-34.
+It also checks the state-predicate and bounded-fair bases in FR-1042-AC-34
+and the cyclic fair-minimum `upper` of FR-1042-AC-35.
 The conformance order is checker role and policy semantics; partial and subset
 lower documents; expected-reward, unbounded reachability and fair bases; then
 finite-horizon measure and quantile bases.
@@ -67,6 +70,11 @@ finite-horizon measure and quantile bases.
     and the bounded-fair lower keeps its remaining-horizon ranks while the
     upper omits ranking and policy. Confirm bounded fairness stays inside the
     complete base objective.
+13. For FR-1042-AC-35, run `>= rational(1,3)` and `>= rational(3,8)` over
+    the cyclic retry model `R` (fair minimum `3/8`) with `max_rational_bits`
+    1, `max_precision_bits` 16 and `max_states` 4 and 100. Then lower the
+    emitted `upper`'s `s` to value and rank 0, and separately `t`'s rank
+    alone to 0, and check each forged document.
 
 Tag the AC-17 assertions `#[trace("TC-3212", "FR-1042-AC-17")]`; tag each
 other assertion `#[trace("TC-3212", "FR-1042-AC-n")]` for its criterion.
@@ -99,3 +107,6 @@ other assertion `#[trace("TC-3212", "FR-1042-AC-n")]` for its criterion.
 - Step 12 accepts both sides for each base in the separate checker. Each
   changed lower value is rejected; the profile-specific ranking shape is
   preserved, and bounded fairness remains in the base objective.
+- Step 13 settles `proved`, `ValueBounds` enclosing `3/8` with the lower end
+  meeting each threshold; each forged `upper` is rejected `RankBroken` at the
+  lowered state.

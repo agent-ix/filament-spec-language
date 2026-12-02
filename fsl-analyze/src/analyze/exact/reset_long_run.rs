@@ -441,7 +441,7 @@ pub(super) fn outside_stage(
         Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
         // The digital product's form and timing refusals are the subject being
         // outside R, which needs the general route rather than Unsupported.
-        Ok((ProbBuild::Built(_), _))
+        Ok((ProbBuild::Built(_) | ProbBuild::ActivationFrontier { .. }, _))
         | Err(
             ProductRefusal::TimedFormShape { .. }
             | ProductRefusal::StrictClockConstraint { .. }
@@ -681,7 +681,7 @@ fn product_key(
         clocks,
         claim_clocks: Vec::new(),
         tail: DigitalTail::Running,
-        monitor: Some(control.to_json()?),
+        monitor: Some(control.to_json()?.into()),
         accumulator: None,
         pending,
         corner: Some(Corner {

@@ -2576,6 +2576,48 @@ fn lift_document_blocks_on_a_duplicate_identity() {
     }
 }
 
+/// FR-710 requires duplicate clause members to refuse at the second source name.
+#[trace("FR-710-AC-4", "TC-1943")]
+#[test]
+fn duplicate_operation_clauses_refuse_at_the_second_name() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/dup";
+object Counter {
+  number: Int[0,4];
+  operation right() modifies self.number { pre Start { self.number = 0 }; }
+  operation left() modifies self.number { pre Start { self.number = 0 }; }
+}
+population counters: Counter;
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "duplicate-operation-clause"),
+        "duplicate-clause.fsl",
+        source.as_bytes(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .expect("the duplicate-clause source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+
+    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
+        &parsed,
+        ModelNormalizationLimits::default(),
+    )
+    .expect_err("the compiler must refuse duplicate clause members before writing a document");
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one located refusal: {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.code,
+        fsl_forms::cst::CompleteCode::AmbiguousDeclaration
+    );
+    assert_eq!(diagnostic.cause().as_str(), "ambiguous-name");
+    let span = diagnostic.byte_span().expect("located refusal");
+    let second_name = source.rfind("Start").expect("second clause name");
+    assert_eq!(span.start, second_name);
+    assert_eq!(span.end, second_name + "Start".len());
+}
+
 /// A bare-string core kind refuses at the member `kind` of the declaration,
 /// through the package read as well as the record read.
 #[test]

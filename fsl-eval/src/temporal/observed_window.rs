@@ -115,6 +115,9 @@ impl<'a> ObservedWindowSource<'a> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+                LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause.as_ref())),
+            ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
                 self.stopped = Some(HoldsStop::Refused {

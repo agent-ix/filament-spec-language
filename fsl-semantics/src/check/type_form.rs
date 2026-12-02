@@ -345,6 +345,28 @@ fn bound_text(form: &TypeForm, index: usize) -> Result<&str, TypeFormError> {
         .ok_or_else(|| malformed(form))
 }
 
+/// The `Rational` type a builtin `Rational` form writes. A leaf builder that
+/// never re-enters [`resolve_builtin`], so a `Quantity` carrier reads it
+/// without a call cycle (FR-356 Behavior 5).
+fn rational_leaf(form: &TypeForm) -> Result<RationalDomain, TypeFormError> {
+    RationalDomain::new(interval(form, 0)?, interval(form, 2)?)
+        .map_err(|_| fault(form, TypeFormFault::DenominatorBelowOne))
+}
+
+/// The `Decimal` type a builtin `Decimal` form writes; see [`rational_leaf`].
+fn decimal_leaf(form: &TypeForm) -> Result<DecimalType, TypeFormError> {
+    let lower = bound_integer(form, 0)?;
+    let upper = bound_integer(form, 1)?;
+    let min_scale = bound_u64(form, 2)?;
+    let max_scale = bound_u64(form, 3)?;
+    let rounding = match form.bounds.get(4) {
+        Some(text) => parse_rounding_mode(text).ok_or_else(|| malformed(form))?,
+        None => RoundingMode::default(),
+    };
+    DecimalType::new(lower, upper, min_scale, max_scale, rounding)
+        .map_err(|_| fault(form, TypeFormFault::MalformedDecimal))
+}
+
 /// A collection or population form writes either no bound (the unbounded
 /// type, FR-333) or exactly `count` of them; any other count is malformed.
 fn optional_bounds(form: &TypeForm, count: usize) -> Result<(), TypeFormError> {
@@ -466,22 +488,8 @@ fn resolve_builtin<'f>(
             optional_bounds(form, 2)?;
             int_interval(form).map(ValueType::Int)
         }
-        BuiltinType::Rational => RationalDomain::new(interval(form, 0)?, interval(form, 2)?)
-            .map(ValueType::Rational)
-            .map_err(|_| fault(form, TypeFormFault::DenominatorBelowOne)),
-        BuiltinType::Decimal => {
-            let lower = bound_integer(form, 0)?;
-            let upper = bound_integer(form, 1)?;
-            let min_scale = bound_u64(form, 2)?;
-            let max_scale = bound_u64(form, 3)?;
-            let rounding = match form.bounds.get(4) {
-                Some(text) => parse_rounding_mode(text).ok_or_else(|| malformed(form))?,
-                None => RoundingMode::default(),
-            };
-            DecimalType::new(lower, upper, min_scale, max_scale, rounding)
-                .map(ValueType::Decimal)
-                .map_err(|_| fault(form, TypeFormFault::MalformedDecimal))
-        }
+        BuiltinType::Rational => rational_leaf(form).map(ValueType::Rational),
+        BuiltinType::Decimal => decimal_leaf(form).map(ValueType::Decimal),
         BuiltinType::Float32 => float_type(form, IeeeWidth::Binary32),
         BuiltinType::Float64 => float_type(form, IeeeWidth::Binary64),
         BuiltinType::Text => {
@@ -562,7 +570,7 @@ fn resolve_builtin<'f>(
                 },
                 Some(_) if form.quantity_bounds.is_some() => Err(malformed(form)),
                 Some(carrier) => {
-                    carried_quantity_type(names, unit, carrier).map(ValueType::carried_quantity)
+                    carried_quantity_type(unit, carrier).map(ValueType::carried_quantity)
                 }
             }
         }
@@ -750,9 +758,10 @@ pub(super) fn quantity_unit(
 
 /// Resolve `Quantity<u, C>`'s bounded scalar carrier. The `Int` spelling may
 /// add a rounding mode because an integer type by itself has no rounding
-/// metadata; an omitted mode is exact.
+/// metadata; an omitted mode is exact. It reads a `Decimal` or `Rational`
+/// carrier through the leaf builders, so it does not re-enter
+/// [`resolve_builtin`] (FR-356 Behavior 5).
 fn carried_quantity_type(
-    names: &impl TypeNames,
     unit: UnitId,
     form: &TypeForm,
 ) -> Result<CarriedQuantityType, TypeFormError> {
@@ -770,29 +779,11 @@ fn carried_quantity_type(
         }
         TypeFormHead::Builtin(BuiltinType::Decimal) if form.arguments.is_empty() => {
             optional_bounds(form, 5)?;
-            let decimal = match resolve_builtin(names, BuiltinType::Decimal, form)? {
-                Step::Leaf(value) => match &value {
-                    ValueType::Decimal(decimal) => decimal.clone(),
-                    _ => return Err(malformed(form)),
-                },
-                Step::Option { .. } | Step::Collection { .. } | Step::Map { .. } => {
-                    return Err(malformed(form));
-                }
-            };
-            QuantityCarrier::Decimal(decimal)
+            QuantityCarrier::Decimal(decimal_leaf(form)?)
         }
         TypeFormHead::Builtin(BuiltinType::Rational) if form.arguments.is_empty() => {
             optional_bounds(form, 4)?;
-            let domain = match resolve_builtin(names, BuiltinType::Rational, form)? {
-                Step::Leaf(value) => match &value {
-                    ValueType::Rational(domain) => domain.clone(),
-                    _ => return Err(malformed(form)),
-                },
-                Step::Option { .. } | Step::Collection { .. } | Step::Map { .. } => {
-                    return Err(malformed(form));
-                }
-            };
-            QuantityCarrier::Rational(domain)
+            QuantityCarrier::Rational(rational_leaf(form)?)
         }
         _ => return Err(malformed(form)),
     };
@@ -1628,5 +1619,179 @@ mod tests {
             .expect("a population type resolves"),
             ValueType::Population(Some(3))
         );
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_type_form_carried_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use ix_trace_rs::trace;
+
+    const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
+
+    struct OneUnit(UnitId);
+
+    impl TypeNames for OneUnit {
+        fn named_types(&self, _name: &str) -> &[ValueType] {
+            &[]
+        }
+
+        fn object_type_named(&self, _name: &str) -> Option<EffectiveId> {
+            None
+        }
+
+        fn unit_named(&self, name: &str) -> Option<UnitId> {
+            (name == "m").then(|| self.0.clone())
+        }
+    }
+
+    fn metre() -> UnitId {
+        UnitId::declared(
+            filament_exact::NodeKey::new(
+                "fixture",
+                vec![filament_exact::PathSegment::Text("unit".to_owned())],
+                1,
+            )
+            .expect("a fixture node key is well formed"),
+        )
+    }
+
+    /// The old `carried_quantity_type`, which read a `Decimal` or `Rational`
+    /// carrier back through `resolve_builtin` (the call cycle QSL-3864 breaks).
+    fn carried_quantity_type_recursive(
+        names: &impl TypeNames,
+        unit: UnitId,
+        form: &TypeForm,
+    ) -> Result<CarriedQuantityType, TypeFormError> {
+        let carrier = match &form.head {
+            TypeFormHead::Builtin(BuiltinType::Int) if form.arguments.is_empty() => {
+                if !matches!(form.bounds.len(), 2 | 3) {
+                    return Err(malformed(form));
+                }
+                let domain = int_interval(form)?;
+                let rounding = match form.bounds.get(2) {
+                    Some(text) => parse_rounding_mode(text).ok_or_else(|| malformed(form))?,
+                    None => RoundingMode::Exact,
+                };
+                QuantityCarrier::Integer { domain, rounding }
+            }
+            TypeFormHead::Builtin(BuiltinType::Decimal) if form.arguments.is_empty() => {
+                optional_bounds(form, 5)?;
+                let decimal = match resolve_builtin(names, BuiltinType::Decimal, form)? {
+                    Step::Leaf(value) => match &value {
+                        ValueType::Decimal(decimal) => decimal.clone(),
+                        _ => return Err(malformed(form)),
+                    },
+                    Step::Option { .. } | Step::Collection { .. } | Step::Map { .. } => {
+                        return Err(malformed(form));
+                    }
+                };
+                QuantityCarrier::Decimal(decimal)
+            }
+            TypeFormHead::Builtin(BuiltinType::Rational) if form.arguments.is_empty() => {
+                optional_bounds(form, 4)?;
+                let domain = match resolve_builtin(names, BuiltinType::Rational, form)? {
+                    Step::Leaf(value) => match &value {
+                        ValueType::Rational(domain) => domain.clone(),
+                        _ => return Err(malformed(form)),
+                    },
+                    Step::Option { .. } | Step::Collection { .. } | Step::Map { .. } => {
+                        return Err(malformed(form));
+                    }
+                };
+                QuantityCarrier::Rational(domain)
+            }
+            _ => return Err(malformed(form)),
+        };
+        Ok(CarriedQuantityType::new(unit, carrier))
+    }
+
+    fn carrier(head: BuiltinType, bounds: &[&str]) -> TypeForm {
+        TypeForm::builtin(head, SPAN)
+            .with_bounds(bounds.iter().map(|bound| (*bound).to_owned()).collect())
+    }
+
+    /// Every bound list of up to five of a few spellings, for each carrier
+    /// head, plus carriers with arguments and non-numeric heads.
+    fn carriers() -> Vec<TypeForm> {
+        let words = ["0", "3", "-2", "exact", "x"];
+        let mut lists: Vec<Vec<&str>> = vec![Vec::new()];
+        let mut frontier = lists.clone();
+        for _ in 0..5 {
+            frontier = frontier
+                .iter()
+                .flat_map(|list| {
+                    words.iter().map(move |word| {
+                        let mut longer = list.clone();
+                        longer.push(word);
+                        longer
+                    })
+                })
+                .collect();
+            lists.extend(frontier.clone());
+        }
+        let mut forms = Vec::new();
+        for list in &lists {
+            for head in [
+                BuiltinType::Int,
+                BuiltinType::Decimal,
+                BuiltinType::Rational,
+                BuiltinType::Integer,
+            ] {
+                forms.push(carrier(head, list));
+            }
+        }
+        forms.push(
+            TypeForm::builtin(BuiltinType::Decimal, SPAN)
+                .with_arguments(vec![carrier(BuiltinType::Integer, &[])]),
+        );
+        forms.push(TypeForm::name("m", SPAN));
+        forms
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_type_form_carried_matches_recursive() {
+        let names = OneUnit(metre());
+        let (mut accepted, mut refused) = (0, 0);
+        for form in carriers() {
+            let new = format!("{:?}", carried_quantity_type(metre(), &form));
+            let old = format!(
+                "{:?}",
+                carried_quantity_type_recursive(&names, metre(), &form)
+            );
+            assert_eq!(new, old, "{form:?}");
+            if new.starts_with("Ok") {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        // Int, Decimal and Rational carriers each resolve for some bounds.
+        assert!(accepted >= 3 && refused > accepted, "{accepted} {refused}");
+    }
+
+    /// A 100,000-deep `Option` of a `Quantity` with a `Decimal` carrier
+    /// resolves on 512 KiB. The call cycle `resolve_builtin` <->
+    /// `carried_quantity_type` is bounded at depth 2 (the carrier is a builtin
+    /// head), so this test cannot fail on the parent commit: it states that
+    /// the whole route is stack safe, and the cycle is removed for the gate.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_type_form_carried_deep() {
+        on_small_stack(|| {
+            let names = OneUnit(metre());
+            let quantity = TypeForm::builtin(BuiltinType::Quantity, SPAN).with_arguments(vec![
+                TypeForm::name("m", SPAN),
+                carrier(BuiltinType::Decimal, &["0", "1", "0", "4", "nearest-even"]),
+            ]);
+            let form = (0..100_000).fold(quantity, |inner, _| {
+                TypeForm::builtin(BuiltinType::Option, SPAN).with_arguments(vec![inner])
+            });
+            let resolved = resolve_form(&names, &form).expect("the form resolves");
+            let nodes = resolved.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
+            assert_eq!(nodes, 100_001);
+        });
     }
 }

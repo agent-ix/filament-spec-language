@@ -29,7 +29,7 @@ use ix_trace_rs::implements;
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath, WaitCause};
 use super::memory::{Access, GatedStep, MemoryModel, Written};
-use super::program::{Rest, Template};
+use super::program::{Expression, Rest, Template};
 use super::steps::Gathered;
 use super::{
     undetermined, Bound, Compensating, Disposition, Instance, ProtocolRefusal, ProtocolState,
@@ -86,19 +86,21 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// One template expression's value over `frame`, at the model state of
     /// `next`; template expressions read no model state (FR-381).
+    #[implements("FR-1048-AC-3")]
     fn decide_template(
         &self,
         template: &Template<'_>,
-        body: &CheckedBody,
+        body: &Expression<'_>,
         frame: Vec<Option<Value>>,
         next: &ProtocolState<M>,
     ) -> Result<Decided, ExpansionStop> {
-        self.decide_body(&template.name, body, frame, &next.model)
+        self.decide_expression(&template.name, body, frame, &next.model)
     }
 
     /// The value of `body` over `frame` at the model state `model`, or the
     /// finding, named `owner`, of an undecided evaluation.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-1048-AC-3", "FR-1048-AC-5")]
     pub(super) fn decide_body(
         &self,
         owner: &str,
@@ -106,16 +108,18 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
     ) -> Result<Decided, ExpansionStop> {
-        let observation = self.model.observation_of(model)?;
-        let evaluation = self
-            .evaluator
-            .evaluate_protocol_slot(
-                body,
-                frame,
-                &observation.environment,
-                &mut self.model.fresh_meter(),
-            )
-            .map_err(|_| super::broken())?;
+        self.decide_expression(owner, &Expression::Source(body), frame, model)
+    }
+
+    #[implements("FR-1048-AC-3")]
+    fn decide_expression(
+        &self,
+        owner: &str,
+        body: &Expression<'_>,
+        frame: Vec<Option<Value>>,
+        model: &ModelSimState,
+    ) -> Result<Decided, ExpansionStop> {
+        let evaluation = self.evaluate_expression(body, frame, model)?;
         if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
             return Ok(Decided::Value(value.clone()));
         }
@@ -129,10 +133,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// A Boolean template expression's value: `None`, with the finding
     /// pushed, when it is undecided.
+    #[implements("FR-1048-AC-3")]
     fn holds(
         &self,
         template: &Template<'_>,
-        body: &CheckedBody,
+        body: &Expression<'_>,
         frame: Vec<Option<Value>>,
         next: &ProtocolState<M>,
         findings: &mut Vec<ModelFinding>,
@@ -288,6 +293,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// becomes `activated`, and its compensation thread is created at its
     /// compensation attempt with the smallest ordinal no live compensation
     /// thread of the template holds (PS-2).
+    #[implements("FR-1048-AC-3")]
     fn activate(
         &self,
         next: &mut ProtocolState<M>,
@@ -319,7 +325,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             frame.extend(protocol.iter().cloned());
             frame.extend(Self::captured(&registration, count));
             frame.push(Some(instance_over.clone()));
-            match self.holds(template, template.guard, frame, next, findings)? {
+            match self.holds(template, &template.guard, frame, next, findings)? {
                 None => return Ok(false),
                 Some(false) => continue,
                 Some(true) => {}
@@ -586,6 +592,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// retry relation admits with `earlier` bound to the thread's attempt
     /// record and `later` to the step's record. At the first attempt the
     /// relation is not evaluated.
+    #[implements("FR-1048-AC-3")]
     fn attempt_records(
         &self,
         state: &ProtocolState<M>,
@@ -601,7 +608,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         } = of;
         let values = self
             .model
-            .values_of(template.attempt_type, &state.model, &mut gathered.budget)?
+            .values_of(&template.attempt_type, &state.model, &mut gathered.budget)?
             .ok_or_else(|| ProtocolRefusal::fault("an-attempt-type-is-bounded"))?;
         let earlier = if retry && template.keeps_attempt {
             let held = compensating
@@ -621,7 +628,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame.push(Some(instance.over.clone()));
                 if self.holds(
                     template,
-                    template.retry,
+                    &template.retry,
                     frame,
                     state,
                     &mut gathered.findings,
@@ -641,6 +648,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-12 and FSpec FR-730: the thread ends and is removed; when the
     /// predicate reads its binder, each recovery record gives one successor
     /// and the registration records the predicate's value over its captures.
+    #[implements("FR-1048-AC-3")]
     fn cend(
         &self,
         state: &ProtocolState<M>,
@@ -668,7 +676,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             frame.push(Some(instance.over.clone()));
             let Some(recovered) = self.holds(
                 template,
-                template.recover,
+                &template.recover,
                 frame,
                 state,
                 &mut gathered.findings,

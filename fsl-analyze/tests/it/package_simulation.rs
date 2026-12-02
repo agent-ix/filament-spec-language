@@ -11,6 +11,7 @@ use crate::analyze_cli_support::{
 };
 
 #[trace("TC-1594", "FR-634-AC-1", "FR-850-AC-2", "FR-940-AC-6", "FR-940-AC-61")]
+#[trace("FSpec-FR-181-AC-21")]
 #[test]
 fn simulation_package_preserves_whole_source_result_and_exit() {
     for (case, settings, limits, expected) in [
@@ -76,9 +77,10 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
             assert_eq!(item["coverage"]["states"], "4", "{item}");
             assert_eq!(item["coverage"]["transitions"], "3", "{item}");
             assert_eq!(item["traces"].as_array().map(Vec::len), Some(1), "{item}");
-            assert!(
-                item["traces"][0]["steps"][0]["transition"]["receiver"]["object_type"]["path"]
-                    .is_array(),
+            assert_eq!(
+                item["traces"][0]["steps"][0]["transition"]["receiver"]["object_type"],
+                json!({"owner_effective_type": null, "original": {
+                    "package": "test/counter", "node": "ix://test/counter/Counter"}}),
                 "{item}"
             );
         }

@@ -777,6 +777,10 @@ impl CompileRefusal {
                 | Setting::ExportOutputBytes
                 | Setting::ExportNodes
                 | Setting::ExportWorkUnits
+                | Setting::ExportEvidenceMaxWallTime
+                | Setting::ExportEvidenceMaxMemory
+                | Setting::ExportEvidenceMaxOutput
+                | Setting::ExportEvidenceMaxArtifact
                 | Setting::RenderOutputBytes
                 | Setting::PrepareCompileWorkUnits
                 | Setting::PrepareCodeBytes => {
@@ -824,7 +828,8 @@ impl CompileRefusal {
                 | Setting::I2Occurrences
                 | Setting::I2Diagnostics
                 | Setting::I2WorkUnits
-                | Setting::I2NativeJoinStorage => SpineStage::Intake,
+                | Setting::I2NativeJoinStorage
+                | Setting::I2ReadStorageBytes => SpineStage::Intake,
                 // Limits of operations outside the front-end compile: no
                 // front-end refusal carries one, so they name no stage of it.
                 // The `temporal_evidence.*` ceilings are of this kind: a
@@ -3314,6 +3319,8 @@ pub struct SpineLimits {
     /// The export limits a caller supplied (`export.*`, FR-1015): each is
     /// `None` until given, so a request that also names one is refused.
     pub export: ExportLimits,
+    /// The `export_evidence.*` limits of a target-tool run (FR-1022).
+    pub evidence: EvidenceLimits,
 }
 
 /// `i2.native_join_storage` default, in logical ownership units (FR-255,
@@ -3338,6 +3345,7 @@ impl Default for SpineLimits {
             progress: ProgressLimits::default(),
             package: PackageLimits::default(),
             export: ExportLimits::default(),
+            evidence: EvidenceLimits::default(),
         }
     }
 }
@@ -3354,6 +3362,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
         bounds.extend(self.progress.bounds());
         bounds.extend(self.package.bounds());
         bounds.extend(self.export.bounds());
+        bounds.extend(self.evidence.bounds());
         bounds
     }
 
@@ -3367,6 +3376,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
             || self.progress.set_bound(setting, bound)
             || self.package.set_bound(setting, bound)
             || self.export.set_bound(setting, bound)
+            || self.evidence.set_bound(setting, bound)
     }
 }
 
@@ -3404,6 +3414,60 @@ impl fsl_foundation::SettingLimits for ExportLimits {
             _ => return false,
         };
         *slot = Some(bound);
+        true
+    }
+}
+
+/// The ceilings on one target-tool run over an export (`export_evidence.*`,
+/// FR-1022, FR-255): wall-clock seconds, peak summed resident bytes of the
+/// tool's process group, bytes of its output and bytes of each artifact
+/// read. They are outside the request key and each is used as given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EvidenceLimits {
+    /// `export_evidence.max_wall_time`, whole seconds. Defaults to 120.
+    pub max_wall_time: u64,
+    /// `export_evidence.max_memory`, bytes. Defaults to 2147483648.
+    pub max_memory: u64,
+    /// `export_evidence.max_output`, bytes. Defaults to 4194304.
+    pub max_output: u64,
+    /// `export_evidence.max_artifact`, bytes. Defaults to 16777216.
+    pub max_artifact: u64,
+}
+
+impl Default for EvidenceLimits {
+    fn default() -> Self {
+        let published = |setting: Setting| setting.default_bound().unwrap_or(u64::MAX);
+        Self {
+            max_wall_time: published(Setting::ExportEvidenceMaxWallTime),
+            max_memory: published(Setting::ExportEvidenceMaxMemory),
+            max_output: published(Setting::ExportEvidenceMaxOutput),
+            max_artifact: published(Setting::ExportEvidenceMaxArtifact),
+        }
+    }
+}
+
+/// FR-255: the `export_evidence.*` settings.
+impl fsl_foundation::SettingLimits for EvidenceLimits {
+    #[implements("FR-255-AC-59")]
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (Setting::ExportEvidenceMaxWallTime, self.max_wall_time),
+            (Setting::ExportEvidenceMaxMemory, self.max_memory),
+            (Setting::ExportEvidenceMaxOutput, self.max_output),
+            (Setting::ExportEvidenceMaxArtifact, self.max_artifact),
+        ]
+    }
+
+    #[implements("FR-255-AC-59")]
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let slot = match setting {
+            Setting::ExportEvidenceMaxWallTime => &mut self.max_wall_time,
+            Setting::ExportEvidenceMaxMemory => &mut self.max_memory,
+            Setting::ExportEvidenceMaxOutput => &mut self.max_output,
+            Setting::ExportEvidenceMaxArtifact => &mut self.max_artifact,
+            _ => return false,
+        };
+        *slot = bound;
         true
     }
 }
@@ -3658,6 +3722,7 @@ mod tests {
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
     use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity, Span};
+    use fsl_semantics::check::Edge;
     use fsl_semantics::check::{
         CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal,
         RefusedProtocolDependency, RowClass, SemanticCheckRefusal,
@@ -3671,7 +3736,7 @@ mod tests {
     fn refinement_missing_row_messages_name_the_missing_subject() {
         let refusal = |cause| SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                 refinement: "ClientChargesOnce".to_owned(),
                 span: Span { start: 0, end: 1 },
                 cause,
@@ -3741,21 +3806,21 @@ mod tests {
                 let span = Span { start: 2, end: 5 };
                 let wrapped = [
                     cause.clone(),
-                    CheckCause::StateModel(Box::new(StateModelRefusal {
+                    CheckCause::StateModel(Edge::new(StateModelRefusal {
                         cause: cause.clone(),
                         absent_dereferenced_model_field: false,
                         receiver: None,
                     })),
-                    CheckCause::StateGraph(Box::new(StateGraphCause::Predicate {
+                    CheckCause::StateGraph(Edge::new(StateGraphCause::Predicate {
                         role: PredicateRole::Target,
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::Temporal(Box::new(TemporalCause::TimedPredicate {
+                    CheckCause::Temporal(Edge::new(TemporalCause::TimedPredicate {
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::Temporal(Box::new(TemporalCause::Multiple {
+                    CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
                         causes: vec![
                             TemporalCause::TimedPredicate {
                                 span,
@@ -3769,12 +3834,12 @@ mod tests {
                             },
                         ],
                     })),
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::KeyClause {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::KeyClause {
                         channel: "channel".to_owned(),
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::SlotClause {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::SlotClause {
                         node: "slot".to_owned(),
                         slot: SlotKind::Condition,
                         span,
@@ -3817,7 +3882,7 @@ mod tests {
         use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
         use fsl_semantics::check::TemporalCause;
         let span = Span { start: 1, end: 4 };
-        let cause = CheckCause::Temporal(Box::new(TemporalCause::Multiple {
+        let cause = CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
             causes: vec![
                 TemporalCause::TimedPredicate {
                     span,
@@ -3881,6 +3946,24 @@ mod tests {
         assert!(limits.set_bound(Setting::I2NativeJoinStorage, 4096));
         assert_eq!(limits.imports.storage, 4096);
         assert_eq!(limits.imports.work, 1_000_000);
+    }
+
+    /// FR-255-AC-51: strict-read heap bytes have an independent setting.
+    #[trace("FR-255-AC-51", "TC-721")]
+    #[test]
+    fn strict_read_storage_uses_its_named_setting_and_default() {
+        let mut limits = SpineLimits::default();
+        assert_eq!(
+            limits.imports.read_storage_bytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        );
+        assert!(limits.bounds().contains(&(
+            Setting::I2ReadStorageBytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        )));
+        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
+        assert_eq!(limits.imports.read_storage_bytes, 0);
+        assert_eq!(limits.imports.storage, 16_777_216);
     }
 
     /// FR-447: a hybrid checker refusal may belong to a temporal claim, so
@@ -4033,7 +4116,7 @@ mod tests {
         for (cause, expected) in cases {
             let refusal = SemanticCheckRefusal {
                 location: Location::root(Origin::Expression),
-                cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+                cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
             };
             let message = check_message(&[refusal]);
             assert!(message.ends_with(expected), "{message}");
@@ -4047,7 +4130,7 @@ mod tests {
     fn channel_delivery_range_message_names_the_channel_and_both_counts() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::ChannelDeliveryRange {
                     channel: "Pay".to_owned(),
                     lower: 4,
@@ -4072,7 +4155,7 @@ mod tests {
     fn fifo_key_instability_message_names_the_type_and_channel() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::KeyEquality {
                     channel: "Q".to_owned(),
                     operator: "=".to_owned(),
@@ -4095,7 +4178,7 @@ mod tests {
     fn refused_protocol_dependency_message_includes_typed_target_cause() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::RefusedDependency {
                     function: "Retired".to_owned(),
                     refused_dependency: Box::new(RefusedProtocolDependency {

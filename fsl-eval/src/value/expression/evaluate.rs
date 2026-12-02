@@ -380,6 +380,7 @@ fn size_of(operand: Value) -> Result<Integer, Halt> {
         | Value::Timestamp(_)
         | Value::Enum(_)
         | Value::Population(_)
+        | Value::UnavailableSequenceOccurrence
         | Value::Option(_)
         | Value::Composite(_)
         | Value::Union(_)
@@ -537,8 +538,7 @@ fn declared_population<'a, N: NodeSource<'a>>(node: N) -> Option<&'a str> {
     match node.kind() {
         NodeKind::PopulationObjects { population } => Some(&population.node),
         NodeKind::AllInstances { population }
-            if let NodeKind::NamedPopulation { population, .. } =
-                node.at(*population).kind() =>
+            if let NodeKind::NamedPopulation { population, .. } = node.at(*population).kind() =>
         {
             Some(&population.node)
         }
@@ -966,6 +966,10 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// `with_pre` (`s6a::protocol_clause` and this module's own tests)
     /// supplies a `reads` map.
     family: EvaluationFamily,
+    /// Plan objectives compare their integer literal goal against the full
+    /// mathematical integer domain. A model field may be bounded more
+    /// narrowly; that does not make an out-of-range target a conversion.
+    plan_objective_evaluation: bool,
     meter: &'m mut Meter,
     /// Completed operator occurrences and their values, when a caller needs
     /// expression-level evidence (FR-484 scalar-operation obligations).
@@ -1290,6 +1294,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             reads,
             enclosing_row: None,
             family,
+            plan_objective_evaluation: false,
             meter,
             observed_applications: None,
             operation_capture: None,
@@ -2983,7 +2988,34 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.apply_as(node, Application::OrderingPart, None)
     }
 
+    /// Mark the synthetic evaluator used by native plan objectives. This
+    /// leaves checked Value and protocol expression range rules unchanged.
+    #[implements("FR-755-AC-2")]
+    pub(crate) fn for_plan_objective(mut self) -> Self {
+        self.plan_objective_evaluation = true;
+        self
+    }
+
+    #[implements("FR-755-AC-2")]
+    fn plan_equality_literal(&self, operand: N) -> Option<N> {
+        if !self.plan_objective_evaluation {
+            return None;
+        }
+        let NodeKind::Coerce(inner, target) = operand.kind() else {
+            return None;
+        };
+        let literal = operand.at(*inner);
+        let NodeKind::Literal(value) = literal.kind() else {
+            return None;
+        };
+        match N::literal(value) {
+            Value::Integer(value) if !target.contains(value) => Some(literal),
+            _ => None,
+        }
+    }
+
     #[implements("FR-1040-AC-10")]
+    #[implements("FR-755-AC-2")]
     #[implements("FR-107-AC-21", "FR-107-AC-23")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
         if matches!(node.kind(), NodeKind::Case { .. }) {
@@ -3095,6 +3127,21 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.push_operand(node.at(*left), position.and_then(Position::left));
                 return Ok(());
             }
+            NodeKind::Equality(_, _, left, right)
+                if self.plan_objective_evaluation
+                    && (self.plan_equality_literal(node.at(*left)).is_some()
+                        || self.plan_equality_literal(node.at(*right)).is_some()) =>
+            {
+                self.tasks.push(Task::Apply(node));
+                let right = node.at(*right);
+                let left = node.at(*left);
+                self.tasks.push(Task::Eval(
+                    self.plan_equality_literal(right).unwrap_or(right),
+                ));
+                self.tasks
+                    .push(Task::Eval(self.plan_equality_literal(left).unwrap_or(left)));
+                return Ok(());
+            }
             NodeKind::Collection { elements, .. } => {
                 self.tasks.push(Task::Apply(node));
                 for element in elements.iter().rev() {
@@ -3103,6 +3150,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 return Ok(());
             }
+            NodeKind::Map { .. } => return Err(unsupported_construct("map construction")),
             NodeKind::Query { source, .. } => {
                 self.tasks.push(Task::Apply(node));
                 self.tasks.push(Task::Eval(node.at(*source)));
@@ -3191,6 +3239,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Let { .. }
             | NodeKind::If { .. }
             | NodeKind::Connective(..)
+            | NodeKind::Map { .. }
             | NodeKind::Pre(_) => return Err(invariant("evaluation-apply-node-invalid")),
             // FR-322: `eval` queues a `case` through `Task::Select`, never
             // `Task::Apply`.
@@ -3694,6 +3743,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Timestamp(_)
                     | Value::Enum(_)
                     | Value::Population(_)
+                    | Value::UnavailableSequenceOccurrence
                     | Value::Option(_)
                     | Value::Composite(_)
                     | Value::Union(_)
@@ -3789,7 +3839,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     self.meter,
                 )
                 .map_err(|_| invariant("collection-removal-rejected"))?;
-                let value = outcome_into_stop(outcome)?;
+                let value = match outcome {
+                    filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
+                        outcome_into_stop(outcome)?
+                    }
+                    filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
+                        return Err(Halt::Family(FamilyResult::Incomplete(Box::new(cause))));
+                    }
+                };
                 self.note_built(node, &value);
                 value
             }
@@ -3816,7 +3873,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 let result = match (&left, &right) {
                     (Value::Integer(l), Value::Integer(r))
-                        if outside_declared_range(*left_node, &left)
+                        if self.plan_equality_literal(node.at(*left_node)).is_some()
+                            || self.plan_equality_literal(node.at(*right_node)).is_some()
+                            || outside_declared_range(*left_node, &left)
                             || outside_declared_range(*right_node, &right) =>
                     {
                         (l == r) == (*operator == EqualityOperator::Equal)
@@ -4441,6 +4500,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Timestamp(_)
                     | Value::Enum(_)
                     | Value::Population(_)
+                    | Value::UnavailableSequenceOccurrence
                     | Value::Option(_)
                     | Value::Composite(_)
                     | Value::ClockReference(_)

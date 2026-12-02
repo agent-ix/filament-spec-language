@@ -387,7 +387,7 @@ impl Context<'_, '_, '_> {
             monitor: if source {
                 None
             } else {
-                Some(json!(["measure", null, phase]))
+                Some(json!(["measure", null, phase]).into())
             },
             accumulator: None,
             pending: tied_pending_member(self.system, &position.pending).map_err(Error::Graph)?,

@@ -35,10 +35,17 @@ pub(super) struct UseGraph<'a> {
     pub nodes: &'a [filament_contract_model::CheckedSemanticNodeV2],
     pub canonical_keys: &'a [NodeKey],
     pub source_map: &'a [CheckedSourceMapEntry],
+    pub excluded_regions: &'a [CheckedSourceRegion],
 }
 
 /// Materialize complete rows under the invocation's single producer allowance.
-#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-68")]
+#[implements(
+    "FR-531-AC-65",
+    "FR-531-AC-66",
+    "FR-531-AC-67",
+    "FR-531-AC-68",
+    "FR-940-AC-29"
+)]
 pub(super) fn checked_use_locations(
     graph: &CheckedGraph,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -51,6 +58,7 @@ pub(super) fn checked_use_locations(
         nodes,
         canonical_keys,
         source_map,
+        excluded_regions,
     } = graph_rows;
     let mut rows = Vec::new();
     let mut structural_roots = Vec::new();
@@ -167,12 +175,25 @@ pub(super) fn checked_use_locations(
         let mut paths = Paths::default();
         let mut previous = 0;
         let mut ordinals = GroupCounts::default();
+        let mut visit = 0;
         while let Some(selected) = locations
             .next_location(budget)
             .map_err(super::source_use_refusal)?
         {
             let locus = selected.locus;
             budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            let selected_region =
+                regions(selected.location).ok_or(EmitRefusal::SourceMapInvariant)?;
+            budget.text_copy(selected_region.source().authority(), locus)?;
+            budget.text_copy(selected_region.source().identity(), locus)?;
+            let region = CheckedSourceRegion {
+                source: source_artifact(selected_region.source()),
+                start: selected_region.start(),
+                end: selected_region.end(),
+            };
+            if excludes_region(excluded_regions, &region, budget, locus)? {
+                continue;
+            }
             let application = producer_node_ids
                 .get(selected.application)
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -219,15 +240,6 @@ pub(super) fn checked_use_locations(
             // This callback is the original source provenance selector. Its
             // result is checked against the occurrence's complete region set;
             // array position and declaration containment select nothing.
-            let selected_region =
-                regions(selected.location).ok_or(EmitRefusal::SourceMapInvariant)?;
-            budget.text_copy(selected_region.source().authority(), locus)?;
-            budget.text_copy(selected_region.source().identity(), locus)?;
-            let region = CheckedSourceRegion {
-                source: source_artifact(selected_region.source()),
-                start: selected_region.start(),
-                end: selected_region.end(),
-            };
             let mut member = false;
             for candidate in &source_map[source_entry.original].regions {
                 budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
@@ -253,7 +265,7 @@ pub(super) fn checked_use_locations(
                     occurrence: claim.ordinal,
                     slot: root.slot,
                 },
-                visit: selected.visit,
+                visit,
                 application: application.clone(),
                 occurrence,
                 term_ordinal,
@@ -265,11 +277,47 @@ pub(super) fn checked_use_locations(
             output.charge(std::slice::from_ref(&row))?;
             rows.push(row);
             structural_roots.push((root_key, locus));
+            visit = visit.saturating_add(1);
         }
         next_root = roots.next_root(budget).map_err(super::source_use_refusal)?;
     }
     sort_rows(&mut rows, &mut structural_roots, budget)?;
     Ok(rows)
+}
+
+/// Whether a selected source use lies within one projected reset expression.
+/// The regions are sorted and merged by source identity and range, so this
+/// predecessor lookup is logarithmic and every comparison is charged.
+#[implements("FR-531-AC-68", "FR-940-AC-29")]
+fn excludes_region(
+    excluded: &[CheckedSourceRegion],
+    region: &CheckedSourceRegion,
+    budget: &mut impl UseProducerBudget,
+    locus: SourceUseLocus,
+) -> Result<bool, EmitRefusal> {
+    let mut low = 0;
+    let mut high = excluded.len();
+    while low < high {
+        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        let middle = low + (high - low) / 2;
+        let candidate = &excluded[middle];
+        let order = candidate
+            .source
+            .cmp(&region.source)
+            .then(candidate.start.cmp(&region.start));
+        if order != std::cmp::Ordering::Greater {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    let Some(candidate) = low.checked_sub(1).and_then(|index| excluded.get(index)) else {
+        return Ok(false);
+    };
+    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    Ok(candidate.source == region.source
+        && candidate.start <= region.start
+        && region.end <= candidate.end)
 }
 
 /// Document-held IDs are flat after the single canonical writer pass. Pay the

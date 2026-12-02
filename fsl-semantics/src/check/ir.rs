@@ -343,6 +343,14 @@ impl EqualityProducerIdentity {
         &self.location
     }
 
+    /// Follow the canonical occurrence name assigned to a checked expression.
+    #[implements("FR-1048-AC-1", "FR-1048-AC-8")]
+    pub(in crate::check) fn relocate(&mut self, relocate: impl Fn(&Location) -> Option<Location>) {
+        if let Some(location) = relocate(&self.location) {
+            self.location = location;
+        }
+    }
+
     /// Source and compound unit identities retained by the equality checker.
     pub fn unit_ids(&self) -> &[filament_exact::UnitId] {
         &self.unit_ids
@@ -1416,6 +1424,10 @@ fn try_for_each_node_child<E>(
             })
             .try_for_each(child),
         NodeKind::Collection { elements, .. } => elements.iter().copied().try_for_each(child),
+        NodeKind::Map { entries, .. } => entries
+            .iter()
+            .flat_map(|(key, value)| [*key, *value])
+            .try_for_each(child),
         NodeKind::Query { source, body, .. } => [*source, *body].into_iter().try_for_each(child),
         NodeKind::Fold {
             source,

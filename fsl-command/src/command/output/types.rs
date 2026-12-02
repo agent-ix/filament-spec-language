@@ -244,6 +244,20 @@ pub(super) enum SpineOutcome {
         value: String,
         setting: &'static str,
     },
+    /// A semantic family cause, distinct from meter exhaustion and
+    /// relationship incompleteness.
+    #[serde(rename = "incomplete")]
+    FamilyIncomplete {
+        /// The shared family catalog code.
+        code: String,
+        /// The shared family catalog cause.
+        cause: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        /// The source occurrence index, when supplied by the cause.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occurrence_index: Option<usize>,
+    },
     #[serde(rename = "incomplete")]
     IncompleteReasons {
         reasons: Vec<serde_json::Value>,

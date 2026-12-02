@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-356-AC-9 (TC-902) support: a checked package from source text whose
+//! input is nested far past the default limits, and the small-stack thread
+//! every route test runs on.
+
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_foundation::SourceIdentity;
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::intake::{admit_unit, package_input};
+
+/// The stack every route test runs on.
+pub(crate) const STACK: usize = 512 * 1024;
+
+/// Run `run` on a thread with a [`STACK`]-byte stack: a recursive walk on
+/// the way overflows the test instead of passing quietly.
+pub(crate) fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(run)
+        .expect("the thread starts")
+        .join()
+        .expect("no overflow or panic on a 512 KiB stack")
+}
+
+/// The package of the unit `body` (after the litmus header and the
+/// `profiles` lines), parsed and checked under limits raised to fit a
+/// `levels`-deep input. Callers run it inside [`on_small_stack`], and drop
+/// the package there too.
+pub(crate) fn deep_package(profiles: &str, body: String, levels: usize) -> CheckedPackage {
+    let document = crate::litmus::document();
+    let unit = crate::litmus::unit_text_with(profiles, &body);
+    deep_unit(&document, unit, levels)
+}
+
+/// The package of the whole `unit` text over the domain `document`, parsed
+/// and checked under limits raised to fit a `levels`-deep input.
+pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> CheckedPackage {
+    let packages = package_input([document]).expect("the domain admits");
+    let limits = fsl_cst::Limits {
+        source_bytes: unit.len() + 1,
+        tokens: 16 * levels + unit.len(),
+        nodes: 64 * levels + unit.len(),
+        work_units: usize::MAX >> 8,
+        ..fsl_cst::Limits::default()
+    };
+    let context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &context,
+        SourceIdentity::new("agent-ix", "stack-safe"),
+        "stack-safe.native",
+        unit.as_bytes(),
+        limits,
+    )
+    .expect("S1 parses the unit");
+    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
+    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let models = admit_unit(
+        &built.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the model selection admits")
+    .with_parsed_operation_clauses(|text| {
+        fsl_forms::parse_clause_text(&context, text, fsl_cst::Limits::default())
+    })
+    .expect("the operation clauses parse");
+    let checking = CheckingLimits::new(u64::MAX)
+        .with_nodes(u64::MAX >> 8)
+        .with_input_bytes(u64::MAX)
+        .with_work_budget(u64::MAX >> 8);
+    let graph = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "package".to_owned(),
+        built,
+        models,
+        Vec::new(),
+    )
+    .expect("the unit assembles")
+    .with_unwritten_refinements()
+    .check(
+        CheckMode::Linked,
+        checking,
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}

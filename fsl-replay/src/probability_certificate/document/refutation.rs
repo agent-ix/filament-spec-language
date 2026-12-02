@@ -944,6 +944,9 @@ pub(in crate::probability_certificate) fn admit_subsystem(
                 .map_or(bytes, |wrapped| wrapped.exact.as_slice());
             return super::read_probability_certificate(exact, limits, cancel).map(|_| ());
         }
+        ProfileDispatch::OnEachWindow => {
+            return super::instances::admit_on_each_window_subsystem(bytes, limits, cancel);
+        }
         _ => {}
     }
     if super::measure::bounds::is_bound(bytes)? && owns(bytes)? {

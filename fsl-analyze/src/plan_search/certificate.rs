@@ -219,7 +219,7 @@ pub(crate) fn write<R: PlanRules>(
                 state: node.state.clone(),
                 monitors: search
                     .rules
-                    .copy_policy_states(&node.monitors)
+                    .copy_policy_states(&node.key.monitors)
                     .map_err(super::stop_cause)?,
                 parent: node
                     .parent
@@ -466,6 +466,10 @@ pub(crate) fn check<R: PlanRules>(
                                 value: incomplete.limit,
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             });
+                            Control::Stop
+                        }
+                        ClauseOutcome::FamilyIncomplete(cause) => {
+                            denied = Some(PlanStopCause::FamilySemanticIncomplete(cause.clone()));
                             Control::Stop
                         }
                         ClauseOutcome::KernelRefused(_)

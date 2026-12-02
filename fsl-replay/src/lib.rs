@@ -50,6 +50,12 @@ extern crate self as fsl_replay;
 #[path = "../../fsl-analyze/tests/it/timed_world.rs"]
 mod timed_world;
 
+// ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
+// module that reads it.
+#[cfg(test)]
+#[path = "../../tests/support/refinement_cas.rs"]
+mod refinement_cas;
+
 #[cfg(test)]
 #[allow(
     dead_code,
@@ -526,21 +532,23 @@ pub use planner::{
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
 pub use probability_certificate::FairnessRecord;
+pub use probability_certificate::MonitorMember;
 #[cfg(feature = "test-support")]
 pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
     assemble_measure_probability_document, assemble_probability_proof_document,
     check_probability_certificate_package, check_probability_certificate_source,
     conditional_measure_probability_certificate, digital_key_clocks,
-    digital_probability_product_key, read_general_long_run_probability_certificate,
-    read_long_run_probability_certificate, read_measure_probability_certificate,
-    read_probability_certificate, read_probability_proof_document,
-    read_reset_long_run_probability_certificate, read_value_bounds_measure_certificate,
-    read_value_bounds_probability_certificate, read_value_bounds_probability_proof_document,
-    read_weighted_long_run_probability_certificate, write_elapsed_quantile_subsystem,
+    digital_probability_product_key, is_digital_timed_key,
+    read_general_long_run_probability_certificate, read_long_run_probability_certificate,
+    read_measure_probability_certificate, read_probability_certificate,
+    read_probability_proof_document, read_reset_long_run_probability_certificate,
+    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
+    read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
+    timed_certificate_model_state, write_elapsed_quantile_subsystem,
     write_fair_probability_certificate, write_general_long_run_probability_certificate,
     write_long_run_probability_certificate, write_measure_probability_certificate,
-    write_probability_certificate, write_probability_proof_document,
+    write_on_each_window_document, write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
@@ -550,25 +558,26 @@ pub use probability_certificate::{
     ExactProbabilityGraphError, ExactProbabilityValue, GeneralLongRunControl,
     GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
     LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
-    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, ProbabilisticCounterexample,
-    ProbabilisticSchedulerChoice, ProbabilityBoundSide, ProbabilityCertificateDocument,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
-    ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
-    ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
-    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
-    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
-    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
-    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
-    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
-    ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl,
-    ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization,
-    ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain, TimedChainBranch,
-    TimedChainState, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
-    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
-    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
-    WorkloadFreeDelayRefusal,
+    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
+    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
+    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
+    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
+    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
+    ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
+    ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityObjective,
+    ProbabilityPackageRequest, ProbabilityProductKey, ProbabilityProofDocument,
+    ProbabilityRewardObjective, ProbabilitySourceError, ProbabilitySourceLimits,
+    ProbabilitySourceRequest, ProbabilityStateEvent, ProbabilitySubsystemCertificate,
+    ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
+    ProbabilityWitnessPath, ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile,
+    RegionClock, RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor,
+    ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection,
+    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain,
+    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
+    ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{

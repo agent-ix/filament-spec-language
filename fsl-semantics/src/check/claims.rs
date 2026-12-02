@@ -49,6 +49,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
+use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 
 use super::ir::{coerce_node_builds_narrow, scalar_conversion_target, CheckedNode, Slot};
@@ -183,14 +184,48 @@ pub(super) struct SharedPath<T> {
 }
 
 /// One item in a persistent path.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct PathNode<T> {
     parent: Option<Arc<PathNode<T>>>,
     value: T,
     len: usize,
 }
 
+/// A node of [`PathNode`]'s derived-form walk: a node, or the `Some` that
+/// holds its parent.
+enum Shown<'a, T> {
+    Node(&'a PathNode<T>),
+    Parent(&'a PathNode<T>),
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for PathNode<T> {
+    /// The derived form, written from a heap stack: a path as long as the
+    /// source nests is written on a small fixed native stack.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_tree(f, Shown::Node(self), |shown| match shown {
+            Shown::Parent(parent) => {
+                DebugNode::tuple("Some", [DebugField::Node(Shown::Node(parent))])
+            }
+            Shown::Node(node) => DebugNode::record(
+                "PathNode",
+                [
+                    (
+                        "parent",
+                        match node.parent.as_deref() {
+                            Some(parent) => DebugField::Node(Shown::Parent(parent)),
+                            None => DebugField::Value(&None::<()>),
+                        },
+                    ),
+                    ("value", DebugField::Value(&node.value)),
+                    ("len", DebugField::Value(&node.len)),
+                ],
+            ),
+        })
+    }
+}
+
 impl<T> Drop for PathNode<T> {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let mut parent = self.parent.take();
         while let Some(node) = parent {
@@ -759,6 +794,7 @@ fn is_scalar_application(node: CheckedNode<'_>) -> bool {
         | NodeKind::UnionValue { .. }
         | NodeKind::Record { .. }
         | NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
         | NodeKind::ConvertCollection { .. }
         | NodeKind::ConvertText(..)
         | NodeKind::Query { .. }
@@ -1552,5 +1588,75 @@ mod carried_quantity_tests {
     #[test]
     fn a_carried_quantity_is_in_no_scalar_equality_family() {
         assert!(!scalar_equality(&carried()));
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use std::sync::Arc;
+
+    use ix_trace_rs::trace;
+
+    use super::{PathNode, SharedPath};
+    use crate::small_stack::on_small_stack;
+
+    /// What the derived `Debug` of [`PathNode`] was, as a mirror to compare
+    /// the hand-written text against.
+    mod derived {
+        use std::sync::Arc;
+
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        pub(super) struct PathNode {
+            pub(super) parent: Option<Arc<PathNode>>,
+            pub(super) value: u32,
+            pub(super) len: usize,
+        }
+    }
+    use derived::PathNode as MirrorNode;
+
+    fn mirror(depth: usize) -> Option<Arc<MirrorNode>> {
+        (0..depth).fold(None, |parent, at| {
+            Some(Arc::new(MirrorNode {
+                parent,
+                value: 250 + at as u32,
+                len: at + 1,
+            }))
+        })
+    }
+
+    fn path(depth: usize) -> SharedPath<u32> {
+        (0..depth).fold(SharedPath::default(), |path, at| path.push(250 + at as u32))
+    }
+
+    /// FR-356-AC-11: a path node writes the text the derived `Debug` wrote,
+    /// in the plain, alternate and hexadecimal forms, and a path 100,000
+    /// nodes deep writes its text on a 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_debug_path_node() {
+        shallow_text_matches();
+        deep_text_is_written();
+    }
+
+    fn shallow_text_matches() {
+        for depth in 1..5 {
+            let shared = path(depth);
+            let node: &Arc<PathNode<u32>> = shared.tail().expect("a non-empty path");
+            let expected = mirror(depth).expect("a non-empty mirror");
+            assert_eq!(format!("{node:?}"), format!("{expected:?}"));
+            assert_eq!(format!("{node:#?}"), format!("{expected:#?}"));
+            assert_eq!(format!("{node:x?}"), format!("{expected:x?}"));
+            assert_eq!(format!("{node:X?}"), format!("{expected:X?}"));
+        }
+    }
+
+    fn deep_text_is_written() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let shared = path(DEPTH);
+            let text = format!("{:?}", shared.tail().expect("a non-empty path"));
+            assert_eq!(text.matches("PathNode").count(), DEPTH);
+        });
     }
 }

@@ -225,6 +225,7 @@ const COMMON: &[Setting] = &[
     Setting::I2Diagnostics,
     Setting::I2WorkUnits,
     Setting::I2NativeJoinStorage,
+    Setting::I2ReadStorageBytes,
     Setting::DependencyLibraries,
     Setting::DependencyImportEdges,
     Setting::DependencySourceBytes,
@@ -441,6 +442,7 @@ impl CommandLimits {
 
     /// The compile limits: the published defaults with each set stage
     /// setting.
+    #[implements("FR-255-AC-51")]
     #[must_use]
     pub fn spine(&self) -> SpineLimits {
         self.resolved().spine
@@ -634,6 +636,7 @@ mod tests {
         "i2.diagnostics",
         "i2.work_units",
         "i2.native_join_storage",
+        "i2.read_storage_bytes",
         "dependency.libraries",
         "dependency.import_edges",
         "dependency.source_bytes",
@@ -786,7 +789,7 @@ mod tests {
     }
 
     /// TC-721 step 11, for the settings exposed today: each accepted setting changes only its own bound.
-    #[trace("TC-721")]
+    #[trace("TC-721", "FR-255-AC-16", "FR-255-AC-51")]
     #[test]
     fn each_accepted_setting_changes_only_its_bound() {
         for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
@@ -800,6 +803,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[trace("TC-721", "FR-255-AC-51")]
+    #[test]
+    fn strict_read_storage_setting_reaches_spine_limits() {
+        let mut limits = CommandLimits::analyze();
+        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
+
+        let spine = limits.spine();
+        let default_storage = SpineLimits::default().imports.storage;
+        assert_eq!(spine.imports.read_storage_bytes, 0);
+        assert_eq!(spine.imports.storage, default_storage);
     }
 
     /// TC-721 step 11, for the settings exposed today: a recognized setting the operation does not execute is

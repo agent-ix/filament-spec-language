@@ -392,8 +392,14 @@ pub fn emit_verification_plans(
                     .iter()
                     .enumerate()
                     .map(|(step_index, step)| {
-                        let (node, origin) = claim_site(package, &step.claim.name)
-                            .expect("S3 accepted this plan claim");
+                        let (node, origin) = claim_site(
+                            package,
+                            &step.claim.name,
+                            &step.claim.segments,
+                            &step.method.name,
+                            source,
+                        )
+                        .expect("S3 accepted this plan claim");
                         let key = package
                             .graph()
                             .verification_plan_domain_key(plan_index, step_index)
@@ -456,11 +462,36 @@ pub fn clock_claim_unnamed() -> EmitRefusal {
 /// The checked node and claim occurrence of the claim S3 resolved by `name`
 /// (FSpec FR-192 "Source form"): a temporal clause, a state clause, a
 /// state-graph, hybrid, hyper, refinement or probabilistic claim.
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
 fn claim_site(
     package: &CheckedPackage,
-    name: &str,
+    claim_name: &str,
+    claim_segments: &[String],
+    method: &str,
+    source: &fsl_foundation::source::provenance::RawSourceRef,
 ) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let graph = package.graph();
+    if let [qualifier, imported_name] = claim_segments {
+        let imported = graph.imported_graph_for_source(source, qualifier)?;
+        return claim_site_in_graph(imported, imported_name);
+    }
+    if method == "model_based_test" {
+        if let [model, object, operation] = claim_segments {
+            let model = filament_exact::Identifier::new(model.clone()).ok()?;
+            let object = filament_exact::Identifier::new(object.clone()).ok()?;
+            let operation = filament_exact::Identifier::new(operation.clone()).ok()?;
+            let selection = graph.resolve_operation(&model, &object, &operation)?;
+            let (_, frame) = graph.operation_frame(&selection)?;
+            return Some((frame.frame(), frame.frame_origin().clone()));
+        }
+    }
+    claim_site_in_graph(graph, claim_name)
+}
+
+fn claim_site_in_graph(
+    graph: &fsl_semantics::check::FslCheckedGraph,
+    name: &str,
+) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let split = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         (key.node().clone(), key.origin().clone())
     };
@@ -480,6 +511,12 @@ fn claim_site(
         .find(|site| site.name == name)
     {
         return Some((site.identity.clone(), site.claim.clone()));
+    }
+    if let Some(callable) = graph.callable(name) {
+        return graph
+            .occurrences()
+            .find(|(node, _, _)| *node == callable.identity)
+            .map(|(node, origin, _)| (node, origin));
     }
     graph
         .state_graph_claims()

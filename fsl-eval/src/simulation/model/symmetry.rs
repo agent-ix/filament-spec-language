@@ -218,7 +218,8 @@ impl<'v> Fold for Renamed<'_, '_, 'v> {
             | Value::Timestamp(_)
             | Value::Enum(_)
             | Value::ClockReference(_)
-            | Value::Population(_) => Ok(Entered::Done(value.clone())),
+            | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence => Ok(Entered::Done(value.clone())),
         }
     }
 

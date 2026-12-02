@@ -4104,14 +4104,22 @@ fn equality_producer_emission_rows(
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
 ) -> Result<Vec<EqualityProducerEmissionRow>, EmitRefusal> {
-    equality_producer_emission_rows_excluding(graph, emitted_node_ids, source_map, &HashSet::new())
+    equality_producer_emission_rows_excluding(
+        graph,
+        emitted_node_ids,
+        source_map,
+        &HashSet::new(),
+        &BTreeSet::new(),
+    )
 }
 
+#[implements("FR-940-AC-29")]
 fn equality_producer_emission_rows_excluding(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     source_map: &[CheckedSourceMapEntry],
     omitted_nodes: &HashSet<NodeKey>,
+    reset_equality_nodes: &BTreeSet<NodeKey>,
 ) -> Result<Vec<EqualityProducerEmissionRow>, EmitRefusal> {
     let producer_data = graph.equality_producer_data();
     let producer_identities = graph.equality_producer_identities();
@@ -4129,7 +4137,9 @@ fn equality_producer_emission_rows_excluding(
     graph
         .equality_producer_identities()
         .iter()
-        .filter(|((application, _), _)| !omitted_nodes.contains(application))
+        .filter(|((application, _), _)| {
+            !omitted_nodes.contains(application) && !reset_equality_nodes.contains(application)
+        })
         .map(|((application, expression_location), producer_identity)| {
             let Some(checked_node) = emitted_node_ids.get(application).cloned() else {
                 return Err(EmitRefusal::MissingEqualityIdentityContext {
@@ -5145,6 +5155,414 @@ fn rewrite_source_keys_in_clock_place(
     Ok(())
 }
 
+/// Replace a clock-bearing union reset equality in its ordinary postcondition
+/// projection with the Boolean identity. The timed model carries the reset
+/// itself as a separate checked node; retaining the structural equality would
+/// make a package reader interpret it as a forbidden clock-bearing value read.
+struct ClockUnionResetProjection {
+    equality_keys: BTreeSet<NodeKey>,
+    use_regions: Vec<CheckedSourceRegion>,
+}
+
+#[implements("FR-940-AC-29")]
+fn project_clock_union_resets(
+    graph: &CheckedGraph,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &[CheckedSourceMapEntry],
+    order: &[&Candidate<'_>],
+    budget: &mut UseEmissionBudget<'_>,
+) -> Result<ClockUnionResetProjection, EmitRefusal> {
+    let mut reset_regions = BTreeSet::new();
+    for source in graph.time_sources() {
+        for timed in timed_models_of(graph, source) {
+            let Some(clauses) = timed.clause_nodes() else {
+                continue;
+            };
+            for reset in &clauses.resets {
+                fsl_semantics::check::SourceUseBudget::charge(
+                    budget,
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    1,
+                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
+                )?;
+                let source = source
+                    .declared_in
+                    .as_ref()
+                    .unwrap_or_else(|| graph.source());
+                budget.text_copy(
+                    source.authority(),
+                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
+                )?;
+                budget.text_copy(
+                    source.identity(),
+                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
+                )?;
+                fsl_semantics::check::SourceUseBudget::charge(
+                    budget,
+                    filament_contract_model::NativeJoinChargeKind::Storage,
+                    1,
+                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
+                )?;
+                reset_regions.insert((
+                    source_artifact(source),
+                    u64::try_from(reset.span.start).map_err(encoding)?,
+                    u64::try_from(reset.span.end).map_err(encoding)?,
+                ));
+            }
+        }
+    }
+    if reset_regions.is_empty() {
+        return Ok(ClockUnionResetProjection {
+            equality_keys: BTreeSet::new(),
+            use_regions: Vec::new(),
+        });
+    }
+
+    let mut identity_index = None;
+    for (index, node) in nodes.iter().enumerate() {
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            fsl_semantics::check::SourceUseLocus::CanonicalNode(index),
+        )?;
+        if matches!(
+            &node.body,
+            CheckedTerm::Literal {
+                value_kind: LiteralKind::Boolean,
+                value,
+                ..
+            } if value.as_bool() == Some(true)
+        ) {
+            identity_index = Some(index);
+            break;
+        }
+    }
+    let Some(identity_index) = identity_index else {
+        return Err(EmitRefusal::TimedModelWriterInvariant(
+            "a clock reset has no Boolean identity term",
+        ));
+    };
+    let identity = &nodes[identity_index];
+
+    let mut variant_types = BTreeSet::new();
+    let mut node_types = BTreeMap::new();
+    for (index, node) in nodes.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        if node.semantic_form.as_ref() == "variant_type" {
+            budget.node_copy(&node.node_id, locus)?;
+            variant_types.insert(node.node_id.clone());
+        }
+        node_types.insert(&node.node_id, node);
+    }
+    let mut source_map_by_node: BTreeMap<CheckedNodeId, Vec<usize>> = BTreeMap::new();
+    for (index, entry) in source_map.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        budget.node_copy(&entry.node_id, locus)?;
+        source_map_by_node
+            .entry(entry.node_id.clone())
+            .or_default()
+            .push(index);
+    }
+    let is_clock_union_reset = |node: &CheckedSemanticNodeV2| {
+        if node.semantic_form.as_ref() != "binary" {
+            return false;
+        }
+        let CheckedTerm::Application {
+            operation,
+            arguments,
+            ..
+        } = &node.body
+        else {
+            return false;
+        };
+        if operation.identity() != Some("filament.op.structural.eq") {
+            return false;
+        }
+        let Some(CheckedTerm::Reference { target }) = arguments.first() else {
+            return false;
+        };
+        node_types
+            .get(target)
+            .is_some_and(|operand| variant_types.contains(&operand.semantic_type))
+    };
+
+    let mut reset_equalities = BTreeSet::new();
+    for (index, node) in nodes.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        if !is_clock_union_reset(node) {
+            continue;
+        }
+        let Some(indices) = source_map_by_node.get(&node.node_id) else {
+            continue;
+        };
+        let mut has_regions = false;
+        let mut all_regions_are_resets = true;
+        for source_index in indices {
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
+            )?;
+            for region in &source_map[*source_index].regions {
+                fsl_semantics::check::SourceUseBudget::charge(
+                    budget,
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    1,
+                    fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
+                )?;
+                budget.text_copy(
+                    &region.source.authority,
+                    fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
+                )?;
+                budget.text_copy(
+                    &region.source.identity,
+                    fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
+                )?;
+                has_regions = true;
+                all_regions_are_resets &=
+                    reset_regions.contains(&(region.source.clone(), region.start, region.end));
+            }
+        }
+        if has_regions && all_regions_are_resets {
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Storage,
+                1,
+                locus,
+            )?;
+            budget.node_copy(&node.node_id, locus)?;
+            reset_equalities.insert(node.node_id.clone());
+        }
+    }
+    let identity_form = identity.semantic_form.clone();
+    let identity_tag = identity.node_tag.clone();
+    let identity_type = identity.semantic_type.clone();
+    let identity_body = identity.body.clone();
+    fsl_semantics::check::SourceUseBudget::charge(
+        budget,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        1,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    fsl_semantics::check::SourceUseBudget::charge(
+        budget,
+        filament_contract_model::NativeJoinChargeKind::Storage,
+        1,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    budget.text_copy(
+        &identity_tag,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    budget.text_copy(
+        &identity_form,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    budget.node_copy(
+        &identity_type,
+        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
+    )?;
+    let mut identity_dependencies = Vec::new();
+    for dependency in &identity.dependencies {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        budget.node_copy(dependency, locus)?;
+        identity_dependencies.push(dependency.clone());
+    }
+    for (index, node) in nodes.iter_mut().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        if reset_equalities.contains(&node.node_id) {
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1_u128.saturating_add(identity_dependencies.len() as u128),
+                locus,
+            )?;
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Storage,
+                1_u128.saturating_add(identity_dependencies.len() as u128),
+                locus,
+            )?;
+            budget.text_copy(&identity_tag, locus)?;
+            budget.text_copy(&identity_form, locus)?;
+            budget.node_copy(&identity_type, locus)?;
+            for dependency in &identity_dependencies {
+                budget.node_copy(dependency, locus)?;
+            }
+            node.node_tag = identity_tag.clone();
+            node.semantic_form = identity_form.clone();
+            node.semantic_type = identity_type.clone();
+            node.dependencies = identity_dependencies.clone();
+            node.body = identity_body.clone();
+        }
+    }
+    let mut key_by_id = BTreeMap::new();
+    for (index, candidate) in order.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        budget.node_copy(&candidate.id, locus)?;
+        key_by_id.insert(candidate.id.clone(), candidate.key.clone());
+    }
+    let mut equality_keys = BTreeSet::new();
+    for (index, id) in reset_equalities.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::Root(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        let key = key_by_id
+            .get(id)
+            .cloned()
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        equality_keys.insert(key);
+    }
+    let mut use_regions = Vec::new();
+    for (index, entry) in source_map.iter().enumerate() {
+        let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        if !reset_equalities.contains(&entry.node_id) {
+            continue;
+        }
+        for region in &entry.regions {
+            fsl_semantics::check::SourceUseBudget::charge(
+                budget,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                locus,
+            )?;
+            budget.text_copy(&region.source.authority, locus)?;
+            budget.text_copy(&region.source.identity, locus)?;
+            if reset_regions.contains(&(region.source.clone(), region.start, region.end)) {
+                budget.text_copy(region.source.authority.as_ref(), locus)?;
+                budget.text_copy(region.source.identity.as_ref(), locus)?;
+                fsl_semantics::check::SourceUseBudget::charge(
+                    budget,
+                    filament_contract_model::NativeJoinChargeKind::Storage,
+                    1,
+                    locus,
+                )?;
+                use_regions.push(region.clone());
+            }
+        }
+    }
+    let sort_work = (use_regions.len() as u128)
+        .saturating_mul(usize::BITS.saturating_sub(use_regions.len().leading_zeros()) as u128);
+    fsl_semantics::check::SourceUseBudget::charge(
+        budget,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        sort_work,
+        fsl_semantics::check::SourceUseLocus::Root(0),
+    )?;
+    use_regions.sort_by(|left, right| {
+        left.source
+            .cmp(&right.source)
+            .then(left.start.cmp(&right.start))
+            .then(left.end.cmp(&right.end))
+    });
+    let mut merged_regions: Vec<CheckedSourceRegion> = Vec::new();
+    for region in use_regions {
+        let locus = fsl_semantics::check::SourceUseLocus::Root(merged_regions.len());
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        fsl_semantics::check::SourceUseBudget::charge(
+            budget,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            1,
+            locus,
+        )?;
+        if let Some(previous) = merged_regions
+            .last_mut()
+            .filter(|previous| previous.source == region.source && region.start <= previous.end)
+        {
+            previous.end = previous.end.max(region.end);
+        } else {
+            merged_regions.push(region);
+        }
+    }
+    Ok(ClockUnionResetProjection {
+        equality_keys,
+        use_regions: merged_regions,
+    })
+}
+
 /// Emit exact dispatch decisions retained while lowering each typed dispatch
 /// application. The only joins here are producer keys to their emitted ids
 /// and occurrence records.
@@ -5248,7 +5666,7 @@ fn checked_dispatch_tables(
     clippy::too_many_arguments,
     reason = "one internal combinator of the independently retained producer decision families"
 )]
-#[implements("FR-531-AC-65", "FR-531-AC-68")]
+#[implements("FR-383-AC-38", "FR-531-AC-65", "FR-531-AC-68", "FR-940-AC-29")]
 fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -5259,6 +5677,7 @@ fn checked_term_data(
         filament_contract_model::SelectedModelEnumMemberRow,
     )],
     equality_rows: &[EqualityProducerEmissionRow],
+    excluded_use_regions: &[CheckedSourceRegion],
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
@@ -5300,6 +5719,7 @@ fn checked_term_data(
             nodes,
             canonical_keys,
             source_map,
+            excluded_regions: excluded_use_regions,
         },
         regions,
         meter,
@@ -5310,7 +5730,10 @@ fn checked_term_data(
         || !term_data.dispatch_tables.is_empty()
         || !term_data.probabilistic_claims.is_empty()
         || !term_data.body_locations.is_empty()
-        || term_data.use_locations.is_some())
+        || term_data
+            .use_locations
+            .as_ref()
+            .is_some_and(|rows| !rows.is_empty()))
     .then_some(term_data))
 }
 
@@ -7877,13 +8300,15 @@ pub fn emit_timed_models(
     )?;
     let inspection_source_map = inspection_source_map(ids, &source_map)?;
     write_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut [],
-        &mut [],
-        &HashMap::new(),
-        &ForeignNodes::default(),
+        IndexSegmentInput {
+            ids,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
         &mut probe,
     )?;
     order_dependencies(&mut nodes, EmitRefusal::TimedModelWriterInvariant)?;
@@ -8558,7 +8983,7 @@ pub(crate) fn emitted_document_nodes(
     "FR-277-AC-16"
 )]
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-940-AC-58")]
+#[implements("FR-940-AC-58", "FR-940-AC-29")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8765,10 +9190,13 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
+    let clock_union_reset_projection =
+        project_clock_union_resets(graph, &mut nodes, &mut source_map, &order, &mut use_budget)?;
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
     let mut emitted_refinements = Vec::new();
+    let mut emitted_refinement_ids = HashMap::new();
     let mut step_rows = Vec::new();
     let mut timed_substitutions = Vec::new();
     for refinement in graph.refinements() {
@@ -8780,6 +9208,15 @@ fn emit_package_nodes(
             .filter(|region| region.start() < region.end())
             .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
         let (mut node, entries, rows) = refinement_node(ids, graph, refinement, &region)?;
+        let occurrence = refinement
+            .requirement_occurrence()
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        if emitted_refinement_ids
+            .insert(occurrence.clone(), node.node_id.clone())
+            .is_some()
+        {
+            return Err(EmitRefusal::SourceMapInvariant);
+        }
         write_external_keys(ids, package, limits, &mut node.body)?;
         step_rows.extend(rows);
         let insertion = nodes.partition_point(|existing| existing.node_id < node.node_id);
@@ -9263,13 +9700,15 @@ fn emit_package_nodes(
         .map(|interned| (interned.source_key.clone(), interned.key.clone()))
         .collect();
     let (emitted_node_ids, canonical_keys) = write_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut step_rows,
-        &mut schedulability_claim_rows,
-        &interned_aliases,
-        &foreign,
+        IndexSegmentInput {
+            ids,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+            step_rows: &mut step_rows,
+            schedulability_rows: &mut schedulability_claim_rows,
+            interned_aliases: &interned_aliases,
+            foreign: &foreign,
+        },
         probe,
     )?;
     let correspondence_views_by_id = correspondence_nodes
@@ -9327,6 +9766,7 @@ fn emit_package_nodes(
         &producer_node_ids,
         &source_map,
         &omitted_keys,
+        &clock_union_reset_projection.equality_keys,
     )?;
     let mut equality_fact_witness_rows = equality_fact_witness_rows(
         graph,
@@ -9340,6 +9780,7 @@ fn emit_package_nodes(
         &producer_node_ids,
         &selected_model_enum_member_rows,
         &equality_producer_identity_rows,
+        &clock_union_reset_projection.use_regions,
         &nodes,
         &source_map,
         &source_keys,
@@ -9449,7 +9890,8 @@ fn emit_package_nodes(
         source_object_rows(graph, &emitted_node_ids)?;
     let selected_source_operation_rows = source_operation_rows(graph, &emitted_node_ids)?;
     let selected_source_tuple_rows = source_tuple_rows(graph, &emitted_node_ids)?;
-    let relation_rows = model_relation_requirements::rows(graph, &emitted_node_ids)?;
+    let relation_rows =
+        model_relation_requirements::rows(graph, &emitted_node_ids, &emitted_refinement_ids)?;
     let requirement_rows = value_validity_requirements::rows(
         ids,
         graph,
@@ -12551,17 +12993,29 @@ fn component_operand_requirements(
     Ok(operands)
 }
 
+#[implements("FR-099-AC-7")]
 fn find_in_dependency_closure<'g>(
     package: &'g CheckedPackage,
     key: &NodeKey,
 ) -> Option<(&'g CheckedGraph, &'g SemanticNode)> {
-    for dependency in package.dependencies().values() {
+    // Depth-first pre-order over an explicit stack of the dependency
+    // iterators: each dependency's own graph is tried before its closure and
+    // before the next sibling, so the first match is the one the recursive
+    // walk returned. A package already searched without a match has no match
+    // on a second visit, so a revisit is skipped.
+    let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
+    let mut stack = vec![package.dependencies().values()];
+    while let Some(dependencies) = stack.last_mut() {
+        let Some(dependency) = dependencies.next() else {
+            stack.pop();
+            continue;
+        };
         let graph = dependency.graph();
         if let Some(node) = graph.semantic_graph().node(key.clone()) {
             return Some((graph, node));
         }
-        if let Some(found) = find_in_dependency_closure(dependency, key) {
-            return Some(found);
+        if seen.insert(std::ptr::from_ref(&**dependency)) {
+            stack.push(dependency.dependencies().values());
         }
     }
     None
@@ -12713,28 +13167,48 @@ fn interned_component_operands<'g>(
         .collect()
 }
 
+#[implements("FR-099-AC-7")]
 fn collect_dependency_model_selections<'g>(
     package: &'g CheckedPackage,
     selected: &mut BTreeSet<&'g str>,
     dimensions: &mut BTreeSet<&'g str>,
     external: &mut HashSet<NodeKey>,
 ) {
-    let graph = package.graph();
-    external.extend(graph.model_roots().map(|(_, key)| key));
-    selected.extend(
-        graph
-            .model_roots()
-            .map(|(selection, _)| selection.identity.as_str()),
-    );
-    dimensions.extend(
-        graph
-            .model_selections()
-            .iter()
-            .map(|selection| selection.identity.as_str()),
-    );
-    for dependency in package.dependencies().values() {
-        collect_dependency_model_selections(dependency, selected, dimensions, external);
+    // An explicit stack, so a dependency chain of any length is walked on a
+    // constant native stack (FR-099-AC-7). The collected sets are
+    // idempotent, so a package reached twice is walked once.
+    let mut seen: HashSet<*const CheckedPackage> = HashSet::new();
+    let mut pending = vec![package];
+    while let Some(package) = pending.pop() {
+        if !seen.insert(std::ptr::from_ref(package)) {
+            continue;
+        }
+        let graph = package.graph();
+        external.extend(graph.model_roots().map(|(_, key)| key));
+        selected.extend(
+            graph
+                .model_roots()
+                .map(|(selection, _)| selection.identity.as_str()),
+        );
+        dimensions.extend(
+            graph
+                .model_selections()
+                .iter()
+                .map(|selection| selection.identity.as_str()),
+        );
+        pending.extend(package.dependencies().values().map(|dep| &**dep));
     }
+}
+
+/// The mutable graph data and lookup tables used by the index writer.
+struct IndexSegmentInput<'a> {
+    ids: &'a StructuralIds,
+    nodes: &'a mut [CheckedSemanticNodeV2],
+    source_map: &'a mut [CheckedSourceMapEntry],
+    step_rows: &'a mut [filament_contract_model::CheckedRefinementStepRowRegion],
+    schedulability_rows: &'a mut [filament_contract_model::CheckedSchedulabilityClaimRow],
+    interned_aliases: &'a HashMap<NodeKey, NodeKey>,
+    foreign: &'a ForeignNodes,
 }
 
 /// The package whose graph resolves each component-scoped subject or clause
@@ -12801,17 +13275,32 @@ fn component_target_packages(
 /// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
 #[implements("FSpec-FR-322-AC-137", "FR-869-AC-11")]
 fn write_index_segments(
-    ids: &StructuralIds,
-    nodes: &mut [CheckedSemanticNodeV2],
-    source_map: &mut [CheckedSourceMapEntry],
-    step_rows: &mut [filament_contract_model::CheckedRefinementStepRowRegion],
-    schedulability_rows: &mut [filament_contract_model::CheckedSchedulabilityClaimRow],
-    interned_aliases: &HashMap<NodeKey, NodeKey>,
-    foreign: &ForeignNodes,
+    input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
+    let IndexSegmentInput {
+        ids,
+        nodes,
+        source_map,
+        step_rows,
+        schedulability_rows,
+        interned_aliases,
+        foreign,
+    } = input;
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_operand = |segment: &Segment| matches!(segment, Segment::Node(_));
+    // `write_external_keys` has already converted foreign dependency
+    // operands to document indices. StructuralKeys only decodes source
+    // identities, so leave those complete foreign wire IDs in place; any
+    // remaining `Node` segment still follows the structural rewrite below.
+    let is_preindexed_foreign = |id: &CheckedNodeId, holder: &CheckedNodeId| {
+        id.package != holder.package
+            && id
+                .path
+                .iter()
+                .any(|segment| matches!(segment, Segment::Index(_)))
+            && !id.path.iter().any(is_operand)
+    };
     // Retain the encoder's original operand keys. Rebuilding an independent
     // key table makes every later source-key equality walk its full depth.
     let mut keys = ids.key_reader();
@@ -12887,6 +13376,9 @@ fn write_index_segments(
                     diagnostics.linear_work_units = diagnostics
                         .linear_work_units
                         .saturating_add(1 + id.path.len());
+                    if is_preindexed_foreign(id, &holder) {
+                        continue;
+                    }
                     let id_key = keys.key(id).map_err(invariant)?;
                     if holds_segment(id, is_operand) || interned_aliases.contains_key(&id_key) {
                         for operand in id.path.iter().filter_map(|segment| match segment {
@@ -12948,6 +13440,9 @@ fn write_index_segments(
                     diagnostics.linear_work_units = diagnostics
                         .linear_work_units
                         .saturating_add(1 + id.path.len());
+                }
+                if is_preindexed_foreign(id, &holder) {
+                    return None;
                 }
                 let id_key = match keys.key(id) {
                     Ok(key) => key,

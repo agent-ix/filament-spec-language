@@ -248,7 +248,7 @@ struct SingleControl<'a> {
 
 /// Decide and settle an HP-5 item, instance by instance, and report the record
 /// of the instance that decides it.
-#[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12")]
+#[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
 fn single(
     package: &fsl_package::CheckedPackage,
     clause: &fsl_semantics::check::CheckedHyperClause,
@@ -309,6 +309,7 @@ fn single(
         limits: budgets,
         max_depth,
         seed: run.seed,
+        state_constraint: form.reductions.constraint.is_some(),
     };
     let mut reports = Vec::with_capacity(run.instances.len());
     for instance in &run.instances {
@@ -836,7 +837,7 @@ impl ReplayEnvelope<'_, '_> {
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
             accounting_limits: self.limits.accounting,
-            stage_limits: std::collections::BTreeMap::new(),
+            stage_limits: self.limits.replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,
             declared_domains: Vec::new(),

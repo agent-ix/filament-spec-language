@@ -24,7 +24,9 @@ mod source;
 mod grid;
 
 pub(crate) use grid::derive as derive_grid;
-pub(crate) use source::{every_free_native, Error as SourceError, Source};
+pub(crate) use source::{
+    every_free_native, Error as SourceError, Source, Subject as SourceSubject,
+};
 
 /// The current live source coordinates, followed by COMMIT while a plan is
 /// active. Absent slots remain part of the complete wire key, but are never
@@ -419,7 +421,8 @@ mod tests {
             monitor: Some(
                 GeneralLongRunControl::Ready { held: true }
                     .to_json()
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
             ),
             accumulator: None,
             pending: None,

@@ -436,7 +436,7 @@ fn after(
 
 /// The status of each instance of role `r` in the key of `state`, by the
 /// cell's key.
-fn statuses(system: &System<'_>, state: &Reached) -> BTreeMap<String, String> {
+pub(crate) fn statuses(system: &System<'_>, state: &Reached) -> BTreeMap<String, String> {
     let (bytes, _) = SubjectSystem::state_key(system, &state.state).expect("a key");
     let key = json_of(&bytes);
     key["roles"]["entries"]
@@ -2342,36 +2342,29 @@ fn a_retire_predicate_reads_a_named_population() {
     );
 }
 
-/// The undecided initializer `6 mod (1 - 1)` relies on S3 accepting a divisor
-/// it cannot prove non-zero, which FR-381 "Captures" refuses (QSL-1903). No
-/// other route reaches this path: a meter stop is an `ExpansionStop`, not an
-/// undecided evaluation. Replace the initializer once QSL-1903 lands.
-///
-/// Under `on each`, an undecided protocol capture records a finding for each
-/// trigger and no `activate` step starts an instance.
-#[trace("TC-654")]
+/// A protocol capture calls a Kernel-checked function whose `mod` divisor is
+/// zero. Under `on each`, FR-882 requires an undefined-evaluation violation
+/// whose counterexample prefix contains the activation step.
+#[trace("TC-654", "FR-209-AC-9", "FR-882")]
 #[test]
-#[ignore = "QSL-1903: the legacy inline mod capture is refused by S3 before the stepper; AC-2 uses the Kernel-function fixture below"]
 fn an_undecided_protocol_capture_is_a_finding_on_each() {
-    let capture = "capture z: Boolean = 6 mod (1 - 1) >= 0;";
+    let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";
+    let capture = "capture z: Boolean = q(0) >= 0;";
     let run = "sequence Main { attempt T by w on M::Cell::inc contracts [IncPre, IncPost] \
                as (t: Boolean) { true }; }";
-    let each = World::new(
-        &with_captures(&unit(EACH, "", "", run), capture),
-        &["c"],
-        &[0],
+    let body = with_captures(&unit(EACH, "", "", run), capture).replacen(
+        "protocol R using p",
+        &format!("{kernel_function}protocol R using p"),
+        1,
     );
+    let each = World::with_kernel_functions(&body, &["c"], &[0]);
     let subject = each.subject();
     let system = sc_system(&subject).with_max_live_instances(1);
     let reached = reachable(&system);
-    assert!(
-        activations(&system, &reached).is_empty(),
-        "no instance starts"
-    );
-    let findings = system
-        .successors(&reached[0].state)
-        .expect("expands")
-        .findings;
+    let findings = reached
+        .iter()
+        .flat_map(|state| system.successors(&state.state).expect("expands").findings)
+        .collect::<Vec<_>>();
     assert!(
         findings.iter().any(|finding| matches!(
             finding,
@@ -2379,6 +2372,31 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
         )),
         "{findings:?}"
     );
+
+    let outcome = each.deadlock();
+    let record = each.settle_deadlock(&outcome);
+    assert_eq!(record.label, ResultLabel::Refuted);
+    assert_eq!(record.value, TerminalValue::Refuted);
+    assert_eq!(record.execution, Execution::Completed);
+    assert_eq!(record.truth, Truth::Violated);
+    assert_ne!(record.label, ResultLabel::Unsupported);
+    let counterexample = record.counterexample.expect("a replayed counterexample");
+    assert_eq!(
+        counterexample
+            .prefix
+            .iter()
+            .map(|step| step.transition.kind())
+            .collect::<Vec<_>>(),
+        [StepKind::Activate],
+        "{counterexample:?}"
+    );
+    let CounterexampleKind::UndefinedEvaluation(undefined) = counterexample.kind else {
+        panic!("{counterexample:?}");
+    };
+    assert!(matches!(
+        undefined.site.locus,
+        UndefinedLocus::Protocol(ref node) if node.ends_with("::z")
+    ));
 }
 
 /// FR-882-AC-2 (TC-2505): a choice guard that calls a Kernel-checked

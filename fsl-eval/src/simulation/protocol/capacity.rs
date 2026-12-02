@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use filament_semantic_value::protocol::ChannelCapacity;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::source::CheckedProtocol;
+use ix_trace_rs::implements;
 
 use super::ProtocolRefusal;
 use crate::model_subject::CapacityBinding;
@@ -262,6 +263,7 @@ impl Capacities {
 /// [`CapacityRefusal::InvalidValue`] for any other text, or a value past
 /// `u64`.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 pub fn capacity_value(name: &str, text: &str) -> Result<u64, CapacityRefusal> {
     let canonical = !text.is_empty()
         && text.bytes().all(|byte| byte.is_ascii_digit())

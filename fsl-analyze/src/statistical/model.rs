@@ -42,9 +42,9 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
-    ClaimForm, Confidence, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
-    StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal, TestProvenance,
-    TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
+    ClaimForm, Confidence, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading,
+    SampledWitness, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
+    TestProvenance, TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
 };
 use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -1349,6 +1349,22 @@ struct Cursor {
 }
 
 impl Shared<'_, '_, '_> {
+    /// The claim's declared finite horizon for a censored measure.
+    #[implements("FSpec-FR-410-AC-7")]
+    pub(super) fn measure_horizon(&self, measure: &Measure<'_>) -> Option<MeasureHorizon> {
+        match &measure.timed_within {
+            Some(value) => self
+                .timed_system
+                .as_ref()
+                .filter(|timed| !timed.is_free_delay())
+                .map(|timed| MeasureHorizon::Time {
+                    value: value.clone(),
+                    unit: timed.source().unit.clone(),
+                }),
+            None => Some(MeasureHorizon::Steps(measure.within)),
+        }
+    }
+
     /// The binding index of `test`, and the test's start.
     fn start(&self, test: &TestSubject) -> Result<(usize, ModelSimState), SampleHalt> {
         let binding = self
@@ -1480,17 +1496,23 @@ fn compares(bound: &CheckedBound, value: &MeasureValue) -> bool {
     match (bound, value) {
         (CheckedBound::AtMost(c), MeasureValue::Value(value)) => value <= c,
         (CheckedBound::AtLeast(c), MeasureValue::Value(value)) => value >= c,
-        (CheckedBound::AtMost(_), MeasureValue::Censored) => false,
-        (CheckedBound::AtLeast(_), MeasureValue::Censored) => true,
+        (CheckedBound::AtMost(_), MeasureValue::Censored { .. }) => false,
+        (CheckedBound::AtLeast(_), MeasureValue::Censored { .. }) => true,
     }
 }
 
 /// The sample a bounded measure's reading counts: its value, censored where
 /// it was activated and never ended, or not activated.
-fn judged(judge: &MeasureJudge, value: Option<MeasureValue>, active: bool) -> Sample {
+#[implements("FSpec-FR-410-AC-7")]
+fn judged(
+    judge: &MeasureJudge,
+    value: Option<MeasureValue>,
+    active: bool,
+    horizon: Option<MeasureHorizon>,
+) -> Sample {
     let value = match (value, judge) {
         (Some(value), _) => value,
-        (None, _) if active => MeasureValue::Censored,
+        (None, _) if active => MeasureValue::Censored { horizon },
         // ADR-024 PF-4, ST-6: a quantile is conditioned on activation.
         (None, MeasureJudge::Quantile(_)) => return Sample::NotActivated,
         // PF-3's probability is over every behaviour, and FR-189 gives the
@@ -1745,10 +1767,15 @@ impl<'c> Shared<'_, '_, 'c> {
                 break;
             }
         }
-        let Reading::Measure { judge, .. } = &self.reading else {
+        let Reading::Measure { measure, judge } = &self.reading else {
             return Err(broken().into());
         };
-        Ok(Read::Sample(judged(judge, value, active)))
+        Ok(Read::Sample(judged(
+            judge,
+            value,
+            active,
+            self.measure_horizon(measure),
+        )))
     }
 
     /// A fraction of the positions `[0, h]` (ADR-024 PF-2): unweighted over
@@ -2430,6 +2457,9 @@ impl From<SampleHalt> for WitnessReadStop {
                 SampleStop::TotalAboveDrawRange(TotalAboveDrawRange { total })
             }
             SampleHalt::Expansion(stop) => SampleStop::Expansion(stop),
+            SampleHalt::FamilyIncomplete(cause) => {
+                return Self::FamilyIncomplete(cause);
+            }
             SampleHalt::GeneratorMismatch { supplied } => {
                 SampleStop::GeneratorMismatch { supplied }
             }

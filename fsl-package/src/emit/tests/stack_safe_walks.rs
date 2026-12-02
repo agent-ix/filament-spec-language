@@ -451,8 +451,7 @@ fn member_term_matches_the_recursive_form() {
 }
 
 /// A source member nested 100,000 bindings deep is written on a 512 KiB
-/// stack. `MemberTerm` belongs to `fsl-semantics`, whose drop recurses, so
-/// the test leaks the source term.
+/// stack.
 #[test]
 fn member_term_writes_a_deep_member_on_a_small_stack() {
     on_small_stack(|| {
@@ -480,6 +479,5 @@ fn member_term_writes_a_deep_member_on_a_small_stack() {
         assert_eq!(levels, DEPTH);
         assert!(matches!(innermost, CheckedTerm::Reference { .. }));
         dismantle(term);
-        std::mem::forget(member);
     });
 }

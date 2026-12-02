@@ -1113,7 +1113,7 @@ pub enum RunCause {
         /// The stage's typed refusal and program it concerns.
         failure: Box<SpineFailure>,
         /// The caller-input location of the malformed extension member.
-        locus: fsl_replay::OutcomeLocus,
+        locus: Box<fsl_replay::OutcomeLocus>,
     },
     /// FR-100: a `1-draft` native-run/1 request carries a member the run
     /// command does not admit for it, or carries no `call`.
@@ -1174,6 +1174,16 @@ pub enum RunCause {
         /// The RFC 6901 pointer the reader names.
         pointer: Option<String>,
         /// The refusal, naming the identity or pointer at fault.
+        message: String,
+    },
+    /// A strict checked-package read reached one of its named resource limits.
+    #[error("{message}")]
+    PackageReadLimit {
+        /// The reader's catalog fields for the refused charge.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+        /// The package pointer, when the reader supplied one.
+        pointer: Option<String>,
+        /// The refusal, including the package selection path.
         message: String,
     },
     /// FR-620: a request member FSL admits but does not implement yet
@@ -1264,6 +1274,37 @@ pub enum RunCause {
     /// An item run violated an internal runtime invariant.
     #[error("an items run faulted")]
     ItemsFault,
+}
+
+pub(super) fn package_read_limit_details(
+    limit: &fsl_foundation::diagnostic::LimitExceeded,
+    pointer: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut details = serde_json::Map::from_iter([
+        (
+            "kind".to_owned(),
+            serde_json::Value::String(limit.kind().catalog_cause().to_owned()),
+        ),
+        (
+            "bound".to_owned(),
+            serde_json::Value::String(limit.configured_bound().to_string()),
+        ),
+        (
+            "actual".to_owned(),
+            serde_json::Value::String(limit.actual().to_string()),
+        ),
+        (
+            "setting".to_owned(),
+            serde_json::Value::String(limit.setting().name().to_owned()),
+        ),
+    ]);
+    if let Some(pointer) = pointer {
+        details.insert(
+            "path".to_owned(),
+            serde_json::Value::String(pointer.to_owned()),
+        );
+    }
+    details
 }
 
 #[cfg(feature = "quire-extraction")]
@@ -1416,6 +1457,7 @@ impl RunCause {
             Self::AnalyzeRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
+            Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
             Self::AnalyzeAmbiguousTimedPrecondition { .. }
             | Self::AnalyzeAmbiguousTimedPostcondition { .. } => Code::UnsupportedConstruct,
@@ -1547,7 +1589,13 @@ impl RunError {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-621-AC-17", "FR-254-AC-17", "FR-660-AC-3")]
+    #[implements(
+        "FR-621-AC-17",
+        "FR-254-AC-17",
+        "FR-660-AC-3",
+        "FR-286-AC-42",
+        "FR-255-AC-51"
+    )]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1568,7 +1616,7 @@ impl RunError {
                     .refusal
                     .outcome_diagnostics()
                     .into_iter()
-                    .map(|diagnostic| diagnostic.with_locus(Some(locus.clone())))
+                    .map(|diagnostic| diagnostic.with_locus(Some(locus.as_ref().clone())))
                     .collect(),
             ),
             RunCause::CallSite(refusal) => OutcomeDocument::new(
@@ -1606,6 +1654,17 @@ impl RunError {
             .with_selection(
                 fsl_replay::outcome::hint::MissingSelection::of_model_refusal(refusal),
             )]),
+            RunCause::PackageReadLimit { limit, pointer, .. } => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(package_read_limit_details(limit, pointer.as_deref()))),
+                ])
+            }
             RunCause::SynthesisSnapshot { file, record } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
@@ -2178,6 +2237,32 @@ pub fn run_with_limits_and_overrides(
             providers: Vec::new(),
             options: &ProviderOptions::default(),
             cancel: &filament_exact::Cancel::new(),
+            #[cfg(feature = "test-support")]
+            plan_fault: None,
+        },
+    )
+}
+
+/// Run a `native-run/1` plan search with a test-only fault applied to its
+/// certificate or reported plan. The request and its wire format are
+/// unchanged; production builds do not expose this adapter.
+#[cfg(feature = "test-support")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
+pub fn run_with_plan_fault(
+    path: &Path,
+    negotiate: &dyn Negotiate,
+    fault: &fsl_analyze::plan_search::PlanFault,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    run_configured(
+        path,
+        RunLimits::default(),
+        &RequestOverrides::default(),
+        Settlement {
+            negotiate,
+            providers: Vec::new(),
+            options: &ProviderOptions::default(),
+            cancel: &filament_exact::Cancel::new(),
+            plan_fault: Some(fault),
         },
     )
 }
@@ -2268,6 +2353,8 @@ pub fn run_with_providers_and_limits_and_overrides(
             providers,
             options,
             cancel,
+            #[cfg(feature = "test-support")]
+            plan_fault: None,
         },
     )
 }
@@ -2278,9 +2365,12 @@ struct Settlement<'a> {
     providers: Vec<fsl_analyze::analyze::Engine>,
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,
+    #[cfg(feature = "test-support")]
+    plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
 
 #[implements("FR-961-AC-7")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
 fn run_configured(
     path: &Path,
     limits: RunLimits,
@@ -2292,6 +2382,8 @@ fn run_configured(
         providers,
         options,
         cancel,
+        #[cfg(feature = "test-support")]
+        plan_fault,
     } = settlement;
     // FR-644: a `native-monitor/1` request runs its record file as the batch
     // stream. FR-961 admits the request envelope before building the provider
@@ -2348,9 +2440,14 @@ fn run_configured(
                     Ok((Some(result), engines))
                 } else if let Some(result) = check_argv(directory, bytes, overrides)? {
                     Ok((Some(result), engines))
-                } else if let Some(result) =
-                    synthesis::run_bytes(directory, bytes, limits, overrides)?
-                {
+                } else if let Some(result) = synthesis::run_bytes(
+                    directory,
+                    bytes,
+                    limits,
+                    overrides,
+                    #[cfg(feature = "test-support")]
+                    plan_fault,
+                )? {
                     Ok((Some(result), engines))
                 } else if let Some(result) =
                     items::run_bytes(directory, bytes, limits, overrides, &settle)?
@@ -4482,7 +4579,10 @@ fn check_sources<T>(
         match request_operand
             .and_then(|operand| extension_missing_member_locus(&failure.refusal, request, operand))
         {
-            Some(locus) => RunCause::SpineInputLocus { failure, locus },
+            Some(locus) => RunCause::SpineInputLocus {
+                failure,
+                locus: Box::new(locus),
+            },
             None => RunCause::Spine(failure),
         }
     };

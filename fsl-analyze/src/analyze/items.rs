@@ -350,6 +350,7 @@ pub(super) fn run_protocol_item(
 
 /// Run `item` on EN-1 over its protocol subject and settle it (FR-215,
 /// FR-217).
+#[implements("FR-1048-AC-5")]
 pub(super) fn settle_protocol_item(
     item: ProtocolItem<'_>,
     constraint: Option<&str>,
@@ -364,14 +365,10 @@ pub(super) fn settle_protocol_item(
     let retained = engines.item_budget(request.subject.model.simulation.meter, cancel);
     let limits = request.limits;
     let protocol = request.subject.protocol.clone();
-    let on_each = request
-        .subject
-        .model
-        .simulation
-        .input
-        .evaluator
-        .protocol(&protocol)
-        .is_some_and(fsl_eval::simulation::protocol::activates_on_each);
+    let input = &request.subject.model.simulation.input;
+    let on_each = input
+        .protocol_definition(&protocol)
+        .is_some_and(|definition| input.protocol_activates_on_each(&definition));
     let max_live_instances =
         fsl_eval::simulation::protocol::live_instance_bound(request.max_live_instances);
     let roles: Vec<_> = request
@@ -1361,6 +1358,9 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
         ModelCheckRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+        ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(
+            fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause.clone()),
+        ),
         // A refused `holds` evaluation settles as FR-203 and FR-192 settle
         // the same outcome: `failed` with the refusal's own code and cause,
         // and a broken invariant for a refusal that names none or an outcome

@@ -458,6 +458,7 @@ fn region_document_keeps_fraction_order() {
             })
         })
     }));
+    assert!(accepted(&world, "Deadline", &doc));
 }
 
 /// FR-920-AC-3: a document has no component member; adding one rejects.

@@ -717,6 +717,11 @@ fn reading(outcome: &FamilyOutcome<Value>) -> Result<RowReading, ExpansionStop> 
             FamilyResult::Undefined(cause) => {
                 RowReading::Undefined(UndefinedCause::Family(cause.undefined_record()))
             }
+            FamilyResult::Incomplete(cause) => {
+                RowReading::Undetermined(ClauseOutcome::FamilyIncomplete(
+                    crate::semantic_incomplete::snapshot(cause.as_ref()),
+                ))
+            }
         });
     }
     // The probe-only variant is never built by a real evaluation.

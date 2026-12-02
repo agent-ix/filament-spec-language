@@ -31,7 +31,7 @@ use fsl_semantics::check::{
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
 };
-use super::Geometry;
+use super::{grid::Grid, Geometry};
 
 #[path = "source/key.rs"]
 mod key;
@@ -41,6 +41,15 @@ mod law_cell;
 
 #[path = "source/planner.rs"]
 mod planner;
+
+/// Original timed subject and its already-derived source grid.
+pub(crate) struct Subject<'b, 's, 'm> {
+    pub(crate) timed: &'b TimedSystem<'s, 'm>,
+    pub(crate) claim: &'b CheckedProbabilisticClaim,
+    pub(crate) instance: Option<ModelInstance>,
+    pub(crate) binding: Option<&'b ObjectReference>,
+    pub(crate) grid: &'b Grid,
+}
 
 /// A physical source frame and its complete declared General stage.
 pub(super) struct Position {
@@ -339,6 +348,7 @@ where
             accumulator: None,
             pending: None,
             certificate_state: Some(key),
+            activation_binding: None,
         });
         self.source.product.labels.push(vec![held]);
         self.source.positions.push(position);
@@ -350,14 +360,9 @@ where
     #[implements("FR-196-AC-30", "FR-204-AC-45")]
     fn edge(
         &mut self,
-        from: usize,
         target: Position,
-        choice: ProductAction,
-        probability: Rational,
-        elapsed: Rational,
         actual: bool,
-        action: Option<fsl_eval::simulation::model::ScheduledIdentity>,
-        draw: Option<Vec<Value>>,
+        row: impl FnOnce(ProbStateId) -> ProbEdge,
     ) -> Result<(), Error> {
         let next = self.source.product.edges.len().saturating_add(1);
         if next > self.limits.edges {
@@ -369,16 +374,7 @@ where
         if actual {
             self.source.observations.insert(index);
         }
-        self.source.product.edges.push(ProbEdge {
-            from: ProbStateId(from),
-            to: ProbStateId(to),
-            choice,
-            action,
-            draw,
-            probability,
-            elapsed,
-            rewards: Vec::new(),
-        });
+        self.source.product.edges.push(row(ProbStateId(to)));
         Ok(())
     }
 
@@ -439,8 +435,18 @@ where
             accumulator: None,
             pending: None,
             certificate_state: Some(key),
+            activation_binding: None,
         }));
-        self.edge(from, target, action, one(), elapsed, actual, identity, None)
+        self.edge(target, actual, |to| ProbEdge {
+            from: ProbStateId(from),
+            to,
+            choice: action,
+            action: identity,
+            draw: None,
+            probability: one(),
+            elapsed,
+            rewards: Vec::new(),
+        })
     }
 }
 
@@ -510,7 +516,6 @@ where
                 let geometry = self.cloned_geometry(at)?;
                 let held = self.source.positions[at].control.held();
                 self.edge(
-                    at,
                     Position {
                         model: Rc::clone(&self.source.positions[at].model),
                         geometry,
@@ -519,12 +524,17 @@ where
                         selected: None,
                         pending: None,
                     },
-                    ProductAction::EnterIdleTail,
-                    one(),
-                    zero(),
                     false,
-                    None,
-                    None,
+                    |to| ProbEdge {
+                        from: ProbStateId(at),
+                        to,
+                        choice: ProductAction::EnterIdleTail,
+                        action: None,
+                        draw: None,
+                        probability: one(),
+                        elapsed: zero(),
+                        rewards: Vec::new(),
+                    },
                 )?;
             }
         } else {
@@ -550,16 +560,16 @@ where
                     selected: None,
                     pending: None,
                 };
-                self.edge(
-                    at,
-                    target,
-                    ProductAction::EnterIdleTail,
-                    one(),
-                    zero(),
-                    false,
-                    None,
-                    None,
-                )?;
+                self.edge(target, false, |to| ProbEdge {
+                    from: ProbStateId(at),
+                    to,
+                    choice: ProductAction::EnterIdleTail,
+                    action: None,
+                    draw: None,
+                    probability: one(),
+                    elapsed: zero(),
+                    rewards: Vec::new(),
+                })?;
             }
             for tie in self.complete_free_ties(at)? {
                 let geometry = self.cloned_geometry(at)?;
@@ -633,16 +643,16 @@ where
                     pending: Some((draw.random.clone(), pending)),
                 };
                 let choice = ProductAction::Identity(self.identity(law)?);
-                self.edge(
-                    at,
-                    target,
+                self.edge(target, false, |to| ProbEdge {
+                    from: ProbStateId(at),
+                    to,
                     choice,
-                    draw.probability.clone(),
-                    zero(),
-                    false,
-                    None,
-                    Some(draw.random.clone()),
-                )?;
+                    action: None,
+                    draw: Some(draw.random.clone()),
+                    probability: draw.probability.clone(),
+                    elapsed: zero(),
+                    rewards: Vec::new(),
+                })?;
             }
         }
         Ok(())
@@ -992,7 +1002,16 @@ where
             pending: None,
         };
         match action {
-            Some(action) => self.edge(at, target, action, one(), zero(), false, None, None),
+            Some(action) => self.edge(target, false, |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: action,
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed: zero(),
+                rewards: Vec::new(),
+            }),
             None => self.post_action(at, target, zero(), false, None),
         }
     }
@@ -1071,20 +1090,20 @@ where
             let elapsed = one()
                 .div(&Rational::from_integer(Integer::from(self.scale)))
                 .ok_or(ProbabilityDocumentError::MalformedMember("scale"))?;
-            self.edge(
-                at,
-                target,
-                if old_tail == DigitalTail::Running {
+            self.edge(target, false, |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: if old_tail == DigitalTail::Running {
                     ProductAction::UnitDelay
                 } else {
                     ProductAction::IdleDelay
                 },
-                one(),
+                action: None,
+                draw: None,
+                probability: one(),
                 elapsed,
-                false,
-                None,
-                None,
-            )
+                rewards: Vec::new(),
+            })
         } else {
             self.post_action(at, target, zero(), false, None)
         }
@@ -1131,7 +1150,6 @@ where
         let physical = self.representative_of(&model, &geometry)?;
         let held = self.read(&physical)?;
         self.edge(
-            at,
             Position {
                 model,
                 geometry,
@@ -1140,12 +1158,17 @@ where
                 selected: None,
                 pending: None,
             },
-            ProductAction::IdleObserve,
-            one(),
-            zero(),
             true,
-            None,
-            None,
+            |to| ProbEdge {
+                from: ProbStateId(at),
+                to,
+                choice: ProductAction::IdleObserve,
+                action: None,
+                draw: None,
+                probability: one(),
+                elapsed: zero(),
+                rewards: Vec::new(),
+            },
         )
     }
 }
@@ -1155,13 +1178,7 @@ where
 /// `key` is the shared native wire owner's caller-funded projection only.
 #[implements("FR-196-AC-30", "FR-204-AC-45")]
 pub(super) fn every_free<'b, 's, 'm, 'a, K>(
-    system: &'s ModelSystem<'m>,
-    timed: &'b TimedSystem<'s, 'm>,
-    claim: &'b CheckedProbabilisticClaim,
-    instance: Option<ModelInstance>,
-    binding: Option<&'b ObjectReference>,
-    caps: &'b [u64],
-    scale: u64,
+    subject: Subject<'b, 's, 'm>,
     limits: ProbabilityDocumentLimits,
     cancel: &'b Cancel,
     admission: ProbabilityKeyAdmission<'a>,
@@ -1173,6 +1190,16 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    let Subject {
+        timed,
+        claim,
+        instance,
+        binding,
+        grid,
+    } = subject;
+    let system = timed.system();
+    let Grid { caps, scale } = grid;
+    let scale = *scale;
     let ProbForm::LongRunFraction {
         predicate,
         weight: Some(Weighting::Delay),
@@ -1321,39 +1348,25 @@ where
 /// Construct keys from the original source owners without JSON staging.
 #[implements("FR-196-AC-28", "FR-196-AC-30", "FR-204-AC-45")]
 pub(crate) fn every_free_native<'b, 's, 'm, 'a>(
-    system: &'s ModelSystem<'m>,
-    timed: &'b TimedSystem<'s, 'm>,
-    claim: &'b CheckedProbabilisticClaim,
-    instance: Option<ModelInstance>,
-    binding: Option<&'b ObjectReference>,
-    caps: &'b [u64],
-    scale: u64,
+    subject: Subject<'b, 's, 'm>,
     limits: ProbabilityDocumentLimits,
     cancel: &'b Cancel,
     mut admission: ProbabilityKeyAdmission<'a>,
 ) -> Result<Source, Error> {
+    let timed = subject.timed;
+    let grid = subject.grid;
     let keys = key::NativeKeys::new(
         timed,
-        caps,
-        scale,
-        binding,
+        &grid.caps,
+        grid.scale,
+        subject.binding,
         IdentityLimits::default(),
         &mut admission,
         cancel,
     )?;
-    every_free(
-        system,
-        timed,
-        claim,
-        instance,
-        binding,
-        caps,
-        scale,
-        limits,
-        cancel,
-        admission,
-        |position, budget| keys.key(timed, position, budget, cancel),
-    )
+    every_free(subject, limits, cancel, admission, |position, budget| {
+        keys.key(timed, position, budget, cancel)
+    })
 }
 
 #[cfg(test)]
@@ -1430,13 +1443,13 @@ mod tests {
         assert_eq!(grid.scale, 1);
         assert_eq!(grid.caps, vec![3]);
         let source = every_free_native(
-            &system,
-            &timed,
-            claim,
-            Some(instance),
-            Some(&reference),
-            &grid.caps,
-            grid.scale,
+            Subject {
+                timed: &timed,
+                claim,
+                instance: Some(instance),
+                binding: Some(&reference),
+                grid: &grid,
+            },
             limits,
             &cancel,
             admission,
@@ -1592,13 +1605,13 @@ mod tests {
         )
         .expect("native source grid");
         every_free_native(
-            &system,
-            &timed,
-            claim,
-            Some(instance),
-            Some(&reference),
-            &grid.caps,
-            grid.scale,
+            Subject {
+                timed: &timed,
+                claim,
+                instance: Some(instance),
+                binding: Some(&reference),
+                grid: &grid,
+            },
             limits,
             &cancel,
             admission,

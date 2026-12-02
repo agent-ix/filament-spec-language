@@ -70,6 +70,7 @@ fn settle_instance(
             limits,
             max_depth: None,
             seed: 0,
+            state_constraint: false,
         },
         &Cancel::new(),
     )
@@ -1702,6 +1703,7 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                 limits: unsampled(),
                 max_depth: None,
                 seed: 0,
+                state_constraint: false,
             };
             assert!(matches!(
                 fsl_replay::settle_existential(&request, &outcome, &method, &Cancel::new()),

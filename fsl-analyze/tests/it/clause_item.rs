@@ -17,8 +17,8 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::Limits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, IncompleteCause, ModelCheckLimit, ModelTraceSettlement, ModelTraceValue,
-    TerminalValue,
+    CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement,
+    ModelTraceValue, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -1403,4 +1403,126 @@ fn a_closure_violation_after_a_real_step_settles_refuted_through_its_replayed_la
         "always (holds(c.value = 1) implies eventually holds(c.value = 3))",
         1,
     );
+}
+
+/// The replay of the clause's counterexample, under `work` as the run's
+/// `i2.work_units`.
+fn replay_under_work(
+    world: &World,
+    cx: &fsl_replay::TemporalCounterexample,
+    work: u64,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.read.work = work;
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    ClauseSubject::new(
+        &fsl_analyze::analyze::RunInput::source(&world.package),
+        world.binding(&["c"]),
+        limits,
+        &world.provision,
+        &key,
+        ClauseLimits::default(),
+    )
+    .expect("the package holds the clause")
+    .replay_counterexample(cx)
+}
+
+/// FR-255-AC-57 and FR-255-AC-58: the caller's `i2.work_units` reaches the replay re-read. At
+/// a bound below what the re-read charges it refuses, naming `i2.work_units`
+/// with the bound and the attempted count (the published default of 1000000
+/// would have admitted it); at a raised bound the counterexample replays.
+#[trace("FR-255-AC-57", "FR-255-AC-58")]
+#[test]
+fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() {
+    let world = world();
+    let record = run(&world, ClauseLimits::default());
+    let cx = record
+        .model_check
+        .as_ref()
+        .and_then(|model| model.counterexample.clone())
+        .expect("the run refutes the clause");
+
+    let refusal = replay_under_work(&world, &cx, 1000).expect_err("1000 units cannot re-read");
+    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } =
+        fsl_replay::InconclusiveCause::from_replay_refusal(&refusal)
+    else {
+        panic!("a limit refusal names its limit: {refusal:?}");
+    };
+    assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
+    assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
+    assert_eq!(limit.configured_bound(), 1000);
+    assert!(limit.actual() > 1000, "attempted {}", limit.actual());
+    let rendered = limit
+        .render(fsl_foundation::diagnostic::RequestKind::Replay)
+        .to_string();
+    assert!(rendered.contains("i2.work_units"), "{rendered}");
+
+    let replay = replay_under_work(&world, &cx, 5_000_000).expect("a raised bound replays");
+    assert!(
+        matches!(replay.settlement, ModelTraceSettlement::Reproduced { .. }),
+        "{:?}",
+        replay.settlement
+    );
+}
+
+/// FR-255-AC-57: every replay request the analysis builds carries the run's
+/// `i2.*` bounds through the one helper, and no setting native replay
+/// refuses (FR-255-AC-52).
+#[trace("FR-255-AC-57")]
+#[test]
+fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
+    use fsl_foundation::SettingLimits;
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut expected = std::collections::BTreeMap::new();
+    for (offset, (setting, _)) in limits.read.bounds().into_iter().enumerate() {
+        let bound = 7 + offset as u64;
+        assert!(limits.read.set_bound(setting, bound));
+        expected.insert(setting.name().to_owned(), bound);
+    }
+    let carried = limits.replay_stage_limits();
+    assert_eq!(carried, expected);
+    assert!(carried.keys().all(|name| name.starts_with("i2.")));
+    assert_eq!(carried.len(), 8);
+    // The request decodes every entry: none is refused as unknown.
+    let decoded = carried
+        .iter()
+        .try_fold(
+            fsl_replay::StageLimits::default(),
+            |limits, (name, bound)| limits.with_named(name, *bound),
+        )
+        .expect("replay carries every i2 setting");
+    assert_eq!(
+        decoded.bound(fsl_foundation::Setting::I2WorkUnits),
+        carried.get("i2.work_units").copied()
+    );
+}
+
+/// FR-255-AC-57 at every site that builds a replay request: each
+/// `stage_limits` member of a replay request in these files is built by
+/// `replay_stage_limits()` of the run's limits, never an empty or default
+/// literal. The count of sites is not pinned. The state-graph and hyper-route
+/// sites need a whole model-check run to reach, so this guards them (and the
+/// shape-based clause site) against reverting to an empty map.
+#[trace("FR-255-AC-57")]
+#[test]
+fn every_replay_request_site_carries_the_runs_stage_limits() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analyze");
+    let mut sites = 0;
+    for file in ["clause_item.rs", "state_graph_item.rs", "hyper_route.rs"] {
+        let source = std::fs::read_to_string(root.join(file)).expect("the site source");
+        for line in source.lines() {
+            let line = line.trim();
+            let Some(value) = line.strip_prefix("stage_limits:") else {
+                continue;
+            };
+            sites += 1;
+            let value = value.trim().trim_end_matches(',');
+            assert!(
+                value.ends_with(".replay_stage_limits()"),
+                "{file}: a replay request's stage_limits is `{value}`, not the run's replay_stage_limits()"
+            );
+        }
+    }
+    assert!(sites > 0, "the scan found no replay request site");
 }

@@ -26,10 +26,12 @@
 //! state object as `self`, as a `terminal when` predicate does (FR-124): the
 //! one object type the model's populations range over.
 
+use crate::check::Edge;
 use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
@@ -42,6 +44,7 @@ use fsl_forms::{
     TypeFormHead, UrgentForm, UrgentTarget,
 };
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
+use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -68,6 +71,8 @@ use crate::value::member::AcceptedPoint;
 mod collection_write;
 mod quantified;
 mod reading;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod stack_safe_fixture;
 
 pub(crate) use reading::site as clock_reading_site;
 
@@ -526,6 +531,39 @@ pub struct ConvexPart {
     empty_collection_branch: bool,
     clocks: Vec<ClockConstraint>,
     families: Vec<QuantifiedFamily>,
+}
+
+impl ConvexPart {
+    /// This part, with an empty one left in its place.
+    fn take(&mut self) -> Self {
+        std::mem::replace(
+            self,
+            Self {
+                data: None,
+                presences: Vec::new(),
+                element_presences: Vec::new(),
+                elements: Vec::new(),
+                binders: Vec::new(),
+                empty_collection_branch: false,
+                clocks: Vec::new(),
+                families: Vec::new(),
+            },
+        )
+    }
+}
+
+impl Drop for ConvexPart {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        // Quantifier families nest as deep as the guard does: drop the parts
+        // from an explicit stack, not one native frame per level.
+        drop_children(self, |part, pending| {
+            for family in part.families.drain(..) {
+                let mut family = family;
+                pending.append(&mut family.parts);
+            }
+        });
+    }
 }
 
 /// A quantifier over a clock collection with no declared maximum, read as
@@ -1819,19 +1857,23 @@ impl std::fmt::Debug for TimedModel {
 }
 
 impl TimedModel {
-    /// Rebuild the delay tables of an admitted model with required direct
-    /// clock fields and no timed clauses. Package readers attach the verified
-    /// clock-place nodes in runtime field order after joining their provenance.
+    /// Rebuild the delay tables of an admitted model with required dense
+    /// clock places outside collection slots. Package readers attach the
+    /// verified clock-place nodes in runtime field order after joining their
+    /// provenance, then attach the admitted timed clauses.
+    #[implements("FR-940-AC-29")]
     pub(crate) fn direct_dense(
         model: &AdmittedModel,
         identity: String,
         model_node: NodeKey,
     ) -> Option<Self> {
         let clocks = clock_fields(model);
-        if clocks
-            .iter()
-            .any(|clock| clock.guarded || !matches!(clock.path.as_slice(), [PlaceStep::Field(_)]))
-        {
+        if clocks.iter().any(|clock| {
+            clock
+                .path
+                .iter()
+                .any(|step| matches!(step, PlaceStep::Slot(_)))
+        }) {
             return None;
         }
         let dimensions = model
@@ -2237,6 +2279,7 @@ impl TimedModel {
 }
 
 /// One guard part before its data predicate is typed.
+#[derive(Default)]
 struct PartDraft {
     data: Option<ExpressionForm>,
     /// Each `Option<Clock>` place's presence the part requires, and whether
@@ -2252,6 +2295,19 @@ struct PartDraft {
     /// Each quantifier family the part conjoins: its field, whether every
     /// slot must enable a part, and its template parts.
     families: Vec<(Vec<String>, bool, Vec<PartDraft>)>,
+}
+
+impl Drop for PartDraft {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        // Quantifier families nest as deep as the guard does: drop the parts
+        // from an explicit stack, not one native frame per level.
+        drop_children(self, |part, pending| {
+            for (_, _, parts) in part.families.drain(..) {
+                pending.extend(parts);
+            }
+        });
+    }
 }
 
 /// An unbounded quantifier's body read at [`SlotRef::Family`]:
@@ -3033,7 +3089,7 @@ pub(crate) fn claim_clock_parts(
     let (dnf, _) = guard(&located, &clocks, input.context, &mut budget).map_err(placed)?;
     let mut parts = Vec::with_capacity(dnf.len());
     for (literals, constraints) in dnf {
-        let part = draft_part(&located, literals, constraints).map_err(placed)?;
+        let mut part = draft_part(&located, literals, constraints).map_err(placed)?;
         let own = part.presences.is_empty()
             && part.element_presences.is_empty()
             && part.elements.is_empty()
@@ -3059,7 +3115,7 @@ pub(crate) fn claim_clock_parts(
                 span: read,
             }));
         }
-        let data = match part.data {
+        let data = match part.data.take() {
             None => None,
             Some(data) => {
                 let selves: BTreeMap<ExprId, ExprNode> = data
@@ -3076,7 +3132,7 @@ pub(crate) fn claim_clock_parts(
         };
         parts.push(ClaimPartDraft {
             data,
-            clocks: part.clocks,
+            clocks: std::mem::take(&mut part.clocks),
         });
     }
     Ok(Some(parts))
@@ -3941,7 +3997,7 @@ fn limit_exceeded(
 }
 
 fn timed(cause: TemporalCause) -> CheckCause {
-    CheckCause::Temporal(Box::new(cause))
+    CheckCause::Temporal(Edge::new(cause))
 }
 
 /// The disjunctive forms, read positively and negated, of the atomic clock
@@ -4196,99 +4252,158 @@ fn draft_part(
     literals: Vec<(DataLiteral, bool)>,
     clocks: Vec<ClockConstraint>,
 ) -> Result<PartDraft, CheckCause> {
-    let (element_presences, literals): (Vec<_>, Vec<_>) = literals
-        .into_iter()
-        .partition(|(literal, _)| matches!(literal, DataLiteral::ElementPresence(..)));
-    let mut element_presences: Vec<(ClockId, ElementBinding, bool)> = element_presences
-        .into_iter()
-        .filter_map(|(literal, positive)| match literal {
-            DataLiteral::ElementPresence(clock, binding) => Some((clock, binding, positive)),
-            _ => None,
-        })
-        .collect();
-    element_presences.sort_by_key(|(clock, binding, positive)| (*clock, binding.slot, *positive));
-    element_presences.dedup();
-    let (presences, literals): (Vec<_>, Vec<_>) = literals
-        .into_iter()
-        .partition(|(literal, _)| matches!(literal, DataLiteral::Presence(_)));
-    let mut presences: Vec<(ClockId, bool)> = presences
-        .into_iter()
-        .filter_map(|(literal, positive)| match literal {
-            DataLiteral::Presence(clock) => Some((clock, positive)),
-            _ => None,
-        })
-        .collect();
-    // A part requiring a place both present and absent is never enabled:
-    // no state meets both requirements.
-    presences.sort();
-    presences.dedup();
-    // FR-230-AC-39: a constraint on an `Option<Clock>` reads its clock only
-    // where the part establishes its presence, of the place or of the
-    // element at the constraint's own slot.
-    if let Some(unproved) = clocks.iter().find(|constraint| {
-        located.bit(constraint.clock)
-            && !presences.contains(&(constraint.clock, true))
-            && !element_presences.iter().any(|(clock, binding, present)| {
-                *present && *clock == constraint.clock && constraint.binding() == Some(binding)
+    fold(&mut DraftWalk { located }, (literals, clocks))
+}
+
+/// The walk of [`draft_part`]: one guard part at a time, so the nesting of
+/// quantifier families is not the depth of the native stack.
+struct DraftWalk<'a, 'f> {
+    located: &'a Located<'f>,
+}
+
+/// What an open guard part keeps until the parts of its families are
+/// drafted.
+struct DraftFrame {
+    data: Option<ExpressionForm>,
+    presences: Vec<(ClockId, bool)>,
+    elements: Vec<(ElementBinding, Span)>,
+    element_presences: Vec<(ClockId, ElementBinding, bool)>,
+    empty_collection_branch: bool,
+    clocks: Vec<ClockConstraint>,
+    /// Each family's field, whether every slot must enable a part, and how
+    /// many template parts it has: the parts are the next children.
+    families: Vec<(Vec<String>, bool, usize)>,
+}
+
+impl Fold for DraftWalk<'_, '_> {
+    type Node = (Vec<(DataLiteral, bool)>, Vec<ClockConstraint>);
+    type Frame = DraftFrame;
+    type Out = PartDraft;
+    type Err = CheckCause;
+
+    fn enter(
+        &mut self,
+        (literals, clocks): Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<DraftFrame, PartDraft>, CheckCause> {
+        let located = self.located;
+        let (element_presences, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::ElementPresence(..)));
+        let mut element_presences: Vec<(ClockId, ElementBinding, bool)> = element_presences
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::ElementPresence(clock, binding) => Some((clock, binding, positive)),
+                _ => None,
             })
-    }) {
-        return Err(timed(TemporalCause::UnprovedPresence {
-            span: unproved
-                .span()
-                .unwrap_or_else(|| located.span(located.root())),
-        }));
-    }
-    let (families, literals): (Vec<_>, Vec<_>) = literals
-        .into_iter()
-        .partition(|(literal, _)| matches!(literal, DataLiteral::Family(_)));
-    let empty_collection_branch = literals
-        .iter()
-        .any(|(literal, _)| matches!(literal, DataLiteral::EmptyCollection(_)));
-    let data = if literals.is_empty() {
-        None
-    } else {
-        Some(
-            part_predicate(located, &literals)
-                .ok_or_else(|| timed(located.outside(located.root())))?,
-        )
-    };
-    let mut elements: Vec<(ElementBinding, Span)> = Vec::new();
-    for (literal, _) in &literals {
-        if let DataLiteral::Element(_, binding, span) = literal {
-            if !elements.iter().any(|(held, _)| held == binding) {
-                elements.push((binding.clone(), *span));
+            .collect();
+        element_presences
+            .sort_by_key(|(clock, binding, positive)| (*clock, binding.slot, *positive));
+        element_presences.dedup();
+        let (presences, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::Presence(_)));
+        let mut presences: Vec<(ClockId, bool)> = presences
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::Presence(clock) => Some((clock, positive)),
+                _ => None,
+            })
+            .collect();
+        // A part requiring a place both present and absent is never enabled:
+        // no state meets both requirements.
+        presences.sort();
+        presences.dedup();
+        // FR-230-AC-39: a constraint on an `Option<Clock>` reads its clock only
+        // where the part establishes its presence, of the place or of the
+        // element at the constraint's own slot.
+        if let Some(unproved) = clocks.iter().find(|constraint| {
+            located.bit(constraint.clock)
+                && !presences.contains(&(constraint.clock, true))
+                && !element_presences.iter().any(|(clock, binding, present)| {
+                    *present && *clock == constraint.clock && constraint.binding() == Some(binding)
+                })
+        }) {
+            return Err(timed(TemporalCause::UnprovedPresence {
+                span: unproved
+                    .span()
+                    .unwrap_or_else(|| located.span(located.root())),
+            }));
+        }
+        let (families, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::Family(_)));
+        let empty_collection_branch = literals
+            .iter()
+            .any(|(literal, _)| matches!(literal, DataLiteral::EmptyCollection(_)));
+        let data = if literals.is_empty() {
+            None
+        } else {
+            Some(
+                part_predicate(located, &literals)
+                    .ok_or_else(|| timed(located.outside(located.root())))?,
+            )
+        };
+        let mut elements: Vec<(ElementBinding, Span)> = Vec::new();
+        for (literal, _) in &literals {
+            if let DataLiteral::Element(_, binding, span) = literal {
+                if !elements.iter().any(|(held, _)| held == binding) {
+                    elements.push((binding.clone(), *span));
+                }
             }
         }
-    }
-    elements.sort_by_key(|(binding, _)| binding.slot);
-    let families = families
-        .into_iter()
-        .filter_map(|(literal, positive)| match literal {
-            DataLiteral::Family(family) => Some((family, positive)),
-            _ => None,
-        })
-        .map(|(family, positive)| {
+        elements.sort_by_key(|(binding, _)| binding.slot);
+        // Each family's template parts are the next children, in the order
+        // of the families.
+        let mut shape = Vec::new();
+        for (literal, positive) in families {
+            let DataLiteral::Family(family) = literal else {
+                continue;
+            };
             let template = if positive {
                 &family.positive
             } else {
                 &family.negative
             };
-            let parts = template
-                .iter()
-                .map(|(literals, clocks)| draft_part(located, literals.clone(), clocks.clone()))
-                .collect::<Result<Vec<_>, CheckCause>>()?;
-            Ok((family.path.clone(), family.forall == positive, parts))
+            kids.extend(
+                template
+                    .iter()
+                    .map(|(literals, clocks)| (literals.clone(), clocks.clone())),
+            );
+            shape.push((
+                family.path.clone(),
+                family.forall == positive,
+                template.len(),
+            ));
+        }
+        Ok(Entered::Open(DraftFrame {
+            data,
+            presences,
+            elements,
+            element_presences,
+            empty_collection_branch,
+            clocks,
+            families: shape,
+        }))
+    }
+
+    fn exit(&mut self, frame: DraftFrame, kids: &mut [PartDraft]) -> Result<PartDraft, CheckCause> {
+        let mut parts = kids.iter_mut().map(std::mem::take);
+        let families = frame
+            .families
+            .into_iter()
+            .map(|(path, each, count)| (path, each, parts.by_ref().take(count).collect()))
+            .collect();
+        Ok(PartDraft {
+            data: frame.data,
+            presences: frame.presences,
+            element_presences: frame.element_presences,
+            elements: frame.elements,
+            empty_collection_branch: frame.empty_collection_branch,
+            clocks: frame.clocks,
+            families,
         })
-        .collect::<Result<Vec<_>, CheckCause>>()?;
-    Ok(PartDraft {
-        data,
-        presences,
-        element_presences,
-        elements,
-        empty_collection_branch,
-        clocks,
-        families,
-    })
+    }
 }
 
 /// What one state clause contributes to its operation's timing.
@@ -4836,65 +4951,136 @@ impl RecordWrite<'_, '_, '_> {
         cut: &mut ResetCut,
         out: &mut Vec<(ClockId, Rational, Span)>,
     ) -> Result<(), TemporalCause> {
-        let located = self.located;
-        let Some(ExprNode::Record { fields, .. }) = located.node(literal) else {
-            return Err(TemporalCause::ClockWrite {
-                span: located.span(literal),
-            });
-        };
-        cut.literals.insert(literal);
-        let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
-        let omitted = self.places_below(&path).any(|(_, clock)| {
-            clock.path.get(path.len()).is_some_and(|step| match step {
-                PlaceStep::Field(component) => !named.contains(component.as_str()),
-                PlaceStep::Slot(_) | PlaceStep::Union(_) => false,
-            })
-        });
-        if omitted {
-            return Err(TemporalCause::ClockWrite {
-                span: located.span(literal),
-            });
-        }
-        for (name, initializer) in fields {
-            let mut below = path.clone();
-            below.push(PlaceStep::Field(name.clone()));
-            let place = self
-                .places_below(&path)
-                .find(|(_, clock)| clock.path == below)
-                .map(|(index, _)| index);
-            let bears = self.places_below(&below).next().is_some();
-            let fsl_forms::FieldInitializer::Value(value) = initializer else {
-                if place.is_some() || bears {
-                    return Err(TemporalCause::ClockWrite { span: self.span });
-                }
-                continue;
-            };
-            if let Some(index) = place {
-                if located.reads_clock(*value) {
-                    return Err(TemporalCause::ClockWrite { span: self.span });
-                }
-                let value_span = located.span(*value);
-                let constant = match located.constant(*value, self.clocks) {
-                    Ok(constant) => constant,
-                    Err(TemporalCause::ClockBoundNotConstant { .. }) => {
-                        return Err(TemporalCause::ClockWrite { span: value_span });
-                    }
-                    Err(cause) => return Err(cause),
+        fold(
+            &mut ComponentWalk {
+                write: self,
+                cut,
+                out,
+            },
+            ComponentNode::Record(Rc::new(path), literal),
+        )
+    }
+}
+
+/// The walk of [`RecordWrite::components`]: one record literal and one of
+/// its fields at a time, so the nesting of the literals is not the depth of
+/// the native stack.
+struct ComponentWalk<'a, 'w, 'f, 'c> {
+    write: &'a RecordWrite<'w, 'f, 'c>,
+    cut: &'a mut ResetCut,
+    out: &'a mut Vec<(ClockId, Rational, Span)>,
+}
+
+/// A node of the walk of [`RecordWrite::components`].
+enum ComponentNode<'f> {
+    /// The record literal `1` written at the path `0`.
+    Record(Rc<Vec<PlaceStep>>, ExprId),
+    /// The field `name` of a record literal written at `path`, with its
+    /// initializer: read in the order of the record's fields, so each
+    /// field's refusals and effects come before those of the next field.
+    Field {
+        path: Rc<Vec<PlaceStep>>,
+        name: &'f str,
+        initializer: &'f fsl_forms::FieldInitializer,
+    },
+}
+
+impl<'f> Fold for ComponentWalk<'_, '_, 'f, '_> {
+    type Node = ComponentNode<'f>;
+    type Frame = ();
+    type Out = ();
+    type Err = TemporalCause;
+
+    fn enter(
+        &mut self,
+        node: ComponentNode<'f>,
+        kids: &mut Kids<'_, '_, ComponentNode<'f>>,
+    ) -> Result<Entered<(), ()>, TemporalCause> {
+        let write = self.write;
+        let located = write.located;
+        match node {
+            ComponentNode::Record(path, literal) => {
+                let Some(ExprNode::Record { fields, .. }) = located.node(literal) else {
+                    return Err(TemporalCause::ClockWrite {
+                        span: located.span(literal),
+                    });
                 };
-                let in_frame = self
-                    .clocks
-                    .fields
-                    .get(index)
-                    .is_some_and(|field| self.written.contains(&field.field));
-                if !in_frame {
-                    return Err(TemporalCause::ClockWrite { span: self.span });
+                self.cut.literals.insert(literal);
+                let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+                let omitted = write.places_below(&path).any(|(_, clock)| {
+                    clock.path.get(path.len()).is_some_and(|step| match step {
+                        PlaceStep::Field(component) => !named.contains(component.as_str()),
+                        PlaceStep::Slot(_) | PlaceStep::Union(_) => false,
+                    })
+                });
+                if omitted {
+                    return Err(TemporalCause::ClockWrite {
+                        span: located.span(literal),
+                    });
                 }
-                cut.removed.insert(*value);
-                out.push((ClockId(index), constant, value_span));
-            } else if bears {
-                self.components(below, *value, cut, out)?;
+                kids.extend(
+                    fields
+                        .iter()
+                        .map(|(name, initializer)| ComponentNode::Field {
+                            path: path.clone(),
+                            name: name.as_str(),
+                            initializer,
+                        }),
+                );
+                Ok(Entered::Open(()))
+            }
+            ComponentNode::Field {
+                path,
+                name,
+                initializer,
+            } => {
+                let mut below = path.to_vec();
+                below.push(PlaceStep::Field(name.to_owned()));
+                let place = write
+                    .places_below(&path)
+                    .find(|(_, clock)| clock.path == below)
+                    .map(|(index, _)| index);
+                let bears = write.places_below(&below).next().is_some();
+                let fsl_forms::FieldInitializer::Value(value) = initializer else {
+                    if place.is_some() || bears {
+                        return Err(TemporalCause::ClockWrite { span: write.span });
+                    }
+                    return Ok(Entered::Done(()));
+                };
+                if let Some(index) = place {
+                    if located.reads_clock(*value) {
+                        return Err(TemporalCause::ClockWrite { span: write.span });
+                    }
+                    let value_span = located.span(*value);
+                    let constant = match located.constant(*value, write.clocks) {
+                        Ok(constant) => constant,
+                        Err(TemporalCause::ClockBoundNotConstant { .. }) => {
+                            return Err(TemporalCause::ClockWrite { span: value_span });
+                        }
+                        Err(cause) => return Err(cause),
+                    };
+                    let in_frame = write
+                        .clocks
+                        .fields
+                        .get(index)
+                        .is_some_and(|field| write.written.contains(&field.field));
+                    if !in_frame {
+                        return Err(TemporalCause::ClockWrite { span: write.span });
+                    }
+                    self.cut.removed.insert(*value);
+                    self.out.push((ClockId(index), constant, value_span));
+                    Ok(Entered::Done(()))
+                } else if bears {
+                    kids.push(ComponentNode::Record(Rc::new(below), *value));
+                    Ok(Entered::Open(()))
+                } else {
+                    Ok(Entered::Done(()))
+                }
             }
         }
+    }
+
+    fn exit(&mut self, (): (), _kids: &mut [()]) -> Result<(), TemporalCause> {
         Ok(())
     }
 }
@@ -6350,82 +6536,156 @@ fn check_part(
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
     nodes_used: &mut u64,
 ) -> Result<ConvexPart, SemanticCheckRefusal> {
-    let mut clock_binders = Vec::new();
-    for binding in part.clocks.iter().filter_map(ClockConstraint::binding) {
-        if !clock_binders.contains(binding) {
-            clock_binders.push(binding.clone());
+    fold(
+        &mut PartCheck {
+            clause,
+            operation,
+            checking,
+            declarations,
+            cx,
+            nodes_used,
+        },
+        (part, true),
+    )
+}
+
+/// The walk of [`check_part`]: one guard part at a time, so the nesting of
+/// quantifier families is not the depth of the native stack.
+struct PartCheck<'a, 'c, 'e> {
+    clause: &'a StateClauseDeclaration,
+    operation: &'a ClauseOperation,
+    checking: &'a Checking<'a, 'a>,
+    /// The declarations of the outermost part.
+    declarations: &'a ClauseDeclarations<'a>,
+    cx: &'a mut CheckContext<'c, ClauseDeclarations<'e>>,
+    nodes_used: &'a mut u64,
+}
+
+/// What an open guard part keeps until the parts of its families are typed.
+struct PartFrame {
+    data: Option<CheckedTimedPredicate>,
+    presences: Vec<(ClockId, bool)>,
+    element_presences: Vec<(ClockId, ElementBinding, bool)>,
+    elements: Vec<ElementBinding>,
+    binders: Vec<ElementBinding>,
+    empty_collection_branch: bool,
+    clocks: Vec<ClockConstraint>,
+    /// Each family's field, whether every slot must enable a part, and how
+    /// many template parts it has: the parts are the next children.
+    families: Vec<(Vec<String>, bool, usize)>,
+}
+
+impl Fold for PartCheck<'_, '_, '_> {
+    /// A part, and whether it is the outermost one.
+    type Node = (PartDraft, bool);
+    type Frame = PartFrame;
+    type Out = ConvexPart;
+    type Err = SemanticCheckRefusal;
+
+    fn enter(
+        &mut self,
+        (mut part, outermost): Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<PartFrame, ConvexPart>, SemanticCheckRefusal> {
+        let (clause, operation, checking) = (self.clause, self.operation, self.checking);
+        // The parts of a family are typed against the declarations of the
+        // checking context, not those of the outermost part.
+        let declarations = if outermost {
+            self.declarations
+        } else {
+            checking.declarations
+        };
+        let mut clock_binders = Vec::new();
+        for binding in part.clocks.iter().filter_map(ClockConstraint::binding) {
+            if !clock_binders.contains(binding) {
+                clock_binders.push(binding.clone());
+            }
         }
-    }
-    let binders = part
-        .elements
-        .iter()
-        .map(|(binding, span)| {
-            let element = element_type(checking, &clause.context, &binding.path, *span)?;
-            Ok((binding.name.clone(), element))
-        })
-        .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-    let data = match &part.data {
-        None => None,
-        Some(form) => {
-            let view = ClauseView {
-                source_owner: clause.source_owner.as_ref(),
-                kind: StateClauseKind::Precondition,
-                complete_value: super::state_clause::is_complete_value(&clause.selection),
-                context: Some(clause.context.clone()),
-                receiver: Some(("self", ValueType::Reference(clause.context.clone()))),
-                operation: Some(operation),
-                authored_operation: clause.authored_operation.as_deref(),
-                context_population: clause.context_population.clone(),
-                frame_population: clause.frame_population.clone(),
-                binders: &binders,
-                presence_places: checking.presence_places,
-                body: &form.expression,
-            };
-            // FR-391: a data predicate cut from a timed state-clause guard
-            // retains the same selected-model population names as the
-            // clause body. Without this scope, a `count`/quantifier over
-            // `Config::calls` is re-read as an unresolved segment here.
-            let named = NamedScope::of(declarations.models, declarations.scope, declarations.unit);
-            let (predicate, used) = typed_in(&view, form, declarations, cx, Some(named))?;
-            *nodes_used = (*nodes_used).max(used);
-            Some(predicate)
-        }
-    };
-    let families = part
-        .families
-        .into_iter()
-        .map(|(path, each, parts)| {
-            let parts = parts
-                .into_iter()
-                .map(|part| {
-                    check_part(
-                        part,
-                        clause,
-                        operation,
-                        checking,
-                        checking.declarations,
-                        cx,
-                        nodes_used,
-                    )
-                })
-                .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-            Ok(QuantifiedFamily { path, each, parts })
-        })
-        .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-    Ok(ConvexPart {
-        data,
-        presences: part.presences,
-        element_presences: part.element_presences,
-        elements: part
+        let binders = part
             .elements
+            .iter()
+            .map(|(binding, span)| {
+                let element = element_type(checking, &clause.context, &binding.path, *span)?;
+                Ok((binding.name.clone(), element))
+            })
+            .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
+        let data = match &part.data {
+            None => None,
+            Some(form) => {
+                let view = ClauseView {
+                    source_owner: clause.source_owner.as_ref(),
+                    kind: StateClauseKind::Precondition,
+                    complete_value: super::state_clause::is_complete_value(&clause.selection),
+                    context: Some(clause.context.clone()),
+                    receiver: Some(("self", ValueType::Reference(clause.context.clone()))),
+                    operation: Some(operation),
+                    authored_operation: clause.authored_operation.as_deref(),
+                    context_population: clause.context_population.clone(),
+                    frame_population: clause.frame_population.clone(),
+                    binders: &binders,
+                    presence_places: checking.presence_places,
+                    body: &form.expression,
+                };
+                // FR-391: a data predicate cut from a timed state-clause guard
+                // retains the same selected-model population names as the
+                // clause body. Without this scope, a `count`/quantifier over
+                // `Config::calls` is re-read as an unresolved segment here.
+                let named =
+                    NamedScope::of(declarations.models, declarations.scope, declarations.unit);
+                let (predicate, used) =
+                    typed_in(&view, form, declarations, &mut *self.cx, Some(named))?;
+                *self.nodes_used = (*self.nodes_used).max(used);
+                Some(predicate)
+            }
+        };
+        // Each family's parts are the next children, in the order of the
+        // families.
+        let mut shape = Vec::new();
+        for (path, each, parts) in std::mem::take(&mut part.families) {
+            shape.push((path, each, parts.len()));
+            kids.extend(parts.into_iter().map(|part| (part, false)));
+        }
+        Ok(Entered::Open(PartFrame {
+            data,
+            presences: std::mem::take(&mut part.presences),
+            element_presences: std::mem::take(&mut part.element_presences),
+            elements: std::mem::take(&mut part.elements)
+                .into_iter()
+                .map(|(binding, _)| binding)
+                .collect(),
+            binders: clock_binders,
+            empty_collection_branch: part.empty_collection_branch,
+            clocks: std::mem::take(&mut part.clocks),
+            families: shape,
+        }))
+    }
+
+    fn exit(
+        &mut self,
+        frame: PartFrame,
+        kids: &mut [ConvexPart],
+    ) -> Result<ConvexPart, SemanticCheckRefusal> {
+        let mut parts = kids.iter_mut().map(ConvexPart::take);
+        let families = frame
+            .families
             .into_iter()
-            .map(|(binding, _)| binding)
-            .collect(),
-        binders: clock_binders,
-        empty_collection_branch: part.empty_collection_branch,
-        clocks: part.clocks,
-        families,
-    })
+            .map(|(path, each, count)| QuantifiedFamily {
+                path,
+                each,
+                parts: parts.by_ref().take(count).collect(),
+            })
+            .collect();
+        Ok(ConvexPart {
+            data: frame.data,
+            presences: frame.presences,
+            element_presences: frame.element_presences,
+            elements: frame.elements,
+            binders: frame.binders,
+            empty_collection_branch: frame.empty_collection_branch,
+            clocks: frame.clocks,
+            families,
+        })
+    }
 }
 
 #[implements("FR-230-AC-58")]
@@ -6824,5 +7084,1026 @@ mod tests {
         ];
         different.dedup();
         assert_eq!(different.len(), 2);
+    }
+
+    // ---- stack-safe walks of the timed-model checker (FR-356-AC-8,
+    // FR-356-AC-11, TC-902) ----
+
+    use super::stack_safe_fixture::{located, with_checking, Fixture, Tree};
+    use super::*;
+    use crate::small_stack::on_small_stack;
+
+    /// How deep the deep tests nest: a native frame per level overflows the
+    /// 512 KiB stack long before it.
+    const DEEP: usize = 100_000;
+
+    fn point(at: usize) -> Span {
+        Span { start: at, end: at }
+    }
+
+    fn name(text: &str) -> fsl_forms::NameForm {
+        fsl_forms::NameForm {
+            name: text.to_owned(),
+            segments: Box::new([text.to_owned()]),
+            span: point(0),
+        }
+    }
+
+    /// A part with no clock, element or data, holding the families
+    /// `families`.
+    fn convex(families: Vec<QuantifiedFamily>) -> ConvexPart {
+        ConvexPart {
+            data: None,
+            presences: Vec::new(),
+            element_presences: Vec::new(),
+            elements: Vec::new(),
+            binders: Vec::new(),
+            empty_collection_branch: false,
+            clocks: Vec::new(),
+            families,
+        }
+    }
+
+    /// A draft with no clock, element or data, holding the families
+    /// `families`.
+    fn draft(families: Vec<(Vec<String>, bool, Vec<PartDraft>)>) -> PartDraft {
+        PartDraft {
+            data: None,
+            presences: Vec::new(),
+            element_presences: Vec::new(),
+            elements: Vec::new(),
+            empty_collection_branch: false,
+            clocks: Vec::new(),
+            families,
+        }
+    }
+
+    /// FR-356-AC-8: a convex part 100,000 families deep drops on a 512 KiB
+    /// stack.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_convex_part() {
+        on_small_stack(|| {
+            let mut part = convex(Vec::new());
+            for _ in 0..DEEP {
+                part = convex(vec![QuantifiedFamily {
+                    path: vec!["g".to_owned()],
+                    each: true,
+                    parts: vec![part],
+                }]);
+            }
+            drop(part);
+        });
+    }
+
+    /// FR-356-AC-8: a family whose parts nest 100,000 families deep drops on
+    /// a 512 KiB stack. `QuantifiedFamily` has no drop of its own: its parts
+    /// are convex parts, which do.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_quantified_family() {
+        on_small_stack(|| {
+            let mut family = QuantifiedFamily {
+                path: Vec::new(),
+                each: false,
+                parts: Vec::new(),
+            };
+            for _ in 0..DEEP {
+                family = QuantifiedFamily {
+                    path: Vec::new(),
+                    each: false,
+                    parts: vec![convex(vec![family])],
+                };
+            }
+            drop(family);
+        });
+    }
+
+    /// FR-356-AC-8: a guard part draft 100,000 families deep drops on a 512
+    /// KiB stack.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_part_draft() {
+        on_small_stack(|| {
+            let mut part = draft(Vec::new());
+            for _ in 0..DEEP {
+                part = draft(vec![(vec!["g".to_owned()], true, vec![part])]);
+            }
+            drop(part);
+        });
+    }
+
+    // -- `draft_part` --
+
+    /// The body of `draft_part` before it was made stack-safe.
+    fn draft_part_recursive(
+        located: &Located<'_>,
+        literals: Vec<(DataLiteral, bool)>,
+        clocks: Vec<ClockConstraint>,
+    ) -> Result<PartDraft, CheckCause> {
+        let (element_presences, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::ElementPresence(..)));
+        let mut element_presences: Vec<(ClockId, ElementBinding, bool)> = element_presences
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::ElementPresence(clock, binding) => Some((clock, binding, positive)),
+                _ => None,
+            })
+            .collect();
+        element_presences
+            .sort_by_key(|(clock, binding, positive)| (*clock, binding.slot, *positive));
+        element_presences.dedup();
+        let (presences, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::Presence(_)));
+        let mut presences: Vec<(ClockId, bool)> = presences
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::Presence(clock) => Some((clock, positive)),
+                _ => None,
+            })
+            .collect();
+        presences.sort();
+        presences.dedup();
+        if let Some(unproved) = clocks.iter().find(|constraint| {
+            located.bit(constraint.clock)
+                && !presences.contains(&(constraint.clock, true))
+                && !element_presences.iter().any(|(clock, binding, present)| {
+                    *present && *clock == constraint.clock && constraint.binding() == Some(binding)
+                })
+        }) {
+            return Err(timed(TemporalCause::UnprovedPresence {
+                span: unproved
+                    .span()
+                    .unwrap_or_else(|| located.span(located.root())),
+            }));
+        }
+        let (families, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::Family(_)));
+        let empty_collection_branch = literals
+            .iter()
+            .any(|(literal, _)| matches!(literal, DataLiteral::EmptyCollection(_)));
+        let data = if literals.is_empty() {
+            None
+        } else {
+            Some(
+                part_predicate(located, &literals)
+                    .ok_or_else(|| timed(located.outside(located.root())))?,
+            )
+        };
+        let mut elements: Vec<(ElementBinding, Span)> = Vec::new();
+        for (literal, _) in &literals {
+            if let DataLiteral::Element(_, binding, span) = literal {
+                if !elements.iter().any(|(held, _)| held == binding) {
+                    elements.push((binding.clone(), *span));
+                }
+            }
+        }
+        elements.sort_by_key(|(binding, _)| binding.slot);
+        let families = families
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::Family(family) => Some((family, positive)),
+                _ => None,
+            })
+            .map(|(family, positive)| {
+                let template = if positive {
+                    &family.positive
+                } else {
+                    &family.negative
+                };
+                let parts = template
+                    .iter()
+                    .map(|(literals, clocks)| {
+                        draft_part_recursive(located, literals.clone(), clocks.clone())
+                    })
+                    .collect::<Result<Vec<_>, CheckCause>>()?;
+                Ok((family.path.clone(), family.forall == positive, parts))
+            })
+            .collect::<Result<Vec<_>, CheckCause>>()?;
+        Ok(PartDraft {
+            data,
+            presences,
+            element_presences,
+            elements,
+            empty_collection_branch,
+            clocks,
+            families,
+        })
+    }
+
+    /// The draft `part` as text, its families read recursively (shallow
+    /// drafts only).
+    fn described(part: &PartDraft) -> String {
+        let families: Vec<String> = part
+            .families
+            .iter()
+            .map(|(path, each, parts)| {
+                let parts: Vec<String> = parts.iter().map(described).collect();
+                format!("{path:?} {each} [{}]", parts.join(", "))
+            })
+            .collect();
+        format!(
+            "data={} presences={:?} element_presences={:?} elements={:?} empty={} clocks={:?} families=[{}]",
+            part.data.is_some(),
+            part.presences,
+            part.element_presences,
+            part.elements,
+            part.empty_collection_branch,
+            part.clocks,
+            families.join("; ")
+        )
+    }
+
+    fn bound(value: u64) -> Rational {
+        Rational::from_integer(Integer::from(value))
+    }
+
+    /// A constraint of the clock `clock` at `at`.
+    fn constraint(clock: usize, at: usize) -> ClockConstraint {
+        ClockConstraint::from_parts(
+            ClockId(clock),
+            Vec::new(),
+            Vec::new(),
+            None,
+            ClockOp::Less,
+            bound(1),
+            point(at),
+            None,
+        )
+    }
+
+    type Template = (Vec<(DataLiteral, bool)>, Vec<ClockConstraint>);
+
+    fn family(
+        forall: bool,
+        path: &str,
+        positive: Vec<Template>,
+        negative: Vec<Template>,
+    ) -> DataLiteral {
+        DataLiteral::Family(Rc::new(FamilyDraft {
+            forall,
+            path: vec![path.to_owned()],
+            positive,
+            negative,
+        }))
+    }
+
+    /// Parts of up to `depth` levels of families. Clock 0 is an
+    /// `Option<Clock>` place, so a constraint on it with no presence is a
+    /// refusal at its own span.
+    fn templates(depth: usize) -> Vec<Template> {
+        let mut all: Vec<Template> = vec![
+            (
+                vec![(DataLiteral::Presence(ClockId(0)), true)],
+                vec![constraint(0, 11)],
+            ),
+            (
+                vec![
+                    (DataLiteral::Presence(ClockId(1)), false),
+                    (DataLiteral::Presence(ClockId(1)), true),
+                    (DataLiteral::Presence(ClockId(1)), false),
+                ],
+                vec![constraint(1, 12)],
+            ),
+            (Vec::new(), vec![constraint(0, 13)]),
+            (Vec::new(), vec![constraint(0, 14)]),
+            (Vec::new(), vec![constraint(2, 15)]),
+        ];
+        for _ in 0..depth {
+            let below = all.clone();
+            for first in &below {
+                for second in &below {
+                    for polarity in [true, false] {
+                        all.push((
+                            vec![
+                                (
+                                    family(
+                                        true,
+                                        "g",
+                                        vec![first.clone(), second.clone()],
+                                        vec![second.clone()],
+                                    ),
+                                    polarity,
+                                ),
+                                (
+                                    family(
+                                        false,
+                                        "h",
+                                        vec![second.clone()],
+                                        vec![first.clone(), first.clone()],
+                                    ),
+                                    !polarity,
+                                ),
+                            ],
+                            Vec::new(),
+                        ));
+                    }
+                }
+            }
+            // Keep the next level to the parts of this one that differ.
+            all.truncate(all.len().min(60));
+        }
+        all
+    }
+
+    /// Run `body` over a located tree whose clock 0 is an `Option<Clock>`.
+    fn with_located<R>(body: impl FnOnce(&Located<'_>) -> R) -> R {
+        let mut tree = Tree::new();
+        tree.push(ExprNode::Boolean(true));
+        let form = tree.form();
+        let mut located = located(&form);
+        located.bits = vec![ClockId(0)];
+        body(&located)
+    }
+
+    /// FR-356-AC-11: the stack-safe `draft_part` drafts what the recursive
+    /// body does, and refuses at the node it refuses at, over parts of up to
+    /// three levels.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_draft_part_matches_recursive() {
+        let all = templates(2);
+        assert!(all.len() > 50);
+        let (mut accepted, mut refused) = (0, 0);
+        with_located(|located| {
+            for (literals, clocks) in &all {
+                let old = draft_part_recursive(located, literals.clone(), clocks.clone());
+                let new = draft_part(located, literals.clone(), clocks.clone());
+                match (old, new) {
+                    (Ok(old), Ok(new)) => {
+                        assert_eq!(described(&old), described(&new));
+                        accepted += 1;
+                    }
+                    (Err(old), Err(new)) => {
+                        assert_eq!(format!("{old:?}"), format!("{new:?}"));
+                        refused += 1;
+                    }
+                    (old, new) => panic!("{:?} against {:?}", old.is_ok(), new.is_ok()),
+                }
+            }
+        });
+        assert!(accepted > 10 && refused > 10, "{accepted} {refused}");
+    }
+
+    /// FR-356-AC-11: `draft_part` of a part 100,000 families deep runs on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_draft_part_deep() {
+        on_small_stack(|| {
+            let mut part: Template = (vec![(DataLiteral::Presence(ClockId(1)), true)], Vec::new());
+            for _ in 0..DEEP {
+                part = (
+                    vec![(family(true, "g", vec![part], Vec::new()), true)],
+                    Vec::new(),
+                );
+            }
+            // Dropping the input would walk its families one native frame
+            // each, and the input is not what this test is about: keep a
+            // reference to every level, so none is dropped.
+            std::mem::forget(part.clone());
+            let drafted = with_located(|located| draft_part(located, part.0, part.1))
+                .expect("a part of presences");
+            let mut levels = 0;
+            let mut at = &drafted;
+            while let Some((_, each, parts)) = at.families.first() {
+                assert!(*each);
+                at = &parts[0];
+                levels += 1;
+            }
+            assert_eq!(levels, DEEP);
+            assert_eq!(at.presences, [(ClockId(1), true)]);
+        });
+    }
+
+    // -- `check_part` --
+
+    /// The body of `check_part` before it was made stack-safe.
+    fn check_part_recursive(
+        part: PartDraft,
+        clause: &StateClauseDeclaration,
+        operation: &ClauseOperation,
+        checking: &Checking<'_, '_>,
+        declarations: &ClauseDeclarations<'_>,
+        cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
+        nodes_used: &mut u64,
+    ) -> Result<ConvexPart, SemanticCheckRefusal> {
+        let mut clock_binders = Vec::new();
+        for binding in part.clocks.iter().filter_map(ClockConstraint::binding) {
+            if !clock_binders.contains(binding) {
+                clock_binders.push(binding.clone());
+            }
+        }
+        let binders = part
+            .elements
+            .iter()
+            .map(|(binding, span)| {
+                let element = element_type(checking, &clause.context, &binding.path, *span)?;
+                Ok((binding.name.clone(), element))
+            })
+            .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
+        let data = match &part.data {
+            None => None,
+            Some(form) => {
+                let view = ClauseView {
+                    source_owner: clause.source_owner.as_ref(),
+                    kind: StateClauseKind::Precondition,
+                    complete_value: crate::check::state_clause::is_complete_value(
+                        &clause.selection,
+                    ),
+                    context: Some(clause.context.clone()),
+                    receiver: Some(("self", ValueType::Reference(clause.context.clone()))),
+                    operation: Some(operation),
+                    authored_operation: clause.authored_operation.as_deref(),
+                    context_population: clause.context_population.clone(),
+                    frame_population: clause.frame_population.clone(),
+                    binders: &binders,
+                    presence_places: checking.presence_places,
+                    body: &form.expression,
+                };
+                let named =
+                    NamedScope::of(declarations.models, declarations.scope, declarations.unit);
+                let (predicate, used) = typed_in(&view, form, declarations, cx, Some(named))?;
+                *nodes_used = (*nodes_used).max(used);
+                Some(predicate)
+            }
+        };
+        let mut part = part;
+        let families = std::mem::take(&mut part.families)
+            .into_iter()
+            .map(|(path, each, parts)| {
+                let parts = parts
+                    .into_iter()
+                    .map(|part| {
+                        check_part_recursive(
+                            part,
+                            clause,
+                            operation,
+                            checking,
+                            checking.declarations,
+                            cx,
+                            nodes_used,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
+                Ok(QuantifiedFamily { path, each, parts })
+            })
+            .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
+        Ok(ConvexPart {
+            data,
+            presences: std::mem::take(&mut part.presences),
+            element_presences: std::mem::take(&mut part.element_presences),
+            elements: std::mem::take(&mut part.elements)
+                .into_iter()
+                .map(|(binding, _)| binding)
+                .collect(),
+            binders: clock_binders,
+            empty_collection_branch: part.empty_collection_branch,
+            clocks: std::mem::take(&mut part.clocks),
+            families,
+        })
+    }
+
+    fn binding(slot: u64) -> ElementBinding {
+        ElementBinding::new("e".to_owned(), vec!["g".to_owned()], SlotRef::Held(slot))
+    }
+
+    /// A constraint of the element `binding`.
+    fn element_constraint(slot: u64, at: usize) -> ClockConstraint {
+        ClockConstraint::from_parts(
+            ClockId(0),
+            Vec::new(),
+            vec![SlotRef::Held(slot)],
+            Some(binding(slot)),
+            ClockOp::Less,
+            bound(1),
+            point(at),
+            None,
+        )
+    }
+
+    /// Drafts of up to `depth` levels of families, some of whose leaves read
+    /// a data predicate. A part that reads an element is refused: the scope
+    /// has no such collection.
+    fn drafts(depth: usize) -> Vec<PartDraft> {
+        let leaf = |presence: bool, elements: Vec<usize>, clocks: Vec<ClockConstraint>| PartDraft {
+            data: None,
+            presences: vec![(ClockId(0), presence)],
+            element_presences: Vec::new(),
+            elements: elements
+                .into_iter()
+                .map(|at| (binding(0), point(at)))
+                .collect(),
+            empty_collection_branch: false,
+            clocks,
+            families: Vec::new(),
+        };
+        let mut all = vec![
+            leaf(true, Vec::new(), Vec::new()),
+            leaf(
+                false,
+                Vec::new(),
+                vec![element_constraint(0, 1), element_constraint(1, 2)],
+            ),
+            leaf(true, vec![21], Vec::new()),
+            leaf(true, vec![22], Vec::new()),
+            data_leaf(data_form(Data::Literal)),
+            data_leaf(data_form(Data::Negated)),
+            data_leaf(data_form(Data::Unknown)),
+            data_leaf(data_form(Data::Equal)),
+            data_leaf(data_form(Data::Integer)),
+        ];
+        for _ in 0..depth {
+            let below: Vec<PartDraft> = all.iter().map(clone_draft).collect();
+            for first in &below {
+                for second in &below {
+                    all.push(draft(vec![
+                        (
+                            vec!["g".to_owned()],
+                            true,
+                            vec![clone_draft(first), clone_draft(second)],
+                        ),
+                        (vec!["h".to_owned()], false, vec![clone_draft(second)]),
+                    ]));
+                }
+            }
+            all.truncate(all.len().min(40));
+        }
+        all
+    }
+
+    /// A data predicate of each kind: one that types, one that types at a
+    /// greater node count, and one the clause checker refuses.
+    enum Data {
+        Literal,
+        Negated,
+        Unknown,
+        Equal,
+        Integer,
+    }
+
+    fn data_form(kind: Data) -> ExpressionForm {
+        let mut tree = Tree::new();
+        match kind {
+            Data::Literal => {
+                tree.push(ExprNode::Boolean(true));
+            }
+            Data::Negated => {
+                let inner = tree.push(ExprNode::Boolean(true));
+                let inner = tree.push(ExprNode::Not(inner));
+                tree.push(ExprNode::Not(inner));
+            }
+            Data::Unknown => {
+                tree.name("unknown_name");
+            }
+            Data::Equal => {
+                let one = tree.push(ExprNode::Integer(filament_exact::Integer::from(1_i64)));
+                let two = tree.push(ExprNode::Integer(filament_exact::Integer::from(1_i64)));
+                tree.push(ExprNode::Binary {
+                    operator: BinaryOperator::Equal,
+                    left: one,
+                    right: two,
+                });
+            }
+            Data::Integer => {
+                tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64)));
+            }
+        }
+        tree.form()
+    }
+
+    /// A part that reads only the data predicate `form`.
+    fn data_leaf(form: ExpressionForm) -> PartDraft {
+        PartDraft {
+            data: Some(form),
+            presences: Vec::new(),
+            element_presences: Vec::new(),
+            elements: Vec::new(),
+            empty_collection_branch: false,
+            clocks: Vec::new(),
+            families: Vec::new(),
+        }
+    }
+
+    fn clone_draft(part: &PartDraft) -> PartDraft {
+        PartDraft {
+            data: part.data.clone(),
+            presences: part.presences.clone(),
+            element_presences: part.element_presences.clone(),
+            elements: part.elements.clone(),
+            empty_collection_branch: part.empty_collection_branch,
+            clocks: part.clocks.clone(),
+            families: part
+                .families
+                .iter()
+                .map(|(path, each, parts)| {
+                    (path.clone(), *each, parts.iter().map(clone_draft).collect())
+                })
+                .collect(),
+        }
+    }
+
+    /// FR-356-AC-11: the stack-safe `check_part` types what the recursive
+    /// body does, refusing at the same element, over parts of up to three
+    /// levels. A family's parts are typed against the declarations of the
+    /// checking context, as the recursive body types them.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_check_part_matches_recursive() {
+        let fixture = Fixture::new();
+        let all = drafts(2);
+        assert!(all.len() > 20);
+        let (mut most_nodes, mut data_refused) = (0, 0);
+        let (mut accepted, mut refused) = (0, 0);
+        with_checking(&fixture, |checking, clause, operation, declarations, cx| {
+            for part in &all {
+                let mut old_used = 0;
+                let old = check_part_recursive(
+                    clone_draft(part),
+                    clause,
+                    operation,
+                    checking,
+                    declarations,
+                    cx,
+                    &mut old_used,
+                );
+                let mut new_used = 0;
+                let new = check_part(
+                    clone_draft(part),
+                    clause,
+                    operation,
+                    checking,
+                    declarations,
+                    cx,
+                    &mut new_used,
+                );
+                assert_eq!(format!("{old:?}"), format!("{new:?}"));
+                assert_eq!(old_used, new_used);
+                most_nodes = most_nodes.max(new_used);
+                if part.data.is_some() && old.is_err() {
+                    data_refused += 1;
+                }
+                if old.is_ok() {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+        });
+        assert!(accepted > 5 && refused > 5, "{accepted} {refused}");
+        // The data predicates were typed, and refused at the clause checker:
+        // the fixture's empty scope has no type for the receiver, so none
+        // types (the success path of data typing is not reached here).
+        assert!(data_refused >= 5, "{data_refused} {most_nodes}");
+    }
+
+    /// FR-356-AC-11: `check_part` of a part 100,000 families deep runs on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_check_part_deep() {
+        on_small_stack(|| {
+            let mut part = draft(Vec::new());
+            part.presences = vec![(ClockId(0), true)];
+            for _ in 0..DEEP {
+                part = draft(vec![(vec!["g".to_owned()], true, vec![part])]);
+            }
+            let fixture = Fixture::new();
+            let checked =
+                with_checking(&fixture, |checking, clause, operation, declarations, cx| {
+                    let mut used = 0;
+                    check_part(
+                        part,
+                        clause,
+                        operation,
+                        checking,
+                        declarations,
+                        cx,
+                        &mut used,
+                    )
+                    .expect("a part of presences")
+                });
+            let mut levels = 0;
+            let mut at = &checked;
+            while let Some(family) = at.families.first() {
+                assert!(family.each);
+                at = &family.parts[0];
+                levels += 1;
+            }
+            assert_eq!(levels, DEEP);
+            assert_eq!(at.presences, [(ClockId(0), true)]);
+        });
+    }
+
+    // -- `RecordWrite::components` --
+
+    /// A record literal write at `[]` over the places `places` of the
+    /// fixture's `Call`, the fields of which the frame writes being
+    /// `framed`.
+    fn with_write<R>(
+        fixture: &Fixture,
+        form: &ExpressionForm,
+        reads: &[ExprId],
+        places: Vec<ClockField>,
+        body: impl FnOnce(&RecordWrite<'_, '_, '_>) -> R,
+    ) -> R {
+        let mut located = located(form);
+        located.first = vec![None; form.expression.len()];
+        for read in reads {
+            located.first[read.index()] = Some(point(1_000_000));
+        }
+        let written: BTreeSet<&DeclarationKey> = places.iter().map(|place| &place.field).collect();
+        let written = written.into_iter().cloned().collect::<Vec<_>>();
+        let written: BTreeSet<&DeclarationKey> = written.iter().collect();
+        fixture.with_clocks(&[], places, |clocks| {
+            body(&RecordWrite {
+                located: &located,
+                context: fixture.context.clone(),
+                clocks,
+                written: &written,
+                span: point(2_000_000),
+            })
+        })
+    }
+
+    /// The body of `RecordWrite::components` before it was made stack-safe.
+    fn components_recursive(
+        write: &RecordWrite<'_, '_, '_>,
+        path: Vec<PlaceStep>,
+        literal: ExprId,
+        cut: &mut ResetCut,
+        out: &mut Vec<(ClockId, Rational, Span)>,
+    ) -> Result<(), TemporalCause> {
+        let located = write.located;
+        let Some(ExprNode::Record { fields, .. }) = located.node(literal) else {
+            return Err(TemporalCause::ClockWrite {
+                span: located.span(literal),
+            });
+        };
+        cut.literals.insert(literal);
+        let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+        let omitted = write.places_below(&path).any(|(_, clock)| {
+            clock.path.get(path.len()).is_some_and(|step| match step {
+                PlaceStep::Field(component) => !named.contains(component.as_str()),
+                PlaceStep::Slot(_) | PlaceStep::Union(_) => false,
+            })
+        });
+        if omitted {
+            return Err(TemporalCause::ClockWrite {
+                span: located.span(literal),
+            });
+        }
+        for (name, initializer) in fields {
+            let mut below = path.clone();
+            below.push(PlaceStep::Field(name.clone()));
+            let place = write
+                .places_below(&path)
+                .find(|(_, clock)| clock.path == below)
+                .map(|(index, _)| index);
+            let bears = write.places_below(&below).next().is_some();
+            let fsl_forms::FieldInitializer::Value(value) = initializer else {
+                if place.is_some() || bears {
+                    return Err(TemporalCause::ClockWrite { span: write.span });
+                }
+                continue;
+            };
+            if let Some(index) = place {
+                if located.reads_clock(*value) {
+                    return Err(TemporalCause::ClockWrite { span: write.span });
+                }
+                let value_span = located.span(*value);
+                let constant = match located.constant(*value, write.clocks) {
+                    Ok(constant) => constant,
+                    Err(TemporalCause::ClockBoundNotConstant { .. }) => {
+                        return Err(TemporalCause::ClockWrite { span: value_span });
+                    }
+                    Err(cause) => return Err(cause),
+                };
+                let in_frame = write
+                    .clocks
+                    .fields
+                    .get(index)
+                    .is_some_and(|field| write.written.contains(&field.field));
+                if !in_frame {
+                    return Err(TemporalCause::ClockWrite { span: write.span });
+                }
+                cut.removed.insert(*value);
+                out.push((ClockId(index), constant, value_span));
+            } else if bears {
+                components_recursive(write, below, *value, cut, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// FR-356-AC-11: the stack-safe `components` returns, and cuts, what the
+    /// recursive body does over record literals that refuse at each point of
+    /// the walk.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_record_components_matches_recursive() {
+        let fixture = Fixture::new();
+        let field = |names: &[&str]| -> Vec<PlaceStep> {
+            names
+                .iter()
+                .map(|name| PlaceStep::Field((*name).to_owned()))
+                .collect()
+        };
+        let places = |fixture: &Fixture| {
+            vec![
+                fixture.place("a_c", field(&["a", "c"])),
+                fixture.place("b", field(&["b"])),
+            ]
+        };
+        type Build = Box<dyn Fn(&mut Tree) -> (Vec<ExprId>, bool)>;
+        // Each case: a record literal tree, the nodes that read a clock and
+        // whether the places exist.
+        let record = |t: &mut Tree, fields: Vec<(&str, Option<ExprId>)>| {
+            t.push(ExprNode::Record {
+                name: name("R"),
+                fields: fields
+                    .into_iter()
+                    .map(|(field, value)| {
+                        (
+                            field.to_owned(),
+                            value.map_or(
+                                fsl_forms::FieldInitializer::Null,
+                                fsl_forms::FieldInitializer::Value,
+                            ),
+                        )
+                    })
+                    .collect(),
+            })
+        };
+        let cases: Vec<(&str, bool, Build)> = vec![
+            (
+                "empty literal",
+                true,
+                Box::new(move |t| {
+                    record(t, vec![]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a field left out",
+                true,
+                Box::new(move |t| {
+                    let one = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    record(t, vec![("a", Some(inner)), ("z", Some(one))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "an inner field left out",
+                true,
+                Box::new(move |t| {
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![]);
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a null clock component",
+                true,
+                Box::new(move |t| {
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    record(t, vec![("a", None), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a clock-bearing component that is no record",
+                true,
+                Box::new(move |t| {
+                    let a = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    record(t, vec![("a", Some(a)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a clock component that reads a clock",
+                true,
+                Box::new(move |t| {
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![b], true)
+                }),
+            ),
+            (
+                "a clock component that is no constant, nested",
+                true,
+                Box::new(move |t| {
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "no clock component, data only",
+                false,
+                Box::new(move |t| {
+                    let x = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let y = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    let inner = record(t, vec![("y", Some(y))]);
+                    record(
+                        t,
+                        vec![("x", Some(x)), ("inner", Some(inner)), ("nothing", None)],
+                    );
+                    (vec![], false)
+                }),
+            ),
+            (
+                "not a record",
+                true,
+                Box::new(move |t| {
+                    t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    (vec![], true)
+                }),
+            ),
+        ];
+        let (mut accepted, mut refused) = (0, 0);
+        for (label, with_places, build) in &cases {
+            let mut tree = Tree::new();
+            let (reads, _) = build(&mut tree);
+            let form = tree.form();
+            let root = form.expression.root_id();
+            let places = if *with_places {
+                places(&fixture)
+            } else {
+                Vec::new()
+            };
+            let old = with_write(&fixture, &form, &reads, places.clone(), |write| {
+                let (mut cut, mut out) = (ResetCut::default(), Vec::new());
+                let result = components_recursive(write, Vec::new(), root, &mut cut, &mut out);
+                (result, cut.literals, cut.removed, out)
+            });
+            let new = with_write(&fixture, &form, &reads, places, |write| {
+                let (mut cut, mut out) = (ResetCut::default(), Vec::new());
+                let result = write.components(Vec::new(), root, &mut cut, &mut out);
+                (result, cut.literals, cut.removed, out)
+            });
+            assert_eq!(old, new, "{label}");
+            if old.0.is_ok() {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert!(accepted >= 1 && refused >= 7, "{accepted} {refused}");
+    }
+
+    /// FR-356-AC-11: `components` of record literals 5,000 levels deep runs
+    /// on a 512 KiB stack and refuses at the innermost literal, which is
+    /// left empty. (The cost grows with the square of the depth, as each
+    /// level builds the path to its field.)
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_record_components_deep() {
+        const LEVELS: usize = 5_000;
+        on_small_stack(|| {
+            let fixture = Fixture::new();
+            let mut tree = Tree::new();
+            let mut at = tree.push(ExprNode::Record {
+                name: name("R"),
+                fields: Vec::new(),
+            });
+            let innermost = at;
+            for _ in 0..LEVELS {
+                at = tree.push(ExprNode::Record {
+                    name: name("R"),
+                    fields: vec![("a".to_owned(), fsl_forms::FieldInitializer::Value(at))],
+                });
+            }
+            let form = tree.form();
+            let root = form.expression.root_id();
+            // One place, `a` repeated `LEVELS` times and then `c`: every
+            // literal but the innermost holds a clock-bearing field `a`.
+            let mut path: Vec<PlaceStep> = vec![PlaceStep::Field("a".to_owned()); LEVELS];
+            path.push(PlaceStep::Field("c".to_owned()));
+            let place = fixture.place("deep", path);
+            let refusal = with_write(&fixture, &form, &[], vec![place], |write| {
+                let (mut cut, mut out) = (ResetCut::default(), Vec::new());
+                let result = write.components(Vec::new(), root, &mut cut, &mut out);
+                assert_eq!(cut.literals.len(), LEVELS + 1);
+                result
+            });
+            assert_eq!(
+                refusal,
+                Err(TemporalCause::ClockWrite {
+                    span: point(innermost.index())
+                })
+            );
+        });
     }
 }

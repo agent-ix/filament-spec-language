@@ -2158,7 +2158,7 @@ fn a_timed_interval_in_a_hyper_clause_refuses_by_how_the_clause_counts() {
          forall trace a of V { eventually[0 ms, 3 ms] holds(v.versionNumber @ a = 0) }";
     let (text, cause) = match check_under(&["V"], INFINITE, body) {
         (text, Err(StageFailure::Refused(refusal))) => match *refusal.cause {
-            CheckCause::Temporal(cause) => (text, *cause),
+            CheckCause::Temporal(cause) => (text, cause.into_inner()),
             other => panic!("a temporal refusal, not {other:?}"),
         },
         (_, other) => panic!("a temporal refusal, not {other:?}"),
@@ -2176,7 +2176,7 @@ fn a_timed_interval_in_a_hyper_clause_refuses_by_how_the_clause_counts() {
 
     let (text, cause) = match check_under(&["V"], "filament.temporal.timed/v1", body) {
         (text, Err(StageFailure::Refused(refusal))) => match *refusal.cause {
-            CheckCause::Temporal(cause) => (text, *cause),
+            CheckCause::Temporal(cause) => (text, cause.into_inner()),
             other => panic!("a temporal refusal, not {other:?}"),
         },
         (_, other) => panic!("a temporal refusal, not {other:?}"),

@@ -71,6 +71,8 @@ pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
+mod monitor_member;
+pub use monitor_member::MonitorMember;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
@@ -328,7 +330,7 @@ pub struct DigitalProductKeyInput {
     /// TS-5 tail control for the state.
     pub tail: DigitalTail,
     /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<Value>,
+    pub monitor: Option<MonitorMember>,
     /// The checked claim's exact measure accumulator, if present.
     pub accumulator: Option<Value>,
     /// The actual pending draw control, if present.
@@ -448,17 +450,119 @@ pub fn digital_probability_product_key(
             tail.tag()
         ]
     ]);
-    let product = json!([
-        "filament.probability-product-key/v1",
-        binding,
-        null,
-        null,
+    let product = Value::Array(vec![
+        json!("filament.probability-product-key/v1"),
+        binding.unwrap_or(Value::Null),
+        Value::Null,
+        Value::Null,
         model,
-        monitor,
-        accumulator,
-        pending
+        monitor.map_or(Value::Null, MonitorMember::into_value),
+        accumulator.unwrap_or(Value::Null),
+        pending.unwrap_or(Value::Null),
     ]);
-    canonical_json(&product).map(ProbabilityProductKey)
+    let key = canonical_json(&product).map(ProbabilityProductKey);
+    quire_canonical::drop_value(product);
+    key
+}
+
+impl DigitalProductKeyInput {
+    /// The members of a digital ProductKey that
+    /// [`digital_probability_product_key`] writes back to exactly `key`'s
+    /// bytes; `None` for any other key, a region key or one carrying
+    /// another key inside its model member included (FR-920).
+    #[implements("FR-196-AC-6", "FR-920-AC-13")]
+    pub fn read(key: &ProbabilityProductKey) -> Option<Self> {
+        let root: Value = serde_json::from_slice(key.as_bytes()).ok()?;
+        let input = Self::members(&root);
+        quire_canonical::drop_value(root);
+        let input = input?;
+        let encoded = digital_probability_product_key(input.clone()).ok()?;
+        (encoded == *key).then_some(input)
+    }
+
+    fn members(root: &Value) -> Option<Self> {
+        let [tag, binding, instance, activation, model, monitor, accumulator, pending] =
+            root.as_array()?.as_slice()
+        else {
+            return None;
+        };
+        if tag.as_str()? != "filament.probability-product-key/v1"
+            || !instance.is_null()
+            || !activation.is_null()
+        {
+            return None;
+        }
+        let [model_tag, state] = model.as_array()?.as_slice() else {
+            return None;
+        };
+        if model_tag.as_str()? != "filament.simulation.state-key/v1" {
+            return None;
+        }
+        let [digital, discrete, unit, scale, clocks, claim_clock, tail] =
+            state.as_array()?.as_slice()
+        else {
+            return None;
+        };
+        if digital.as_str()? != "digital" {
+            return None;
+        }
+        let number = |value: &Value| value.as_str()?.parse::<u64>().ok();
+        let clocks = clocks
+            .as_array()?
+            .iter()
+            .map(|clock| {
+                let [identity, value, cap] = clock.as_array()?.as_slice() else {
+                    return None;
+                };
+                Some(DigitalClockKey {
+                    identity: identity.clone(),
+                    value: number(value)?,
+                    cap: number(cap)?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let (mut deadline, mut elapsed, mut window) = (None, None, None);
+        if !claim_clock.is_null() {
+            let [kind, bound, value] = claim_clock.as_array()?.as_slice() else {
+                return None;
+            };
+            let bound = number(bound)?;
+            match kind.as_str()? {
+                "deadline" => {
+                    deadline = Some(DigitalDeadlineKey {
+                        limit: bound,
+                        elapsed: number(value)?,
+                    });
+                }
+                "elapsed" if value.is_null() => elapsed = Some((bound, None)),
+                "elapsed" => elapsed = Some((bound, Some(number(value)?))),
+                "window" => window = Some((bound, number(value)?)),
+                _ => return None,
+            }
+        }
+        let tail = match tail.as_str()? {
+            "running" => DigitalTail::Running,
+            "idle-ready" => DigitalTail::IdleReady,
+            "idle-delayed" => DigitalTail::IdleDelayed,
+            "idle-entry" => DigitalTail::IdleEntry,
+            _ => return None,
+        };
+        let present = |value: &Value| (!value.is_null()).then(|| value.clone());
+        Some(Self {
+            binding: present(binding),
+            discrete: discrete.clone(),
+            unit: unit.clone(),
+            scale: number(scale)?,
+            clocks,
+            deadline,
+            tail,
+            monitor: present(monitor).map(MonitorMember::from),
+            accumulator: present(accumulator),
+            pending: present(pending),
+            elapsed,
+            window,
+        })
+    }
 }
 
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
@@ -3135,6 +3239,9 @@ fn rational(value: i64) -> Rational {
 }
 
 #[cfg(test)]
+mod deep_monitor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -3493,7 +3600,7 @@ mod tests {
                 elapsed: 0,
             }),
             tail: DigitalTail::Running,
-            monitor: Some(json!(["deadline", "eventually", "pending"])),
+            monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
             accumulator: None,
             pending: None,
             elapsed: None,
@@ -3511,6 +3618,67 @@ mod tests {
         );
     }
 
+    /// FR-920-AC-13: a time-window-measure key reads back to the members
+    /// that write it byte for byte; the same key with FR-196's untimed
+    /// measure key written around it, with noncanonical bytes, with its clocks
+    /// out of identity order, or with an instance or activation, is not a
+    /// digital key.
+    #[trace("FR-196-AC-6", "FR-920-AC-13")]
+    #[test]
+    fn a_window_key_reads_back_to_the_members_that_write_it() {
+        let input = DigitalProductKeyInput {
+            binding: Some(json!({"over": null, "each": ["c"]})),
+            discrete: json!([["phase", "1"]]),
+            unit: json!(["declared", ["package", "model", "unit", 0]]),
+            scale: 1,
+            clocks: vec![
+                DigitalClockKey {
+                    identity: json!([["package", "model", "object_type", 1], "a", ["c"]]),
+                    value: 0,
+                    cap: 3,
+                },
+                DigitalClockKey {
+                    identity: json!([["package", "model", "object_type", 1], "x", ["c"]]),
+                    value: 2,
+                    cap: 3,
+                },
+            ],
+            deadline: None,
+            tail: DigitalTail::IdleEntry,
+            monitor: Some(json!(["measure", null, "censored"]).into()),
+            accumulator: Some(json!(["steps", true, "1"])),
+            pending: None,
+            elapsed: None,
+            window: Some((11, 12)),
+        };
+        let key = digital_probability_product_key(input.clone()).expect("a window key");
+        assert_eq!(DigitalProductKeyInput::read(&key), Some(input));
+        let flat: Value = serde_json::from_slice(key.as_bytes()).expect("JSON");
+        let mut wrapped = flat.clone();
+        wrapped[4] = json!(["filament.simulation.state-key/v1", flat.clone()]);
+        wrapped[5] = json!(["measure", "0", "censored"]);
+        wrapped[6] = json!(["steps", true, ["censored"]]);
+        let wrapped = ProbabilityProductKey(canonical_json(&wrapped).expect("JCS"));
+        assert!(DigitalProductKeyInput::read(&wrapped).is_none());
+        let mut padded = String::from_utf8(key.as_bytes().to_vec()).expect("JCS text");
+        padded.insert(1, ' ');
+        let padded = ProbabilityProductKey(padded.into_bytes());
+        assert!(DigitalProductKeyInput::read(&padded).is_none());
+        let altered = |change: &dyn Fn(&mut Value)| {
+            let mut altered = flat.clone();
+            change(&mut altered);
+            ProbabilityProductKey(canonical_json(&altered).expect("JCS"))
+        };
+        let reversed = altered(&|key| {
+            key[4][1][4].as_array_mut().expect("clocks").reverse();
+        });
+        let instance = altered(&|key| key[2] = json!(["c"]));
+        let activation = altered(&|key| key[3] = json!(["c"]));
+        for other in [reversed, instance, activation] {
+            assert!(DigitalProductKeyInput::read(&other).is_none());
+        }
+    }
+
     #[test]
     fn checker_mec_progress_uses_the_checked_deadline_clock() {
         let key = |elapsed| {
@@ -3522,7 +3690,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline: Some(DigitalDeadlineKey { limit: 2, elapsed }),
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["deadline", "eventually", "pending"])),
+                monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed: None,
@@ -3924,7 +4092,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["measure", null, "inactive"])),
+                monitor: Some(json!(["measure", null, "inactive"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,
@@ -3969,7 +4137,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["fraction", null, "collecting"])),
+                monitor: Some(json!(["fraction", null, "collecting"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,

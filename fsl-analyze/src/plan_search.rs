@@ -360,6 +360,8 @@ pub enum RuleStop {
     },
     /// The run was cancelled.
     Cancelled(CancelCause),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// A running exact objective value, including its family's admitted payload.
@@ -718,6 +720,8 @@ pub enum PlanStopCause {
         /// The canonical key of the first such state.
         state: Vec<u8>,
     },
+    /// A family-specific semantic result stopped an evaluation.
+    FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// The search and objective-exclusion counts (FSpec FR-801, FR-802).
@@ -887,7 +891,6 @@ impl NodeKey {
 pub(crate) struct Node<K> {
     pub(crate) key: NodeKey,
     pub(crate) state: ModelSimState,
-    pub(crate) monitors: Vec<Vec<u8>>,
     pub(crate) depth: u64,
     /// The representative prefix's accumulated per-step cost.
     pub(crate) accumulated: StepTotal,
@@ -1004,6 +1007,7 @@ pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
                 .to_owned(),
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
+        RuleStop::FamilyIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
     }
 }
 
@@ -1132,7 +1136,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
         Ok(key)
     }
 
-    #[implements("FR-1012-AC-10")]
+    #[implements("FR-1011-AC-2", "FR-1012-AC-10")]
     fn explore(&mut self) -> Result<(), Stop> {
         let Some(start) = self.system.initial().into_iter().next() else {
             return Err(Stop::Error(PlanSearchError::InitialStates(0)));
@@ -1157,7 +1161,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
         }
         let key = NodeKey {
             state: self.state_key(&start)?,
-            monitors: self.rules.copy_policy_states(&monitors)?,
+            monitors,
             depth: 0,
             accumulated: (!self.dominance && self.kind == ObjectiveKind::StepSum).then(zero),
             prefix: (!self.rules.merges_prefixes()).then_some(0),
@@ -1167,7 +1171,6 @@ impl<R: PlanRules> Search<'_, '_, R> {
         self.nodes.push(Node {
             key,
             state: start,
-            monitors,
             depth: 0,
             accumulated: StepTotal::from_rational(zero()),
             parent: None,
@@ -1362,6 +1365,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
+                        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => Err(
+                            Stop::Cause(PlanStopCause::FamilySemanticIncomplete(cause.clone())),
+                        ),
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::NotBoolean
@@ -1403,6 +1409,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
     }
 
     /// Process a native outcome under its invocation's already granted apply.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
     fn admit_candidate(
         &mut self,
         parent: usize,
@@ -1422,12 +1429,8 @@ impl<R: PlanRules> Search<'_, '_, R> {
         let mut rejected = false;
         for policy in 0..self.rules.policy_count() {
             self.charge(PlanLimit::MaxWork)?;
-            let previous = self
-                .rules
-                .copy_policy_states(std::slice::from_ref(&self.nodes[parent].monitors[policy]))?
-                .pop()
-                .ok_or(Stop::Error(PlanSearchError::StateKey))?;
-            match self.rules.policy_advance(policy, &previous, &state)? {
+            let previous = &self.nodes[parent].key.monitors[policy];
+            match self.rules.policy_advance(policy, previous, &state)? {
                 MonitorStep::Continue(monitor) => monitors.push(monitor),
                 MonitorStep::Reject => {
                     rejected = true;
@@ -1466,7 +1469,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
         };
         let key = NodeKey {
             state: self.state_key(&state)?,
-            monitors: self.rules.copy_policy_states(&monitors)?,
+            monitors,
             depth,
             accumulated: (!self.dominance && self.kind == ObjectiveKind::StepSum)
                 .then(|| accumulated.value.clone()),
@@ -1516,7 +1519,6 @@ impl<R: PlanRules> Search<'_, '_, R> {
         self.nodes.push(Node {
             key,
             state,
-            monitors,
             depth,
             accumulated,
             parent: Some((parent, step.clone())),
@@ -1572,6 +1574,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
         self.evaluate_goal_value(index)
     }
 
+    #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
     fn goal_holds(&mut self, index: usize) -> Result<bool, Stop> {
         let (states, steps) = self.prefix_of(index);
         let view = PlanView {
@@ -1581,12 +1584,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
         if !self.rules.goal(&view)? {
             return Ok(false);
         }
-        let monitors = self.rules.copy_policy_states(&self.nodes[index].monitors)?;
-        for (policy, monitor) in monitors.iter().enumerate() {
-            if !self
-                .rules
-                .policy_accepts(policy, monitor, &self.nodes[index].state)?
-            {
+        let node = &self.nodes[index];
+        for (policy, monitor) in node.key.monitors.iter().enumerate() {
+            if !self.rules.policy_accepts(policy, monitor, &node.state)? {
                 return Ok(false);
             }
         }

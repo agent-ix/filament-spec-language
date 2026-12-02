@@ -256,6 +256,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             limits: ModelCheckLimits::default(),
             max_depth: None,
             seed: run.seed,
+            state_constraint: false,
         };
         let settled = settle_existential(&request, decided, &method, &Cancel::new())
             .expect("the admitted instance settles");

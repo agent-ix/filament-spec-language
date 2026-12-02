@@ -173,10 +173,11 @@ impl BarePackage<'_> {
     }
 
     /// Read every timed node into dense delay tables. Only a source-owned
-    /// base Time dimension, direct non-affine unit and required direct clock
-    /// fields are supported. The error identifies an unread timed node; no
-    /// partially reconstructed tables are returned.
+    /// base Time dimension, direct non-affine unit and required clock places
+    /// outside collection slots are supported. The error identifies an
+    /// unread timed node; no partially reconstructed tables are returned.
     #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-29")]
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,
@@ -200,6 +201,20 @@ impl BarePackage<'_> {
         let operation_table = state
             .operation_table(&std::collections::BTreeMap::new())
             .map_err(|_| failure())?;
+        let graph_nodes: std::collections::BTreeMap<_, _> = self
+            .package()
+            .resolved_graph()
+            .nodes
+            .iter()
+            .map(|node| (&node.node_id, node))
+            .collect();
+        let graph_ids_by_key: std::collections::BTreeMap<_, _> = graph_nodes
+            .values()
+            .filter_map(|node| {
+                self.node_key(&node.node_id)
+                    .map(|key| (key, node.node_id.clone()))
+            })
+            .collect();
         let mut consumed = BTreeSet::new();
         let mut selections = BTreeSet::new();
         let mut models = Vec::new();
@@ -278,7 +293,10 @@ impl BarePackage<'_> {
                 let mut matching = Vec::new();
                 for place in &root.clock_places {
                     if place.model != root.model
-                        || !matches!(place.path.as_slice(), [ClockPathStep::Field(_)])
+                        || place
+                            .path
+                            .iter()
+                            .any(|step| matches!(step, ClockPathStep::Slot { .. }))
                     {
                         return Err(BareTimedModelFailure::Unread(
                             place.metadata.node_id.clone(),
@@ -418,19 +436,83 @@ impl BarePackage<'_> {
                         .project_state_clause(&clause_node, &clause)
                         .map_err(|_| bad())?;
                     let predicate_owner = (clause.clone(), state_clause.owner_index());
+                    let predicate_node = graph_nodes.get(&part.predicate).ok_or_else(bad)?;
+                    let mut pending = predicate_node
+                        .body
+                        .reference_targets()
+                        .into_iter()
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let mut visited = BTreeSet::new();
+                    let mut predicate_binders = Vec::new();
+                    while let Some(reference) = pending.pop() {
+                        if !visited.insert(reference.clone()) {
+                            continue;
+                        }
+                        if self.package().node_kind(&reference)
+                            == Some(CheckedNodeKind::Value(ValueForm::Parameter))
+                        {
+                            let node = graph_nodes.get(&reference).ok_or_else(bad)?;
+                            let level = group_member(&node.body, "level")
+                                .and_then(crate::protocol_view::integer)
+                                .ok_or_else(bad)?;
+                            predicate_binders.push((level, reference));
+                            continue;
+                        }
+                        if let Some(node) = graph_nodes.get(&reference) {
+                            pending.extend(node.body.reference_targets().into_iter().cloned());
+                        }
+                    }
+                    let has_self = predicate_binders.iter().any(|(level, binder)| {
+                        *level == 0
+                            && graph_nodes
+                                .get(binder)
+                                .and_then(|node| group_member(&node.body, "name"))
+                                .and_then(text)
+                                == Some("self")
+                    });
+                    if !has_self {
+                        if let Some(source_self) = state_clause
+                            .binders()
+                            .first()
+                            .and_then(|key| graph_ids_by_key.get(key))
+                        {
+                            let node = graph_nodes.get(source_self).ok_or_else(bad)?;
+                            let level = group_member(&node.body, "level")
+                                .and_then(crate::protocol_view::integer)
+                                .ok_or_else(bad)?;
+                            if level != 0
+                                || group_member(&node.body, "name").and_then(text) != Some("self")
+                            {
+                                return Err(bad());
+                            }
+                            predicate_binders.push((level, source_self.clone()));
+                        }
+                    }
+                    predicate_binders.sort_by_key(|(level, _)| *level);
+                    if predicate_binders
+                        .windows(2)
+                        .any(|pair| pair[0].0 == pair[1].0)
+                    {
+                        return Err(bad());
+                    }
+                    let predicate_binder_ids = predicate_binders
+                        .into_iter()
+                        .map(|(_, binder)| binder)
+                        .collect::<Vec<_>>();
+                    let predicate_binders = predicate_binder_ids
+                        .iter()
+                        .map(|binder| self.node_key(binder).ok_or_else(bad))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let parameter_types = predicate_binder_ids
+                        .iter()
+                        .map(|binder| self.protocol_parameter_type(binder).map_err(|_| bad()))
+                        .collect::<Result<Vec<_>, _>>()?;
                     let data = self
                         .checked_timed_predicate(
                             predicate,
-                            state_clause.binders().to_vec(),
-                            std::iter::once(ValueType::Reference(context.clone()))
-                                .chain(
-                                    operation
-                                        .declaration
-                                        .parameters()
-                                        .iter()
-                                        .map(|(_, value_type)| value_type.clone()),
-                                )
-                                .collect(),
+                            predicate_binders,
+                            parameter_types,
                             Some(predicate_owner),
                             None,
                         )

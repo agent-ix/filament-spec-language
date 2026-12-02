@@ -1436,7 +1436,7 @@ fn key(
         clocks,
         claim_clocks: Vec::new(),
         tail: crate::DigitalTail::Running,
-        monitor: Some(control.to_json()?),
+        monitor: Some(control.to_json()?.into()),
         accumulator: None,
         pending,
         corner: Some(crate::Corner {
@@ -3181,6 +3181,111 @@ pub(in crate::probability_certificate) fn replay(
     )
 }
 
+/// Decode the same complete-key transport while keeping the new control
+/// grammar local to this joint family. Older families use their original admission.
+#[implements("FR-920-AC-7", "FR-920-AC-9")]
+fn decode_key(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    super::decode_key_admitting(text, limits, |parts| {
+        use quire_canonical::Node;
+        if !matches!(parts[2].node(), Node::Null)
+            || !matches!(parts[3].node(), Node::Null)
+            || !matches!(parts[6].node(), Node::Null)
+        {
+            return Err(malformed("values"));
+        }
+        let Node::Array(model) = parts[4].node() else {
+            return Err(malformed("values"));
+        };
+        let model = model.collect::<Vec<_>>();
+        if model.len() != 2
+            || !matches!(
+                model[0].node(),
+                Node::String("filament.simulation.state-key/v1")
+            )
+            || !super::key::model_form(model[1])
+        {
+            return Err(malformed("values"));
+        }
+        let raw = quire_canonical::to_vec(&parts[5], quire_canonical::Limits::new(limits.bytes))
+            .map_err(|_| malformed("values"))?;
+        let control: WireControl<Value> =
+            serde_json::from_slice(&raw).map_err(|_| malformed("values"))?;
+        let endpoint = match control {
+            WireControl::Reset((tag, kind, _)) if tag == "delay-long-run" && kind == "reset" => {
+                false
+            }
+            WireControl::Stop((tag, kind, _, source, terminal))
+                if tag == "delay-long-run" && kind == "stop" && terminal == "lock" =>
+            {
+                decode_key(&source, limits)?;
+                false
+            }
+            WireControl::Endpoint((tag, kind, held, source, identity, interval, side))
+                if tag == "delay-long-run" && kind == "endpoint" =>
+            {
+                let source = decode_key(&source, limits)?;
+                let ProductAction::Identity(identity) =
+                    ProductAction::parse(&canonical(&identity, limits.bytes)?)
+                        .map_err(|_| malformed("values"))?
+                else {
+                    return Err(malformed("values"));
+                };
+                let natural = |value: String| {
+                    value
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|number| number.to_string() == value)
+                        .ok_or_else(|| malformed("values"))
+                };
+                let interval = ResetLongRunInterval {
+                    lower: natural(interval.lower)?,
+                    lower_closed: interval.lower_closed,
+                    upper: natural(interval.upper)?,
+                    upper_closed: interval.upper_closed,
+                };
+                let side = match side.as_str() {
+                    "lower" => ResetLongRunSide::Lower,
+                    "upper" => ResetLongRunSide::Upper,
+                    "point" => ResetLongRunSide::Point,
+                    _ => return Err(malformed("values")),
+                };
+                ResetLongRunControl::Endpoint {
+                    held,
+                    source,
+                    identity: Box::new(identity),
+                    interval,
+                    side,
+                }
+                .to_json()?;
+                true
+            }
+            _ => return Err(malformed("values")),
+        };
+        if !matches!(parts[7].node(), Node::Null) {
+            if !endpoint {
+                return Err(malformed("values"));
+            }
+            // The pending payload is compared byte-for-byte with the existing
+            // evaluator's drawn owner during independent reconstruction.
+            let Node::Array(pending) = parts[7].node() else {
+                return Err(malformed("values"));
+            };
+            let pending = pending.collect::<Vec<_>>();
+            if pending.len() != 3
+                || !matches!(pending[0].node(), Node::String("drawn"))
+                || !matches!(pending[1].node(), Node::Array(schedule) if schedule.len() == 3)
+                || !matches!(pending[2].node(), Node::Array(_))
+            {
+                return Err(malformed("values"));
+            }
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3208,7 +3313,8 @@ mod tests {
             monitor: Some(
                 ResetLongRunControl::Reset { held: false }
                     .to_json()
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
             ),
             accumulator: None,
             pending: None,
@@ -4060,109 +4166,4 @@ mod tests {
             Err(ProbabilityDocumentError::Accounting(_))
         ));
     }
-}
-
-/// Decode the same complete-key transport while keeping the new control
-/// grammar local to this joint family. Older families use their original admission.
-#[implements("FR-920-AC-7", "FR-920-AC-9")]
-fn decode_key(
-    text: &str,
-    limits: ProbabilityDocumentLimits,
-) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    super::decode_key_admitting(text, limits, |parts| {
-        use quire_canonical::Node;
-        if !matches!(parts[2].node(), Node::Null)
-            || !matches!(parts[3].node(), Node::Null)
-            || !matches!(parts[6].node(), Node::Null)
-        {
-            return Err(malformed("values"));
-        }
-        let Node::Array(model) = parts[4].node() else {
-            return Err(malformed("values"));
-        };
-        let model = model.collect::<Vec<_>>();
-        if model.len() != 2
-            || !matches!(
-                model[0].node(),
-                Node::String("filament.simulation.state-key/v1")
-            )
-            || !super::key::model_form(model[1])
-        {
-            return Err(malformed("values"));
-        }
-        let raw = quire_canonical::to_vec(&parts[5], quire_canonical::Limits::new(limits.bytes))
-            .map_err(|_| malformed("values"))?;
-        let control: WireControl<Value> =
-            serde_json::from_slice(&raw).map_err(|_| malformed("values"))?;
-        let endpoint = match control {
-            WireControl::Reset((tag, kind, _)) if tag == "delay-long-run" && kind == "reset" => {
-                false
-            }
-            WireControl::Stop((tag, kind, _, source, terminal))
-                if tag == "delay-long-run" && kind == "stop" && terminal == "lock" =>
-            {
-                decode_key(&source, limits)?;
-                false
-            }
-            WireControl::Endpoint((tag, kind, held, source, identity, interval, side))
-                if tag == "delay-long-run" && kind == "endpoint" =>
-            {
-                let source = decode_key(&source, limits)?;
-                let ProductAction::Identity(identity) =
-                    ProductAction::parse(&canonical(&identity, limits.bytes)?)
-                        .map_err(|_| malformed("values"))?
-                else {
-                    return Err(malformed("values"));
-                };
-                let natural = |value: String| {
-                    value
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|number| number.to_string() == value)
-                        .ok_or_else(|| malformed("values"))
-                };
-                let interval = ResetLongRunInterval {
-                    lower: natural(interval.lower)?,
-                    lower_closed: interval.lower_closed,
-                    upper: natural(interval.upper)?,
-                    upper_closed: interval.upper_closed,
-                };
-                let side = match side.as_str() {
-                    "lower" => ResetLongRunSide::Lower,
-                    "upper" => ResetLongRunSide::Upper,
-                    "point" => ResetLongRunSide::Point,
-                    _ => return Err(malformed("values")),
-                };
-                ResetLongRunControl::Endpoint {
-                    held,
-                    source,
-                    identity: Box::new(identity),
-                    interval,
-                    side,
-                }
-                .to_json()?;
-                true
-            }
-            _ => return Err(malformed("values")),
-        };
-        if !matches!(parts[7].node(), Node::Null) {
-            if !endpoint {
-                return Err(malformed("values"));
-            }
-            // The pending payload is compared byte-for-byte with the existing
-            // evaluator's drawn owner during independent reconstruction.
-            let Node::Array(pending) = parts[7].node() else {
-                return Err(malformed("values"));
-            };
-            let pending = pending.collect::<Vec<_>>();
-            if pending.len() != 3
-                || !matches!(pending[0].node(), Node::String("drawn"))
-                || !matches!(pending[1].node(), Node::Array(schedule) if schedule.len() == 3)
-                || !matches!(pending[2].node(), Node::Array(_))
-            {
-                return Err(malformed("values"));
-            }
-        }
-        Ok(())
-    })
 }

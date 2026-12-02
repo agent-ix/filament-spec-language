@@ -636,6 +636,7 @@ fn materialize_inner(
         UndefinedRead::Atom(atom) => (fsl_replay::UndefinedLocus::Atom(*atom), None),
         UndefinedRead::Predicate(role) => (
             fsl_replay::UndefinedLocus::ClaimPredicate(match role {
+                PredicateRole::Activation => return Err(ProbabilityWitnessError::Refused),
                 PredicateRole::From => fsl_replay::ClaimPredicate::From,
                 PredicateRole::Until => fsl_replay::ClaimPredicate::Until,
                 PredicateRole::Target => fsl_replay::ClaimPredicate::Target,

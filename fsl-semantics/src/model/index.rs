@@ -47,6 +47,7 @@
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
 )]
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
@@ -58,6 +59,7 @@ use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, ValueType};
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::walk::drop_owned;
 
 /// One interned declaration key. Index order is [`DeclarationKey`] order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -144,6 +146,24 @@ pub struct ModelIndex {
     type_fact_counts: BTreeMap<DeclarationKey, u64>,
     reference_models: Vec<Arc<ModelIndex>>,
     source_spellings: Arc<super::spelling::SourceSpellings>,
+}
+
+impl Drop for ModelIndex {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        // Selected models nest as deep as the packages do: release them from
+        // an explicit stack, not one native frame per level. A model another
+        // owner still holds is released without descending; its last owner
+        // does.
+        drop_owned(
+            std::mem::take(&mut self.reference_models),
+            |model, pending| {
+                if let Ok(mut model) = Arc::try_unwrap(model) {
+                    pending.append(&mut std::mem::take(&mut model.reference_models));
+                }
+            },
+        );
+    }
 }
 
 impl PartialEq for ModelIndex {
@@ -591,21 +611,24 @@ impl ModelIndex {
     /// The original object key of a reference in this view or a selected model.
     fn object_key(&self, identity: &EffectiveId) -> Option<&DeclarationKey> {
         let original = identity.original();
-        self.package
-            .records
-            .iter()
-            .find_map(|record| {
+        // This view first, then each selected model in order and, under it,
+        // that model's own selected models: a depth-first walk from a heap
+        // stack, since selected models nest as deep as the packages do.
+        let mut pending = vec![self];
+        while let Some(index) = pending.pop() {
+            let found = index.package.records.iter().find_map(|record| {
                 let DomainPackageRecord::ObjectType(object) = record else {
                     return None;
                 };
                 (object.key.package == original.package() && object.key.node == original.node())
                     .then_some(&object.key)
-            })
-            .or_else(|| {
-                self.reference_models
-                    .iter()
-                    .find_map(|model| model.object_key(identity))
-            })
+            });
+            if found.is_some() {
+                return found;
+            }
+            pending.extend(index.reference_models.iter().rev().map(AsRef::as_ref));
+        }
+        None
     }
 
     /// All declared field redefinition links followed by an effect test,
@@ -1767,5 +1790,116 @@ mod tests {
             }
         }
         assert!(checked > 500, "{checked} cases compared");
+    }
+
+    /// The old recursive body of [`ModelIndex::object_key`].
+    fn object_key_recursive<'a>(
+        index: &'a ModelIndex,
+        identity: &EffectiveId,
+    ) -> Option<&'a DeclarationKey> {
+        let original = identity.original();
+        index
+            .package
+            .records
+            .iter()
+            .find_map(|record| {
+                let DomainPackageRecord::ObjectType(object) = record else {
+                    return None;
+                };
+                (object.key.package == original.package() && object.key.node == original.node())
+                    .then_some(&object.key)
+            })
+            .or_else(|| {
+                index
+                    .reference_models
+                    .iter()
+                    .find_map(|model| object_key_recursive(model, identity))
+            })
+    }
+
+    fn identity(node: &str) -> EffectiveId {
+        crate::model::key::effective_id_of(None, &key(node))
+    }
+
+    /// FR-356-AC-11: `object_key` finds the key the recursive body found,
+    /// in this view first, then the selected models depth first in order,
+    /// when several models declare the same object.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_object_key_matches_recursive() {
+        // The same node name declared by distinct package refs cannot be
+        // told apart by the lookup, so the shapes differ in which models
+        // declare which of "A".."D"; the lookup returns the first record.
+        let declaring = |names: &[&str]| {
+            let types: Vec<(&str, &[&str])> = names.iter().map(|name| (*name, &[][..])).collect();
+            ModelIndex::build(package(&types))
+        };
+        let leaf = |names: &[&str]| Arc::new(declaring(names));
+        let inner = |names: &[&str], below: Vec<Arc<ModelIndex>>| {
+            Arc::new(declaring(names).with_reference_models(below))
+        };
+        let shapes = [
+            declaring(&[]),
+            declaring(&["A"]).with_reference_models(vec![leaf(&["B"])]),
+            declaring(&[])
+                .with_reference_models(vec![inner(&["C"], vec![leaf(&["D"])]), leaf(&["B", "D"])]),
+            declaring(&["D"]).with_reference_models(vec![
+                inner(&[], vec![inner(&[], vec![leaf(&["A"])])]),
+                leaf(&["A"]),
+            ]),
+        ];
+        let mut found = 0;
+        for index in &shapes {
+            for node in ["A", "B", "C", "D", "Z"] {
+                let identity = identity(node);
+                let walked = index.object_key(&identity);
+                assert_eq!(walked, object_key_recursive(index, &identity), "{node}");
+                found += usize::from(walked.is_some());
+            }
+        }
+        assert!(found > 5, "{found} lookups found a key");
+    }
+
+    /// A chain of `depth` models, each selecting the one below it, the
+    /// deepest declaring `deepest`.
+    fn chain(depth: usize, deepest: &[(&str, &[&str])]) -> ModelIndex {
+        let mut index = ModelIndex::build(package(deepest));
+        for _ in 0..depth {
+            index = ModelIndex::build(package(&[])).with_reference_models(vec![Arc::new(index)]);
+        }
+        index
+    }
+
+    /// FR-356-AC-11: `object_key` reaches a model 100,000 selections down on
+    /// a 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_object_key_deep() {
+        const DEPTH: usize = 100_000;
+        crate::small_stack::on_small_stack(|| {
+            let index = chain(DEPTH, &[("T", &[])]);
+            assert_eq!(index.object_key(&identity("T")), Some(&key("T")));
+            assert_eq!(index.object_key(&identity("U")), None);
+        });
+    }
+
+    /// FR-356-AC-8: a model 1,000,000 selections deep drops on a 512 KiB
+    /// stack, and a model another owner still holds is not released early.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_model_index() {
+        crate::small_stack::on_small_stack(|| {
+            let shared = Arc::new(chain(1_000, &[("S", &[])]));
+            let mut index =
+                ModelIndex::build(package(&[])).with_reference_models(vec![shared.clone()]);
+            for _ in 0..1_000_000 {
+                index =
+                    ModelIndex::build(package(&[])).with_reference_models(vec![Arc::new(index)]);
+            }
+            drop(index);
+            // The still-held link survives the drop of the chain above it.
+            assert_eq!(Arc::strong_count(&shared), 1);
+            assert_eq!(shared.object_key(&identity("S")), Some(&key("S")));
+        });
     }
 }

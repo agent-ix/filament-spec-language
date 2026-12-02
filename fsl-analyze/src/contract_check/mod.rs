@@ -91,9 +91,9 @@ pub enum ContractOutcome {
 pub enum ContractRefusal {
     /// The form or an element it reads lies outside what the arm decides.
     Unsupported(ContractForm, ContractCheckUnsupported),
-    /// A state the counterexample records lists the populations of a second
-    /// model, which the record does not carry (FSpec FR-485-AC-20): the
-    /// context model's name, then the other model's.
+    /// The item reads the populations of another model, which the record does
+    /// not carry (FSpec FR-485-AC-20): one cause whose models are the
+    /// context model's name, then each other model's.
     CrossModelState(ContractForm, Vec<String>),
     /// The subject's model system does not admit.
     Admission,
@@ -291,16 +291,16 @@ pub(crate) enum ReceivedContract {
     ReplayRefused,
 }
 
-/// Read `received`, a counterexample a provider returned for `request`'s
-/// claim, by replaying it over the item's own subject (FSpec FR-485
-/// "Replay"; FR-968 "Verdicts").
+/// Read `received`, the `contract-counterexample` document a provider
+/// returned for `request`'s claim, by replaying it from its state records
+/// over the item's own subject (FSpec FR-485 "Replay"; FR-968 "Verdicts").
 ///
 /// # Errors
 ///
 /// [`ContractRefusal`] when the item settles without a replay.
 pub(crate) fn read_received(
     request: ContractRequest<'_>,
-    received: &ContractCounterexample,
+    received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> Result<ReceivedContract, ContractRefusal> {
     let form = request.claim.form();
     if let Some(reason) = request.claim.refusal() {
@@ -341,18 +341,18 @@ pub(crate) fn read_received(
         Ok(target) => target,
         Err(reason) => return Err(ContractRefusal::Unsupported(form, reason)),
     };
-    let read = target.read(received).map_err(ContractRefusal::Fault)?;
+    let read = target
+        .read_document(received)
+        .map_err(ContractRefusal::Fault)?;
     Ok(match read {
-        fsl_replay::contract_check::ReadCounterexample::Reproduced(reproduced) => {
+        fsl_replay::contract_check::ReadDocument::Reproduced(reproduced) => {
             let wire = target.wire(reproduced.counterexample());
             ReceivedContract::Reproduced(reproduced, Box::new(wire))
         }
-        fsl_replay::contract_check::ReadCounterexample::NotReproduced => {
+        fsl_replay::contract_check::ReadDocument::NotReproduced(_) => {
             ReceivedContract::NotReproduced
         }
-        fsl_replay::contract_check::ReadCounterexample::ReplayRefused => {
-            ReceivedContract::ReplayRefused
-        }
+        fsl_replay::contract_check::ReadDocument::ReplayRefused => ReceivedContract::ReplayRefused,
     })
 }
 
@@ -496,7 +496,8 @@ pub(crate) enum ContractReport {
     Found(ContractOutcome),
     /// An arm `unsupported` outcome.
     Unsupported(ContractForm, ContractCheckUnsupported),
-    /// An arm `unsupported` outcome: a state spans two models.
+    /// An arm `unsupported` outcome: the item reads other models; the
+    /// context model's name, then each other model's.
     CrossModelState(ContractForm, Vec<String>),
 }
 
@@ -722,7 +723,7 @@ pub(crate) fn settle(
             TerminalRecord::inconclusive(
                 index,
                 backend,
-                fsl_replay::contract_check::ReadCounterexample::NotReproduced
+                fsl_replay::contract_check::ReadDocument::NotReproduced(None)
                     .inconclusive_cause()
                     .unwrap_or(InconclusiveCause::MappingUndetermined),
             ),

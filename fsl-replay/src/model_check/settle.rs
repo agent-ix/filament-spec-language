@@ -50,7 +50,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
-    activates_on_each, live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
+    live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
     PackageProtocolProgram, ProtocolRefusal, ProtocolTransition, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::{ExpansionStop, SubjectTransition};
@@ -490,6 +490,7 @@ pub fn settle_model_check_over_stutter_closure(
 ///
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
 #[implements("FR-226-AC-13")]
+#[implements("FR-1048-AC-5")]
 pub fn settle_protocol_check(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
@@ -584,14 +585,10 @@ pub fn settle_protocol_check(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let on_each = certificate
-        .subject
-        .model
-        .simulation
-        .input
-        .evaluator
-        .protocol(&certificate.subject.protocol)
-        .is_some_and(activates_on_each);
+    let input = &certificate.subject.model.simulation.input;
+    let on_each = input
+        .protocol_definition(&certificate.subject.protocol)
+        .is_some_and(|definition| input.protocol_activates_on_each(&definition));
     record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
@@ -808,6 +805,10 @@ fn settle<T: SubjectTransition>(
                 ..
             }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
             Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::FamilyIncomplete(cause),
+                ..
+            }) => Row::stopped_run(IncompleteCause::FamilySemanticIncomplete(cause), None),
+            Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
             }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
@@ -993,6 +994,7 @@ impl Row {
     /// an `Incomplete` row naming the limit when a limit or cancellation
     /// stops it; a refused check settles `NoInstance` or `NoInitialState`,
     /// and `failed` otherwise.
+    #[implements("FR-090-AC-27")]
     pub(super) fn of_check(
         check: Result<TemporalCertificateCheck, ClosureRefusal>,
         accepted: impl FnOnce() -> Self,
@@ -1015,8 +1017,12 @@ impl Row {
                     | IncompleteCause::RouteUnavailableRegionMdp
                     | IncompleteCause::PrecisionBudget { .. }
                     | IncompleteCause::IdleTailUndecided(_) => None,
+                    IncompleteCause::FamilySemanticIncomplete(_) => None,
                 };
                 Self::incomplete(cause, limit_reached)
+            }
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
+                Self::incomplete(IncompleteCause::FamilySemanticIncomplete(cause), None)
             }
             Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
                 Self::inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
@@ -1116,4 +1122,37 @@ pub fn checked_subject<'a>(
         limits: subject_run_limits(simulation),
         proof_bounds,
     })
+}
+
+#[cfg(test)]
+mod family_incomplete_settlement_tests {
+    use super::Row;
+    use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
+    use crate::TemporalCertificateCheck;
+    use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn temporal_settlement_preserves_family_cause_without_a_meter_limit() {
+        let cause = SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            occurrence_index: Some(2),
+        };
+        let row = Row::of_check(
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
+            || panic!("an incomplete certificate is not accepted"),
+        );
+
+        assert_eq!(row.basis, SettlementBasis::Unavailable);
+        assert_eq!(row.limit_reached, None);
+        assert!(matches!(
+            row.value,
+            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
+                if actual == cause
+        ));
+    }
 }

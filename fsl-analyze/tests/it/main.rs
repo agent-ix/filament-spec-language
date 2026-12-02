@@ -54,6 +54,7 @@ mod manifest_registry;
 mod model_settle_support;
 mod model_world;
 mod observation_mapping;
+mod package_dense_timed_clauses;
 mod package_enum;
 mod package_generated_contract_isolation;
 mod package_loop_invariant;
@@ -86,6 +87,9 @@ mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
 mod shared_wire_conformance;
+mod stack_safe_recording;
+mod stack_safe_statistical;
+mod stack_safe_support;
 #[path = "../support/state_space_catalogue.rs"]
 mod state_space_catalogue;
 mod state_space_oracle;

@@ -1365,7 +1365,8 @@ fn an_unreached_strict_boundary_is_not_a_flow_to_lock() {
         monitor: Some(
             fsl_replay::ResetLongRunControl::StopLock { held: true, source }
                 .to_json()
-                .expect("control"),
+                .expect("control")
+                .into(),
         ),
         accumulator: None,
         pending: None,

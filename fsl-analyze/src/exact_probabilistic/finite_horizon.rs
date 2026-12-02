@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Identifier, Integer, Rational, Value};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::Zero as _;
@@ -513,6 +513,222 @@ fn policy_failure(error: UnboundedError) -> FhError {
         | UnboundedError::MissingReward
         | UnboundedError::ZeroWeightComponent => FhError::Cycle,
     }
+}
+
+/// Build FR-196's reset process from a timed prefix graph. A state with no
+/// positive-probability path to activation resets directly to the initial
+/// state; every waiting end-component state receives the additional Reset
+/// action. Activating states remain terminal copies, whose values are supplied
+/// by the independently solved post-activation products.
+#[implements("FR-196-AC-16", "FR-204-AC-39")]
+pub(crate) fn build_reset_process(
+    prefix: &ProbProduct,
+    active: &[(ProbStateId, Rational)],
+) -> Result<Option<(ProbProduct, Vec<Option<Rational>>)>, FhError> {
+    let count = prefix.states.len();
+    let Some((_, _, initial_id)) = prefix.initial.first() else {
+        return Err(FhError::InvalidState);
+    };
+    let active_ids = active
+        .iter()
+        .map(|(state, _)| state.index())
+        .collect::<BTreeSet<_>>();
+    if active_ids.iter().any(|state| *state >= count) {
+        return Err(FhError::InvalidState);
+    }
+    let mut reaches_activation = vec![false; count];
+    let mut reverse = vec![Vec::new(); count];
+    for edge in &prefix.edges {
+        if edge.probability > rational_zero() {
+            reverse
+                .get_mut(edge.to.index())
+                .ok_or(FhError::InvalidState)?
+                .push(edge.from.index());
+        }
+    }
+    let mut pending = active_ids.iter().copied().collect::<VecDeque<_>>();
+    for state in &active_ids {
+        *reaches_activation
+            .get_mut(*state)
+            .ok_or(FhError::InvalidState)? = true;
+    }
+    while let Some(state) = pending.pop_front() {
+        for predecessor in reverse.get(state).ok_or(FhError::InvalidState)? {
+            let reached = reaches_activation
+                .get_mut(*predecessor)
+                .ok_or(FhError::InvalidState)?;
+            if !*reached {
+                *reached = true;
+                pending.push_back(*predecessor);
+            }
+        }
+    }
+    if !reaches_activation
+        .get(initial_id.index())
+        .copied()
+        .ok_or(FhError::InvalidState)?
+    {
+        return Ok(None);
+    }
+
+    let mut product = prefix.clone();
+    let mut reset_at = BTreeSet::new();
+    for (state, reaches) in reaches_activation.iter().copied().enumerate() {
+        if !active_ids.contains(&state) && !reaches {
+            reset_at.insert(state);
+        }
+    }
+    let mut by_state = vec![Vec::new(); count];
+    for edge in &product.edges {
+        if !reset_at.contains(&edge.from.index()) {
+            by_state
+                .get_mut(edge.from.index())
+                .ok_or(FhError::InvalidState)?
+                .push(edge.clone());
+        }
+    }
+    for state in &reset_at {
+        by_state
+            .get_mut(*state)
+            .ok_or(FhError::InvalidState)?
+            .push(ProbEdge {
+                from: ProbStateId(*state),
+                choice: ProductAction::Reset,
+                action: None,
+                draw: None,
+                to: *initial_id,
+                probability: rational_one(),
+                elapsed: rational_zero(),
+                rewards: Vec::new(),
+            });
+    }
+    product.edges = by_state.into_iter().flatten().collect();
+    let waiting = (0..count)
+        .filter(|state| !active_ids.contains(state))
+        .collect::<BTreeSet<_>>();
+    let graph = Graph::new(&product).map_err(policy_failure)?;
+    let components =
+        super::unbounded::maximal_end_components_from(&graph, waiting).map_err(policy_failure)?;
+    for component in components {
+        for state in component {
+            if reset_at.contains(&state) {
+                continue;
+            }
+            by_state = vec![Vec::new(); count];
+            for edge in &product.edges {
+                by_state
+                    .get_mut(edge.from.index())
+                    .ok_or(FhError::InvalidState)?
+                    .push(edge.clone());
+            }
+            by_state
+                .get_mut(state)
+                .ok_or(FhError::InvalidState)?
+                .push(ProbEdge {
+                    from: ProbStateId(state),
+                    choice: ProductAction::Reset,
+                    action: None,
+                    draw: None,
+                    to: *initial_id,
+                    probability: rational_one(),
+                    elapsed: rational_zero(),
+                    rewards: Vec::new(),
+                });
+            product.edges = by_state.into_iter().flatten().collect();
+            reset_at.insert(state);
+        }
+    }
+    product.kind = ProductKind::Mdp;
+    let mut terminal = vec![None; count];
+    for (state, value) in active {
+        let slot = terminal
+            .get_mut(state.index())
+            .ok_or(FhError::InvalidState)?;
+        if slot.replace(value.clone()).is_some() {
+            return Err(FhError::InvalidState);
+        }
+    }
+    Ok(Some((product, terminal)))
+}
+
+/// Optimize FR-196's reset process by one proper expected-reward policy.
+/// Every edge entering an activation state pays that state's independently
+/// checked post-window value. Maximization is reduced to minimizing the
+/// complementary payoff, preserving one shared waiting policy.
+#[implements("FR-196-AC-16", "FR-204-AC-39")]
+pub(crate) fn decide_reset_process(
+    product: &ProbProduct,
+    terminal: &[Option<Rational>],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
+    if terminal.len() != product.states.len() {
+        return Err(UnboundedError::InvalidState);
+    }
+    let mut scale = BigInt::from(1_u8);
+    for value in terminal.iter().flatten() {
+        if value < &rational_zero() || value > &rational_one() {
+            return Err(UnboundedError::InvalidState);
+        }
+        scale = scale.lcm(value.denominator().as_big());
+        if scale.bits() > limits.max_rational_bits {
+            return Err(UnboundedError::MaxRationalBits);
+        }
+    }
+    let reward_name =
+        Identifier::new("qsl3680_reset_payoff").map_err(|_| UnboundedError::MissingReward)?;
+    let target = terminal.iter().map(Option::is_some).collect::<Vec<_>>();
+    let mut reward_product = product.clone();
+    for edge in &mut reward_product.edges {
+        let payoff = terminal
+            .get(edge.to.index())
+            .and_then(Option::as_ref)
+            .map(|value| {
+                let scaled = value.numerator().as_big() * (&scale / value.denominator().as_big());
+                if objective == UnboundedObjective::Max {
+                    &scale - scaled
+                } else {
+                    scaled
+                }
+            })
+            .unwrap_or_else(|| BigInt::from(0_u8));
+        edge.rewards.retain(|(name, _)| name != &reward_name);
+        edge.rewards.push((
+            reward_name.clone(),
+            Value::Integer(Integer::from_big(payoff)),
+        ));
+    }
+    let solved = super::decide_expected_reward(
+        &reward_product,
+        &target,
+        reward_name.as_str(),
+        UnboundedObjective::Min,
+        limits,
+        cancel,
+    )?;
+    let denominator = Integer::from_big(scale);
+    let values = solved
+        .values
+        .iter()
+        .enumerate()
+        .map(|(index, result)| {
+            if let Some(Some(post)) = terminal.get(index) {
+                return Ok(post.clone());
+            }
+            let super::ExtRational::Finite(reward) = result else {
+                return Err(UnboundedError::InvalidState);
+            };
+            let scaled = reward
+                .div(&Rational::from_integer(denominator.clone()))
+                .ok_or(UnboundedError::InvalidState)?;
+            Ok(match objective {
+                UnboundedObjective::Min => scaled,
+                UnboundedObjective::Max => rational_one().sub(&scaled),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((values, solved.policy))
 }
 
 /// Decide the graph in which every end component is one state, by policy
@@ -1701,7 +1917,8 @@ fn action_equal(left: &ProductAction, right: &ProductAction) -> bool {
     match (left, right) {
         (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
         (ProductAction::PostState(left), ProductAction::PostState(right)) => left == right,
-        (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        (ProductAction::Reset, ProductAction::Reset)
+        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
         | (ProductAction::UnitDelay, ProductAction::UnitDelay)
         | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
         | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)
@@ -1843,6 +2060,7 @@ mod tests {
     fn product() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -1885,6 +2103,7 @@ mod tests {
     fn scheduler_product() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -1930,6 +2149,7 @@ mod tests {
     fn zero_time_mec_collapses_to_the_objectives_best_exit() {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -2011,6 +2231,7 @@ mod tests {
     fn zero_time_mec_policy_takes_the_canonical_shortest_path_to_its_exit() {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -2224,6 +2445,7 @@ mod tests {
     fn leaky_cycle_beside_an_end_component() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,

@@ -24,6 +24,10 @@ pub(in crate::probability_certificate) use instances::{
     on_each_outcome, on_each_outcome_with_work_scope,
     replay_on_each_undefined_witness_with_work_scope,
 };
+pub use instances::{
+    write_on_each_window_document, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
+    OnEachWindowResetPolicy, OnEachWindowRoot,
+};
 pub use instances::{OnEachInstances, OnEachOutcome};
 pub(super) mod general_long_run;
 mod key;
@@ -71,12 +75,12 @@ pub use long_run::{
 pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use crate::timed::clock_constraints;
-pub use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
+pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
-    replay_mean_subsystem, replay_timed_witness, replay_window_subsystem,
+    replay_mean_subsystem, replay_timed_witness, replay_window_subsystem, replay_window_undefined,
 };
 mod unit;
 mod value_bounds;
@@ -1058,6 +1062,7 @@ enum ProfileDispatch {
     BoundedFair,
     FairMdp,
     OnEach,
+    OnEachWindow,
 }
 
 #[implements("FR-920-AC-12", "FR-921-AC-33")]
@@ -1124,6 +1129,9 @@ fn profile_dispatch(
                 }
             }
             Some(quire_canonical::Node::String(instances::PROFILE)) => ProfileDispatch::OnEach,
+            Some(quire_canonical::Node::String(instances::WINDOW_PROFILE)) => {
+                ProfileDispatch::OnEachWindow
+            }
             Some(quire_canonical::Node::String(CYCLIC_MDP_PROFILE | CYCLIC_MDP_STATE_PROFILE)) => {
                 ProfileDispatch::CyclicMdp
             }
@@ -2639,6 +2647,12 @@ fn check_document_bytes(
             return instances::check(system, claims, item, bytes, limits, cancel, work)
                 .or_else(document_admission_error);
         }
+        ProfileDispatch::OnEachWindow => {
+            return instances::check_timed_windows(
+                system, claims, item, bytes, limits, cancel, work,
+            )
+            .or_else(document_admission_error);
+        }
         ProfileDispatch::LongRun => {
             return long_run::check(system, claims, item, bytes, limits, cancel, work);
         }
@@ -3523,6 +3537,9 @@ pub(super) fn certificate_identity(
     }
     if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::OnEach {
         return instances::identity(bytes, limits, cancel);
+    }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::OnEachWindow {
+        return instances::timed_window_identity(bytes, limits, cancel);
     }
     if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::LongRun {
         return long_run::certificate_identity(bytes, limits, cancel);

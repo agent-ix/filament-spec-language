@@ -488,6 +488,7 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
 #[trace("FR-531-AC-41", "TC-3133", "FSpec-FR-322-AC-510")]
 #[trace("TC-738", "FR-264-AC-8")]
 #[test]
+#[ignore = "QSL-2809: make explicit-limit-qualification runs the large 100,000-step wire/native qualification explicitly"]
 fn two_100000_step_families_measure_complete_wire_and_native_work() {
     let _heavy = crate::heavy_test::heavy_test();
     on_small_stack(100_000, true);

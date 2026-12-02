@@ -103,10 +103,10 @@ use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    activates_on_each, check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    Capacities, DataRace, MemoryModel, PackageProtocolProgram, ProtocolFairnessError,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
-    UnboundCapacity, WeakAccessShape,
+    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
+    DataRace, MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory, UnboundCapacity,
+    WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
@@ -284,6 +284,10 @@ pub enum ModelCheckRefusal {
     /// authored population bound exceeded (FR-380).
     #[error("a `holds` evaluation was refused: {0:?}")]
     AtomRefused(ClauseOutcome),
+    /// A `holds` evaluation had a shared semantic incomplete cause; retain it
+    /// as an incomplete terminal cause rather than converting it to refusal.
+    #[error("a `holds` evaluation has a family semantic incomplete cause")]
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// A state the check reached cannot be observed, so its `holds` atoms
     /// have no reading (QSL-1039).
     #[error("a state cannot be observed: {0:?}")]
@@ -651,6 +655,7 @@ impl From<ProtocolFairnessError> for ModelCheckRefusal {
 pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomplete> {
     match stop {
         AtomStop::Incomplete(incomplete) => Err(incomplete),
+        AtomStop::FamilyIncomplete(cause) => Ok(ModelCheckRefusal::FamilyIncomplete(cause)),
         AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
         AtomStop::Fault(fault) => Ok(ModelCheckRefusal::Fault(fault)),
@@ -1296,6 +1301,7 @@ pub fn check_protocol_constrained(
 
 /// [`check_protocol_constrained`] storing its states on the item's allowance
 /// `retained`.
+#[implements("FR-1048-AC-5")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -1340,6 +1346,11 @@ pub(crate) fn check_protocol_retaining(
                 protocol: subject.protocol.clone(),
             })
         })?;
+    let on_each = subject
+        .model
+        .simulation
+        .input
+        .protocol_activates_on_each(&definition);
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1370,11 +1381,9 @@ pub(crate) fn check_protocol_retaining(
             .map_err(not_simulated)?;
     }
     let live_instances = live_instance_bound(request.max_live_instances);
-    let instance_bound = source_protocol
-        .is_some_and(activates_on_each)
-        .then_some(InstanceBound {
-            value: live_instances,
-        });
+    let instance_bound = on_each.then_some(InstanceBound {
+        value: live_instances,
+    });
     let (instances, root_cancelled) = if certified {
         let instances = request.item.instances_for(
             &subject.model,
@@ -1538,7 +1547,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
 /// `ProtocolSystem<Tso>` bounded by `max_store_buffer` with flush fairness,
 /// or `ProtocolSystem<Ra>` bounded by `max_messages` with visibility fairness
 /// in its fairness set (FR-228).
-#[implements("FR-212-AC-1")]
+#[implements("FR-212-AC-1", "FR-1048-AC-5")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -1565,6 +1574,11 @@ fn check_protocol_liveness(
                 protocol: subject.protocol.clone(),
             })
         })?;
+    let on_each = subject
+        .model
+        .simulation
+        .input
+        .protocol_activates_on_each(&definition);
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1600,11 +1614,9 @@ fn check_protocol_liveness(
         request.max_messages,
     );
     let live_instances = live_instance_bound(request.max_live_instances);
-    let instance_bound = source_protocol
-        .is_some_and(activates_on_each)
-        .then_some(InstanceBound {
-            value: live_instances,
-        });
+    let instance_bound = on_each.then_some(InstanceBound {
+        value: live_instances,
+    });
     let channel_bound = request
         .max_messages
         .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
@@ -3506,7 +3518,7 @@ where
                         return Err(fault("loop-proof-failure-names-requested-repeat").into());
                     }
                     use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
-                    let failure = match violation.failure {
+                    let failure = match &violation.failure {
                         Failure::InvariantFalse => fsl_replay::LoopProofFailure::InvariantFalse,
                         Failure::Undefined => fsl_replay::LoopProofFailure::Undefined,
                         Failure::VariantDidNotDecrease => {
@@ -3519,6 +3531,13 @@ where
                             return Err(
                                 Finish::Undecided(UndecidedCause::UndecidedSuccessor).into()
                             );
+                        }
+                        Failure::FamilyIncomplete(cause) => {
+                            return Err(Finish::Stopped(
+                                IncompleteCause::FamilySemanticIncomplete(cause.clone()),
+                                None,
+                            )
+                            .into());
                         }
                         Failure::EvaluationRefused => {
                             return Err(fault("a-checked-loop-proof-body-does-not-refuse").into());
@@ -4111,6 +4130,13 @@ where
                             0,
                         ));
                     }
+                    Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                        return Err(Finish::Stopped(
+                            IncompleteCause::FamilySemanticIncomplete(cause),
+                            None,
+                        )
+                        .into());
+                    }
                     Err(stop) => return Err(self.expansion_stop(stop)),
                 }
             }
@@ -4587,6 +4613,13 @@ where
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     0,
                 ))
+            }
+            Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                return Err(Finish::Stopped(
+                    IncompleteCause::FamilySemanticIncomplete(cause),
+                    None,
+                )
+                .into());
             }
             Err(stop) => return Err(self.expansion_stop(stop)),
         };

@@ -220,7 +220,8 @@ fn write_run(directory: &Path, complete_refunds: bool, add_contradictory_refund:
         "call": {"function": "recovered", "snapshot": "snapshot.json", "arguments": [
             {"parameter": "order", "value": {"type": "reference",
                 "universe": {"package": PACKAGE, "path": ["model", "object_type", ORDER], "ordinal": 0},
-                "object_type": {"package": PACKAGE, "path": ["model", "object_type", ORDER], "ordinal": 0},
+                "object_type": {"owner_effective_type": null,
+                    "original": {"package": PACKAGE, "node": ORDER}},
                 "identity": "6f31"}},
             {"parameter": "reservations", "value": {"population": RESERVATIONS}},
             {"parameter": "refunds", "value": {"population": REFUNDS}},

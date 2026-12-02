@@ -189,6 +189,7 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
+#[implements("FR-621-AC-25")]
 fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     if read.digital {
         return run_digital(read, cancel);
@@ -316,7 +317,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     "FR-852-AC-28",
     "FR-852-AC-29",
     "FR-852-AC-30",
-    "FR-852-AC-31"
+    "FR-852-AC-31",
+    "FR-621-AC-25"
 )]
 fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Some(model) = read
@@ -575,6 +577,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             } else {
                 TerminalValue::Refuted
             },
+            state_constraint: read.form.reductions.constraint.is_some(),
             label: if held {
                 fsl_replay::ResultLabel::Proved
             } else {
@@ -1231,6 +1234,7 @@ fn no_timed_graph_decision(
             .max_depth
             .and_then(|depth| u64::try_from(depth).ok()),
         seed: read.form.seed.unwrap_or_default(),
+        state_constraint: read.form.reductions.constraint.is_some(),
     };
     undecided(cause, &method, read.form.witness_samples.unwrap_or(1))
 }
@@ -1250,7 +1254,8 @@ fn no_timed_graph_decision(
     "FR-852-AC-26",
     "FR-852-AC-27",
     "FR-852-AC-32",
-    "FR-852-AC-34"
+    "FR-852-AC-34",
+    "FR-621-AC-25"
 )]
 fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Some(model) = read
@@ -1417,6 +1422,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             } else {
                 TerminalValue::Refuted
             },
+            state_constraint: read.form.reductions.constraint.is_some(),
             label: if held {
                 fsl_replay::ResultLabel::Proved
             } else {
@@ -1868,7 +1874,7 @@ fn replay_instance(
         backend: en1::BACKEND_ID.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
         accounting_limits: read.limits.accounting,
-        stage_limits: std::collections::BTreeMap::new(),
+        stage_limits: read.limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),

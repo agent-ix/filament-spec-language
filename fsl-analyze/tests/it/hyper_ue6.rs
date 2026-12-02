@@ -92,6 +92,7 @@ fn single_in(
             limits,
             max_depth: None,
             seed: 0,
+            state_constraint: false,
         },
         &Cancel::new(),
     )

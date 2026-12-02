@@ -14,6 +14,235 @@ use crate::counter::{document, package_with_clauses, subject, Documents, CONTRAC
 const DIRECT_DENSE: &str =
     "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n";
 
+/// FR-230-AC-63's model-union clock carrier, with `p.Armed` as a clock place.
+fn phase_clock_document() -> Vec<u8> {
+    use fsl_semantics::model::intake::meaning;
+    use serde_json::{json, Value};
+
+    let phase = crate::timed_world::ident("Phase");
+    let variant = |name: &str, payload: bool| {
+        let identity = crate::timed_world::ident(&format!("variant/Phase-{name}"));
+        let mut value = json!({
+            "identity": identity,
+            "name": name,
+            "origin": {"source": {"sourceIdentity": crate::timed_world::ident("spec"),
+                "path": "phase.fspec", "startLine": 1, "startColumn": 1}},
+        });
+        if payload {
+            value["payloadType"] = json!("ix://filament/native/Clock");
+        }
+        value
+    };
+    let mut document: Value =
+        serde_json::from_slice(&crate::timed_world::document(&[], &[("arm", &["p"])]))
+            .expect("domain document");
+    let value_type = document["constructs"]
+        .as_array_mut()
+        .expect("constructs")
+        .iter_mut()
+        .find(|construct| construct["kind"]["name"] == "value_type")
+        .expect("value type construct");
+    value_type["kind"]["name"] = json!("variant_type");
+    value_type["construct"]["shape"] = json!("enumeration");
+    value_type["construct"]["members"] = json!({"variants": "required"});
+    value_type["construct"]["meaning"] = json!(meaning::VARIANT_TYPE);
+    document["types"][0] = crate::timed_world::wire_type(
+        &phase,
+        "variant_type",
+        json!({"variants": [variant("Armed", true), variant("Idle", false)]}),
+    );
+    let call_fields = document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields");
+    call_fields
+        .iter_mut()
+        .find(|field| field["name"] == "phase")
+        .expect("legacy phase field")["typeRef"] = json!("ix://filament/native/Integer");
+    call_fields.push(crate::timed_world::wire_field("p", &phase));
+    document.to_string().into_bytes()
+}
+
+/// The package route joins a guarded union clock through its admitted model
+/// union row, preserving its identity, predicate presence and reset value.
+#[trace("TC-2958", "FR-940-AC-29", "FR-230-AC-63")]
+#[test]
+fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
+    use filament_exact::{Integer, Rational};
+    use fsl_eval::simulation::model::TimedSystem;
+    use serde_json::json;
+
+    let document = phase_clock_document();
+    let clauses = format!(
+        "{DIRECT_DENSE}pre Armed using v on M::Call::arm {{ \
+         present(self.p.Armed) and value(self.p.Armed) >= 1 ms }}\n\
+         post Reset using v on M::Call::arm {{ \
+         self.p = M::Phase::Armed(0 ms) }}\n"
+    );
+    let phase = crate::timed_world::ident("Phase");
+    for (case, should_enable) in [("Idle", false), ("Armed", true)] {
+        let initial_union = json!({"variant": {"type": phase, "case": case}});
+        let world = crate::timed_world::world_holding(
+            &document,
+            "",
+            &clauses,
+            &json!({"p": initial_union}),
+        );
+        let request = world.request();
+        let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
+            .expect("emit source checked package");
+        let admitted = fsl_package::admit_checked_package(
+            emission.package().bytes(),
+            request.packages,
+            V2ReadLimits::fixture(),
+        )
+        .expect("admit producer bytes");
+        let identities = emission
+            .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
+            .expect("identity rows include the model-union join");
+        let clock_union = emission
+            .selected_model_union_rows()
+            .iter()
+            .find(|row| {
+                row.cases.iter().any(|case| {
+                    matches!(
+                        &case.payload,
+                        filament_contract_model::SelectedModelUnionPayload::Clock {
+                            payload_type
+                        } if payload_type.as_ref() == "ix://filament/native/Clock"
+                    )
+                })
+            })
+            .expect("the emitted identity table retains the union's Clock case");
+        let equality = emission
+            .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
+            .expect("equality witness");
+        let handoff = Handoff {
+            admitted,
+            identities,
+            equality,
+        };
+        let package = bare(&handoff);
+        let package_world = package
+            .world()
+            .expect("the admitted Clock union is reconstructed in the package type world");
+        assert!(
+            package_world
+                .types()
+                .composite(clock_union.type_handle.clone())
+                .is_some(),
+            "the model-union identity row reconstructs Phase"
+        );
+        let input = PackageModelInput::of(
+            &package,
+            request.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("dense union clock tables and clauses are admitted");
+        let source_system = world.system();
+        let mut package_request = request.clone();
+        package_request.input = input.input();
+        let package_system = ModelSystem::new(package_request).expect("package model system");
+        let source = TimedSystem::new(&source_system, "M").expect("source timed model");
+        let package = TimedSystem::new(&package_system, crate::timed_world::PACKAGE)
+            .expect("package timed model");
+
+        assert_eq!(source.model().clocks(), package.model().clocks());
+        assert_eq!(source.places().len(), 1);
+        assert_eq!(package.places().len(), 1);
+        assert_eq!(
+            source.clock_place_identity(0),
+            package.clock_place_identity(0),
+            "the package joins the same Armed clock-place identity"
+        );
+        let source_initial_states = source.initial();
+        let [source_initial] = source_initial_states.as_slice() else {
+            panic!("one source initial state")
+        };
+        let package_initial_states = package.initial();
+        let [package_initial] = package_initial_states.as_slice() else {
+            panic!("one package initial state")
+        };
+        assert_eq!(source_initial.clocks(), package_initial.clocks());
+        assert_eq!(
+            source
+                .system()
+                .state_key(
+                    source_initial.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("source state key"),
+            package
+                .system()
+                .state_key(
+                    package_initial.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("package state key"),
+            "the clock remains in timed state, not a Value::Clock payload"
+        );
+
+        let delay =
+            Rational::new(Integer::from(1_i64), Integer::from(1_i64)).expect("one millisecond");
+        let source_delayed = source
+            .delay(source_initial, &delay)
+            .expect("source delay check")
+            .expect("the clock remains in dense time");
+        let package_delayed = package
+            .delay(package_initial, &delay)
+            .expect("package delay check")
+            .expect("the clock remains in dense time");
+        assert_eq!(source_delayed.clocks(), package_delayed.clocks());
+        if should_enable {
+            assert_eq!(source_delayed.clocks().values(), &[delay.clone()]);
+        }
+
+        let arm = |timed: &TimedSystem<'_, '_>,
+                   state: &fsl_eval::simulation::model::TimedState,
+                   route: &str| {
+            timed
+                .steps(state)
+                .unwrap_or_else(|stop| panic!("{route} guarded operation expansion: {stop:?}"))
+                .into_iter()
+                .find(|(step, _)| step.operation().contains("Call/arm"))
+        };
+        let source_step = arm(&source, &source_delayed, "source");
+        let package_step = arm(&package, &package_delayed, "package");
+        assert_eq!(
+            source_step.is_some(),
+            should_enable,
+            "source guard for {case}"
+        );
+        assert_eq!(
+            package_step.is_some(),
+            should_enable,
+            "package guard for {case}"
+        );
+        if should_enable {
+            let (_, source_reset) = source_step.expect("Armed source guard is enabled");
+            let (_, package_reset) = package_step.expect("Armed package guard is enabled");
+            assert_eq!(source_reset.clocks(), package_reset.clocks());
+            assert!(source_reset.clocks().values()[0].is_zero());
+            assert_eq!(
+                source
+                    .system()
+                    .state_key(
+                        source_reset.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .expect("source reset state key"),
+                package
+                    .system()
+                    .state_key(
+                        package_reset.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .expect("package reset state key"),
+                "reset selects the same Armed place at exactly 0 ms"
+            );
+        }
+    }
+}
+
 mod mutation;
 
 /// Dense delay tables preserve the original clock identities and exact valuations.

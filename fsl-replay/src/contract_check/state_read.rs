@@ -7,6 +7,7 @@
 //! counterexample that holds one does not reproduce.
 
 use fsl_eval::simulation::model::{ObjectShape, PopulationShape, StateRecordShape};
+pub use fsl_eval::simulation::model::{ReadLink, ReadStateRecord};
 use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
@@ -40,18 +41,6 @@ pub enum StateRecordRefusal {
     OverMaximum,
     /// A link end is no object of the state.
     LinkEnd,
-}
-
-/// A state record read under the rules of FR-485-AC-19.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReadStateRecord {
-    /// The context object's fields: every entry before the members.
-    pub first_part: Vec<Json>,
-    /// The references of each population's objects with their records, in
-    /// population declaration order.
-    pub populations: Vec<Vec<(Json, Json)>>,
-    /// The `source` and `target` references of each relationship's links.
-    pub links: Vec<Vec<(Json, Json)>>,
 }
 
 fn bytes(value: &Json) -> Option<Vec<u8>> {
@@ -144,7 +133,7 @@ fn read_population(
     Ok(read)
 }
 
-fn read_links(name: &str, elements: &[Json]) -> Result<Vec<(Json, Json)>, StateRecordRefusal> {
+fn read_links(name: &str, elements: &[Json]) -> Result<Vec<ReadLink>, StateRecordRefusal> {
     elements
         .iter()
         .map(|link| {
@@ -166,7 +155,25 @@ fn read_links(name: &str, elements: &[Json]) -> Result<Vec<(Json, Json)>, StateR
                     .cloned()
                     .ok_or(StateRecordRefusal::LinkEnd)
             };
-            Ok((end("source")?, end("target")?))
+            // An ordered end's position is an FR-181 `integer`.
+            let position =
+                |label: &str| match fields.iter().find(|field| name_of(field) == Some(label)) {
+                    None => Ok(None),
+                    Some(field) => field
+                        .get("value")
+                        .filter(|value| value.get("type").and_then(Json::as_str) == Some("integer"))
+                        .and_then(|value| value.get("value"))
+                        .and_then(Json::as_str)
+                        .and_then(|text| text.parse::<u64>().ok().filter(|n| n.to_string() == text))
+                        .map(Some)
+                        .ok_or(StateRecordRefusal::MemberForm),
+                };
+            Ok(ReadLink {
+                source: end("source")?,
+                target: end("target")?,
+                source_position: position("source_position")?,
+                target_position: position("target_position")?,
+            })
         })
         .collect()
 }
@@ -224,7 +231,7 @@ pub fn read_state_record(
     if links
         .iter()
         .flatten()
-        .any(|(source, target)| !is_held(source) || !is_held(target))
+        .any(|link| !is_held(&link.source) || !is_held(&link.target))
     {
         return Err(StateRecordRefusal::LinkEnd);
     }
