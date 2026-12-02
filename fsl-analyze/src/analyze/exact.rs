@@ -5615,6 +5615,7 @@ fn schedule_failure(error: fsl_replay::ProductActionError) -> ProbabilityDocumen
     }
 }
 
+#[implements("FR-196-AC-16", "FR-202-AC-3")]
 fn canonical_action(
     system: &ModelSystem<'_>,
     product: &ProbProduct,

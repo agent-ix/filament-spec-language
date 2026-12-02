@@ -4,13 +4,14 @@
 use super::*;
 use crate::analyze::exact::candidate::{ranks, sort, CandidateBudget};
 use crate::exact_probabilistic::{
-    action_steps, policy_action, ProbEdge, ProbKey, ProbStateId, UnboundedError, UnboundedResult,
+    policy_action, ExactProbLimits, ProbEdge, ProbKey, ProbStateId, UnboundedError,
 };
-use filament_exact::{IntegerDecimalBudget, Reservation};
+use filament_exact::IntegerDecimalBudget;
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay::{
     GeneralLongRunDocument, LongRunPolicyChoice, LongRunPolicyRow, ProbabilityConditional,
 };
+use fsl_semantics::check::CheckedProbabilisticClaim;
 
 enum Failure {
     Unavailable,
@@ -59,6 +60,13 @@ fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentEr
         .map_err(|_| admission.refusal(ModelKeyError::Denied))
 }
 
+fn state(product: &ProbProduct, index: usize) -> Result<ProbStateId, ProbabilityDocumentError> {
+    product
+        .ids()
+        .nth(index)
+        .ok_or(ProbabilityDocumentError::Malformed)
+}
+
 /// A value-free native graph view. Complete source keys and actions retain
 /// their original history; only state indices change for the numerical owner.
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
@@ -90,7 +98,16 @@ fn project(
         states.push(row.clone());
         labels.push(source.labels[state.index()].clone());
     }
-    let mut edges = Vec::new();
+    let mut result = ProbProduct {
+        states,
+        kind: source.kind,
+        edges: Vec::new(),
+        initial: Vec::new(),
+        decided: Vec::new(),
+        labels,
+        fairness_operations: source.fairness_operations.clone(),
+        fairness: source.fairness.clone(),
+    };
     for edge in &source.edges {
         tick(candidate)?;
         let (Some(from), Some(to)) = (mapped[edge.from.index()], mapped[edge.to.index()]) else {
@@ -102,31 +119,16 @@ fn project(
                 + source.states[edge.to.index()].model.len().saturating_mul(3),
         )?;
         let mut copied = edge.clone();
-        copied.from = ProbStateId(from);
-        copied.to = ProbStateId(to);
-        edges.push(copied);
+        copied.from = state(&result, from)?;
+        copied.to = state(&result, to)?;
+        result.edges.push(copied);
     }
-    let decided = source
-        .decided
-        .iter()
-        .filter_map(|(state, value)| {
-            mapped[state.index()].map(|state| (ProbStateId(state), value.clone()))
-        })
-        .collect();
-    Ok((
-        ProbProduct {
-            states,
-            kind: source.kind,
-            edges,
-            initial: Vec::new(),
-            decided,
-            labels,
-            fairness_operations: source.fairness_operations.clone(),
-            fairness: source.fairness.clone(),
-        },
-        original,
-        mapped,
-    ))
+    for (old, value) in &source.decided {
+        if let Some(index) = mapped[old.index()] {
+            result.decided.push((state(&result, index)?, *value));
+        }
+    }
+    Ok((result, original, mapped))
 }
 
 #[implements("FR-196-AC-16", "FSpec-FR-725-AC-15")]
@@ -209,13 +211,12 @@ fn reset(
     let mut waiting = vec![false; process.states.len()];
     for (state, source) in original.iter().copied().enumerate() {
         tick(candidate)?;
-        if part.source.active(ProbStateId(source)) {
+        if part.source.active(state(product, source)?) {
             let at = part.mapped[source].ok_or(ProbabilityDocumentError::Malformed)?;
             let ExtRational::Finite(value) = &post.values[at] else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
             terminal[state] = Some(value.clone());
-            process.decided.push((ProbStateId(state), value.clone()));
         } else {
             waiting[state] = true;
             let key = product.states[source]
@@ -256,8 +257,8 @@ fn reset(
             .into());
         }
         process.edges.push(ProbEdge {
-            from: ProbStateId(state),
-            to: ProbStateId(initial),
+            from: self::state(&process, state)?,
+            to: self::state(&process, initial)?,
             choice: ProductAction::Reset,
             action: None,
             draw: None,
@@ -309,14 +310,14 @@ fn reset(
             key.clone(),
             ranking[state].ok_or(ProbabilityDocumentError::Malformed)?,
         ));
-        let selected = policy_action(&process, ProbStateId(state), &solution.policy)
+        let selected = policy_action(&process, self::state(&process, state)?, &solution.policy)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         let choice = match selected {
             ProductAction::Reset => LongRunPolicyChoice::Reset,
             other => LongRunPolicyChoice::Deterministic(action(
                 system,
                 &part.source,
-                ProbStateId(source),
+                self::state(product, source)?,
                 &other,
                 candidate,
             )?),
@@ -346,14 +347,14 @@ fn prepare(
     let ClaimActivation::Each { value_type, .. } = &claim.activation else {
         return Err(Failure::Unavailable);
     };
-    let filament_exact::ValueType::Reference(object) = &**value_type else {
+    let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
         return Err(Failure::Unavailable);
     };
     let identity = claim_subject::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
     let bindings = reset_long_run::bindings(system, claim)?;
     let instances = system
-        .claim_bindings(value_type)
+        .claim_bindings(value_type.as_ref())
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances();
     candidate.reserve(
@@ -418,9 +419,13 @@ fn prepare(
             let mut targets = vec![false; source.product.states.len()];
             let mut resettable = vec![false; source.product.states.len()];
             for component in &components {
-                let active = component
-                    .iter()
-                    .all(|state| source.active(ProbStateId(*state)));
+                let active = component.iter().all(|index| {
+                    source
+                        .product
+                        .ids()
+                        .nth(*index)
+                        .is_some_and(|state| source.active(state))
+                });
                 for state in component {
                     if active {
                         targets[*state] = true;
@@ -546,7 +551,7 @@ fn prepare(
             action(
                 system,
                 &data.source,
-                ProbStateId(data.original[state.index()]),
+                self::state(&data.source.product, data.original[state.index()])?,
                 choice,
                 candidate,
             )
