@@ -337,6 +337,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::write_fair_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::instances::write_on_each_window_document", "C-1"),
     ("fsl_replay::probability_certificate::document::timed::timed_certificate_model_state", "C-1"),
+    ("fsl_replay::probability_certificate::document::timed::is_digital_timed_key", "C-1"),
     ("fsl_replay::probability_certificate::document::write_elapsed_quantile_subsystem", "C-1"),
     ("fsl_replay::probability_certificate::document::fairness::Record::from_canonical_bytes", "C-1"),
     ("fsl_replay::probability_certificate::document::fairness::Record::new", "C-2"),
