@@ -51,6 +51,8 @@ pub(crate) enum OpKind {
     ChargeNative(NativeCharge),
     /// An exact literal stored in the per-call value table.
     Literal(Value),
+    /// Materialize a register integer as an exact-value-table handle.
+    MaterializeInteger,
     PopulationObjects {
         population: DeclarationKey,
         value_type: ValueType,
@@ -1942,29 +1944,61 @@ impl Emitter<'_, '_, '_> {
         if condition_ty != Ty::Boolean {
             return Err(self.unsupported(node));
         }
-        let (then_block, else_block, merge) = (
+        let (then_block, else_block, then_exit, else_exit, merge) = (
+            self.builder.create_block(),
+            self.builder.create_block(),
             self.builder.create_block(),
             self.builder.create_block(),
             self.builder.create_block(),
         );
+        self.builder.append_block_param(then_exit, types::I64);
+        self.builder.append_block_param(else_exit, types::I64);
         self.builder.append_block_param(merge, types::I64);
         self.builder
             .ins()
             .brif(selector, then_block, &[], else_block, &[]);
         self.builder.switch_to_block(then_block);
         let (taken, then_ty) = self.emit(node.at(then), depth + 1)?;
-        self.builder.ins().jump(merge, &[taken.into()]);
+        self.builder.ins().jump(then_exit, &[taken.into()]);
         self.builder.switch_to_block(else_block);
         let (other, else_ty) = self.emit(node.at(otherwise), depth + 1)?;
-        self.builder.ins().jump(merge, &[other.into()]);
-        self.builder.switch_to_block(merge);
-        let joined = self.builder.block_params(merge)[0];
+        self.builder.ins().jump(else_exit, &[other.into()]);
         let ty = match (then_ty, else_ty) {
             (Ty::Boolean, Ty::Boolean) => Ty::Boolean,
             (Ty::Int(a, b), Ty::Int(c, d)) => Ty::Int(a.min(c), b.max(d)),
             (Ty::Int(..) | Ty::Opaque, Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
             _ => return Err(self.unsupported(node)),
         };
+        self.builder.switch_to_block(then_exit);
+        let taken = self.builder.block_params(then_exit)[0];
+        let taken = if ty == Ty::Opaque && matches!(then_ty, Ty::Int(..)) {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.shim_call_typed(
+                node,
+                OpKind::MaterializeInteger,
+                (taken, then_ty),
+                (zero, Ty::Opaque),
+            )
+        } else {
+            taken
+        };
+        self.builder.ins().jump(merge, &[taken.into()]);
+        self.builder.switch_to_block(else_exit);
+        let other = self.builder.block_params(else_exit)[0];
+        let other = if ty == Ty::Opaque && matches!(else_ty, Ty::Int(..)) {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.shim_call_typed(
+                node,
+                OpKind::MaterializeInteger,
+                (other, else_ty),
+                (zero, Ty::Opaque),
+            )
+        } else {
+            other
+        };
+        self.builder.ins().jump(merge, &[other.into()]);
+        self.builder.switch_to_block(merge);
+        let joined = self.builder.block_params(merge)[0];
         Ok((joined, ty))
     }
 

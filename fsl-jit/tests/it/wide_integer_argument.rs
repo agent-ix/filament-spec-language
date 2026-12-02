@@ -83,6 +83,25 @@ fn bounded_integer_addition_uses_native_registers_and_matches_charges() {
     assert!(fsl_jit::take_integer_arithmetic_calls_for_test().is_empty());
 }
 
+/// A conditional with an exact literal boxes its bounded register arm before merging.
+#[trace("FR-560-AC-2")]
+#[test]
+fn mixed_integer_conditional_materializes_register_result() {
+    let package = package_of(
+        "function choose using v(x: Int[-9, 9]): Int[-30, 30] pure { if x <= 0 then 2 else x }\n",
+    );
+    let prepared = prepare(&package, &["choose"]);
+
+    for argument in [-9_i64, 9_i64] {
+        let arguments = [Value::Integer(Integer::from(argument))];
+        let reference = interpreted(&package, "choose", &arguments, UNLIMITED);
+        let actual = jitted(&prepared, "choose", &arguments, UNLIMITED);
+
+        assert_eq!(actual.result, reference.result);
+        assert_eq!(actual.charges, reference.charges);
+    }
+}
+
 /// Euclidean modulo uses its full interval image before an enclosing multiply is selected.
 #[trace("FR-562-AC-8")]
 #[test]
