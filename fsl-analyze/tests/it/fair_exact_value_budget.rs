@@ -5,7 +5,7 @@
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, AnalyzeRecord, Engines};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_replay::{ModelCheckLimits, ProofBasis, TerminalValue};
+use fsl_replay::{IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
@@ -104,4 +104,113 @@ fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
         }),
         "FR-202 fair evidence: the replayed scheduler takes drift from s into u: {witness:#?}"
     );
+}
+
+/// FR-1041-AC-8: `R`'s fair minimum 3/17 has a five-bit denominator, past a
+/// four-bit budget, and fails `>= 1/2`. The fair witness's path `s` `go` `t`
+/// `back` `f` has mass 7/12, which fits, so the claim is refuted by FR-202's
+/// fair evidence instead of stopping at `max_rational_bits`.
+#[trace("TC-3150", "FR-1041-AC-8")]
+#[test]
+fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
+    let world = World::new(&prob_world::fair_retry(
+        "probabilistic RetryRefuted using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability >= rational(1,2) [ eventually holds(w.g) ] }",
+    ));
+    let record = settle_with_budget(&world, "RetryRefuted", 4);
+    assert_eq!(
+        record.terminal().expect("the fair claim settles").value(),
+        &TerminalValue::Refuted,
+        "{record:#?}"
+    );
+    let witness = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("strict replay accepted the fair counterexample")
+        .evidence();
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
+        .expect("checked R model");
+    let initial = &system.initial()[0];
+    let actions = system
+        .actions(initial)
+        .expect("initial actions")
+        .expect("resolved initial actions");
+    let go = actions
+        .iter()
+        .find(|action| action.identity.operation.contains("go"))
+        .expect("go is enabled at s");
+    let go = fsl_replay::ProductAction::Identity(
+        fsl_replay::Schedule::of(&system, &go.identity).expect("canonical schedule"),
+    );
+    assert!(
+        witness.scheduler.iter().any(|(key, choice)| {
+            key == &witness.initial_key
+                && match choice {
+                    fsl_replay::ProbabilisticSchedulerChoice::Deterministic(action) => {
+                        action == &go
+                    }
+                    fsl_replay::ProbabilisticSchedulerChoice::Randomized(rows) => rows
+                        .iter()
+                        .any(|(action, weight)| action == &go && weight > &ratio(0, 1)),
+                }
+        }),
+        "FR-202 fair evidence: the replayed scheduler takes go at s: {witness:#?}"
+    );
+}
+
+/// FR-1041-AC-9: the fair minimum 1/3 of `W` with `go` reaching `g` with 1/3
+/// is past a one-bit budget and meets `>= 1/3` exactly, but its bounds
+/// rounded at `max_precision_bits` 16 contain 1/3, so the claim settles
+/// `PrecisionBudget` with those bounds.
+#[trace("TC-3150", "FR-1041-AC-9")]
+#[test]
+fn fair_bounds_containing_the_threshold_settle_the_precision_budget() {
+    let world = World::new(&prob_world::fair_weighted_w(
+        1,
+        2,
+        "probabilistic ThirdMin using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability >= rational(1,3) [ eventually holds(w.g) ] }",
+    ));
+    let record = settle_with_budget(&world, "ThirdMin", 1);
+    let terminal = record.terminal().expect("the fair claim settles");
+    let TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper }) =
+        terminal.value()
+    else {
+        panic!("rounded bounds contain the threshold: {record:#?}");
+    };
+    let (lower, upper) = (lower.value(), upper.value());
+    assert!(lower < &ratio(1, 3) && &ratio(1, 3) < upper, "{lower:?} {upper:?}");
+    let ulp = ratio(1, 1 << 16);
+    assert!(
+        &upper.sub(lower) <= &ulp,
+        "the bounds are one 16-bit step apart: {lower:?} {upper:?}"
+    );
+    assert!(terminal.exact_certificate_document().is_none());
+    assert!(terminal.exact_counterpart_document().is_none());
+}
+
+/// FR-1041-AC-9: past a two-bit budget, `R`'s fair witness (path mass 7/12)
+/// is itself past the budget, so the failing claim stops at
+/// `max_rational_bits` with no truth value.
+#[trace("TC-3150", "FR-1041-AC-9")]
+#[test]
+fn a_fair_witness_past_the_rational_budget_stops_at_the_budget() {
+    let world = World::new(&prob_world::fair_retry(
+        "probabilistic RetryStopped using inf on M over (w: M::W) \
+             under every scheduler fair strong W::go on origin \
+             { probability >= rational(1,2) [ eventually holds(w.g) ] }",
+    ));
+    let record = settle_with_budget(&world, "RetryStopped", 2);
+    assert_eq!(
+        record.terminal().expect("the fair claim settles").value(),
+        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxRationalBits,
+            value: 2,
+            required: None,
+        }),
+        "{record:#?}"
+    );
+    assert!(record.probabilistic_counterexample.is_none());
 }
