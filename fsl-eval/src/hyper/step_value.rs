@@ -192,6 +192,38 @@ mod tests {
             .expect("full descent completes");
     }
 
+    /// Present Option values retain their payload types at every layer, so
+    /// rebuilding the result clones a quadratic total number of type nodes.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_step_value_decode_present_deep() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let depth = 400;
+                let value_type =
+                    (0..depth).fold(ValueType::Boolean, |inner, _| ValueType::option(inner));
+                let text = format!(
+                    "{}{}{}",
+                    r#"{"type":"option","value":"#.repeat(depth),
+                    r#"{"type":"boolean","value":true}"#,
+                    "}".repeat(depth)
+                );
+                let decoded = decode(&text, &value_type).expect("every option is present");
+                let mut at = &decoded;
+                let mut layers = 0;
+                while let Value::Option(option) = at {
+                    layers += 1;
+                    at = option.payload().expect("present payload");
+                }
+                assert_eq!(layers, depth);
+                assert!(matches!(at, Value::Boolean(true)));
+            })
+            .expect("small stack thread")
+            .join()
+            .expect("the result rebuilds without recursion");
+    }
+
     /// The recursive body [`decode`] replaces, kept as its oracle.
     fn decode_recursive(text: &str, value_type: &ValueType) -> Option<Value> {
         if !decodable_argument(value_type) {
