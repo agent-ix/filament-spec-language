@@ -20,6 +20,8 @@ use super::{choices, components, fault, is_entry, mecs, one, project, zero, Anal
 
 /// Exact values and a finite quotient recipe, expressed in original indices.
 pub(crate) struct Solution {
+    /// Original product root whose strategy and activation reachability were selected.
+    pub(crate) initial: super::super::ProbStateId,
     cyclic_only: bool,
     pub(crate) values: Vec<Rational>,
     pub(crate) recipe: Vec<(usize, ProductAction)>,
@@ -145,12 +147,7 @@ impl Solution {
                 return Ok(None);
             }
         }
-        let start = product
-            .initial
-            .first()
-            .ok_or_else(|| fault("elapsed-witness-initial"))?
-            .2
-            .index();
+        let start = self.initial.index();
         type Frame = (usize, Vec<ProducedStep>, Rational);
         storage.items::<Frame>(1)?;
         storage.reserve(rational_bound_bytes(1))?;
@@ -628,12 +625,41 @@ pub(crate) fn solve(
     cancel: &Cancel,
     work: &WorkScope,
 ) -> Result<Solution, ProductRefusal> {
+    let initial = product
+        .initial
+        .first()
+        .ok_or_else(|| fault("elapsed-initial-state"))?
+        .2;
+    solve_at(product, initial, q, maximum, analysis, limits, cancel, work)
+}
+
+/// Preserve all numeric values while selecting a strategy from this original root.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-877-AC-13", "FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
+pub(crate) fn solve_at(
+    product: &ProbProduct,
+    initial: super::super::ProbStateId,
+    q: &Rational,
+    maximum: bool,
+    analysis: Option<&Analysis>,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    work: &WorkScope,
+) -> Result<Solution, ProductRefusal> {
+    if !product
+        .initial
+        .iter()
+        .any(|(_, _, state)| *state == initial)
+    {
+        return Err(fault("elapsed-selected-root-is-initial"));
+    }
     let evaluation =
         rows::Evaluation::of(product).map_err(|_| fault("elapsed-objective-row-kernels"))?;
     let mixed = analysis.is_some_and(|analysis| analysis.mixed)
         || evaluation.product.states.len() != product.states.len();
     let mut solution = solve_normalized(
         &evaluation.product,
+        initial,
         q,
         maximum,
         analysis,
@@ -646,14 +672,9 @@ pub(crate) fn solve(
         return Ok(solution);
     }
     let graph = choices(&evaluation.product);
-    let start = product
-        .initial
-        .first()
-        .ok_or_else(|| fault("elapsed-mixed-initial"))?
-        .2;
     let mut recipe = Vec::new();
     let mut reached = BTreeSet::new();
-    let mut pending = VecDeque::from([start]);
+    let mut pending = VecDeque::from([initial]);
     let mut budget = Budget {
         meter: work.meter(),
         cancel,
@@ -708,6 +729,7 @@ pub(crate) fn solve(
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
 fn solve_normalized(
     product: &ProbProduct,
+    initial: super::super::ProbStateId,
     q: &Rational,
     maximum: bool,
     analysis: Option<&Analysis>,
@@ -888,12 +910,7 @@ fn solve_normalized(
             break;
         }
     }
-    let start = product
-        .initial
-        .first()
-        .ok_or_else(|| fault("elapsed-initial-state"))?
-        .2
-        .index();
+    let start = initial.index();
     let mut reached = BTreeSet::from([index[start]]);
     let mut queue = VecDeque::from([index[start]]);
     let mut parent: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
@@ -967,6 +984,7 @@ fn solve_normalized(
         );
     }
     Ok(Solution {
+        initial,
         cyclic_only: analysis.is_some_and(|analysis| analysis.source.lattice),
         values: index
             .into_iter()

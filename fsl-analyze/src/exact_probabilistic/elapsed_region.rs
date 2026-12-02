@@ -23,7 +23,7 @@ pub(crate) mod long_run;
 
 #[path = "elapsed_region/solve.rs"]
 mod solve;
-pub(crate) use solve::{solve, Solution};
+pub(crate) use solve::{solve, solve_at, Solution};
 
 #[derive(Clone)]
 struct Choice {
