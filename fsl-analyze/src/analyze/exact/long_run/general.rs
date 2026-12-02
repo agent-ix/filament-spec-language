@@ -62,6 +62,60 @@ fn refine_source_locks(
     )
 }
 
+/// Finite routing to an already proved zero suffix does not make earlier
+/// physical source locks disappear. Select their original proof work before
+/// numerical routing, using only positive observation covers as reachability
+/// seeds. The complement selects queries; it never establishes a lock.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Borrow the existing original source, cover and candidate owners."
+)]
+#[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
+fn complete_source_locks(
+    source: &mut kernel::Source,
+    accepting: &[Vec<usize>],
+    timed: &TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    grid: &kernel::Grid,
+    limits: &ExactProbLimits,
+    storage_bound: u64,
+    candidate: &mut CandidateBudget<'_>,
+    cancel: &Cancel,
+) -> Result<(), Failure> {
+    candidate.reserve(source.product.states.len())?;
+    let mut observed = vec![false; source.product.states.len()];
+    for component in accepting {
+        for state in component {
+            crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)?;
+            *observed
+                .get_mut(*state)
+                .ok_or(ProbabilityDocumentError::Malformed)? = true;
+        }
+    }
+    let mut needed = kernel::support_predecessors(
+        &source.product,
+        observed,
+        |_| true,
+        &mut candidate.admission(),
+    )?;
+    for reached in &mut needed {
+        crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)?;
+        *reached = !*reached;
+    }
+    refine_source_locks(
+        source,
+        timed,
+        claim,
+        grid,
+        &needed,
+        limits,
+        storage_bound,
+        candidate,
+        cancel,
+    )?;
+    Ok(())
+}
+
 /// Reconstruct the original Every source before candidate solving. Each uses
 /// its original conditional history; an unestablished source premise retains
 /// the native explicit region-unavailable cause.

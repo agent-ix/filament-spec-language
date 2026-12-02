@@ -57,6 +57,26 @@ impl Budget<'_> {
     }
 
     #[implements("FR-204-AC-45")]
+    pub(super) fn initial_states(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+    ) -> Result<Vec<fsl_eval::simulation::model::TimedState>, Error> {
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        timed
+            .initial_with_budget(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
     pub(super) fn state_copy(
         &mut self,
         timed: &TimedSystem<'_, '_>,

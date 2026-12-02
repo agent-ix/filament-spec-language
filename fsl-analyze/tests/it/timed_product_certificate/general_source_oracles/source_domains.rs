@@ -30,12 +30,14 @@ fn timer(n: &str) -> Value {
 }
 
 fn collection_source(carry: bool, divergent: bool) -> World {
+    let pulse_writes: &[&str] = match (carry, divergent) {
+        (true, false) => &[],
+        (true, true) => &["ts"],
+        (false, _) => &["x"],
+    };
     let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
         if carry { 2 } else { 1 },
-        &[
-            ("setup", &["phase", "ts"]),
-            ("pulse", &[if carry { "ts" } else { "x" }]),
-        ],
+        &[("setup", &["phase", "ts"]), ("pulse", pulse_writes)],
     ))
     .expect("timer package");
     if !carry {
@@ -77,6 +79,8 @@ fn collection_source(carry: bool, divergent: bool) -> World {
         forall(e in self.ts: e.n = 1) }}\n\
         pre Pulse using v on M::Call::pulse {{ self.phase = 1 and {pulse_time} }}\n\
         post Pulsed using v on M::Call::pulse {{ {pulse} }}\n\
+        post PulseData using v on M::Call::pulse {{ size(self.ts) = 1 and \
+        forall(e in self.ts: e.n = 1) }}\n\
         time invariant Bound when {{ true }} {{ {bound} }}\n\
         {}",
         timed_world::DENSE,

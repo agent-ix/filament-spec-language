@@ -341,7 +341,15 @@ fn reset(
     Ok(value.clone())
 }
 
-#[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
+#[implements(
+    "FR-196-AC-15",
+    "FR-196-AC-16",
+    "FR-204-AC-44",
+    "FR-204-AC-45",
+    "FR-204-AC-46",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15"
+)]
 fn prepare(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -465,6 +473,17 @@ fn prepare(
                 }
                 _ => Failure::Unavailable,
             })?;
+        super::complete_source_locks(
+            &mut source,
+            &components,
+            timed,
+            claim,
+            grid,
+            limits,
+            document_limits.storage_bytes,
+            candidate,
+            cancel,
+        )?;
         candidate.reserve(
             source
                 .product

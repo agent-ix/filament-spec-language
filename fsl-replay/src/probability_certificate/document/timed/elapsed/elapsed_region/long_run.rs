@@ -1493,7 +1493,7 @@ fn enumerate_every(
 }
 
 /// Reconstruct the complete primitive stages before original-law qualification.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 fn enumerate_stages(
     timed_system: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -1576,7 +1576,7 @@ fn enumerate_stages(
         #[cfg(test)]
         max_key_bytes: 0,
     };
-    for (position, initial) in timed_system.initial().into_iter().enumerate() {
+    for (position, initial) in budget.initial_states(timed_system)?.into_iter().enumerate() {
         for binding in &bindings {
             for instance in &instances {
                 let frame = Frame::initial(timed_system, &initial, caps, budget)?;
@@ -2267,25 +2267,12 @@ mod tests {
                     meter,
                     storage,
                 };
-                let initial = {
-                    let mut admission = ProbabilityKeyAdmission::new(
-                        budget.meter,
-                        budget.storage,
-                        budget.limits.storage_bytes,
-                        cancel,
-                    );
-                    timed
-                        .initial_with_budget(
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &mut admission,
-                            cancel,
-                        )
-                        .map_err(|error| admission.refusal(error))
-                        .unwrap()
-                        .into_iter()
-                        .next()
-                        .unwrap()
-                };
+                let initial = budget
+                    .initial_states(timed)
+                    .unwrap()
+                    .into_iter()
+                    .next()
+                    .unwrap();
                 let frame = Frame::initial(timed, &initial, &[2], &mut budget)
                     .unwrap()
                     .begin_plan(timed, &[2], 1, &mut budget)

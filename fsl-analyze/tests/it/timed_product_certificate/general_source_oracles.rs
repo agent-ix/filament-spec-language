@@ -1857,7 +1857,7 @@ fn forced_loser_source(undefined_wins: bool) -> World {
             "Source",
             "quotient(2 - c.phase) > 0 and c.y >= 0 ms",
             "",
-            ">= rational(1, 1)"
+            ">= rational(3, 4)"
         ),
     );
     timed_world::world_with_mode(

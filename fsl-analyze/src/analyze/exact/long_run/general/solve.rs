@@ -48,6 +48,17 @@ pub(super) fn original(
             }
             _ => Failure::Unavailable,
         })?;
+    complete_source_locks(
+        source,
+        &accepting,
+        timed,
+        claim,
+        grid,
+        limits,
+        document_limits.storage_bytes,
+        candidate,
+        cancel,
+    )?;
     candidate.reserve(source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
     for component in &accepting {
