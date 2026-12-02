@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The class rows of a mixed given/free race on the region route (FR-204
-//! "ClassDelta rows", ADR-038 Argument M): the chain of regions a delay passes
+//! "Class rows", ADR-038 Argument M): the chain of regions a delay passes
 //! over the model clocks and the race timer `w`, each free identity's enabled
 //! classes along it, and the joint classes of a row.
 //!
@@ -300,7 +300,7 @@ mod tests {
         );
     }
 
-    /// FR-204 "ClassDelta rows": the weak orders of 1, 2 and 3 identities.
+    /// FR-204 "Class rows": the weak orders of 1, 2 and 3 identities.
     #[trace("FR-204-AC-35")]
     #[test]
     fn identities_in_one_region_have_the_weak_orders_as_classes() {

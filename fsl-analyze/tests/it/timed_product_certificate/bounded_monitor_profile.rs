@@ -1187,7 +1187,6 @@ fn a_workload_refutation_through_a_resolution_replays() {
 /// `b`.
 #[trace("FR-204-AC-5", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3496: the refutation of a free-delay workload window with two free operations is refused at witness replay (InvalidRuntimeInput)"]
 fn a_workload_refutes_a_window_through_the_step_inside_it() {
     workload_window_refuted("");
 }
@@ -1196,7 +1195,6 @@ fn a_workload_refutes_a_window_through_the_step_inside_it() {
 /// which no route builds yet (a mixed-delay workload window).
 #[trace("FR-204-AC-5", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3496: a mixed-delay window under a workload scheduler is not built (RegionCause::MixedDelays)"]
 fn a_workload_refutes_a_window_through_the_step_inside_it_with_a_drawn_delay() {
     workload_window_refuted("delay M::Call::b ~ discrete { 2 ms: 1 };\n");
 }
