@@ -788,6 +788,20 @@ pub(crate) fn produce_witness_stopping(
     )
 }
 
+/// The product, policy and limits needed to search represented rejecting
+/// cylinders of a bounded partial product.
+pub(crate) struct PartialRejectingWitnessInput<'a> {
+    pub(crate) product: &'a ProbProduct,
+    pub(crate) policy_product: &'a ProbProduct,
+    pub(crate) policy: &'a [Option<usize>],
+    pub(crate) scope: WitnessScope,
+    pub(crate) initial: ProbStateId,
+    pub(crate) rejecting: &'a [bool],
+    pub(crate) stopped: &'a [bool],
+    pub(crate) past: &'a Rational,
+    pub(crate) limits: &'a ExactProbLimits,
+}
+
 /// Search the represented rejecting cylinders of a bounded partial product.
 ///
 /// Unlike [`produce_witness_stopping`], this candidate search deliberately
@@ -798,17 +812,20 @@ pub(crate) fn produce_witness_stopping(
 /// before settling a refutation.
 #[implements("FR-203-AC-40")]
 pub(crate) fn produce_partial_rejecting_witness(
-    product: &ProbProduct,
-    policy_product: &ProbProduct,
-    policy: &[Option<usize>],
-    scope: WitnessScope,
-    initial: ProbStateId,
-    rejecting: &[bool],
-    stopped: &[bool],
-    past: &Rational,
-    limits: &ExactProbLimits,
+    input: PartialRejectingWitnessInput<'_>,
     control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
 ) -> Result<Option<ProducedWitness>, WitnessError> {
+    let PartialRejectingWitnessInput {
+        product,
+        policy_product,
+        policy,
+        scope,
+        initial,
+        rejecting,
+        stopped,
+        past,
+        limits,
+    } = input;
     if rejecting.len() != product.states.len()
         || stopped.len() != product.states.len()
         || policy_product.states.len() < product.states.len()

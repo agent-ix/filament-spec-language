@@ -676,7 +676,7 @@ fn try_early_bounded_always_refutation(
 ) -> Option<EngineReport> {
     use crate::exact_probabilistic::{
         decide_measure_exact, produce_partial_rejecting_witness, FhObjective, FhResult,
-        MonitorVerdict, ProductKind, WitnessError, WitnessScope,
+        MonitorVerdict, PartialRejectingWitnessInput, ProductKind, WitnessError, WitnessScope,
     };
 
     let EarlyBoundedRefutation {
@@ -891,18 +891,20 @@ fn try_early_bounded_always_refutation(
                 })
             };
             produce_partial_rejecting_witness(
-                product,
-                lower_product,
-                &policy,
-                match &claim.scheduler {
-                    ProbScheduler::Every => WitnessScope::EveryScheduler,
-                    ProbScheduler::Workload(_) => WitnessScope::Workload,
+                PartialRejectingWitnessInput {
+                    product,
+                    policy_product: lower_product,
+                    policy: &policy,
+                    scope: match &claim.scheduler {
+                        ProbScheduler::Every => WitnessScope::EveryScheduler,
+                        ProbScheduler::Workload(_) => WitnessScope::Workload,
+                    },
+                    initial: *initial,
+                    rejecting: &rejecting,
+                    stopped: &stopped,
+                    past: &past,
+                    limits,
                 },
-                *initial,
-                &rejecting,
-                &stopped,
-                &past,
-                limits,
                 &mut control,
             )
         };
