@@ -443,7 +443,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     .into_value();
     let models = spine::select(
         &parsed,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::default(),
         limits.spine.model,
         &cancel,
     )
