@@ -10,6 +10,9 @@ use vstd::arithmetic::div_mod::lemma_mod_multiples_basic;
 use vstd::arithmetic::mul::lemma_mul_is_commutative;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(not(verus_keep_ghost))]
+use super::exact_division_impl;
+#[cfg(verus_keep_ghost)]
 #[path = "exact_division.rs"]
 mod exact_division_impl;
 #[cfg(verus_keep_ghost)]
