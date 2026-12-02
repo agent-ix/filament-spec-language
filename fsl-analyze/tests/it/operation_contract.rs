@@ -588,6 +588,85 @@ fn a_step_counterexample_replays_its_recorded_application_alone() {
     assert!(matches!(read(&other_post), ReadDocument::NotReproduced(_)));
 }
 
+/// FSpec FR-485-AC-18, "Replay": a precondition `definedness`
+/// counterexample replays the one application it records, at its receiver,
+/// from the recorded pre-state. `Ratio` is undefined at version 2; the
+/// pre-state holds four objects and the candidate budget admits fewer
+/// argument vectors than the walk over every receiver needs, yet the
+/// recorded application alone reproduces. The same records naming another
+/// receiver, at version 0 where `Ratio` is defined, do not.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-18")]
+#[test]
+fn a_precondition_counterexample_replays_its_recorded_application_alone() {
+    let keys = ["a", "b", "c", "d"];
+    let world = config_kernel_world_over(
+        "",
+        "pre Ratio using v on Config::ConfigVersion::attemptUpdate \
+         { quotient(2 - self.versionNumber) >= 0 }\n",
+        &keys,
+        &[vec![0, 0, 0, 0]],
+    );
+    let wire = written_over(&world, "Ratio", &keys);
+    assert_eq!(wire["obligation"], "definedness", "{wire}");
+    assert!(wire["executions"][0]["post_state"].is_null(), "{wire}");
+    let mut received = wire.clone();
+    let execution = &mut received["executions"][0];
+    let entries = execution["pre_state"]["fields"][1]["value"]["entries"]
+        .as_array_mut()
+        .expect("the population map");
+    let template = entries[0].clone();
+    for key in keys {
+        let identity: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
+        if entries
+            .iter()
+            .any(|entry| entry["key"]["identity"] == identity.as_str())
+        {
+            continue;
+        }
+        let mut entry = template.clone();
+        entry["key"]["identity"] = serde_json::Value::String(identity);
+        entry["value"]["fields"][0]["value"] = serde_json::json!({"type": "integer", "value": "0"});
+        entries.push(entry);
+    }
+    entries.sort_by(|left, right| {
+        left["key"]["identity"]
+            .as_str()
+            .cmp(&right["key"]["identity"].as_str())
+    });
+    let selected = select_contract(&world.package, &clause(&world, "Ratio")).expect("selects");
+    let mut subject = world.subject(&keys, UNLIMITED).simulation;
+    // One argument vector fits; the vectors at all four receivers do not.
+    subject.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 };
+    let system = ModelSystem::new(subject).expect("admits");
+    let target = ContractTarget::new(selected, &world.package, &system, None)
+        .expect("no fault")
+        .expect("decided");
+    let read = |wire: &serde_json::Value| {
+        let document: ContractCounterexampleDocument =
+            serde_json::from_value(wire.clone()).expect("a document");
+        target.read_document(&document).expect("no fault")
+    };
+    assert!(
+        matches!(read(&received), ReadDocument::Reproduced(_)),
+        "{received}"
+    );
+
+    // Another receiver, at version 0: its record as the first part.
+    let mut other = received.clone();
+    let execution = &mut other["executions"][0];
+    let receiver = execution["context_object"].clone();
+    let idle = execution["pre_state"]["fields"][1]["value"]["entries"]
+        .as_array()
+        .expect("the population map")
+        .iter()
+        .find(|entry| entry["key"] != receiver)
+        .expect("another object")
+        .clone();
+    execution["context_object"] = idle["key"].clone();
+    execution["pre_state"]["fields"][0] = idle["value"]["fields"][0].clone();
+    assert!(matches!(read(&other), ReadDocument::NotReproduced(_)));
+}
+
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-4")]
 #[test]
 fn an_unbound_postcondition_undefined_at_a_case_is_refuted_for_definedness() {
