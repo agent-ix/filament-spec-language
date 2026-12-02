@@ -32,6 +32,7 @@ mod wire;
 use crate::identity::TracePosition;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::source::provenance::SourceRegion;
+use ix_trace_rs::implements;
 pub use wire::CauseCodecError;
 pub(crate) use wire::{
     decode_state_value, encode_state_value, validate_state_element, DecisiveWire,
@@ -1143,14 +1144,17 @@ impl ObservedTemporalResult {
         self
     }
 
+    #[implements("FR-072-AC-5")]
     fn measured_bytes(&self) -> usize {
         let outcome_bytes = match &self.outcome {
             TemporalOutcome::Undefined(undefined) => format!("{:?}", undefined.cause).len(),
             TemporalOutcome::Incomplete(incomplete) => incomplete.next_charge.to_string().len(),
-            TemporalOutcome::FamilyIncomplete(cause) => {
-                std::mem::size_of_val(cause)
-                    + cause.fields.as_ref().map_or(0, |fields| fields.len())
-            }
+            TemporalOutcome::FamilyIncomplete(cause) => std::mem::size_of_val(cause)
+                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
+                    fields.iter().fold(0usize, |bytes, (key, value)| {
+                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                    })
+                })),
             TemporalOutcome::MissingFairnessPremise { constraint } => {
                 constraint.operation().name().len()
             }
@@ -1158,7 +1162,6 @@ impl ObservedTemporalResult {
             | TemporalOutcome::Violated { .. }
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::Pending
-            | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => 0,
         };
         let parity_bytes = self.parity.as_ref().map_or(0, |parity| {
@@ -1505,6 +1508,62 @@ mod tests {
     fn native_string_result_size_uses_utf8_bytes() {
         assert_eq!(value_bytes(&Value::String("Aλ雪".to_owned())), 6);
         assert_eq!(value_bytes(&Value::String(String::new())), 0);
+    }
+
+    /// FR-072-AC-5: family-incomplete result bounds include each catalog
+    /// field's key and UTF-8 value bytes, including the exact limit boundary.
+    #[trace("FR-072-AC-5")]
+    #[test]
+    fn bounded_family_incomplete_result_counts_owned_field_bytes() {
+        use fsl_foundation::diagnostic::CatalogCode;
+        use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+
+        let replay = || {
+            let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                code: CatalogCode::new("semantic_incomplete", "missing-value"),
+                fields: Some(BTreeMap::from([("field", "Aλ".to_owned())])),
+                occurrence_index: Some(2),
+            });
+            ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
+                ObservedTemporalKind::Formula,
+                TemporalPosition::new(0),
+                outcome,
+                None,
+                charges(),
+            ))
+        };
+
+        let result = replay();
+        let measured = measured_encoded_bytes(&result);
+        let expected_field_bytes = "field".len() + "Aλ".len();
+        let without_fields = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
+            ObservedTemporalKind::Formula,
+            TemporalPosition::new(0),
+            TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                code: CatalogCode::new("semantic_incomplete", "missing-value"),
+                fields: None,
+                occurrence_index: Some(2),
+            }),
+            None,
+            charges(),
+        ));
+        assert_eq!(
+            measured - measured_encoded_bytes(&without_fields),
+            expected_field_bytes
+        );
+
+        let exact = ReplayLimits::default()
+            .with_input_bytes(u64::try_from(measured).expect("small family-incomplete result"));
+        assert!(read_bounded(result.clone(), exact).is_ok());
+        let one_short = ReplayLimits::default()
+            .with_input_bytes(u64::try_from(measured - 1).expect("small family-incomplete result"));
+        assert_eq!(
+            read_bounded(result, one_short),
+            Err(BoundExceeded {
+                bound: one_short.input_bytes,
+                actual: u128::try_from(measured).expect("small family-incomplete result"),
+            })
+        );
     }
 
     fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
