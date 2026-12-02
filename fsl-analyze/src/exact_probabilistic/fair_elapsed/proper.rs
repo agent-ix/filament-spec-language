@@ -319,6 +319,13 @@ pub(super) fn legal_tight_attainment(
     {
         return Err(fault("reset-root-attainment-domain"));
     }
+    if target[initial] {
+        if count != 1 || !values[initial].is_zero() {
+            return Err(fault("reset-root-initial-target"));
+        }
+        cx.value(&values[initial])?;
+        return Ok(true);
+    }
     cx.numeric_scratch()?;
     // Authenticate every successor value before the first arithmetic step;
     // a forward edge may refer to a row not visited by the action scan yet.
@@ -491,6 +498,27 @@ mod tests {
         let ranks = with_context(|cx| all_action_ranks(&graph, &[false, true], 0, cx))
             .expect("completed scan");
         assert_eq!(ranks, None);
+    }
+
+    #[trace("FR-198-AC-12", "FR-198-AC-15")]
+    #[test]
+    fn initial_goal_attainment_needs_no_numeric_workspace() {
+        let product = product(1, Vec::new());
+        let graph = Graph::with_terminals(&product, &[Some(zero())]).expect("stopped target");
+        assert!(with_context(|cx| {
+            cx.max_bytes = 0;
+            cx.max_bits = 1;
+            legal_tight_attainment(
+                &graph,
+                &[true],
+                0,
+                &[zero()],
+                &[vec![]],
+                UnboundedObjective::Min,
+                cx,
+            )
+        })
+        .expect("target has no arithmetic or action workspace"));
     }
 
     #[trace("FR-198-AC-12")]

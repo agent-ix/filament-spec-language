@@ -1669,46 +1669,6 @@ pub(crate) fn model_constraints<'m>(
     found
 }
 
-/// The same original atomic constraint inventory, with the explicit frontier
-/// and retained references admitted before allocation and every visit funded.
-#[implements("FR-198-AC-15")]
-pub(crate) fn model_constraints_with_admission<'m, E>(
-    timed: &'m TimedSystem<'_, '_>,
-    mut admit: impl FnMut(usize, u64) -> Result<(), E>,
-) -> Result<Vec<&'m fsl_semantics::check::ClockConstraint>, E> {
-    let mut found = Vec::new();
-    let mut pending = Vec::new();
-    for guard in timed.model().guards() {
-        admit(0, 1)?;
-        for part in guard.parts() {
-            admit(std::mem::size_of::<&ConvexPart>(), 1)?;
-            pending.push(part);
-        }
-    }
-    while let Some(part) = pending.pop() {
-        admit(0, 1)?;
-        for constraint in part.clocks() {
-            admit(std::mem::size_of::<&fsl_semantics::check::ClockConstraint>(), 1)?;
-            found.push(constraint);
-        }
-        for family in part.families() {
-            admit(0, 1)?;
-            for part in family.parts() {
-                admit(std::mem::size_of::<&ConvexPart>(), 1)?;
-                pending.push(part);
-            }
-        }
-    }
-    for invariant in timed.model().invariants() {
-        admit(0, 1)?;
-        for constraint in invariant.bounds() {
-            admit(std::mem::size_of::<&fsl_semantics::check::ClockConstraint>(), 1)?;
-            found.push(constraint);
-        }
-    }
-    Ok(found)
-}
-
 /// FR-204 "Admission": the delay distributions and the form shape.
 #[implements("FR-940-AC-39")]
 fn admit(

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned admission and values for uniformly proper reset elapsed claims.
 
+mod correspondence;
+mod grid;
 mod kernel;
 mod proper;
 mod solve;
