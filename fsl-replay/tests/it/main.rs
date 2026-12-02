@@ -66,6 +66,7 @@ mod refinement_proofs;
 mod refinement_query_facade;
 mod refinement_ring;
 mod refinement_smt;
+mod stack_safe_smt_proof;
 mod refinement_step;
 mod refinement_unmapped;
 mod replay_accounting_limit;
