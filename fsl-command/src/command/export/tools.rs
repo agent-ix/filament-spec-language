@@ -607,7 +607,27 @@ fn process_group_rss(group: u32) -> Option<u64> {
     found.then_some(total)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+#[implements("FR-1018-AC-2", "FSpec-FR-818-AC-2")]
+fn process_group_rss(group: u32) -> Option<u64> {
+    use libproc::{
+        pid_rusage::{pidrusage, RUsageInfoV2},
+        processes::{pids_by_type, ProcFilter},
+    };
+
+    let pids = pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group }).ok()?;
+    let mut found = false;
+    let mut total = 0u64;
+    for pid in pids {
+        let pid = i32::try_from(pid).ok()?;
+        let resident_bytes = pidrusage::<RUsageInfoV2>(pid).ok()?.ri_resident_size;
+        found = true;
+        total = total.saturating_add(resident_bytes);
+    }
+    found.then_some(total)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn process_group_rss(_group: u32) -> Option<u64> {
     None
 }
@@ -706,7 +726,7 @@ mod tests {
         ));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
     fn run_stops_a_process_group_at_the_rss_bound() {
