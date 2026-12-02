@@ -258,13 +258,15 @@ fn cargo_child(
     if concurrent {
         command.env(CONCURRENT_CHILD, "1");
     }
-    let executable = std::env::current_exe().expect("test executable path is available");
-    let target = executable
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .expect("test executable is under a target directory");
-    command.env("CARGO_TARGET_DIR", target);
+    if std::env::var_os("CARGO_TARGET_DIR").is_none() {
+        let executable = std::env::current_exe().expect("test executable path is available");
+        let target = executable
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .expect("test executable is under a target directory");
+        command.env("CARGO_TARGET_DIR", target);
+    }
     command.output().expect("child cargo test starts")
 }
 
