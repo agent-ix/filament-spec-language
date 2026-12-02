@@ -182,49 +182,6 @@ struct ExpressionCursor {
     occurrence: usize,
 }
 
-#[cfg(test)]
-mod expression_cursor_tests {
-    use super::ExpressionCursor;
-    use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
-    use ix_trace_rs::trace;
-
-    #[trace("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
-    #[test]
-    fn expression_lookups_preserve_ordinals_across_guard_peeks_and_exhaustion() {
-        use CheckedOccurrenceRole::{Declaration, Expression};
-        let occurrences = [
-            (Declaration, 0),
-            (Expression, 7),
-            (Declaration, 1),
-            (Expression, 12),
-            (Expression, 90),
-            (Declaration, 2),
-        ]
-        .map(|(role, ordinal)| CheckedOccurrence { role, ordinal });
-        let mut cursor = ExpressionCursor::default();
-        for (nth, expected) in [
-            (0, Some(7)),
-            (0, Some(7)),
-            (1, Some(12)),
-            (1, Some(12)),
-            (2, Some(90)),
-            (3, None),
-            (3, None),
-            (10, None),
-            (0, Some(7)),
-            (2, Some(90)),
-            (1, Some(12)),
-        ] {
-            assert_eq!(
-                cursor.ordinal(&occurrences, nth),
-                expected,
-                "expression visit {nth}"
-            );
-        }
-        assert_eq!(ExpressionCursor::default().ordinal(&[], 0), None);
-    }
-}
-
 impl ExpressionCursor {
     #[implements("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
     fn ordinal(&mut self, occurrences: &[CheckedOccurrence], nth: usize) -> Option<u64> {
@@ -790,4 +747,47 @@ pub(super) fn rederive(
             .map(|terminal| PathConditionFrameId(renumbered[terminal]))
             .collect(),
     ))
+}
+
+#[cfg(test)]
+mod expression_cursor_tests {
+    use super::ExpressionCursor;
+    use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
+    #[test]
+    fn expression_lookups_preserve_ordinals_across_guard_peeks_and_exhaustion() {
+        use CheckedOccurrenceRole::{Declaration, Expression};
+        let occurrences = [
+            (Declaration, 0),
+            (Expression, 7),
+            (Declaration, 1),
+            (Expression, 12),
+            (Expression, 90),
+            (Declaration, 2),
+        ]
+        .map(|(role, ordinal)| CheckedOccurrence { role, ordinal });
+        let mut cursor = ExpressionCursor::default();
+        for (nth, expected) in [
+            (0, Some(7)),
+            (0, Some(7)),
+            (1, Some(12)),
+            (1, Some(12)),
+            (2, Some(90)),
+            (3, None),
+            (3, None),
+            (10, None),
+            (0, Some(7)),
+            (2, Some(90)),
+            (1, Some(12)),
+        ] {
+            assert_eq!(
+                cursor.ordinal(&occurrences, nth),
+                expected,
+                "expression visit {nth}"
+            );
+        }
+        assert_eq!(ExpressionCursor::default().ordinal(&[], 0), None);
+    }
 }
