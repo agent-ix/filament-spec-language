@@ -22,8 +22,11 @@ use std::sync::Arc;
 #[path = "domain/arrangements.rs"]
 mod arrangements_impl;
 use arrangements_impl::arrangements;
-#[cfg(test)]
+#[cfg(any(test, kani))]
 use arrangements_impl::arrangements_multiply_step;
+#[path = "domain/gcd_step.rs"]
+mod gcd_step_impl;
+use gcd_step_impl::greatest_common_divisor_step;
 
 /// Selector maxima authenticated by a timed subject's live-clock bound.
 pub(super) type ClockSelectorMaxima = BTreeMap<NodeKey, Vec<u64>>;
@@ -2453,7 +2456,8 @@ fn greatest_common_divisor(mut left: u128, mut right: u128) -> u128 {
     #[cfg_attr(kani, kani::loop_invariant(left > 0 || right > 0))]
     #[cfg_attr(kani, kani::loop_decreases(right))]
     while right != 0 {
-        (left, right) = (right, left % right);
+        assert!(right > 0);
+        (left, right) = greatest_common_divisor_step(left, right);
     }
     left
 }
