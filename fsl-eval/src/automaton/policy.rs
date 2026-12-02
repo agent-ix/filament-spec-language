@@ -781,12 +781,6 @@ impl StepPolicy {
             let count = take_count(&mut input, &budget)?;
             let octets = input.get(..count).ok_or(PolicyStateError::Invalid)?;
             input = input.get(count..).ok_or(PolicyStateError::Invalid)?;
-            budget.work(1)?;
-            if let Some(value) = cache.eventual_match(octets, &budget)? {
-                budget.growth(&mut states, 1)?;
-                states.push(value);
-                continue;
-            }
             budget.work(octets.len())?;
             let document = quire_canonical::read_with_reservation(
                 octets,
@@ -860,6 +854,12 @@ impl StepPolicy {
             let count = take_count(&mut input, &budget)?;
             let octets = input.get(..count).ok_or(PolicyStateError::Invalid)?;
             input = input.get(count..).ok_or(PolicyStateError::Invalid)?;
+            budget.work(1)?;
+            if let Some(value) = cache.eventual_match(octets, &budget)? {
+                budget.growth(&mut states, 1)?;
+                states.push(value);
+                continue;
+            }
             budget.work(octets.len())?;
             let document = quire_canonical::read_with_reservation(
                 octets,
