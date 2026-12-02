@@ -127,9 +127,9 @@ fuzz input nested deeper than either cap ends in that cap's limit outcome,
 so it does not yet reach the walks past it. AC-5's prove path and
 certificate checkers, and the call-site half of AC-6, are not tested at
 100,000 levels by QSL-3864: each waits on the walks that later slices move
-onto the toolkit and is tracked by its own ticket.
+onto the toolkit and is tracked by QSL-4039.
 
-Six fsl-eval walks stay out of AC-11, each tracked by its own ticket. The
+Six fsl-eval walks stay out of AC-11, each tracked by QSL-4039. The
 collection-write `occurrences` walk has a deep test through the model's step
 route (1,000 filters, the depth its test states with the super-linear cost
 that sets it) but no oracle against the recursive body. The `post_targets`
