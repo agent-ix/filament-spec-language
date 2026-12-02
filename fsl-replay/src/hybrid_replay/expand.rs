@@ -18,6 +18,7 @@ use fsl_semantics::check::{
     ArithmeticOp, CheckedFunctionRef, CheckedNode, CompareOp, HybridTerm, LogicOp,
 };
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{HybridReplayMeter, HybridReplayRefusal};
 
@@ -257,6 +258,7 @@ impl Exp {
 
     /// `self` with each variable, activation variable and capture read
     /// replaced by `replace`'s expression, where it gives one.
+    #[implements("FR-356-AC-5")]
     pub(crate) fn map_reads(&self, replace: &impl Fn(&Self) -> Option<Self>) -> Self {
         use fsl_foundation::walk::{fold, Entered, Fold, Kids};
         use std::convert::Infallible;
