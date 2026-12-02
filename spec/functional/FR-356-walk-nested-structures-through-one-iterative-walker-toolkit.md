@@ -174,7 +174,14 @@ a hand-written stack in each walk.
 
     AC-5's prove path proper and the closure, component, zone and hybrid
     certificate checkers each have a source-backed fixture with 100,000
-    nested negations, on the same small stack.
+    nested Boolean negations inside a `holds` atom, on the same small stack.
+    The checked atom retains every negation, and the model routes use real
+    source-backed letters to evaluate it; the hybrid route expands its checked
+    atom term. The temporal skeleton stays shallow: temporal occurrence
+    indexing stores each full operand path, requiring quadratic storage for
+    a nested temporal formula, and certificate formula shapes have a fixed
+    65,536-occurrence bound. These fixtures do not qualify a 100,000-node
+    temporal skeleton through those path representations.
 11. **Converted walks keep their behaviour.** A walk of `fsl-eval`,
     `fsl-analyze` or `fsl-semantics` over an input-sized structure that runs
     on `fsl_foundation::walk`, an explicit heap stack or a loop in place of

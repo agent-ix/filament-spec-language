@@ -7,7 +7,8 @@ use fsl_analyze::analyze::{
     SubjectBinding, TemporalItem,
 };
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::model_subject::{ModelLetters, ModelSubject};
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -15,19 +16,53 @@ use fsl_replay::{
     ModelCheckOutcome, ProofCertificate, TemporalCertificateCheck,
 };
 use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
-use fsl_semantics::check::{Capability, CheckedTemporalClause};
+use fsl_semantics::check::{
+    Capability, CheckedTemporalClause, FormulaNode, FormulaNodeId, HybridFormula, HybridTerm,
+    NodeKind, TemporalClauseNode,
+};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{self, Documents, Letters, UNLIMITED};
+use crate::counter::{self, Documents, UNLIMITED};
 use crate::stack_safe_support::{deep_unit, on_small_stack};
 
 const DEPTH: usize = 100_000;
 
-/// A right-nested chain retained in the checked formula's arena.
+/// A right-nested Boolean expression retained inside one `holds` atom.
+/// Temporal occurrence keys store every full operand path, so putting this
+/// chain outside the atom would require quadratic path storage.
 fn not_chain(inner: &str) -> String {
     format!("{}{}{}", "not (".repeat(DEPTH), inner, ")".repeat(DEPTH))
+}
+
+fn assert_deep_atom(site: &TemporalClauseNode) {
+    let atom = site
+        .clause()
+        .formula()
+        .nodes()
+        .iter()
+        .position(|node| matches!(node, FormulaNode::Holds { .. }))
+        .expect("a holds atom");
+    let (mut condition, _) = site
+        .condition(FormulaNodeId::from_index(atom))
+        .expect("the checked atom condition");
+    let mut depth = 0;
+    while let NodeKind::Not(_) = condition.kind() {
+        depth += 1;
+        condition = condition
+            .children_iter()
+            .next()
+            .expect("not has an operand");
+    }
+    assert_eq!(depth, DEPTH, "every authored Boolean node is retained");
+    let mut pending = vec![condition];
+    let mut reads_state = false;
+    while let Some(node) = pending.pop() {
+        reads_state |= matches!(node.kind(), NodeKind::Attribute { .. });
+        pending.extend(node.children_iter());
+    }
+    assert!(reads_state, "the retained leaf reads a model field");
 }
 
 struct Counter {
@@ -40,11 +75,11 @@ struct Counter {
 
 impl Counter {
     fn new(live: bool) -> Self {
-        let formula = not_chain(if live {
-            "always eventually holds(c.value = 3)"
+        let formula = if live {
+            format!("always eventually holds({})", not_chain("c.value = 3"))
         } else {
-            "always holds(c.value <= 3)"
-        });
+            format!("always holds({})", not_chain("c.value <= 3"))
+        };
         let body = format!(
             "{}{}",
             counter::CONTRACT,
@@ -55,8 +90,9 @@ impl Counter {
         let mut documents = Documents::new(counter::document(false));
         let initial = documents.start("deep-start", &[("c", 0)]);
         let package = deep_unit(&documents.document, source.clone(), DEPTH + 16);
-        let clause = package.graph().temporal_clauses()[0].clause().clone();
-        assert!(clause.formula().nodes().len() > DEPTH);
+        let site = &package.graph().temporal_clauses()[0];
+        assert_deep_atom(site);
+        let clause = site.clause().clone();
         Self {
             package,
             documents,
@@ -76,7 +112,11 @@ impl Counter {
         )
     }
 
-    fn proof(&self, letters: &Letters) -> ProofCertificate {
+    fn system(&self) -> ModelSystem<'_> {
+        ModelSystem::new(self.subject().simulation).expect("the source model admits")
+    }
+
+    fn proof(&self, letters: &dyn ModelLetters) -> ProofCertificate {
         let outcome = check_model(
             ModelCheckRequest {
                 workers: 1,
@@ -103,7 +143,7 @@ impl Counter {
         }
     }
 
-    fn request<'a>(&'a self, letters: &'a Letters) -> CertificateRequest<'a> {
+    fn request<'a>(&'a self, letters: &'a dyn ModelLetters) -> CertificateRequest<'a> {
         CertificateRequest {
             temporal_clock_selections: &[],
             subject: self.subject(),
@@ -121,22 +161,31 @@ impl Counter {
 fn stack_safe_closure_certificate_deep() {
     on_small_stack(|| {
         let world = Counter::new(false);
-        let letters = Letters {
-            atom: |value| Some(value <= 3),
-        };
+        let system = world.system();
+        let site = &world.package.graph().temporal_clauses()[0];
+        let letters = system.clause_letters(site).expect("source atom letters");
         let ProofCertificate::Closure(certificate) = world.proof(&letters) else {
             panic!("the safety clause produces a closure certificate")
         };
+        assert!(
+            letters.observations() > 0,
+            "the producer evaluates the atom"
+        );
+        let checked_letters = system.clause_letters(site).expect("fresh checker letters");
         assert!(!certificate.states.is_empty());
         assert_eq!(
             check_closure(
-                &world.request(&letters),
+                &world.request(&checked_letters),
                 &certificate,
                 &ModelCheckLimits::default(),
                 &Cancel::new()
             )
             .expect("the closure checker completes"),
             TemporalCertificateCheck::Accepted,
+        );
+        assert!(
+            checked_letters.observations() > 0,
+            "the public checker evaluates the retained atom expression"
         );
     });
 }
@@ -146,22 +195,31 @@ fn stack_safe_closure_certificate_deep() {
 fn stack_safe_component_certificate_deep() {
     on_small_stack(|| {
         let world = Counter::new(true);
-        let letters = Letters {
-            atom: |value| Some(value == 3),
-        };
+        let system = world.system();
+        let site = &world.package.graph().temporal_clauses()[0];
+        let letters = system.clause_letters(site).expect("source atom letters");
         let ProofCertificate::Component(certificate) = world.proof(&letters) else {
             panic!("the liveness clause produces a component certificate")
         };
+        assert!(
+            letters.observations() > 0,
+            "the producer evaluates the atom"
+        );
+        let checked_letters = system.clause_letters(site).expect("fresh checker letters");
         assert!(!certificate.components.is_empty());
         assert_eq!(
             check_components(
-                &world.request(&letters),
+                &world.request(&checked_letters),
                 &certificate,
                 &ModelCheckLimits::default(),
                 &Cancel::new()
             )
             .expect("the component checker completes"),
             TemporalCertificateCheck::Accepted,
+        );
+        assert!(
+            checked_letters.observations() > 0,
+            "the public checker evaluates the retained atom expression"
         );
     });
 }
@@ -241,6 +299,7 @@ fn stack_safe_zone_certificate_deep() {
             ),
             DEPTH + 16,
         );
+        assert_deep_atom(&world.package.graph().temporal_clauses()[0]);
         let certificate = crate::zone_search::proved(crate::zone_search::claim(
             &world,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
@@ -274,6 +333,23 @@ fn stack_safe_hybrid_certificate_deep() {
         let package = deep_unit(&counter::document(false), source, DEPTH + 16);
         let graph = package.graph();
         let claim = &graph.hybrid_claims()[0];
+        let HybridFormula::Always(_, body) = &claim.formula else {
+            panic!("the temporal skeleton is always holds")
+        };
+        let HybridFormula::Holds(condition) = &**body else {
+            panic!("the claim has a holds atom")
+        };
+        let mut condition = condition;
+        let mut depth = 0;
+        while let HybridTerm::Not(operand) = condition {
+            depth += 1;
+            condition = operand;
+        }
+        assert_eq!(depth, DEPTH, "every authored Boolean node is retained");
+        assert!(
+            matches!(condition, HybridTerm::Compare(_, left, _) if matches!(&**left, HybridTerm::Variable(_))),
+            "the retained leaf reads the hybrid state"
+        );
         let model = &graph.hybrid_models()[claim.model.get()];
         let certificate = json!({
             "type": "inductive-enclosure",
