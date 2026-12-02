@@ -178,6 +178,18 @@ fn stack_safe_post_routes_match_recursive() {
 
 fn peer_document() -> Vec<u8> {
     let mut document: Json = serde_json::from_slice(&timer_document()).expect("JSON");
+    // `pre` of a record containing clocks is a clock read outside a constraint.
+    // Keep this navigation fixture's record entirely in the discrete domain.
+    let timer = document["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Timer"))
+        .expect("Timer");
+    timer["fields"]
+        .as_array_mut()
+        .expect("Timer fields")
+        .retain(|field| field["name"] == "n");
     document["types"][1]["fields"]
         .as_array_mut()
         .expect("Call fields")
@@ -224,7 +236,7 @@ fn deep_reply(body: String, depth: usize, expected: usize, site: &'static str) {
 #[trace("FR-356-AC-9", "TC-902")]
 #[test]
 fn stack_safe_post_reads_deep() {
-    let depth = 1_000;
+    let depth = 100_000;
     deep_reply(
         format!("self.late = ({}.n = 0)", layered("pre", depth, "self.t")),
         depth,
@@ -236,7 +248,7 @@ fn stack_safe_post_reads_deep() {
 #[trace("FR-356-AC-9", "TC-902")]
 #[test]
 fn stack_safe_post_reference_reads_deep() {
-    let depth = 1_000;
+    let depth = 100_000;
     deep_reply(
         format!("self.phase = {}.phase", layered("pre", depth, "self.peer")),
         depth,
@@ -248,7 +260,7 @@ fn stack_safe_post_reference_reads_deep() {
 #[trace("FR-356-AC-9", "TC-902")]
 #[test]
 fn stack_safe_post_targets_deep() {
-    let depth = 1_000;
+    let depth = 100_000;
     deep_reply(
         format!(
             "self.phase = 1 and {} and self.inflight",
