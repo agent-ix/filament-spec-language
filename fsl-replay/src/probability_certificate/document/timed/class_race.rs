@@ -486,7 +486,7 @@ impl Race<'_, '_> {
             selected[at] += 1;
             selected[at + 1..].fill(0);
         }
-        combine(
+        row_choices(
             self.run.system,
             &per_draw,
             self.run.limits.edges,
@@ -678,7 +678,8 @@ pub(super) fn enumerate_classes_accounted(
     Ok(())
 }
 
-fn combine(
+#[implements("FR-204-AC-9", "FR-204-AC-11")]
+fn row_choices(
     system: &ModelSystem<'_>,
     per_draw: &[Vec<(Vec<ProbabilityEdge>, FreeDelayRow)>],
     edge_limit: usize,
@@ -692,70 +693,50 @@ fn combine(
     }
     let mut choices = Vec::new();
     let mut aliases = Vec::new();
-    let mut selected = vec![0; per_draw.len()];
     let mut edges = 0usize;
-    loop {
-        poll(cancel)?;
-        let mut choice: Vec<ProbabilityEdge> = Vec::new();
-        let mut rows = Vec::new();
-        for (options, at) in per_draw.iter().zip(&selected) {
-            let (distribution, row) = &options[*at];
-            rows.push(row.clone());
-            for edge in distribution {
-                if let Some(existing) = choice
-                    .iter_mut()
-                    .find(|existing| existing.target == edge.target)
-                {
-                    existing.probability = existing.probability.add(&edge.probability);
-                } else {
-                    reserve_temporary(
-                        storage,
-                        temporary,
-                        edge.target
-                            .as_bytes()
-                            .len()
-                            .saturating_add(std::mem::size_of::<ProbabilityEdge>()),
-                        limits,
-                    )?;
-                    choice.push(edge.clone());
-                }
+    for options in per_draw {
+        for (distribution, row) in options {
+            poll(cancel)?;
+            edges = edges.saturating_add(distribution.len());
+            if edges > edge_limit {
+                return Err(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::Edges,
+                    bound: u64::try_from(edge_limit).unwrap_or(u64::MAX),
+                    actual: u64::try_from(edges).unwrap_or(u64::MAX),
+                });
             }
+            let action = ProductAction::free_delays(system, std::slice::from_ref(row))
+                .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            reserve_temporary(
+                storage,
+                temporary,
+                action
+                    .to_bytes()
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?
+                    .len()
+                    .saturating_add(std::mem::size_of::<Vec<ProductAction>>())
+                    .saturating_add(std::mem::size_of::<Vec<ProbabilityEdge>>())
+                    .saturating_add(
+                        distribution
+                            .iter()
+                            .map(|edge| {
+                                edge.target
+                                    .as_bytes()
+                                    .len()
+                                    .saturating_add(std::mem::size_of::<ProbabilityEdge>())
+                            })
+                            .fold(0_usize, usize::saturating_add),
+                    ),
+                limits,
+            )?;
+            choices.push(distribution.clone());
+            aliases.push(vec![action]);
         }
-        edges = edges.saturating_add(choice.len());
-        if edges > edge_limit {
-            return Err(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::Edges,
-                bound: u64::try_from(edge_limit).unwrap_or(u64::MAX),
-                actual: u64::try_from(edges).unwrap_or(u64::MAX),
-            });
-        }
-        let action = ProductAction::free_delays(system, &rows)
-            .map_err(|_| ProbabilityDocumentError::Malformed)?;
-        reserve_temporary(
-            storage,
-            temporary,
-            action
-                .to_bytes()
-                .map_err(|_| ProbabilityDocumentError::Malformed)?
-                .len()
-                .saturating_add(std::mem::size_of::<Vec<ProductAction>>())
-                .saturating_add(std::mem::size_of::<Vec<ProbabilityEdge>>()),
-            limits,
-        )?;
-        choices.push(choice);
-        aliases.push(vec![action]);
-        let Some(at) = (0..selected.len())
-            .rev()
-            .find(|at| selected[*at] + 1 < per_draw[*at].len())
-        else {
-            break;
-        };
-        selected[at] += 1;
-        selected[at + 1..].fill(0);
     }
     Ok((choices, aliases))
 }
 
+#[implements("FR-196-AC-19")]
 fn reserve_temporary(
     storage: &mut u64,
     temporary: &mut u64,
@@ -771,6 +752,117 @@ fn reserve_temporary(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-204-AC-9", "FR-921-AC-7")]
+    fn given_rows_are_normalized_independently_and_private_values_stay_private() {
+        let key = |name: &str| {
+            ProbabilityProductKey::from_canonical_bytes(
+                canonical_json(&json!(name)).expect("a canonical test key"),
+            )
+        };
+        let root = key("root");
+        let win = key("win");
+        let lose = key("lose");
+        let part =
+            |n: i64, d: i64| Rational::new(n.into(), d.into()).expect("a positive denominator");
+        let action = |given: u64, steps: u32| {
+            let a = r#"[{"op":"A"},{"o":"1"},[]]"#;
+            let b = r#"[{"op":"B"},{"o":"1"},[]]"#;
+            let text = format!(
+                r#"["free-delays",[[[[{a},"{given}"]],[[{b},{{"rank":"0","steps":"{steps}"}}]]]]]"#
+            );
+            ProductAction::parse(text.as_bytes()).expect("one class row")
+        };
+        let edge = |to: &ProbabilityProductKey, n, d| ProbabilityEdge {
+            target: to.clone(),
+            probability: part(n, d),
+        };
+        let graph = CheckerGraph {
+            initial: root.clone(),
+            states: BTreeMap::from([
+                (
+                    root.clone(),
+                    CheckerState {
+                        terminal: None,
+                        choices: vec![
+                            vec![edge(&win, 1, 4), edge(&lose, 1, 4)],
+                            vec![edge(&lose, 1, 2)],
+                            vec![edge(&win, 1, 2)],
+                            vec![edge(&win, 1, 4), edge(&lose, 1, 4)],
+                        ],
+                    },
+                ),
+                (
+                    win.clone(),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    lose.clone(),
+                    CheckerState {
+                        terminal: Some(false),
+                        choices: Vec::new(),
+                    },
+                ),
+            ]),
+            scheduler_actions: BTreeMap::from([(
+                root.clone(),
+                vec![
+                    vec![action(1, 2)],
+                    vec![action(1, 3)],
+                    vec![action(3, 2)],
+                    vec![action(3, 6)],
+                ],
+            )]),
+            actions_by_state: None,
+        };
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            accounting: crate::AccountingLimits::default().0,
+        };
+        for (objective, value) in [
+            (ProbabilityObjective::Maximum, part(3, 4)),
+            (ProbabilityObjective::Minimum, part(1, 4)),
+        ] {
+            let certificate = ExactProbabilityCertificate {
+                values: BTreeMap::from([
+                    (root.clone(), value.clone()),
+                    (win.clone(), one()),
+                    (lose.clone(), zero()),
+                ])
+                .into_iter()
+                .map(|(state, value)| ExactProbabilityValue { state, value })
+                .collect(),
+            };
+            let cancel = Cancel::new();
+            let mut meter = limits.accounting_meter(&cancel);
+            let checked = check_values(
+                &graph,
+                &certificate,
+                objective,
+                &Bound::AtMost(one()),
+                super::super::super::super::ValueRelation::Exact,
+                limits,
+                &cancel,
+                &mut meter,
+                &mut 0,
+            )
+            .expect("independent row evaluation");
+            let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
+                panic!("the hand-valued rows must certify")
+            };
+            assert_eq!(accepted.value(), &value);
+            assert_eq!(accepted.certificate, certificate);
+            assert_eq!(graph.states[&root].choices.len(), 4);
+        }
+    }
 
     #[test]
     #[trace("FR-196-AC-19")]
@@ -889,4 +981,369 @@ mod tests {
             }
         ));
     }
+}
+
+struct RowGroup {
+    probability: Rational,
+    alternatives: Vec<usize>,
+    vector: Vec<u64>,
+}
+
+#[implements("FR-204-AC-9", "FR-204-AC-11")]
+fn graph_rows(
+    graph: &CheckerGraph,
+    key: &ProbabilityProductKey,
+) -> Result<Option<Vec<RowGroup>>, ProbabilityDocumentError> {
+    let Some(aliases) = graph.scheduler_actions.get(key) else {
+        return Ok(None);
+    };
+    if !aliases.iter().any(|aliases| aliases.iter().any(|action| matches!(action, ProductAction::FreeDelays(rows)
+        if rows.len() == 1 && rows[0].free.iter().all(|(_, delay)| matches!(delay, FreeDelay::Class(_)))))) { return Ok(None); }
+    let state = graph
+        .states
+        .get(key)
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if state.choices.len() != aliases.len() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let mut groups: BTreeMap<Vec<u64>, RowGroup> = BTreeMap::new();
+    for (at, (aliases, edges)) in aliases.iter().zip(&state.choices).enumerate() {
+        let [ProductAction::FreeDelays(rows)] = aliases.as_slice() else {
+            return Err(ProbabilityDocumentError::Malformed);
+        };
+        let [row] = rows.as_slice() else {
+            return Err(ProbabilityDocumentError::Malformed);
+        };
+        let vector = row
+            .given
+            .iter()
+            .map(|(_, delay)| *delay)
+            .collect::<Vec<_>>();
+        let probability = edges
+            .iter()
+            .fold(zero(), |sum, edge| sum.add(&edge.probability));
+        if probability <= zero() {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        if let Some(group) = groups.get_mut(&vector) {
+            if group.probability != probability {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
+            group.alternatives.push(at);
+        } else {
+            groups.insert(
+                vector.clone(),
+                RowGroup {
+                    probability,
+                    alternatives: vec![at],
+                    vector,
+                },
+            );
+        }
+    }
+    if groups
+        .values()
+        .fold(zero(), |sum, group| sum.add(&group.probability))
+        != one()
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    Ok(Some(groups.into_values().collect()))
+}
+
+#[implements("FR-920-AC-4")]
+pub(super) fn residual_choices(graph: &CheckerGraph) -> Result<bool, ProbabilityDocumentError> {
+    for (key, state) in &graph.states {
+        if let Some(groups) = graph_rows(graph, key)? {
+            if groups.iter().any(|group| group.alternatives.len() > 1) {
+                return Ok(true);
+            }
+        } else if state.choices.len() > 1 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Check public values on a private normalized graph. No private row state
+/// is accepted from, or returned to, a certificate document.
+#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-7")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_values(
+    graph: &CheckerGraph,
+    certificate: &ExactProbabilityCertificate,
+    objective: ProbabilityObjective,
+    bound: &Bound,
+    relation: super::super::super::ValueRelation,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let public = certificate
+        .values
+        .iter()
+        .map(|row| (row.state.clone(), row.value.clone()))
+        .collect::<BTreeMap<_, _>>();
+    if public.len() != certificate.values.len()
+        || public.len() != graph.states.len()
+        || graph.states.keys().any(|key| !public.contains_key(key))
+    {
+        return Ok(rejected(
+            ProbabilityCertificateRule::Malformed,
+            graph.initial.clone(),
+        ));
+    }
+    let mut rows_present = false;
+    for key in graph.states.keys() {
+        rows_present |= graph_rows(graph, key)?.is_some();
+    }
+    if !rows_present {
+        return super::super::super::check_reachability_values(
+            graph,
+            certificate,
+            objective,
+            bound,
+            super::super::super::GraphCycles::CollapseNonprogressive,
+            relation,
+            cancel,
+            &mut super::super::super::GraphWork::default(),
+        )
+        .map_err(ProbabilityDocumentError::Graph);
+    }
+    let mut evaluated = graph.clone();
+    let mut values = certificate.clone();
+    let mut owners = BTreeMap::new();
+    for (owner, state) in &graph.states {
+        let Some(groups) = graph_rows(graph, owner)? else {
+            continue;
+        };
+        let mut root = Vec::new();
+        for (at, group) in groups.into_iter().enumerate() {
+            charge_work(meter, cancel, group.alternatives.len() as u64)?;
+            if evaluated.states.len() >= limits.states {
+                return Err(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::States,
+                    bound: u64::try_from(limits.states).unwrap_or(u64::MAX),
+                    actual: u64::try_from(evaluated.states.len().saturating_add(1))
+                        .unwrap_or(u64::MAX),
+                });
+            }
+            reserve_storage(
+                storage,
+                owner.as_bytes().len().saturating_mul(2).saturating_add(128),
+                limits,
+            )?;
+            let owner_json: JsonValue = serde_json::from_slice(owner.as_bytes())
+                .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            let bytes = canonical_json(&json!(["checker-class-row", owner_json, at.to_string()]))
+                .map_err(ProbabilityDocumentError::Graph)?;
+            let key = ProbabilityProductKey::from_canonical_bytes(bytes);
+            let mut choices = Vec::new();
+            let mut each = Vec::new();
+            for selected in group.alternatives {
+                let mut choice = Vec::new();
+                let mut expected = zero();
+                for edge in &state.choices[selected] {
+                    charge_work(meter, cancel, 1)?;
+                    let probability = edge
+                        .probability
+                        .div(&group.probability)
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
+                    check_scalar(&probability, limits)?;
+                    expected = expected.add(
+                        &probability.mul(
+                            public
+                                .get(&edge.target)
+                                .ok_or(ProbabilityDocumentError::Malformed)?,
+                        ),
+                    );
+                    check_scalar(&expected, limits)?;
+                    reserve_storage(
+                        storage,
+                        edge.target
+                            .as_bytes()
+                            .len()
+                            .saturating_add(std::mem::size_of::<ProbabilityEdge>()),
+                        limits,
+                    )?;
+                    choice.push(ProbabilityEdge {
+                        target: edge.target.clone(),
+                        probability,
+                    });
+                }
+                choices.push(choice);
+                each.push(expected);
+            }
+            let value = if objective == ProbabilityObjective::Maximum {
+                each.into_iter().max()
+            } else {
+                each.into_iter().min()
+            }
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+            values.values.push(ExactProbabilityValue {
+                state: key.clone(),
+                value,
+            });
+            owners.insert(key.clone(), owner.clone());
+            evaluated.states.insert(
+                key.clone(),
+                CheckerState {
+                    terminal: None,
+                    choices,
+                },
+            );
+            root.push(ProbabilityEdge {
+                target: key,
+                probability: group.probability,
+            });
+        }
+        evaluated
+            .states
+            .get_mut(owner)
+            .ok_or(ProbabilityDocumentError::Malformed)?
+            .choices = vec![root];
+    }
+    values
+        .values
+        .sort_by(|left, right| left.state.cmp(&right.state));
+    let mut checked = super::super::super::check_reachability_values(
+        &evaluated,
+        &values,
+        objective,
+        bound,
+        super::super::super::GraphCycles::CollapseNonprogressive,
+        relation,
+        cancel,
+        &mut super::super::super::GraphWork::default(),
+    )
+    .map_err(ProbabilityDocumentError::Graph)?;
+    match &mut checked {
+        ExactProbabilityCertificateCheck::Accepted(accepted) => {
+            accepted.certificate = certificate.clone();
+            accepted.policy.retain(|(key, _)| !owners.contains_key(key));
+        }
+        ExactProbabilityCertificateCheck::Rejected(rejection) => match &mut rejection.at {
+            ProbabilityCertificateLocus::ProductState(key)
+            | ProbabilityCertificateLocus::ProductPart { key, .. } => {
+                if let Some(owner) = owners.get(key) {
+                    *key = owner.clone();
+                }
+            }
+            ProbabilityCertificateLocus::Member(_) => {}
+        },
+        ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+        | ExactProbabilityCertificateCheck::AcceptedInfinite(_)
+        | ExactProbabilityCertificateCheck::NoInitialState
+        | ExactProbabilityCertificateCheck::NoInstance => {}
+    }
+    Ok(checked)
+}
+
+/// Reconstruct only the one whole policy a witness supplies. Premise graphs
+/// retain rows; policy extraction never enumerates all row combinations.
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
+pub(super) fn selected_graph<'a>(
+    graph: &'a CheckerGraph,
+    witness: &super::super::super::ProbabilisticCounterexample,
+    cancel: &Cancel,
+) -> Result<std::borrow::Cow<'a, CheckerGraph>, ProbabilityDocumentError> {
+    let mut rows_present = false;
+    for key in graph.states.keys() {
+        rows_present |= graph_rows(graph, key)?.is_some();
+    }
+    if !rows_present {
+        return Ok(std::borrow::Cow::Borrowed(graph));
+    }
+    let mut selected = graph.clone();
+    for (owner, state) in &graph.states {
+        let Some(groups) = graph_rows(graph, owner)? else {
+            continue;
+        };
+        poll(cancel)?;
+        let supplied = witness
+            .scheduler
+            .iter()
+            .find(|(key, _)| key == owner)
+            .map(|(_, choice)| choice);
+        let supplied = match supplied {
+            Some(super::super::super::ProbabilisticSchedulerChoice::Deterministic(
+                ProductAction::FreeDelays(rows),
+            )) => Some(rows),
+            Some(_) => return Err(ProbabilityDocumentError::Malformed),
+            None => None,
+        };
+        if supplied.is_some_and(|rows| rows.len() != groups.len()) {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        let mut used = BTreeSet::new();
+        let mut edges: Vec<ProbabilityEdge> = Vec::new();
+        let mut policy = Vec::new();
+        for group in groups {
+            let aliases = graph
+                .scheduler_actions
+                .get(owner)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let mut chosen = None;
+            for at in &group.alternatives {
+                let [ProductAction::FreeDelays(rows)] = aliases[*at].as_slice() else {
+                    return Err(ProbabilityDocumentError::Malformed);
+                };
+                let [row] = rows.as_slice() else {
+                    return Err(ProbabilityDocumentError::Malformed);
+                };
+                if let Some(supplied) = supplied {
+                    if let Some(index) = supplied.iter().position(|candidate| candidate == row) {
+                        if !used.insert(index) {
+                            return Err(ProbabilityDocumentError::Malformed);
+                        }
+                        chosen = Some(*at);
+                        break;
+                    }
+                } else {
+                    chosen = Some(*at);
+                    break;
+                }
+            }
+            let at = chosen.ok_or(ProbabilityDocumentError::Malformed)?;
+            let [ProductAction::FreeDelays(rows)] = aliases[at].as_slice() else {
+                return Err(ProbabilityDocumentError::Malformed);
+            };
+            let [row] = rows.as_slice() else {
+                return Err(ProbabilityDocumentError::Malformed);
+            };
+            if row
+                .given
+                .iter()
+                .map(|(_, delay)| *delay)
+                .collect::<Vec<_>>()
+                != group.vector
+            {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
+            policy.push(row.clone());
+            for edge in &state.choices[at] {
+                if let Some(existing) = edges
+                    .iter_mut()
+                    .find(|existing| existing.target == edge.target)
+                {
+                    existing.probability = existing.probability.add(&edge.probability);
+                } else {
+                    edges.push(edge.clone());
+                }
+            }
+        }
+        if supplied.is_some_and(|rows| used.len() != rows.len()) {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        selected
+            .states
+            .get_mut(owner)
+            .ok_or(ProbabilityDocumentError::Malformed)?
+            .choices = vec![edges];
+        selected
+            .scheduler_actions
+            .insert(owner.clone(), vec![vec![ProductAction::FreeDelays(policy)]]);
+    }
+    Ok(std::borrow::Cow::Owned(selected))
 }

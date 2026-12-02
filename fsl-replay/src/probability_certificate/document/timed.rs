@@ -366,12 +366,7 @@ pub(super) fn check(
     // the delay choices FR-204 names; the checker's own graph says whether
     // any remain, and the document's objective must say the same.
     let optimization = if workload_claim {
-        let residual = graph.states.values().any(|state| state.choices.len() > 1);
-        if residual && route == TimedProbabilityRoute::Region {
-            // The region product mirrors only the states that leave the
-            // scheduler no choice.
-            return Err(ProbabilityDocumentError::Unsupported);
-        }
+        let residual = class_race::residual_choices(&graph)?;
         workload_objective_for(&bound, residual)
     } else {
         optimization
@@ -386,17 +381,17 @@ pub(super) fn check(
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
-    let mut checked = super::super::check_reachability_values(
+    let mut checked = class_race::check_values(
         &graph,
         &certificate,
         scheduler_objective(optimization),
         &bound,
-        super::super::GraphCycles::CollapseNonprogressive,
         relation,
+        limits,
         cancel,
-        &mut super::super::GraphWork::default(),
-    )
-    .map_err(ProbabilityDocumentError::Graph)?;
+        &mut meter,
+        &mut storage,
+    )?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
         accepted.document = Some(bytes.into());
     }
@@ -8970,19 +8965,8 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         ),
     }
     .map_err(from_document)?;
+    let graph = class_race::selected_graph(&graph, witness, cancel).map_err(from_document)?;
     let scheduler = timed_scheduler_choices(&graph, witness)?;
-    // A workload resolves a tie by its weights, so the digital graph holds
-    // only the choices FR-204 leaves the scheduler and the witness selects
-    // among those; the region graph mirrors only states with no choice.
-    if route == TimedProbabilityRoute::Region
-        && matches!(
-            claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
-        )
-        && graph.states.values().any(|state| state.choices.len() > 1)
-    {
-        return Err(unsupported());
-    }
     if witness.initial_key != graph.initial {
         return Err(Error::Refused);
     }

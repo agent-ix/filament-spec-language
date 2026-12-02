@@ -19,6 +19,7 @@ struct Point {
 }
 
 impl Context<'_, '_, '_> {
+    #[implements("FR-877-AC-10", "FR-877-AC-22")]
     fn mixed_temporary(&mut self, temporary: &mut u64, bytes: usize) -> Result<(), Error> {
         self.retain(bytes)?;
         *temporary = temporary.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
@@ -42,6 +43,7 @@ impl Context<'_, '_, '_> {
         result
     }
 
+    #[implements("FR-877-AC-20", "FR-877-AC-21")]
     fn mixed_fire(
         &mut self,
         start: &Position,
@@ -131,6 +133,7 @@ impl Context<'_, '_, '_> {
         Ok(branches)
     }
 
+    #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
     fn mixed_chain(
         &mut self,
         current: &Position,
@@ -219,6 +222,7 @@ impl Context<'_, '_, '_> {
         Ok(points)
     }
 
+    #[implements("FR-877-AC-20", "FR-877-AC-21")]
     fn mixed_outcomes(
         &mut self,
         point: &Position,
@@ -273,6 +277,7 @@ impl Context<'_, '_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
     fn expand_mixed_inner(
         &mut self,
         graph: &mut Network,
@@ -603,6 +608,7 @@ impl Context<'_, '_, '_> {
         Ok(true)
     }
 
+    #[implements("FR-877-AC-21")]
     fn mixed_idle(
         &mut self,
         graph: &mut Network,
@@ -656,6 +662,7 @@ struct Group {
     choices: Vec<usize>,
 }
 
+#[implements("FR-921-AC-34")]
 fn groups(actions: &[Action]) -> Result<Option<Vec<Group>>, Error> {
     if !actions
         .iter()
@@ -708,6 +715,7 @@ fn groups(actions: &[Action]) -> Result<Option<Vec<Group>>, Error> {
     Ok(Some(rows.into_values().collect()))
 }
 
+#[implements("FR-877-AC-19", "FR-877-AC-22")]
 pub(super) fn residual_choice(actions: &[Action]) -> bool {
     if !actions
         .iter()
@@ -732,6 +740,7 @@ pub(super) fn residual_choice(actions: &[Action]) -> bool {
 
 /// Original public positions remain the only fresh source-controller seeds.
 /// Private row nodes deliberately carry their parent's key and projection.
+#[implements("FR-877-AC-21")]
 pub(super) fn public_states(graph: &Network) -> BTreeSet<usize> {
     let mut keys = BTreeSet::new();
     graph
@@ -837,6 +846,7 @@ pub(super) fn evaluation<'a>(
     Ok(std::borrow::Cow::Owned(graph))
 }
 
+#[implements("FR-877-AC-21")]
 pub(super) fn attaining_actions(
     ctx: &mut Context<'_, '_, '_>,
     actions: &[Action],
@@ -876,6 +886,7 @@ pub(super) fn attaining_actions(
     Ok(if sum == *value { chosen } else { Vec::new() })
 }
 
+#[implements("FR-921-AC-34")]
 pub(super) fn private_values(
     ctx: &mut Context<'_, '_, '_>,
     graph: &Quotient,
@@ -924,6 +935,7 @@ pub(super) fn private_values(
 
 /// Assemble one offered whole policy after, and only after, its complete
 /// row support has been matched to independently reconstructed alternatives.
+#[implements("FR-921-AC-35")]
 pub(super) fn selected_action(
     ctx: &mut Context<'_, '_, '_>,
     actions: &[Action],
