@@ -415,6 +415,9 @@ fn prepare(
                 cancel,
                 candidate.admission(),
             )?;
+            if source.product.initial.is_empty() {
+                return Err(Failure::Unavailable);
+            }
             source.mark_ready_persistent_locks(timed, &mut candidate.admission())?;
             if matches!(claim.scheduler, ProbScheduler::Workload(_)) {
                 candidate.reserve(source.product.states.len())?;
@@ -439,7 +442,6 @@ fn prepare(
                     if source.waiting_physical_end(state, &mut candidate.admission())? {
                         source.residual_choice = true;
                     } else if source.product.decided.iter().any(|(old, _)| *old == state) {
-                        let cancel = candidate.admission().cancel();
                         let mut admission = candidate.admission();
                         let model = source
                             .model_at(state)
@@ -458,9 +460,6 @@ fn prepare(
                         }
                     }
                 }
-            }
-            if source.product.initial.is_empty() {
-                return Err(Failure::Unavailable);
             }
             candidate.reserve(std::mem::size_of::<(
                 kernel::Source,
