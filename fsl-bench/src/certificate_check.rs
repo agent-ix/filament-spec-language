@@ -10,8 +10,7 @@ use crate::world::{Model, Operation, World};
 use filament_exact::{Cancel, Integer, Rational, ScalarLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::zone_check::{
-    certificate_item, check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome,
-    ZoneCheckRequest,
+    check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRequest,
 };
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
 use fsl_eval::simulation::TransitionSystem;
@@ -113,6 +112,8 @@ fn closure(mutation: u8, index: usize) {
             item,
             max_depth: None,
             limits: model_limits(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             smt_encoding: Default::default(),
             smt_run: Default::default(),
             reductions: Default::default(),
@@ -127,10 +128,12 @@ fn closure(mutation: u8, index: usize) {
     else {
         panic!("ring producer must return a closure proof");
     };
+    let claim = fsl_replay::node_occurrence(node);
     let request = CertificateRequest {
-        subject: subject(),
+        subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
+            .expect("ring subject names its checked package"),
         temporal_clock_selections: &[],
-        item,
+        item: fsl_replay::CheckItem::Clause { claim: &claim },
         smt_encoding: Default::default(),
     };
     let check = |certificate: &_| {
@@ -244,16 +247,15 @@ fn zone(mutation: u8, index: usize) {
     let check = |certificate: &ZoneCertificate<ItemObligation<&'static str>>| {
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
-                simulation: simulation(&world),
+                subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
+                    .expect("zone subject names its checked package"),
                 model: "M",
                 max_clocks: clock_limit,
                 item: CertifiedItem::Clause {
-                    clause: node.clause(),
-                    letters: &letters,
+                    claim: fsl_replay::node_occurrence(node),
                 },
             },
             &certificate.obligation,
-            certificate_item,
             certificate,
             CertificateCheckLimits {
                 max_certificate_edges: 256,
@@ -323,7 +325,11 @@ fn probability(mutation: u8, index: usize, byte: u8) {
         ProbabilityProductKey::for_model_state(None, &model_key).expect("complete unbound key");
     let claims = world.package.graph().probabilistic_model().claims();
     assert_eq!(claims.len(), 1);
-    let item = fsl_analyze::analyze::claim_identity(&claims[0]).expect("current claim identity");
+    let claim = claims[0]
+        .occurrence()
+        .expect("assembled probability claim occurrence");
+    let item = fsl_package::ObligationIdentity::from_claim_occurrence(claim)
+        .expect("current claim identity");
     let checker = ProbabilityCheckSubject::from_checked(
         &world.package,
         ProbabilitySubjectInput {
