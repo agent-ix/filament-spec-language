@@ -688,15 +688,15 @@ pub(crate) fn declare_hybrid(
     let mode_enum = operation_enum(&mode_name, synthesis, cases, source, package_name)
         .ok_or_else(|| unsupported(location))?;
 
-    let state = key(&[synthesis, "hybrid-state"]).ok_or_else(|| unsupported(location))?;
-    let step = key(&[synthesis, "hybrid-step"]).ok_or_else(|| unsupported(location))?;
-    let plan = key(&[synthesis, "hybrid-plan"]).ok_or_else(|| unsupported(location))?;
+    let state = key(&[synthesis, "hybrid", "state"]).ok_or_else(|| unsupported(location))?;
+    let step = key(&[synthesis, "hybrid", "step"]).ok_or_else(|| unsupported(location))?;
+    let plan = key(&[synthesis, "hybrid", "plan"]).ok_or_else(|| unsupported(location))?;
     let probability =
-        key(&[synthesis, "hybrid-plan", "probability"]).ok_or_else(|| unsupported(location))?;
+        key(&[synthesis, "hybrid", "plan", "probability"]).ok_or_else(|| unsupported(location))?;
     let composites = vec![
         CompositeDeclaration::new(
             state.clone(),
-            format!("{synthesis}::hybrid-state"),
+            format!("{synthesis}::hybrid::state"),
             CompositeShape::Record(vec![FieldDeclaration::new(
                 "mode",
                 ValueType::Enum(mode_enum.shape()),
@@ -705,7 +705,7 @@ pub(crate) fn declare_hybrid(
         ),
         CompositeDeclaration::new(
             step.clone(),
-            format!("{synthesis}::hybrid-step"),
+            format!("{synthesis}::hybrid::step"),
             CompositeShape::Record(vec![
                 FieldDeclaration::new(
                     "delay",
@@ -729,7 +729,7 @@ pub(crate) fn declare_hybrid(
         ),
         CompositeDeclaration::new(
             plan.clone(),
-            format!("{synthesis}::hybrid-plan"),
+            format!("{synthesis}::hybrid::plan"),
             CompositeShape::Record(vec![
                 FieldDeclaration::new("length", ValueType::Integer, Presence::Required),
                 FieldDeclaration::new(
@@ -776,7 +776,7 @@ pub(crate) fn declare_hybrid(
             probability,
             state,
             step,
-            arguments: key(&[synthesis, "hybrid-arguments"])
+            arguments: key(&[synthesis, "hybrid", "arguments"])
                 .ok_or_else(|| unsupported(location))?,
             receiver_type: None,
             receiver_union: None,
@@ -785,7 +785,7 @@ pub(crate) fn declare_hybrid(
                 None,
                 OriginalDeclarationKey::new(
                     "filament.plan-value",
-                    format!("{synthesis}::hybrid-grammar"),
+                    format!("{synthesis}::hybrid::grammar"),
                 ),
             ),
             hybrid: true,
