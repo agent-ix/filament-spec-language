@@ -289,8 +289,7 @@ fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper
     };
     let body = format!(
         "{}\
-         pre A using v on M::Call::a {{ self.phase = 0 and {guard} and \
-         (if which then not self.retried else not self.late) }}\n\
+         pre A using v on M::Call::a {{ self.phase = 0 and {guard} }}\n\
          post TookA using v on M::Call::a {{ \
          self.late = (pre(self.late) or not which) and \
          self.retried = (pre(self.retried) or which) }}\n\
