@@ -109,10 +109,10 @@ const MUTATIONS: [Mutation; 15] = [
         seed: include_bytes!("../../fuzz/corpus/protocol_source/11-other-role-read"),
     },
     Mutation {
-        name: "protocol-profile",
+        name: "temporal-profile",
         code: Code::MissingDeclaration,
         cause: "missing-selection",
-        seed: include_bytes!("../../fuzz/corpus/protocol_source/12-protocol-profile"),
+        seed: include_bytes!("../../fuzz/corpus/protocol_source/12-temporal-profile"),
     },
     Mutation {
         name: "recursive-join",
@@ -184,10 +184,7 @@ impl Input {
             9 => source = source.replace("not rx0.ready", "rx0.ready"),
             10 => source = add_control(&source, "repeat Loop by S visible () while { false } sequence Body { }"),
             11 => source = source.replace("choice Pick by S", "choice Pick by R"),
-            12 => {
-                source = source.replace(PROFILE, "");
-                source = source.replace("protocol Flow using", "function sees using v(): Boolean pure { protocol Flow }\nprotocol Flow using");
-            },
+            12 => source = add_control(&source, "event Start by S as (started: Boolean) { true }; await Wait after Start using absent clock \"wall\" within [2,5] match event Seen by S as (seen: Boolean) { true }; then sequence Then { } timeout sequence Late { }"),
             13 => {
                 source = source.replace("protocol Flow using", "function rec using v(x: Boolean, y: Boolean): Boolean pure { rec(x, y) }\nprotocol Flow using");
                 source = add_control(&source, "parallel Both { branch a sequence A { } branch b sequence B { } } join predicate(rec) [a, b] outstanding cancel;");

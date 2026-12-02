@@ -14,7 +14,6 @@ fn a_generated_protocol_round_trips_through_the_reader() {
     "FR-218-AC-2",
     "FR-218-AC-5",
     "FR-218-AC-6",
-    "FR-218-AC-8",
     "FR-218-AC-10",
     "FR-218-AC-11",
     "FR-218-AC-14",
@@ -24,7 +23,8 @@ fn a_generated_protocol_round_trips_through_the_reader() {
     "FR-218-AC-23",
     "FR-218-AC-24",
     "FR-218-AC-30",
-    "FR-218-AC-31"
+    "FR-218-AC-31",
+    "FR-218-AC-35"
 )]
 #[test]
 fn each_fr218_mutation_is_refused_with_its_code() {
