@@ -16,13 +16,11 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::model_subject::ModelLetters;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
     check_closure, check_components, settle_hyper_check, settle_model_check, CertificateLocus,
     CertificateRejection, CertificateRequest, CertificateRule, Certification, ClosureCertificate,
@@ -79,22 +77,31 @@ fn check(
     check_components(request, certificate, limits, cancel).expect("the request is checked")
 }
 
-/// The ConfigVersion example unit's request: `world`'s first clause, its
-/// atoms read by `letters`.
+/// The claim occurrence of `world`'s first clause.
+fn first_claim(world: &World) -> filament_semantic_value::provenance::OccurrenceKey {
+    fsl_replay::node_occurrence(&world.package.graph().temporal_clauses()[0])
+}
+
+/// The ConfigVersion example unit's request: `world`'s first clause, named
+/// by `claim`, its claim occurrence; the checker reads its atoms with its
+/// own letters (FR-1051 "No producer objects"), so `letters` are the run's.
 fn config_request<'a>(
     world: &'a World,
     letters: &'a dyn ModelLetters,
+    claim: &'a filament_semantic_value::provenance::OccurrenceKey,
     meter: ScalarLimits,
 ) -> CertificateRequest<'a> {
-    CertificateRequest {
-        temporal_clock_selections: &[],
-        subject: world.subject(meter),
-        item: ModelCheckItem::Clause {
+    fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        &world.subject(meter),
+        &[],
+        &ModelCheckItem::Clause {
             clause: &world.clauses[0],
             letters,
         },
-        smt_encoding: SmtEncodingLimits::default(),
-    }
+        Some(claim),
+        SmtEncodingLimits::default(),
+    )
+    .expect("the certificate request names the subject's package and clause")
 }
 
 /// The weak `each` proof of the example unit, FR-126-AC-1's claim.
@@ -107,7 +114,7 @@ fn weak_each_proof() -> (World, ComponentCertificate, RunStats) {
 fn accepts(world: &World, certificate: &ComponentCertificate) -> TemporalCertificateCheck {
     let letters = reaches_two(world);
     check(
-        &config_request(world, &letters, UNLIMITED),
+        &config_request(world, &letters, &first_claim(world), UNLIMITED),
         certificate,
         &ModelCheckLimits::default(),
         &Cancel::new(),
@@ -476,7 +483,8 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
         }
     ));
     let letters = reaches_two(&world);
-    let request = config_request(&world, &letters, UNLIMITED);
+    let claim = first_claim(&world);
+    let request = config_request(&world, &letters, &claim, UNLIMITED);
     let settle = |outcome: &ModelCheckOutcome| {
         settle_model_check(
             outcome,
@@ -638,15 +646,20 @@ fn unit_check(
     let mut subject = fixture.subject();
     subject.simulation.meter = meter;
     check(
-        &CertificateRequest {
-            subject,
-            temporal_clock_selections: &[],
-            item: ModelCheckItem::Clause {
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &subject,
+            &[],
+            &ModelCheckItem::Clause {
                 clause: fixture.clause(0),
                 letters: &letters,
             },
-            smt_encoding: SmtEncodingLimits::default(),
-        },
+            Some(
+                &ModelCheckRequest::clause_claim(&subject, fixture.clause(0))
+                    .expect("the package lists the clause"),
+            ),
+            SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         certificate,
         limits,
         cancel,
@@ -961,21 +974,24 @@ fn guarded_world(fairness: &str, formula: &str, guard: &str) -> World {
 struct Production<'p> {
     world: &'p World,
     node: &'p TemporalClauseNode,
+    claim: &'p filament_semantic_value::provenance::OccurrenceKey,
     letters: &'p dyn ModelLetters,
 }
 
 impl<'p> Production<'p> {
     /// The checker's request for the clause read through `letters`.
     fn request(&self, letters: &'p dyn ModelLetters) -> CertificateRequest<'p> {
-        CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: self.world.unlimited(),
-            item: ModelCheckItem::Clause {
+        fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &self.world.unlimited(),
+            &[],
+            &ModelCheckItem::Clause {
                 clause: self.node.clause(),
                 letters,
             },
-            smt_encoding: SmtEncodingLimits::default(),
-        }
+            Some(self.claim),
+            SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause")
     }
 
     fn check(&self, certificate: &ComponentCertificate) -> TemporalCertificateCheck {
@@ -992,24 +1008,28 @@ fn with_production_letters<T>(world: &World, run: impl for<'p> FnOnce(&Productio
     let system = ModelSystem::new(world.unlimited().simulation).expect("the subject admits");
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
+    let claim = fsl_replay::node_occurrence(node);
     run(&Production {
         world,
         node,
+        claim: &claim,
         letters: &letters,
     })
 }
 
 fn guarded_proof(world: &World) -> (ComponentCertificate, RunStats) {
     with_production_letters(world, |production| {
-        let request = production.request(production.letters);
         held(check_model(
             ModelCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
-                subject: request.subject,
-                item: request.item,
+                subject: production.world.unlimited(),
+                item: ModelCheckItem::Clause {
+                    clause: production.node.clause(),
+                    letters: production.letters,
+                },
                 max_depth: None,
                 limits: ModelCheckLimits::default(),
                 smt_encoding: Default::default(),
@@ -1019,47 +1039,6 @@ fn guarded_proof(world: &World) -> (ComponentCertificate, RunStats) {
             &Cancel::new(),
         ))
     })
-}
-
-/// Letters that read the activation condition as undefined where the
-/// instance's version is 1, and as `inner` otherwise.
-struct UndefinedAtOne<'a> {
-    world: &'a World,
-    inner: &'a dyn ModelLetters,
-}
-
-impl ModelLetters for UndefinedAtOne<'_> {
-    fn atom(
-        &self,
-        atom: FormulaNodeId,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        self.inner.atom(atom, instance, state, meter)
-    }
-
-    fn activation(
-        &self,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        if self.world.integer(state, &instance.key, "versionNumber") == 0 {
-            return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
-                filament_exact::Undefined::DivisionByZero,
-            )));
-        }
-        self.inner.activation(instance, state, meter)
-    }
-
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
-    }
-
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
-    }
 }
 
 /// FR-339-AC-5 (TC-1215): the example unit under infinite-trace `on each`
@@ -1074,8 +1053,10 @@ impl ModelLetters for UndefinedAtOne<'_> {
 /// component naming `upd(a)` and the active component naming
 /// `MissingAcceptance{set: 0}` are `WitnessFails` at their first states; the
 /// closure without binding `a`'s active state at `(1,0)` is
-/// `SuccessorMissing` at it; and the condition undefined at version 0 is
-/// `BadState` at binding `a`'s waiting state at `(0,0)`.
+/// `SuccessorMissing` at it. (The checker builds its own letters from the
+/// package, FR-1051 "No producer objects", so the vector that read the
+/// condition undefined at version 0 through test letters has no checker leg:
+/// QSL-3501 V3 class c.)
 #[trace("TC-1215", "FR-339-AC-5")]
 #[test]
 fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
@@ -1162,35 +1143,6 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         accepted(&gap),
         rejected(CertificateRule::SuccessorMissing, &removed)
     );
-
-    let initial = {
-        let (bytes, _) = system
-            .state_key(
-                &start,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .expect("encodes");
-        fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
-    };
-    let waiting = certificate.components[0]
-        .states
-        .iter()
-        .find(|at| at.model_state == initial)
-        .expect("binding a's waiting component holds (0,0)")
-        .clone();
-    let undefined = with_production_letters(&world, |production| {
-        let wrapped = UndefinedAtOne {
-            world: &world,
-            inner: production.letters,
-        };
-        check(
-            &production.request(&wrapped),
-            &certificate,
-            &ModelCheckLimits::default(),
-            &Cancel::new(),
-        )
-    });
-    assert_eq!(undefined, rejected(CertificateRule::BadState, &waiting));
 
     let unmet = guarded_world(
         "",
@@ -1341,7 +1293,7 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
     fixture.initial.clear();
     let letters = fixture.letters(is_three);
     let request = CertificateRequest {
-        item: ModelCheckItem::DeadlockFreedom,
+        item: fsl_replay::CheckItem::DeadlockFreedom,
         ..fixture.certificate_request(&letters, UNLIMITED)
     };
     let empty = ComponentCertificate {

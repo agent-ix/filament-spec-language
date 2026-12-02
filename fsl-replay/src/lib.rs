@@ -238,7 +238,9 @@ pub use certificate::smt::{
 pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
-pub use certificate::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
+pub use certificate::subject::{
+    CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+};
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
     TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
@@ -251,13 +253,13 @@ pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     explore_task_product, recomputed_member, AcceptanceSet, CertEdge, CertNode,
-    CertificateCheckLimits, CertificateItem, CertifiedItem, CheckerFault, ComponentReason,
-    Components, DivergenceWitness, DivergentTarget, FairnessMember, ItemIdentity, NonZeno,
-    ProductMark, QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
+    CertificateCheckLimits, CertifiedItem, CheckerFault, ComponentReason, Components,
+    DivergenceWitness, DivergentTarget, FairnessMember, ItemIdentity, NonZeno, ProductMark,
+    QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
     RefinementIdentity, RefinementPart, SilentMove, StateGraphCertificateDecision,
     StateGraphCertificateForm, StateGraphPart, TaskProductQuotient, ZoneCertificate,
     ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,
-    ZoneCertificateVerdict, ZoneCertificateWireError, UNDEFINED_POSITION_STATE,
+    ZoneCertificateVerdict, ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
@@ -391,7 +393,8 @@ pub use model_check::identity::{
     node_occurrence, ClauseIdentity, ClauseRootRefusal, HyperIdentity, StateGraphIdentity,
 };
 pub use model_check::item::{
-    Instance, InvariantClause, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
+    CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
+    ModelCheckItem, OwnedCheckItem, Translation,
 };
 pub use model_check::limits::{
     meter_bound, ExactProbLimit, ExactProbLimits, ModelCheckLimit, ModelCheckLimits, ReachedLimit,
@@ -436,7 +439,7 @@ pub use model_check::settle::{
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
-    SmtQueryKind,
+    SmtQueryKind, SmtQuerySubject,
 };
 pub use model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, GraphUndefined, GraphWitness, LassoWitness, ModelLasso,

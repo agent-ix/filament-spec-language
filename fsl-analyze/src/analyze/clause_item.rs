@@ -31,10 +31,9 @@ use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
     replay_model_trace_with_temporal_selections, replay_protocol_trace_from_package,
     CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelTraceReplayResult,
-    ModelTraceSubject, PackageReadRefusal, ProtocolCertificateRequest, ProtocolTraceSubject,
-    QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
-    ReplayTargetMembers, RequestTargetWire, StateEnvironment, TemporalCounterexample, Witness,
-    WitnessEnvelope, WitnessPacket,
+    ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject, QualifiedName, ReplayPackage,
+    ReplayRefusal, ReplayRequestWire, ReplaySource, ReplayTargetMembers, RequestTargetWire,
+    StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
@@ -216,6 +215,7 @@ impl<'a> ClauseSubject<'a> {
     /// The `temporal-satisfaction` item that runs the clause on EN-1 and
     /// settles it by `settle_model_check` (FR-127), replaying a
     /// counterexample through the production `replay_model_trace`.
+    #[implements("FR-1051-AC-4")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
@@ -250,6 +250,12 @@ impl<'a> ClauseSubject<'a> {
                     clause: subject.node.clause(),
                     letters: &letters,
                 };
+                let Some(certificate_subject) =
+                    super::checked_model_subject(&subject.model_subject())
+                else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
@@ -286,8 +292,10 @@ impl<'a> ClauseSubject<'a> {
                         stutter_closure,
                         certificate: CertificateRequest {
                             temporal_clock_selections: &subject.selections,
-                            subject: subject.model_subject(),
-                            item: item(),
+                            subject: certificate_subject,
+                            item: fsl_replay::CheckItem::Clause {
+                                claim: &certificate_claim,
+                            },
                             smt_encoding: subject
                                 .temporal
                                 .as_ref()
@@ -967,6 +975,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// The `temporal-satisfaction` item that runs the package-form clause
     /// on EN-1 and settles it as [`ClauseSubject::item`] settles the source
     /// form, replaying a counterexample from the package bytes.
+    #[implements("FR-1051-AC-4")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
@@ -1002,6 +1011,11 @@ impl<'a> PackageClauseSubject<'a> {
                 let item = || ModelCheckItem::Clause {
                     clause: &subject.source_clause,
                     letters: &letters,
+                };
+                let Some(certificate_subject) =
+                    super::checked_model_subject(&subject.model_subject())
+                else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let report = settle_model_item(
                     ModelItem {
@@ -1039,8 +1053,10 @@ impl<'a> PackageClauseSubject<'a> {
                         stutter_closure,
                         certificate: CertificateRequest {
                             temporal_clock_selections: &[],
-                            subject: subject.model_subject(),
-                            item: item(),
+                            subject: certificate_subject,
+                            item: fsl_replay::CheckItem::Clause {
+                                claim: &subject.occurrence,
+                            },
                             smt_encoding: subject
                                 .temporal
                                 .as_ref()
@@ -1247,6 +1263,7 @@ impl<'a> PackageProtocolWork<'a> {
     #[ix_trace_rs::string_edge]
     #[implements("FR-159-AC-2", "FR-159-AC-3")]
     #[implements("FR-1048-AC-4")]
+    #[implements("FR-1051-AC-4")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let family = match self.form.item_kind {
@@ -1477,13 +1494,8 @@ impl<'a> PackageProtocolWork<'a> {
                     max_live_instances: self.form.max_live_instances,
                     limits: self.form.limits,
                 };
-                let certificate = ProtocolCertificateRequest {
-                    temporal_clock_selections: &[],
-                    subject: certificate_subject,
-                    item: make_item(),
-                    max_store_buffer: self.form.max_store_buffer,
-                    max_messages: self.form.max_messages,
-                    max_live_instances: self.form.max_live_instances,
+                let Some(certificate) = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let trace = ProtocolTraceSubject {
                     model: ModelTraceSubject {

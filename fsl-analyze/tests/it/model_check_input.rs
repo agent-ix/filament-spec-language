@@ -680,7 +680,8 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
     assert_eq!(
         fsl_replay::check_zone_certificate(
             fsl_replay::ZoneCertificateRequest {
-                simulation: request.clone(),
+                subject: fsl_replay::checked_subject(&(request.clone()), Vec::new())
+                    .expect("the zone subject names its package"),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: fsl_replay::CertifiedItem::StateGraph {
@@ -689,11 +690,6 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
                 },
             },
             &valid.obligation,
-            |obligation| match &obligation.kind {
-                ObligationKind::StateGraphAuthored(occurrence) =>
-                    fsl_replay::CertificateItem::StateGraph(occurrence),
-                _ => fsl_replay::CertificateItem::Other,
-            },
             &valid,
             fsl_replay::CertificateCheckLimits::default(),
             &Cancel::new()

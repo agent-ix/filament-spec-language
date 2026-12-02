@@ -4,12 +4,13 @@
 //! package does not give, checked by `check_closure` over the Counter
 //! subject (`crate::counter`).
 //!
-//! On main the closure checker reads a clause's atoms through the letters
-//! the request carries (F-1), and evaluates an invariant by the name the
-//! request carries (F-4), so both forged certificates are accepted. Each
-//! test asserts that verdict through [`main_verdict`]; the commit that makes
-//! the checker build its own letters and invariant item changes that one
-//! assertion to the rejection the hand-derived truth names, on purpose.
+//! Before QSL-3501 commit H the closure checker read a clause's atoms through
+//! the letters the request carried (F-1), and evaluated an invariant by the
+//! name the request carried (F-4), so both forged certificates were accepted
+//! (recorded on main by commit A). The request now names the item by its
+//! claim occurrence alone, and the checker builds its own letters and reads
+//! the invariant's name from the checked package, so each forged
+//! certificate is rejected as the hand-derived truth names.
 //!
 //! The truths are derived by hand from the Counter arithmetic: one counter
 //! `c` from 0, `inc` enabled while `value < 3`, so `value` reaches 0, 1, 2
@@ -20,20 +21,16 @@ use fsl_replay::InvariantClause;
 
 use super::*;
 
-/// The verdict the closure checker gives on main for a forged certificate.
-/// The removal of the shared reading flips this to the rejection each test
-/// names beside it.
-fn main_verdict() -> TemporalCertificateCheck {
-    TemporalCertificateCheck::Accepted
-}
-
 /// F-1 (QSL-3501 O-2): `always holds(c.value <= 2)` is false at `value = 3`.
 /// Lying letters that read every atom true make the producer's search write
-/// a closure certificate, which the checker, reading atoms through the same
-/// letters, accepts on main. The package's own letters (`clause_letters`)
-/// refute the clause, so the certificate is a forgery.
+/// a closure certificate, which the checker accepted on main while it read
+/// atoms through the same letters. The package's own letters
+/// (`clause_letters`) refute the clause, so the certificate is a forgery:
+/// the checker, reading atoms with its own letters, rejects it `BadState` at
+/// `value = 3` under the rejecting automaton state.
+#[trace("TC-525", "FR-338-AC-1")]
 #[test]
-fn f1_lying_letters_certificate_is_accepted_on_main() {
+fn f1_lying_letters_certificate_is_rejected() {
     let world = world(CONTRACT, &[("c", 0)]);
     let reachable = world.reachable();
     assert_eq!(
@@ -50,8 +47,17 @@ fn f1_lying_letters_certificate_is_accepted_on_main() {
         .iter()
         .find(|node| node.clause() == &honest.clause)
         .expect("the clause is listed in its package graph");
-    let system = ModelSystem::new(honest.request(&world, UNLIMITED).subject.simulation)
-        .expect("the subject admits");
+    let system = ModelSystem::new(
+        subject(
+            &honest.package,
+            &world.documents,
+            world.initial.clone(),
+            &world.keys,
+            UNLIMITED,
+        )
+        .simulation,
+    )
+    .expect("the subject admits");
     let own = system.clause_letters(node).expect("the package's letters");
     let own_item = ModelCheckItem::Clause {
         clause: &honest.clause,
@@ -69,19 +75,31 @@ fn f1_lying_letters_certificate_is_accepted_on_main() {
     let forged = certificate(&lying.run(&world));
     assert_eq!(
         check(&lying.request(&world, UNLIMITED), &forged),
-        main_verdict()
+        rejected(
+            CertificateRule::BadState,
+            ProductStateRef {
+                model_state: world.state_key(&[3]),
+                automaton_state: honest
+                    .translation(&world.objects()[0])
+                    .key(SafetyState::Rejected)
+                    .expect("encodes"),
+            }
+        )
     );
 }
 
 /// F-4 (QSL-3501 O-2/O-9): `AtMostTwo` is false at `value = 3` and the weaker
 /// `AtMostThree` holds everywhere. A producer item that names `AtMostTwo`'s
 /// node and claim with `AtMostThree`'s name settles `AtMostTwo`'s key-context
-/// root while the checker evaluates `AtMostThree`: on main the producer's
-/// search writes a closure certificate under `AtMostTwo`'s root and the
-/// checker accepts it. The honest `AtMostTwo` item is rejected `BadState` at
-/// `value = 3` over the same states.
+/// root while it evaluates `AtMostThree`: the producer's search writes a
+/// closure certificate under `AtMostTwo`'s root, which the checker accepted
+/// on main while it evaluated the name the request carried. The request now
+/// names the invariant by its node and claim alone, so the checker reads the
+/// name `AtMostTwo` from the package and rejects the certificate `BadState`
+/// at `value = 3`, as it rejects it for the honest `AtMostTwo` item.
+#[trace("TC-2661", "FR-951-AC-1")]
 #[test]
-fn f4_invariant_named_by_a_weaker_invariant_is_accepted_on_main() {
+fn f4_invariant_named_by_a_weaker_invariant_is_rejected() {
     let body = format!("{CONTRACT}{AT_MOST}");
     let world = world(&body, &[("c", 0)]);
     let reachable = world.reachable();
@@ -96,15 +114,19 @@ fn f4_invariant_named_by_a_weaker_invariant_is_accepted_on_main() {
     };
     let forged = certificate(&world.run_in(&world.package, forged_item));
     let root = invariant_translation(two);
+    let bad = rejected(
+        CertificateRule::BadState,
+        ProductStateRef {
+            model_state: world.state_key(&[3]),
+            automaton_state: root.key(SafetyState::Rejected).expect("encodes"),
+        },
+    );
     let mut expected = closure(&reachable, &root).states;
     expected.sort();
     let mut states = forged.states.clone();
     states.sort();
     assert_eq!(states, expected, "keyed by AtMostTwo's root");
-    assert_eq!(
-        check(&world.request(forged_item, UNLIMITED), &forged),
-        main_verdict()
-    );
+    assert_eq!(check(&world.request(forged_item, UNLIMITED), &forged), bad);
 
     assert_eq!(
         check(
@@ -116,13 +138,7 @@ fn f4_invariant_named_by_a_weaker_invariant_is_accepted_on_main() {
             ),
             &forged
         ),
-        rejected(
-            CertificateRule::BadState,
-            ProductStateRef {
-                model_state: world.state_key(&[3]),
-                automaton_state: root.key(SafetyState::Rejected).expect("encodes"),
-            }
-        )
+        bad
     );
 }
 
@@ -134,11 +150,15 @@ fn f4_invariant_named_by_a_weaker_invariant_is_accepted_on_main() {
 /// over the paired input faults `model-expansion-invariant`, and the closure
 /// checker given the hand-built closure of every reachable state under
 /// `a`'s carried root over the same paired input does not accept it. So no
-/// forged-evaluator certificate (F-3) is reachable on this route, and the
-/// evaluator removal is structural. Over `a`'s own evaluator that closure is
-/// rejected `BadState` at `value = 3`.
+/// forged-evaluator certificate (F-3) was reachable on this route, and the
+/// evaluator removal is structural: since QSL-3501 commit H the request
+/// names package `a` alone and carries no evaluator, so the checker's leg
+/// over the paired input cannot be written. Over `a`'s own evaluator, the
+/// only one the checker reads, that closure is rejected `BadState` at
+/// `value = 3`.
+#[trace("TC-2661", "FR-951-AC-1")]
 #[test]
-fn v2_a_forged_evaluator_writes_no_accepted_certificate_on_main() {
+fn v2_a_forged_evaluator_writes_no_accepted_certificate() {
     let a_body = format!(
         "{CONTRACT}invariant AtMost using v on M::Counter at current {{ self.value <= 2 }}\n"
     );
@@ -152,7 +172,13 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate_on_main() {
     let item = ModelCheckItem::Invariant {
         clause: InvariantClause::of(at_most),
     };
-    let mut subject = world.request(item, UNLIMITED).subject;
+    let mut subject = subject(
+        &world.package,
+        &world.documents,
+        world.initial.clone(),
+        &world.keys,
+        UNLIMITED,
+    );
     subject.simulation.input.evaluator = &b;
     let searched = check_model(
         ModelCheckRequest {
@@ -180,18 +206,6 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate_on_main() {
     );
     let root = invariant_translation(at_most);
     let hand = closure(&reachable, &root);
-    let mut request = world.request(item, UNLIMITED);
-    request.subject.simulation.input.evaluator = &b;
-    let forged = check_closure(
-        &request,
-        &hand,
-        &ModelCheckLimits::default(),
-        &Cancel::new(),
-    );
-    assert!(
-        !matches!(forged, Ok(TemporalCertificateCheck::Accepted)),
-        "{forged:?}"
-    );
     assert_eq!(
         check(&world.request(item, UNLIMITED), &hand),
         rejected(

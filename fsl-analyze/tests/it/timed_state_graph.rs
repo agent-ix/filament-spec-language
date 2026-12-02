@@ -1667,7 +1667,8 @@ fn decide_listing(
     forge(&mut certificate);
     fsl_replay::check_state_graph_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::StateGraph {
@@ -1676,12 +1677,6 @@ fn decide_listing(
             },
         },
         &certificate.obligation,
-        |obligation| match &obligation.kind {
-            ObligationKind::StateGraphAuthored(occurrence) => {
-                fsl_replay::CertificateItem::StateGraph(occurrence)
-            }
-            _ => fsl_replay::CertificateItem::Other,
-        },
         &certificate,
         fsl_replay::CertificateCheckLimits {
             max_certificate_edges,

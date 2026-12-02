@@ -89,6 +89,7 @@ use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     closure_shape, invariant_atom, is_safety_translated, translate, translate_counted, Atom,
     AutomatonError, AutomatonKind, BoundedState, BoundedTranslation, Gba, GbaBuilder, Guard,
@@ -204,17 +205,86 @@ impl<'a> ModelCheckRequest<'a> {
     }
 
     /// The closure-certificate request for this run, carrying its exact
-    /// encoding limits forward to FR-338's checker.
-    pub fn certificate_request(&self) -> fsl_replay::CertificateRequest<'a> {
-        fsl_replay::CertificateRequest {
-            subject: ModelSubject {
-                simulation: self.subject.simulation.clone(),
-                proof_bounds: self.subject.proof_bounds.clone(),
+    /// encoding limits forward to FR-338's checker. The request names the
+    /// subject's package and the item by `claim`, its clause's claim
+    /// occurrence, never this run's input or letters (FR-1051 "No producer
+    /// objects"). `None` when the run's input names no package, or a clause
+    /// item comes without its `claim`.
+    #[implements("FR-1051-AC-4")]
+    pub fn certificate_request(
+        &self,
+        claim: Option<&'a OccurrenceKey>,
+    ) -> Option<fsl_replay::CertificateRequest<'a>> {
+        Self::certificate_request_over(
+            &self.subject,
+            self.temporal_clock_selections,
+            &self.item,
+            claim,
+            self.smt_encoding,
+        )
+    }
+
+    /// The closure-certificate request for a run of `item` over `subject`, as
+    /// [`Self::certificate_request`] makes it.
+    #[implements("FR-1051-AC-4")]
+    pub fn certificate_request_over<'i>(
+        subject: &ModelSubject<'a>,
+        temporal_clock_selections: &'a [TemporalClockSelection],
+        item: &ModelCheckItem<'i>,
+        claim: Option<&'i OccurrenceKey>,
+        smt_encoding: fsl_replay::SmtEncodingLimits,
+    ) -> Option<fsl_replay::CertificateRequest<'i>>
+    where
+        'a: 'i,
+    {
+        Some(fsl_replay::CertificateRequest {
+            subject: crate::analyze::checked_model_subject(subject)?,
+            temporal_clock_selections,
+            item: Self::check_item(item, claim)?,
+            smt_encoding,
+        })
+    }
+
+    /// The claim occurrence of the node of `subject`'s source package graph
+    /// that holds `clause`: what a certificate request names a clause item
+    /// by. `None` on the package route, or when no node holds `clause`.
+    pub fn clause_claim(
+        subject: &ModelSubject<'_>,
+        clause: &fsl_semantics::check::CheckedTemporalClause,
+    ) -> Option<OccurrenceKey> {
+        subject
+            .simulation
+            .source_package()?
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause() == clause)
+            .map(fsl_replay::node_occurrence)
+    }
+
+    /// The certificate request's item for the run's `item`: a clause by its
+    /// `claim` occurrence, an invariant by its node and claim. `None` for a
+    /// clause item with no `claim`.
+    #[implements("FR-1051-AC-4")]
+    pub fn check_item<'i>(
+        item: &ModelCheckItem<'i>,
+        claim: Option<&'i OccurrenceKey>,
+    ) -> Option<fsl_replay::CheckItem<'i>> {
+        Some(match *item {
+            ModelCheckItem::Clause { .. } => fsl_replay::CheckItem::Clause { claim: claim? },
+            ModelCheckItem::DeadlockFreedom => fsl_replay::CheckItem::DeadlockFreedom,
+            ModelCheckItem::RaceFreedom => fsl_replay::CheckItem::RaceFreedom,
+            ModelCheckItem::Invariant { clause } => fsl_replay::CheckItem::Invariant {
+                node: clause.node,
+                claim: clause.claim,
             },
-            temporal_clock_selections: self.temporal_clock_selections,
-            item: self.item,
-            smt_encoding: self.smt_encoding,
-        }
+            ModelCheckItem::LoopInvariant { repeat } => {
+                fsl_replay::CheckItem::LoopInvariant { repeat }
+            }
+            ModelCheckItem::LoopTermination { repeat } => {
+                fsl_replay::CheckItem::LoopTermination { repeat }
+            }
+        })
     }
 }
 
@@ -1415,6 +1485,44 @@ pub struct ProtocolCheckRequest<'a> {
     pub max_live_instances: Option<u64>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+}
+
+/// Build a protocol certificate request from the run's plain subject data.
+/// A package-route clause supplies its claim occurrence; a source-route
+/// clause can be located in its checked package. No letters or evaluator
+/// from the run are retained in the request.
+#[implements("FR-1051-AC-4")]
+pub fn protocol_certificate_request<'a>(
+    subject: ProtocolSubject<'a>,
+    temporal_clock_selections: &'a [TemporalClockSelection],
+    item: ModelCheckItem<'_>,
+    max_store_buffer: Option<u64>,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    claim: Option<&OccurrenceKey>,
+) -> Option<fsl_replay::ProtocolCertificateRequest<'a>> {
+    let source_claim = match item {
+        ModelCheckItem::Clause { clause, .. } => {
+            ModelCheckRequest::clause_claim(&subject.model, clause)
+        }
+        _ => None,
+    };
+    let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
+    Some(fsl_replay::ProtocolCertificateRequest {
+        subject: fsl_replay::ProtocolCheckSubject {
+            model: crate::analyze::checked_model_subject(&subject.model)?,
+            protocol: subject.protocol,
+            over: subject.over,
+            roles: subject.roles,
+            capacities: subject.capacities,
+            memory: subject.memory,
+        },
+        temporal_clock_selections,
+        item,
+        max_store_buffer,
+        max_messages,
+        max_live_instances,
+    })
 }
 
 /// FR-215 (ADR-027 TS-5, TS-6): decide `request`'s item over every

@@ -35,8 +35,8 @@ use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
     replay_protocol_trace, settle_protocol_check, ModelCheckItem, ModelCheckLimits,
     ModelCheckOutcome, ModelCheckRecord, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolCertificateRequest,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
+    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
+    ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::check::{
@@ -277,14 +277,16 @@ impl Chatter {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(),
-                item: self.item(),
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(),
+                &[],
+                self.item(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(payload.clone()),
         )

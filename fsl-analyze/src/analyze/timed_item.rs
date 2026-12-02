@@ -112,6 +112,7 @@ struct Run<'r, 'a> {
     form: &'r TemporalItem,
 }
 
+#[implements("FR-1051-AC-4")]
 fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
     let Run {
         package,
@@ -168,6 +169,12 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         stutter_closure: false,
     };
     let reductions = form.reductions.clone();
+    let Some(certificate_subject) = fsl_replay::checked_subject(
+        &certificate_simulation(input, binding, limits, form),
+        Vec::new(),
+    ) else {
+        return EngineReport::Refused(Refusal::Failed(BROKEN));
+    };
     let item = TimedItem {
         request: ZoneCheckRequest {
             subject: &timed,
@@ -184,12 +191,11 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             reductions: &reductions,
         },
         certificate: ZoneCertificateRequest {
-            simulation: certificate_simulation(input, binding, limits, form),
+            subject: certificate_subject,
             model,
             max_clocks,
             item: CertifiedItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(node),
             },
         },
         certificate_limits: certificate_limits(&limits.engines),
@@ -362,6 +368,7 @@ pub(super) fn certificate_simulation<'a>(
 /// timed model or an item kind EN-6 does not derive. A time-lock refutation
 /// is a symbolic run concretised with exact rational delays (FR-241), and a
 /// Zeno behaviour is reported by it (FR-240).
+#[implements("FR-1051-AC-4")]
 pub(super) fn zone_derived_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -428,6 +435,12 @@ pub(super) fn zone_derived_item<'a>(
                         ObligationKind::DeadlockFreedom,
                     ),
                 };
+                let Some(certificate_subject) = fsl_replay::checked_subject(
+                    &certificate_simulation(&input, &binding, limits, &form),
+                    Vec::new(),
+                ) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
                 let item = TimedItem {
                     request: ZoneCheckRequest {
                         subject: &timed,
@@ -441,7 +454,7 @@ pub(super) fn zone_derived_item<'a>(
                         reductions: &reductions,
                     },
                     certificate: ZoneCertificateRequest {
-                        simulation: certificate_simulation(&input, &binding, limits, &form),
+                        subject: certificate_subject,
                         model: &model,
                         max_clocks,
                         item: certified,

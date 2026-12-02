@@ -320,6 +320,9 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay::model_check::item::CheckItemData::into_owned", "C-2"),
+    ("fsl_replay::model_check::item::CheckItemData::as_ref", "C-3"),
+    ("fsl_replay::model_check::settle::checked_subject", "C-2"),
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::read_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::write_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::key::ModelKeyScope::new", "C-4"),

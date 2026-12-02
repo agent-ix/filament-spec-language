@@ -25,6 +25,7 @@ use fsl_replay::{
 };
 use fsl_route::request::ItemKind;
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
+use ix_trace_rs::implements;
 
 use super::clause_item::{replay_over, request_and_envelope, ReplayInputs, ReplayShape, WireParts};
 use super::items::{joined_replay, run_model_item, CounterexampleReplayFn, ModelItem};
@@ -112,6 +113,7 @@ pub(super) fn deadlock_item<'a>(
 /// at `claim`, its certificate check and its replay over the source
 /// provision, which [`super::derived_model_item`] settles against the
 /// request item; `None` when the derived replay target is not formed.
+#[implements("FR-1051-AC-4")]
 pub fn deadlock_model_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -158,8 +160,8 @@ pub fn deadlock_model_item<'a>(
     };
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
-        subject: subject(&binding),
-        item: ModelCheckItem::DeadlockFreedom,
+        subject: super::checked_model_subject(&subject(&binding))?,
+        item: fsl_replay::CheckItem::DeadlockFreedom,
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
     let replay: Box<CounterexampleReplayFn<'a>> =
@@ -221,6 +223,7 @@ fn replay_derived(
 /// declarations against the admitted package's model selections.
 pub struct PackageDeadlockSubject<'a> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
+    owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     claim: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
@@ -245,6 +248,7 @@ impl<'a> PackageDeadlockSubject<'a> {
     ) -> Self {
         Self {
             input: package.input(),
+            owner: package,
             claim: claim.clone(),
             binding,
             limits,
@@ -258,6 +262,7 @@ impl<'a> PackageDeadlockSubject<'a> {
     /// [`super::derived_model_item`] settles against the request item; no
     /// `max_depth`, since a derived item is an exhaustive search (FSpec
     /// FR-368-AC-20).
+    #[implements("FR-1051-AC-4")]
     pub fn model_item(self) -> ModelItem<'a> {
         let subject = || ModelSubject {
             simulation: self.simulation(),
@@ -278,8 +283,13 @@ impl<'a> PackageDeadlockSubject<'a> {
         };
         let certificate = CertificateRequest {
             temporal_clock_selections: &[],
-            subject: subject(),
-            item: ModelCheckItem::DeadlockFreedom,
+            subject: fsl_replay::CheckedSubject {
+                package: fsl_replay::SubjectPackage::Package(self.owner),
+                binding: self.binding.clone(),
+                limits: super::subject_run_limits(&self.simulation()),
+                proof_bounds: self.form.proof_bounds.clone(),
+            },
+            item: fsl_replay::CheckItem::DeadlockFreedom,
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
         };
         ModelItem {

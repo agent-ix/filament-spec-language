@@ -233,9 +233,7 @@ fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_r
     use crate::timed_refinement::{
         certificate_request, free_delay_world, obligation, safety_request,
     };
-    use fsl_analyze::zone_check::{
-        certificate_item, check_free_delay_refinement, TimedSafetyOutcome,
-    };
+    use fsl_analyze::zone_check::{check_free_delay_refinement, TimedSafetyOutcome};
     use fsl_replay::check_free_delay_zone_certificate;
     let holding = free_delay_world("self.y >= 0 ms");
     let certificate = match check_free_delay_refinement(safety_request(&holding), &Cancel::new())
@@ -256,7 +254,6 @@ fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_r
     let checked = check_free_delay_zone_certificate(
         certificate_request(&false_world),
         &obligation(&false_world),
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),

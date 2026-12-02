@@ -22,7 +22,7 @@ use fsl_semantics::check::{
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{
-    check_state_graph_certificate, CertificateItem, CertifiedItem, StateGraphCertificateDecision,
+    check_state_graph_certificate, CertifiedItem, StateGraphCertificateDecision,
     ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
@@ -93,6 +93,7 @@ pub fn replay_model_graph_with_cancel(
 /// [`replay_model_graph_with_temporal_selections`] with the caller's
 /// cancellation handle.
 #[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -269,7 +270,11 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             let over = graph_over(&system, claim, &evidence)?;
             let (verdict, decision) = check_state_graph_certificate(
                 ZoneCertificateRequest {
-                    simulation,
+                    subject: crate::checked_subject(&simulation, Vec::new()).ok_or(
+                        ReplayRefusal::ModelGraphMismatch {
+                            member: "zone_subject",
+                        },
+                    )?,
                     model: &reading.model,
                     max_clocks: reading.max_clocks,
                     item: CertifiedItem::StateGraph {
@@ -278,12 +283,6 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
                     },
                 },
                 &certificate.obligation,
-                |obligation| match &obligation.kind {
-                    fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence) => {
-                        CertificateItem::StateGraph(occurrence)
-                    }
-                    _ => CertificateItem::Other,
-                },
                 certificate,
                 crate::CertificateCheckLimits::default(),
                 cancel,
@@ -377,6 +376,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
 ///
 /// [`ReplayRefusal`] as [`replay_model_graph`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_from_package(
     wire: ReplayRequestWire,
     supply: crate::HandoffSupply<'_>,
@@ -524,7 +524,11 @@ pub fn replay_model_graph_from_package(
             })?;
         let (_, decision) = check_state_graph_certificate(
             ZoneCertificateRequest {
-                simulation,
+                subject: crate::checked_subject(&simulation, Vec::new()).ok_or(
+                    ReplayRefusal::ModelGraphMismatch {
+                        member: "zone_subject",
+                    },
+                )?,
                 model: &timing.model,
                 max_clocks: timing.max_clocks,
                 item: CertifiedItem::StateGraph {
@@ -533,12 +537,6 @@ pub fn replay_model_graph_from_package(
                 },
             },
             &certificate.obligation,
-            |obligation| match &obligation.kind {
-                fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence) => {
-                    CertificateItem::StateGraph(occurrence)
-                }
-                _ => CertificateItem::Other,
-            },
             certificate,
             crate::CertificateCheckLimits::default(),
             &Cancel::new(),

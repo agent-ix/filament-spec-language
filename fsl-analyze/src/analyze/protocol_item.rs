@@ -22,9 +22,8 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, DeclineCode, ModelCheckItem,
-    ModelTraceReplayResult, ModelTraceSubject, ProofRefusalCause, ProtocolCertificateRequest,
-    ProtocolTraceSubject, ReplayRefusal, ReplayTargetMembers, RequestTargetWire,
-    TemporalCounterexample,
+    ModelTraceReplayResult, ModelTraceSubject, ProofRefusalCause, ProtocolTraceSubject,
+    ReplayRefusal, ReplayTargetMembers, RequestTargetWire, TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
@@ -163,6 +162,7 @@ pub(super) fn has_non_atomic_access(
 /// derived item `form.item_kind` names anchored there. `None` when the
 /// package holds neither.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1051-AC-4")]
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
@@ -337,6 +337,17 @@ pub(super) fn protocol_clause_item<'a>(
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
                     replay_protocol(&inputs, &trace, node, &claim, payload, letters)
                 };
+                let Some(certificate) = crate::model_check::protocol_certificate_request(
+                    certificate_subject,
+                    &[],
+                    item(),
+                    form.max_store_buffer,
+                    form.max_messages,
+                    form.max_live_instances,
+                    Some(&claim),
+                ) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
                 settle_protocol_item(
                     ProtocolItem {
                         request: ProtocolCheckRequest {
@@ -355,14 +366,7 @@ pub(super) fn protocol_clause_item<'a>(
                             max_live_instances: form.max_live_instances,
                             limits: form.limits,
                         },
-                        certificate: ProtocolCertificateRequest {
-                            temporal_clock_selections: &[],
-                            subject: certificate_subject,
-                            item: item(),
-                            max_store_buffer: form.max_store_buffer,
-                            max_messages: form.max_messages,
-                            max_live_instances: form.max_live_instances,
-                        },
+                        certificate,
                         engines: limits.engines,
                         replay: Box::new(replay),
                     },
