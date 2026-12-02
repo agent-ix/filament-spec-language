@@ -9,7 +9,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::SmtItem;
 pub use fsl_eval::smt::{Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
 
-use crate::certificate::subject::{own_clause, CheckedSubject};
+use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::model_check::item::{CheckItem, ModelCheckItem};
 
 /// A subject FR-315's facade encodes an item's proof query over: a model
@@ -58,20 +58,60 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
         kind: SmtQueryKind,
         limits: &SmtEncodingLimits,
     ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-        let subject = self.model_subject();
+        let input = match self.package {
+            SubjectPackage::Source { package, read } => {
+                let mut input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+                input.source_read = read;
+                input
+            }
+            SubjectPackage::Package(owner) => owner.input(),
+        };
+        let subject = ModelSubject {
+            simulation: fsl_eval::simulation::model::ModelSimulationRequest {
+                input,
+                packages: self.binding.packages,
+                normalization: self.limits.normalization,
+                snapshots: self.binding.snapshots,
+                initial: self.binding.initial.clone(),
+                universes: self.binding.universes.clone(),
+                observation: self.limits.observation,
+                expansion: self.limits.expansion,
+                meter: self.limits.meter,
+                emit: self.limits.emit,
+            },
+            proof_bounds: self.proof_bounds.clone(),
+        };
         match item {
             CheckItem::Clause { claim } => {
-                let clause = own_clause(&self.package, claim).map_err(|_| {
+                let unlisted = || {
                     SmtEncodingRefusal::from(Refusal::ItemForm {
                         form: "a clause its package does not list",
                     })
-                })?;
-                fsl_eval::smt::encode_smt_query(
-                    &subject,
-                    SmtItem::Clause(clause.clause()),
-                    kind,
-                    limits,
-                )
+                };
+                let clause = match self.package {
+                    SubjectPackage::Source { package, .. } => std::borrow::Cow::Borrowed(
+                        package
+                            .graph()
+                            .temporal_clauses()
+                            .iter()
+                            .find(|node| {
+                                node.identity() == *claim.node() && node.claim() == claim.origin()
+                            })
+                            .ok_or_else(unlisted)?
+                            .clause(),
+                    ),
+                    SubjectPackage::Package(owner) => {
+                        let (clause, _) = owner
+                            .temporal_clause_with_source(
+                                claim,
+                                filament_semantic_value::checking::CheckingLimits::default()
+                                    .nodes(),
+                            )
+                            .map_err(|_| unlisted())?;
+                        std::borrow::Cow::Owned(clause)
+                    }
+                };
+                fsl_eval::smt::encode_smt_query(&subject, SmtItem::Clause(&clause), kind, limits)
             }
             CheckItem::DeadlockFreedom => {
                 fsl_eval::smt::encode_smt_query(&subject, SmtItem::DeadlockFreedom, kind, limits)
