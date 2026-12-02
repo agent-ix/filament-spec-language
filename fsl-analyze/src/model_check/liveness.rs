@@ -309,6 +309,7 @@ pub(super) fn check<'a>(
             RunRequest {
                 max_depth: request.max_depth,
                 workers: request.workers,
+                fingerprint: request.fingerprint,
                 partial_order: request.reductions.partial_order,
                 stutter_closure,
                 limits: request.limits,
