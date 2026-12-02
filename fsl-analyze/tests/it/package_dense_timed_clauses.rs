@@ -152,7 +152,6 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
     let (source_clause, clause) = input
         .temporal_run_clause_with_source(&occurrence, 1000)
         .expect("package timed clause");
-    let clause: filament_checked::model::temporal::CheckedTemporalClause = clause;
     assert_eq!(
         clause.over(),
         source_clause.over(),
@@ -169,7 +168,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
     let package = ModelSystem::new(package_request).expect("package system");
     let source_letters = source.clause_letters(node).expect("source letters");
     let package_letters = package
-        .package_clause_letters(&clause, occurrence.node())
+        .package_clause_letters(&source_clause, occurrence.node())
         .expect("package letters");
     let ValueType::Reference(object) = &node.clause().over().1 else {
         panic!("reference parameter");
