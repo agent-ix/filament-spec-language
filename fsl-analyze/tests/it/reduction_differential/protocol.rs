@@ -71,6 +71,18 @@ fn assert_results(document: &Value, case: &ProtocolCase, route: &str) {
     if case.expected == "refuted" {
         assert!(items[0].get("counterexample").is_some(), "{document}");
         assert_eq!(items[0]["replay"]["reproduced"], true, "{document}");
+        if case.item["temporal"]["item_kind"] == "deadlock-freedom" {
+            assert_eq!(
+                items[0]["counterexample"]["kind"]["type"], "deadlock",
+                "{document}"
+            );
+            assert!(
+                items[0]["counterexample"]
+                    .to_string()
+                    .contains("full-queue"),
+                "{document}"
+            );
+        }
     }
     for refused in &items[1..] {
         assert_eq!(
