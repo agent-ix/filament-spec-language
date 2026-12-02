@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Producer expansion of original Every region-corner positions.
+//! Producer expansion of original region-corner positions and workload laws.
 //!
 //! The graph keeps actual source regions, observations and current draws.
 //! Its construction grants neither a numerical envelope nor a source lock.
@@ -46,6 +46,9 @@ mod planner;
 #[path = "source/given.rs"]
 mod given;
 
+#[path = "source/workload.rs"]
+mod workload;
+
 #[path = "source/free.rs"]
 mod free;
 pub(crate) use free::support_predecessors;
@@ -87,6 +90,8 @@ pub(crate) struct Source {
     pub(super) observations: BTreeSet<usize>,
     /// Source dead ends, awaiting original physical continuation classification.
     pub(crate) dead: Vec<ProbStateId>,
+    /// Original scheduler freedom, independent of abstract corner choices.
+    pub(crate) residual_choice: bool,
     /// The separately reconstructed model-only continuation, built on demand.
     continuation: Option<super::super::SourceGraph>,
 }
@@ -105,7 +110,7 @@ impl Source {
             .map(|position| position.model.as_ref())
     }
 
-    #[implements("FR-196-AC-31", "FR-921-AC-33")]
+    #[implements("FR-196-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
     pub(crate) fn schedule_for(
         &self,
         state: ProbStateId,
@@ -122,10 +127,9 @@ impl Source {
                 GeneralLongRunControl::Given { given, .. } => &given.first()?.0,
                 _ => return None,
             };
-            if selected.is_some_and(|previous| previous != identity) {
-                return None;
+            if selected.is_none_or(|previous| identity < previous) {
+                selected = Some(identity);
             }
-            selected = Some(identity);
         }
         selected
     }
@@ -582,12 +586,16 @@ where
         Ok(law.identity.clone())
     }
 
-    #[implements("FR-196-AC-30", "FR-196-AC-31")]
+    #[implements("FR-196-AC-30", "FR-196-AC-31", "FR-204-AC-10", "FR-204-AC-11")]
     fn expand_ready(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
-        if self.source.positions[at].tail == DigitalTail::Running && self.draw_given(at)? {
-            return Ok(());
+        if self.source.positions[at].tail == DigitalTail::Running {
+            let given = self.draw_given(at)?;
+            self.note_workload_delays(at, given)?;
+            if given {
+                return Ok(());
+            }
         }
         if self.source.positions[at].tail == DigitalTail::Running {
             self.start_free(at, DigitalTail::Running, None)?;
@@ -678,14 +686,36 @@ where
         self.free_waits(at)
     }
 
-    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-43")]
+    #[implements(
+        "FR-196-AC-25",
+        "FR-196-AC-28",
+        "FR-204-AC-43",
+        "FR-204-AC-20",
+        "FSpec-FR-725-AC-20"
+    )]
     fn expand_fire(&mut self, at: usize) -> Result<(), Error> {
         let laws = self.laws(at)?;
         self.enabled(at, &laws)?;
         let (fire, remaining) = self.due(at)?;
-        for due in &remaining {
+        let weights = self.workload_weights(&fire, &remaining, &laws)?;
+        let representative = if weights.is_some() {
+            remaining
+                .iter()
+                .find_map(|schedule| laws.iter().find(|law| &law.schedule == schedule))
+        } else {
+            None
+        };
+        if weights.is_some() && representative.is_none() {
+            if let Some(first) = remaining.first() {
+                self.skip_due(at, &fire, &remaining, first)?;
+            }
+            return Ok(());
+        }
+        for (index, due) in remaining.iter().enumerate() {
             let Some(law) = laws.iter().find(|law| &law.schedule == due) else {
-                self.skip_due(at, &fire, &remaining, due)?;
+                if weights.is_none() {
+                    self.skip_due(at, &fire, &remaining, due)?;
+                }
                 continue;
             };
             for draw in &law.draws {
@@ -725,14 +755,22 @@ where
                     selected: Some(law.selected.clone()),
                     pending: Some((draw.random.clone(), pending)),
                 };
-                let choice = ProductAction::Identity(self.identity(law)?);
+                let choice = ProductAction::Identity(self.identity(representative.unwrap_or(law))?);
+                let probability = if let Some(weights) = &weights {
+                    self.arithmetic(filament_exact::RationalArithmetic::Multiply(
+                        &draw.probability,
+                        &weights[index],
+                    ))?
+                } else {
+                    draw.probability.clone()
+                };
                 self.edge(target, false, |to| ProbEdge {
                     from: ProbStateId(at),
                     to,
                     choice,
                     action: None,
                     draw: Some(draw.random.clone()),
-                    probability: draw.probability.clone(),
+                    probability,
                     elapsed: zero(),
                     rewards: Vec::new(),
                 })?;
@@ -821,7 +859,13 @@ where
         self.laws_in(&model, &geometry, self.source.positions[at].phase)
     }
 
-    #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-43")]
+    #[implements(
+        "FR-196-AC-25",
+        "FR-196-AC-29",
+        "FR-204-AC-43",
+        "FR-204-AC-45",
+        "FSpec-FR-725-AC-20"
+    )]
     fn laws_in(
         &mut self,
         model: &ModelSimState,
@@ -831,7 +875,15 @@ where
         use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         self.work(1)?;
         let physical = self.representative_of(model, geometry)?;
-        let expansion = self.timed.guarded_expansion(physical.discrete())?;
+        let expansion = self
+            .timed
+            .guarded_expansion_with_budget(
+                physical.discrete(),
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.refusal(error)))??;
         if let Some(finding) = expansion.undefined {
             return Err(Error::Timed(self.timed.undefined_stop(finding)));
         }
@@ -863,6 +915,33 @@ where
             .map_err(|error| Error::Product(ProductRefusal::UndecidedSuccessor(Box::new(error))))?;
         let mut laws = Vec::new();
         for action in actions {
+            if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+                if let Some(draw) = action
+                    .draws
+                    .iter()
+                    .find(|draw| draw.probability > zero() && draw.successors.len() != 1)
+                {
+                    let raw = self
+                        .system
+                        .state_key_bytes_with_budget(
+                            physical.discrete(),
+                            IdentityLimits::default(),
+                            &mut self.admission,
+                            self.cancel,
+                        )
+                        .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                    return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
+                        fsl_eval::simulation::model::NotMarkov {
+                            state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
+                            transition: action.identity.clone(),
+                            drawn_transition: draw.transition.clone(),
+                            random: draw.random.clone(),
+                            post_states: draw.successors.len(),
+                            post_state_examples: Vec::new(),
+                        },
+                    ))));
+                }
+            }
             let mut selected = BTreeSet::new();
             for step in &expansion.steps {
                 self.work(1)?;
@@ -1299,11 +1378,11 @@ where
     }
 }
 
-/// Build the original Every stage relation, drawing any complete Given vector
+/// Build the original stage relation, drawing any complete Given vector
 /// before free proposals and retaining each original activation history.
-/// Other scheduler classes are not admitted through this constructor.
+/// Workload dispatch retains its original Ready identity shares.
 /// `key` is the shared native wire owner's caller-funded projection only.
-#[implements("FR-196-AC-30", "FR-204-AC-45")]
+#[implements("FR-196-AC-30", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
 pub(super) fn every_free<'b, 's, 'm, 'a, K>(
     subject: Subject<'b, 's, 'm>,
     limits: ProbabilityDocumentLimits,
@@ -1340,12 +1419,10 @@ where
             member: claim.timed_form_member_path(),
         }));
     };
-    if !matches!(claim.scheduler, ProbScheduler::Every)
-        || !matches!(
-            timed.source().source,
-            fsl_semantics::source::TimeSourceKind::Dense
-        )
-    {
+    if !matches!(
+        timed.source().source,
+        fsl_semantics::source::TimeSourceKind::Dense
+    ) {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
             span: claim.span,
             claim: claim.occurrence().cloned(),
@@ -1388,6 +1465,7 @@ where
         enabled: Vec::new(),
         observations: BTreeSet::new(),
         dead: Vec::new(),
+        residual_choice: matches!(claim.scheduler, ProbScheduler::Every),
         continuation: None,
     };
     let mut builder = Builder {
@@ -1408,14 +1486,24 @@ where
         known: BTreeMap::new(),
         pending: VecDeque::new(),
     };
-    for (ordinal, initial) in timed.initial().into_iter().enumerate() {
+    let initial_states = timed
+        .initial_with_budget(IdentityLimits::default(), &mut builder.admission, cancel)
+        .map_err(|error| Error::Document(builder.admission.refusal(error)))?;
+    for (ordinal, initial) in initial_states.into_iter().enumerate() {
         builder.work(1)?;
-        let live = timed
-            .places()
-            .iter()
-            .enumerate()
-            .filter_map(|(at, place)| timed.live(place, initial.discrete()).then_some(at))
-            .collect::<Vec<_>>();
+        builder.work(u64::try_from(timed.places().len()).unwrap_or(u64::MAX))?;
+        builder.reserve(
+            timed
+                .places()
+                .len()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )?;
+        let mut live = Vec::with_capacity(timed.places().len());
+        for (at, place) in timed.places().iter().enumerate() {
+            if timed.live(place, initial.discrete()) {
+                live.push(at);
+            }
+        }
         if live.iter().any(|at| {
             initial
                 .clocks()
@@ -1424,6 +1512,17 @@ where
         }) {
             return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
         }
+        builder.reserve(
+            live.len()
+                .saturating_mul(
+                    2 * std::mem::size_of::<u64>() + std::mem::size_of::<fsl_replay::ClockPlace>(),
+                )
+                .saturating_add(
+                    super::super::super::super::region::Region::construction_storage_bound(
+                        live.len(),
+                    ),
+                ),
+        )?;
         let live_caps = live.iter().map(|at| caps[*at]).collect::<Vec<_>>();
         let places = vec![fsl_replay::ClockPlace::Integer(0); live.len()];
         let region = super::super::super::super::region::Region::of(&live_caps, &places)
@@ -1435,8 +1534,10 @@ where
             live,
             region,
         };
+        let (model, _) = initial.into_parts();
+        builder.reserve(std::mem::size_of::<ModelSimState>() + 2 * std::mem::size_of::<usize>())?;
         let position = Position {
-            model: Rc::new(initial.discrete().clone()),
+            model: Rc::new(model),
             geometry,
             phase,
             control: GeneralLongRunControl::Ready { held },

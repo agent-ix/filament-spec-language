@@ -21,7 +21,10 @@ where
         -> Result<fsl_replay::ProbabilityProductKey, fsl_replay::ProbabilityDocumentError>,
 {
     #[implements("FR-196-AC-31", "FR-204-AC-45")]
-    fn arithmetic(&mut self, operation: RationalArithmetic<'_>) -> Result<Rational, Error> {
+    pub(super) fn arithmetic(
+        &mut self,
+        operation: RationalArithmetic<'_>,
+    ) -> Result<Rational, Error> {
         self.work(1)?;
         let bits = filament_exact::rational_arithmetic_bits(operation)
             .to_u64()

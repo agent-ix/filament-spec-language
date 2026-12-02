@@ -214,8 +214,8 @@ impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
 pub(crate) use application::{FirstApplication, Observed, ObservedIdentities, OperationRef};
 pub use cells::Cell;
 pub use contract::{
-    BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal, OperationCases,
-    OperationStep, PreconditionCase, UndecidedContract,
+    BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
+    OperationCases, OperationStep, PreconditionCase, UndecidedContract,
 };
 pub(crate) use contracts::{verdict, Verdict};
 use encode::declaration_text;
@@ -3167,6 +3167,158 @@ impl<'a> ModelSystem<'a> {
             .flatten()
             .find(|application| application.declaring == declaring && application.name == name)
             .map(|application| application.text.as_str())
+    }
+
+    /// Borrow an operation's existing declaration text under the original
+    /// caller's work and cancellation prefix. No declaration is cloned.
+    ///
+    /// # Errors
+    /// The original work or cancellation refusal, before the denied visit.
+    #[implements("FR-204-AC-45")]
+    pub fn operation_text_with_budget(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<&str>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let mut applications = self.applications.values().flatten();
+            loop {
+                scope.work(1)?;
+                let Some(application) = applications.next() else {
+                    return Ok(None);
+                };
+                if Self::operation_declaration_order(
+                    &application.declaring,
+                    application.name.as_str(),
+                    declaring,
+                    name,
+                    &scope,
+                )?
+                .is_eq()
+                {
+                    return Ok(Some(application.text.as_str()));
+                }
+            }
+        })();
+        scope.finish_key(result)
+    }
+
+    /// The same canonical operation list as [`Self::operations`], with its
+    /// vector and each owning effective identity copied under the caller.
+    ///
+    /// # Errors
+    /// Original storage, work, cancellation or native allocation refusal.
+    #[implements("FR-204-AC-45")]
+    pub fn operations_with_budget(
+        &self,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<(EffectiveId, &str, &str)>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let mut operations = Vec::new();
+            let mut applications = self.applications.values().flatten();
+            loop {
+                scope.work(1)?;
+                let Some(application) = applications.next() else {
+                    break;
+                };
+                key_budget::reserve(Some(&scope), &mut operations, 1)?;
+                let declaring = application
+                    .declaring
+                    .try_clone_with(&mut |bytes| {
+                        scope.work(u64::try_from(bytes).unwrap_or(u64::MAX).saturating_add(1))?;
+                        scope.admit(bytes)
+                    })
+                    .map_err(|error| match error {
+                        filament_exact::IdentityCopyError::Policy(stop) => stop,
+                        filament_exact::IdentityCopyError::Allocation { requested } => scope.fail(
+                            crate::simulation::EncodingRefusal::Allocation { requested }.into(),
+                        ),
+                        filament_exact::IdentityCopyError::Capacity { .. } => {
+                            scope.fail(ModelKeyError::SizeOverflow)
+                        }
+                    })?;
+                operations.push((
+                    declaring,
+                    application.name.as_str(),
+                    application.text.as_str(),
+                ));
+            }
+            key_budget::sort(&scope, &mut operations, |left, right| {
+                Self::operation_declaration_order(&left.0, left.1, &right.0, right.1, &scope)
+            })?;
+            let mut kept = 0;
+            for at in 0..operations.len() {
+                scope.work(1)?;
+                if kept == 0
+                    || !Self::operation_declaration_order(
+                        &operations[kept - 1].0,
+                        operations[kept - 1].1,
+                        &operations[at].0,
+                        operations[at].1,
+                        &scope,
+                    )?
+                    .is_eq()
+                {
+                    operations.swap(kept, at);
+                    kept += 1;
+                }
+            }
+            operations.truncate(kept);
+            Ok(operations)
+        })();
+        scope.finish_key(result)
+    }
+
+    /// Effective identities compare their original declaration chains, then
+    /// operation names, exactly as their ordinary Ord implementations do.
+    #[implements("FR-204-AC-45")]
+    fn operation_declaration_order(
+        left: &EffectiveId,
+        left_name: &str,
+        right: &EffectiveId,
+        right_name: &str,
+        policy: &dyn key_budget::KeyPolicy,
+    ) -> Result<std::cmp::Ordering, crate::simulation::ExpansionStop> {
+        let mut left = left.owner_chain().iter();
+        let mut right = right.owner_chain().iter();
+        loop {
+            policy.work(1)?;
+            match (left.next(), right.next()) {
+                (Some(left), Some(right)) => {
+                    let package =
+                        policy.compare(left.package().as_bytes(), right.package().as_bytes())?;
+                    if !package.is_eq() {
+                        return Ok(package);
+                    }
+                    let node = policy.compare(left.node().as_bytes(), right.node().as_bytes())?;
+                    if !node.is_eq() {
+                        return Ok(node);
+                    }
+                }
+                (None, None) => return policy.compare(left_name.as_bytes(), right_name.as_bytes()),
+                (None, Some(_)) => return Ok(std::cmp::Ordering::Less),
+                (Some(_), None) => return Ok(std::cmp::Ordering::Greater),
+            }
+        }
     }
 
     /// Every transition identity of `state`, enabled or not, in canonical

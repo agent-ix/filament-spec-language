@@ -2669,7 +2669,8 @@ fn timed_refusal(stop: TimedStop) -> Halt {
     }
 }
 
-fn source_admission_refusal(error: ProbabilityDocumentError) -> ProductRefusal {
+#[implements("FR-204-AC-45")]
+pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> ProductRefusal {
     match error {
         ProbabilityDocumentError::Accounting(error) => ProductRefusal::PredicateRefused(
             fsl_eval::simulation::model::ClauseOutcome::Incomplete(*error),

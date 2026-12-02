@@ -237,6 +237,60 @@ pub(crate) fn timers_document(max: u64, operations: &[(&str, &[&str])]) -> Vec<u
 pub(crate) const DENSE: &str = "dimension Time;\nunit s : Time = rational(1, 1);\n\
      unit ms : Time = rational(1, 1000) * s;\ntime M dense unit ms;\n";
 
+/// Original immutable PM-2 shares, with an independent current activation draw.
+pub(crate) fn general_original_share_world(each: bool, lower: &str, upper: &str) -> World {
+    let mut package: Json = serde_json::from_slice(&document(
+        &["x"],
+        &[("a", &["late", "retried"]), ("b", &["phase", "inflight"])],
+    ))
+    .expect("the native fixture package");
+    let parameter = |operation: &str, name: &str| {
+        let identity = ident(&format!("Call/{operation}/{name}"));
+        json!({
+            "identity": identity, "name": name,
+            "typeRef": "ix://filament/native/Boolean", "presence": "required",
+            "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": {"source": {"sourceIdentity": ident("spec"),
+                "path": "spec.fspec", "startLine": 1, "startColumn": 1}}
+        })
+    };
+    package["types"][1]["operations"][0]["params"] = json!([parameter("a", "which")]);
+    package["types"][1]["operations"][1]["params"] = json!([parameter("b", "activate")]);
+    let activation = if each {
+        "on each (q: M::Call) when holds(q.phase = 1)"
+    } else {
+        "on origin"
+    };
+    let body = format!(
+        "{}\
+         pre A using v on M::Call::a {{ self.phase = 0 and self.x = 1 ms and \
+         (if which then not self.retried else not self.late) }}\n\
+         post TookA using v on M::Call::a {{ \
+         self.late = (pre(self.late) or not which) and \
+         self.retried = (pre(self.retried) or which) }}\n\
+         pre B using v on M::Call::b {{ self.phase = 0 and self.x = 1 ms }}\n\
+         post TookB using v on M::Call::b {{ \
+         self.phase = (if activate then 1 else 2) and \
+         self.inflight = (self.late and self.retried) }}\n\
+         random M::Call::b(activate) ~ {{ true: 1, false: 1 }};\n\
+         delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+         delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+         workload Shares on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+         time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+         probabilistic Lower using inf on M over (c: M::Call) under Shares {activation} {{ \
+         long_run_fraction holds(c.inflight and c.x >= 1 ms) weighted by delay {lower} }}\n\
+         probabilistic Upper using inf on M over (c: M::Call) under Shares {activation} {{ \
+         long_run_fraction holds(c.inflight and c.x >= 1 ms) weighted by delay {upper} }}\n",
+        DENSE,
+    );
+    world(
+        &serde_json::to_vec(&package).unwrap(),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        &body,
+    )
+}
+
 /// The residual of `always[0, b] eventually[c, c] p` after position 0 has
 /// been read: the outer `always` (occurrence 0) and the inner `eventually`
 /// it started (occurrence 1), both at elapsed 0, in FR-196's normal form.

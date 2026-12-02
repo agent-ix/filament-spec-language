@@ -354,6 +354,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
             claim,
             unit: timed.source().unit_node.clone(),
             scale: grid.scale,
+            residual_choice: parts.iter().any(|part| part.source.residual_choice),
         },
         &borrowed,
         fairness,

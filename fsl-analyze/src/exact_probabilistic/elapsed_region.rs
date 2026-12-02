@@ -1226,7 +1226,7 @@ mod source_admission_tests {
         );
     }
 
-    #[trace("FR-204-AC-45", "FR-877-AC-10")]
+    #[trace("FR-204-AC-45")]
     #[test]
     fn source_constructor_retains_the_original_scalar_refusal_before_undecided_conversion() {
         let world =
@@ -1254,10 +1254,16 @@ mod source_admission_tests {
             &cancel,
         );
         assert!(
-            matches!(result, Err(ProductRefusal::PredicateRefused(
-            fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-        )) if error.limit_kind == LimitKind::IntegerBits),
-            "a real scalar refusal must survive source inclusion instead of becoming a shape miss"
+            matches!(&result, Err(ProductRefusal::Expansion(
+                fsl_eval::simulation::ExpansionStop {
+                    limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
+                        LimitKind::IntegerBits,
+                    )),
+                    ..
+                }
+            ))),
+            "the original guard expansion must retain its scalar stop: {:?}",
+            result.as_ref().err(),
         );
     }
 
