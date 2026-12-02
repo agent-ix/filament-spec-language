@@ -64,7 +64,7 @@ engine-probe = ["fsl-eval/engine-probe"]
 [dev-dependencies]
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
 # QSL-3928: re-enable the Codegen differential checks at the aligned Y revision.
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "f33987cddbf2a8d419c6bf2c58a15568ef10df79" }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "b9eb35f7cb91ee21fb0cb7cd385f2150bbbca5ea" }
 # FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
 # binary.
 semver = "1.0.28"
