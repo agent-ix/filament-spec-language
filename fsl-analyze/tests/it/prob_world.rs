@@ -1567,17 +1567,18 @@ pub(crate) fn fair_weighted_w(hit: u32, miss: u32, extra: &str) -> Model {
     model
 }
 
-/// FR-1041-AC-8's `R`: from `s`, `wait` loops and `go` reaches the delivered
-/// `g` with probability 1/8 or the retry state `t` with 7/8; `t`'s only
-/// action `back` returns to `s` with 1/3 or ends at the undelivered `f`
-/// with 2/3. The fair minimum at `s` is 3/17.
+/// FR-1041-AC-8's `R`: from `s`, `wait` loops and `go` draws `d`, reaching
+/// the undelivered terminal `f` with 3/4, the delivered `g` with 1/8 or the
+/// retry state `t` with 1/8; `t`'s only action `back` returns to `s` with
+/// 1/3 or ends at `f` with 2/3. The fair minimum at `s` is 3/23.
 pub(crate) fn fair_retry(extra: &str) -> Model {
+    const PACKAGE: &str = "test/fair-retry";
     Model {
-        package: "test/fair-retry",
+        package: PACKAGE,
         object: "W",
         population: "ws",
         key: "w",
-        integers: vec![],
+        integers: vec![("Outcome", 0, 2)],
         fields: vec![
             ("s", BOOLEAN.to_owned()),
             ("t", BOOLEAN.to_owned()),
@@ -1586,17 +1587,17 @@ pub(crate) fn fair_retry(extra: &str) -> Model {
         ],
         operations: vec![
             Operation { name: "wait", parameters: vec![], modifies: vec!["s"], deletes: false },
-            Operation { name: "go", parameters: vec![("hit", BOOLEAN.to_owned())], modifies: vec!["s", "t", "g"], deletes: false },
+            Operation { name: "go", parameters: vec![("d", int(PACKAGE, "Outcome"))], modifies: vec!["s", "t", "g", "f"], deletes: false },
             Operation { name: "back", parameters: vec![("ok", BOOLEAN.to_owned())], modifies: vec!["s", "t", "f"], deletes: false },
         ],
         body: format!(
             "pre WaitAtS using v on M::W::wait {{ self.s }}\n\
              post Waited using v on M::W::wait {{ self.s = true }}\n\
              pre GoAtS using v on M::W::go {{ self.s }}\n\
-             post Went using v on M::W::go {{ self.s = false and self.g = hit and self.t = not hit }}\n\
+             post Went using v on M::W::go {{ self.s = false and self.f = (d = 0) and self.g = (d = 1) and self.t = (d = 2) }}\n\
              pre BackAtT using v on M::W::back {{ self.t }}\n\
              post Backed using v on M::W::back {{ self.t = false and self.s = ok and self.f = not ok }}\n\
-             random W::go(hit) ~ {{ true: 1, false: 7 }};\n\
+             random W::go(d) ~ {{ 0: 6, 1: 1, 2: 1 }};\n\
              random W::back(ok) ~ {{ true: 1, false: 2 }};\n\
              terminal Stop using v on M when {{ self.g or self.f }};\n\
              workload Equal on M {{ weight W::wait = 1; weight W::go = 1; weight W::back = 1; }}\n\

@@ -106,9 +106,9 @@ fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
     );
 }
 
-/// FR-1041-AC-8: `R`'s fair minimum 3/17 has a five-bit denominator, past a
-/// four-bit budget, and fails `>= 1/2`. The fair witness's path `s` `go` `t`
-/// `back` `f` has mass 7/12, which fits, so the claim is refuted by FR-202's
+/// FR-1041-AC-8: `R`'s fair minimum 3/23 has a five-bit denominator, past a
+/// four-bit budget, and fails `>= 1/2`. The fair witness's path `s` `go` `f`
+/// has mass 3/4, which fits, so the claim is refuted by FR-202's
 /// fair evidence instead of stopping at `max_rational_bits`.
 #[trace("TC-3150", "FR-1041-AC-8")]
 #[test]
@@ -194,7 +194,7 @@ fn fair_bounds_containing_the_threshold_settle_the_precision_budget() {
     assert!(terminal.exact_counterpart_document().is_none());
 }
 
-/// FR-1041-AC-9: past a two-bit budget, `R`'s fair witness (path mass 7/12)
+/// FR-1041-AC-9: past a two-bit budget, `R`'s fair witness (path mass 3/4)
 /// is itself past the budget, so the failing claim stops at
 /// `max_rational_bits` with no truth value.
 #[trace("TC-3150", "FR-1041-AC-9")]
