@@ -1218,8 +1218,8 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
 }
 
 /// FR-1021-AC-3: the plan's `Fill`/`Drain` validation item reaches the
-/// reference provider with its dwell and horizon as `Rational` objects, and a
-/// trace bound written as `"8"` refuses `invalid_result`/`wrong-value-kind`.
+/// provider with its dwell and horizon as exact Rational objects, and a trace
+/// bound written as `"8"` refuses `invalid_result`/`wrong-value-kind` first.
 #[test]
 #[trace("TC-3035", "FR-1021-AC-3")]
 fn a_plan_validation_item_carries_rational_objects() {
@@ -1250,10 +1250,12 @@ synthesis Reach using p grammar Tank domain Lengths
     );
 
     assert_eq!(program, workspace.path("unit.native"));
+    let observed = Arc::new(Mutex::new(None));
+    let engine = recording_hybrid_engine(Arc::clone(&observed), false);
     let result = fsl_command::command::run_with_providers(
         &request,
         &crate::analyze_cli_support::Fr290,
-        vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        vec![engine],
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
     )
@@ -1270,6 +1272,107 @@ synthesis Reach using p grammar Tank domain Lengths
     );
     assert_eq!(outcome["synthesis"]["plan"]["states"][0]["mode"], "Fill");
     assert_eq!(outcome["synthesis"]["plan"]["states"][1]["mode"], "Drain");
+    assert_eq!(
+        *observed.lock().expect("provider observation is readable"),
+        Some(json!({
+            "steps": [{"delay": {"numerator": "8", "denominator": "1"}, "operation": 1}],
+            "elapsed": {"numerator": "8", "denominator": "1"}
+        }))
+    );
+
+    let malformed_engine = recording_hybrid_engine(Arc::new(Mutex::new(None)), true);
+    let error = fsl_command::command::run_with_providers(
+        &request,
+        &crate::analyze_cli_support::Fr290,
+        vec![malformed_engine],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("a malformed provider trace bound is refused before certificate validation");
+    assert!(matches!(
+        error.cause,
+        fsl_command::command::RunCause::SynthesisRequest {
+            ref path,
+            code: fsl_foundation::Code::InvalidRuntimeInput,
+            cause: "invalid-result",
+            ..
+        } if path == "/trace/start/time/lower"
+    ));
+}
+
+#[derive(Debug)]
+struct RecordingHybridPlanProvider {
+    observed: Arc<Mutex<Option<Value>>>,
+    malformed_trace: bool,
+}
+
+impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
+    fn solve(
+        &self,
+        request: &fsl_replay::HybridSolveRequest<'_>,
+        cancel: &filament_exact::Cancel,
+    ) -> fsl_replay::HybridAnswer {
+        fsl_hybrid_reference::ReferenceProvider.solve(request, cancel)
+    }
+
+    fn solve_plan(
+        &self,
+        request: &fsl_replay::HybridPlanSolveRequest<'_>,
+        cancel: &filament_exact::Cancel,
+    ) -> fsl_replay::HybridPlanAnswer {
+        *self
+            .observed
+            .lock()
+            .expect("provider observation lock is available") = request.schedule.to_wire();
+        if self.malformed_trace {
+            return fsl_replay::HybridPlanAnswer {
+                verdict: fsl_replay::HybridPlanVerdict::Validated,
+                trace: Some(json!({
+                    "start": {"time": {
+                        "lower": "8",
+                        "upper": {"numerator": "8", "denominator": "1"}
+                    }},
+                    "jumps": []
+                })),
+                exact_certificate: None,
+            };
+        }
+        fsl_hybrid_reference::ReferenceProvider.solve_plan(request, cancel)
+    }
+
+    fn check_options(
+        &self,
+        options: &BTreeMap<String, String>,
+    ) -> Result<(), fsl_replay::OptionRefusal> {
+        fsl_hybrid_reference::ReferenceProvider.check_options(options)
+    }
+}
+
+fn recording_hybrid_engine(observed: Arc<Mutex<Option<Value>>>, malformed_trace: bool) -> Engine {
+    let descriptor = fsl_route::descriptor_from_manifest_with_dynamics(
+        fsl_route::Candidate::new(fsl_foundation::BackendId::new("tc-3035-provider")),
+        fsl_route::ProviderOrigin::Linked,
+        [(Some("temporal-satisfaction"), Some("bounded"))],
+        fsl_route::ManifestMembers {
+            domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
+            fairness_kinds: Some(fsl_route::FairnessKindsMember::List(&[])),
+            ..fsl_route::ManifestMembers::default()
+        },
+        Some(fsl_route::DynamicsMember::List(&["hybrid"])),
+        Some(fsl_route::SolverBounds {
+            max_solver_steps: Some(1_000_000),
+            max_solver_time: Some(60),
+        }),
+    )
+    .expect("the fixture provider descriptor is valid");
+    Engine::hybrid(
+        descriptor,
+        Box::new(RecordingHybridPlanProvider {
+            observed,
+            malformed_trace,
+        }),
+    )
+    .expect("the fixture descriptor advertises the hybrid capability")
 }
 
 /// `Shuttle` of FR-750-AC-12, its `Moving -> Stopped` reset `reset`, with

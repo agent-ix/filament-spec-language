@@ -558,7 +558,7 @@ fn run_hybrid_plan(
     };
     if let Err(trace_error) = answer.check_trace_bounds() {
         return Err(refusal(
-            "/provider/trace",
+            &trace_error.pointer,
             "invalid-result",
             format!("{}: {}", trace_error.code.as_str(), trace_error.pointer),
         ));
