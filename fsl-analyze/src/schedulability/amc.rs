@@ -161,22 +161,22 @@ mod tests {
             .collect()
     }
 
-    // Baruah, Burns and Davis, RTSS 2011, Example 2 modified in Section IV:
-    // https://www-users.york.ac.uk/~rd17/papers/MC_RTSS2011.pdf
-    // (criticality,CLO,CHI,T=D): (LO,1,-,2),(HI,1,5,10),(HI,20,20,100).
-    // Published low R=(1,2,50); Section IV.B Eq. 7 gives AMC-rtb R3*=85.
-    // R2*=6 for the identical prefix is published in Bate/Burns/Davis (2022),
-    // Appendix A, https://eprints.whiterose.ac.uk/186541/1/AMCR_RTAS.pdf .
-    // It includes LO carry-in: 5+ceil(2/2)*1=6, unlike steady-high-mode R2=5.
+    // Bate, Burns and Davis, A Bailout Protocol for Mixed Criticality Systems
+    // (ECRTS 2015), Section IV's unnumbered four-task table, PDF p. 4:
+    // https://www-users.york.ac.uk/~rd17/papers/BailoutECRTS2015.pdf
+    // (criticality,CLO,CHI,T,D), in descending priority:
+    // (LO,8,-,24,12),(LO,4,-,26,12),(HI,4,10,48,24),(HI,8,8,32,32).
+    // Published AMC-rtb acceptance, low R=(8,12,16,24), high R=(22,30).
     #[trace("TC-702", "FR-247-AC-12")]
     #[test]
-    fn baruah_burns_davis_example_two_has_amc_rtb_bound_85() {
+    fn bate_burns_davis_bailout_example_has_published_amc_bounds() {
         let claim = subject(
-            "BaruahExampleTwo",
+            "BateBailoutExample",
             sporadic(vec![
-                task("tau1", 1, 2, 2, 1),
-                hi_task("tau2", 1, 5, 10, 10, 2),
-                hi_task("tau3", 20, 20, 100, 100, 3),
+                task("tau1", 8, 24, 12, 1),
+                task("tau2", 4, 26, 12, 2),
+                hi_task("tau3", 4, 10, 48, 24, 3),
+                hi_task("tau4", 8, 8, 32, 32, 4),
             ]),
             SchedulingPolicy::Amc,
         );
@@ -184,8 +184,11 @@ mod tests {
         let ClosedFormOutcome::Schedulable(ClosedFormEvidence::Amc(evidence)) = outcome else {
             panic!("expected published AMC-rtb acceptance: {outcome:?}");
         };
-        assert_responses(&evidence.low, &[("tau1", 1), ("tau2", 2), ("tau3", 50)]);
-        assert_responses(&evidence.high, &[("tau2", 6), ("tau3", 85)]);
+        assert_responses(
+            &evidence.low,
+            &[("tau1", 8), ("tau2", 12), ("tau3", 16), ("tau4", 24)],
+        );
+        assert_responses(&evidence.high, &[("tau3", 22), ("tau4", 30)]);
         assert_eq!(evidence.failing, None);
     }
 
@@ -194,7 +197,7 @@ mod tests {
     // (criticality,CLO,CHI,T,D): (LO,1,-,2,2),(HI,1,5,10,10),(HI,4,4,100,18).
     // Published R3LO=10, R2HI=6, AMC-rtb R3HI=19>D3=18. This feasible set
     // fails the sufficient test; it is not a proven deadline miss.
-    // R1LO=1/R2LO=2 share the 2011 prefix above. High task 3's working:
+    // Prefix low responses: R1=1, R2=1+ceil(2/2)*1=2. High task 3's working:
     // LO carry=ceil(10/2)*1=5; w0=4+5=9; w1=9+ceil(9/10)*5=14;
     // w2=9+ceil(14/10)*5=19, the first iterate beyond deadline 18.
     #[trace("TC-702", "FR-247-AC-13")]

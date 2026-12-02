@@ -89,7 +89,7 @@ pub enum ClosedFormOutcome {
 | FR-247-AC-9 | The busy-period recurrence returns the synchronous busy-period length 988 published for Burns, Wellings and Zhang (2009), Table 1 and Section 4, using `tau10` and the other nine tasks as interference with measurement bound 1500. | Test |
 | FR-247-AC-10 | EDF analysis of the full Burns, Wellings and Zhang (2009), Table 1 set returns `Schedulable` with busy-period horizon 988, consistent with Sections 3.2 and 4. | Test |
 | FR-247-AC-11 | EDF analysis of Buttazzo (2005), Figure 8's overloaded set returns `Miss(Utilization(5/4))`. | Test |
-| FR-247-AC-12 | AMC-rtb analysis of Baruah, Burns and Davis (2011), Example 2 as modified in Section IV with `C2(HI)=5`, returns `Schedulable` with low-mode responses `(1,2,50)` and high-mode bounds `(6,85)` for `tau2,tau3`. | Test |
+| FR-247-AC-12 | AMC-rtb analysis of Bate, Burns and Davis (2015), Section IV's four-task table, returns `Schedulable` with low-mode responses `(8,12,16,24)` for `tau1` through `tau4` and high-mode bounds `(22,30)` for `tau3,tau4`. | Test |
 | FR-247-AC-13 | AMC-rtb analysis of Bate, Burns and Davis (2022), Appendix A, returns `SufficientTestFailed` with low-mode responses `(1,2,10)`, high-mode prefix bound 6 and failing `tau3` bound 19 exceeding deadline 18. | Test |
 
 ## Dependencies
@@ -104,5 +104,5 @@ pub enum ClosedFormOutcome {
   2009; S. Baruah, A. Burns and R. Davis, 2011 (ADR-026 References).
 - G. C. Buttazzo, [Rate Monotonic vs. EDF: Judgment Day](https://retis.santannapisa.it/~giorgio/paps/2005/rtsj05-rmedf.pdf), Real-Time Systems 29, 2005, Sections 4 and 5.1, Figures 5 and 8.
 - A. Burns, A. J. Wellings and F. Zhang, [Combining EDF and FP Scheduling: Analysis and Implementation in Ada 2005](https://www.cs.york.ac.uk/rts/static/papers/R%3ABurns%3A2009.pdf), 2009, Tables 1 and 3, Sections 3.2 and 4.
-- S. K. Baruah, A. Burns and R. I. Davis, [Response-Time Analysis for Mixed Criticality Systems](https://www-users.york.ac.uk/~rd17/papers/MC_RTSS2011.pdf), RTSS 2011, Example 2 and Section IV.B, Equation 7. The mode-change prefix bound 6 is also given in the following source; the steady-high-mode bound 5 is a different quantity.
+- I. Bate, A. Burns and R. I. Davis, [A Bailout Protocol for Mixed Criticality Systems](https://www-users.york.ac.uk/~rd17/papers/BailoutECRTS2015.pdf), ECRTS 2015, Section IV's unnumbered four-task table, PDF page 4.
 - I. Bate, A. Burns and R. I. Davis, [Analysis-Runtime Co-design for Adaptive Mixed Criticality Scheduling](https://eprints.whiterose.ac.uk/186541/1/AMCR_RTAS.pdf), RTAS 2022, Appendix A.

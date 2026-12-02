@@ -42,4 +42,4 @@ Tag the tests `#[trace("TC-702", "FR-247-AC-n")]`.
 - Step 6: exact response vectors `(2,4,8)` and `(1,2,4)`; overloaded second task misses at 14, beyond deadline 12.
 - Step 7: one busy window ending at 988, below the measurement bound 1500; this does not assert fixed-priority schedulability with the original deadline 900.
 - Step 8: EDF schedulable with horizon 988; `Miss(Utilization(5/4))` for the overloaded set.
-- Step 9: accepted low `(1,2,50)`, high `(6,85)`; rejected low `(1,2,10)`, high prefix 6 and failing bound 19, returned as `SufficientTestFailed`.
+- Step 9: accepted low `(8,12,16,24)`, high `(22,30)`; rejected low `(1,2,10)`, high prefix 6 and failing bound 19, returned as `SufficientTestFailed`.
