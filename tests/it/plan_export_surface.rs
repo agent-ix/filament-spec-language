@@ -1711,6 +1711,18 @@ fn fixture_request(
     assert_eq!(snapshot["anchor"]["kind"], "handler");
     snapshot["observation"] = json!("current");
     snapshot["anchor"]["kind"] = json!("initialization");
+    if case == "timed-go" {
+        // Clock places are not snapshot data members in native-run;
+        // FR-415 initializes each present clock to zero in TimedSystem.
+        let fields = snapshot["populations"][0]["objects"][0]["fields"]
+            .as_object_mut()
+            .expect("timed-go snapshot fields");
+        assert_eq!(
+            fields.remove("x"),
+            Some(json!({"kind": "rational", "numerator": "0", "denominator": "1"})),
+            "the pinned timed-go clock starts at zero"
+        );
+    }
     std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let unit_path = directory.path().join("unit.native");
     let unit = std::fs::read_to_string(&unit_path).unwrap();
