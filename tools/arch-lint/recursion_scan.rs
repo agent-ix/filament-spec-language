@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-356-AC-12: detect direct recursive functions and recursive owning type
-//! paths in production Rust source, then compare the candidates with an
+//! FR-356-AC-12: detect direct and mutual function recursion and owning type
+//! cycles in production Rust source, then compare the candidates with an
 //! explicitly justified allowlist.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -267,8 +267,10 @@ struct CallTargets<'a> {
 }
 
 impl<'ast> Visit<'ast> for CallTargets<'_> {
+    #[implements("FR-356-AC-12")]
     fn visit_item_fn(&mut self, _: &'ast syn::ItemFn) {}
 
+    #[implements("FR-356-AC-12")]
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
         if let syn::Expr::Path(path) = &*node.func {
             let segments: Vec<String> = path
@@ -317,6 +319,7 @@ impl<'ast> Visit<'ast> for CallTargets<'_> {
         syn::visit::visit_expr_call(self, node);
     }
 
+    #[implements("FR-356-AC-12")]
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
         if rooted_at_self(&node.receiver) {
             if let Some(scope) = self.method_scope {
@@ -376,6 +379,7 @@ impl Walk for GraphWalk<'_> {
     type Frame = Option<usize>;
     type Stop = Infallible;
 
+    #[implements("FR-356-AC-12")]
     fn enter(
         &mut self,
         node: usize,
@@ -389,6 +393,7 @@ impl Walk for GraphWalk<'_> {
         ControlFlow::Continue(Some(node))
     }
 
+    #[implements("FR-356-AC-12")]
     fn exit(&mut self, frame: Option<usize>) -> ControlFlow<Infallible> {
         if let Some(node) = frame {
             self.finished.push(node);
@@ -1757,6 +1762,65 @@ mod tests {
         scan_source, Allowlist, AllowlistEntry, AllowlistReason, Finding,
     };
     use ix_trace_rs::trace;
+
+    #[trace("TC-3301", "FR-356-AC-12")]
+    #[test]
+    fn workspace_gate_rejects_unknown_stale_and_malformed_inputs() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("tools/arch-lint")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = 'fixture'\nversion = '0.0.0'\n",
+        )
+        .unwrap();
+        let source = root.join("src/lib.rs");
+        let allowlist = root.join(super::ALLOWLIST_PATH);
+        std::fs::write(&source, "fn first() { second(); } fn second() { first(); }").unwrap();
+        std::fs::write(&allowlist, r#"{"entries":[]}"#).unwrap();
+        let error = super::run(root).unwrap_err().to_string();
+        assert!(
+            error.contains("unallowlisted call-cycle fixture::first at src/lib.rs:1"),
+            "{error}"
+        );
+        assert!(
+            error.contains("unallowlisted call-cycle fixture::second at src/lib.rs:1"),
+            "{error}"
+        );
+        let allowed = Allowlist {
+            entries: ["first", "second"]
+                .into_iter()
+                .map(|name| AllowlistEntry {
+                    kind: "call-cycle".into(),
+                    item_path: format!("fixture::{name}"),
+                    source: "src/lib.rs".into(),
+                    reason_code: AllowlistReason::DepthGuard,
+                    evidence: "guard:MAX_DEPTH".into(),
+                })
+                .collect(),
+        };
+        std::fs::write(&allowlist, serde_json::to_string(&allowed).unwrap()).unwrap();
+        let first = super::run(root).unwrap();
+        assert_eq!(first, super::run(root).unwrap());
+        assert_eq!(first.lines().count(), 2);
+        std::fs::write(&source, "fn first() {} fn second() {}").unwrap();
+        assert!(super::run(root)
+            .unwrap_err()
+            .to_string()
+            .contains("stale allowlist entry call-cycle fixture::first"));
+        std::fs::write(&source, "fn broken( {").unwrap();
+        assert!(super::run(root)
+            .unwrap_err()
+            .to_string()
+            .contains("cannot parse src/lib.rs"));
+        std::fs::write(&source, "fn first() {} fn second() {}").unwrap();
+        std::fs::write(&allowlist, "not json").unwrap();
+        assert!(super::run(root)
+            .unwrap_err()
+            .to_string()
+            .contains("recursion-scan-allowlist.json"));
+    }
 
     #[trace("TC-3301", "FR-356-AC-12")]
     #[test]
