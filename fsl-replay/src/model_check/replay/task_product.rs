@@ -5,6 +5,7 @@ use std::num::NonZeroU64;
 
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 use super::{disagreement, ModelTraceSettlement, ModelTraceValue};
 use crate::{
@@ -20,6 +21,7 @@ use crate::{
 /// # Errors
 /// Retains the sequence replay's native claim, admission, step-member,
 /// clock, state-key and loop refusals.
+#[implements("FR-1051-AC-16", "FR-249-AC-9", "FR-249-AC-11")]
 pub fn replay_task_product_counterexample(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,
@@ -38,6 +40,7 @@ pub fn replay_task_product_counterexample(
     })
 }
 
+#[implements("FR-249-AC-9", "FR-249-AC-11")]
 fn decisive_miss(payload: &TemporalCounterexample<TaskProductTransition>) -> Option<usize> {
     let entry = payload.lasso.as_ref()?.entry;
     let mut misses = payload
