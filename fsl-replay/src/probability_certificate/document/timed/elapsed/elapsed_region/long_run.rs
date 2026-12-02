@@ -12,6 +12,7 @@ mod law_cell;
 mod plans;
 mod realization;
 mod source_locks;
+mod workload;
 mod zero_source;
 pub(in crate::probability_certificate) use check::{check, replay};
 
@@ -627,6 +628,8 @@ pub(super) struct SourceGraph {
     zero_time_locks: BTreeSet<ProbabilityProductKey>,
     /// Authenticated original Ready memberships in the model-only source.
     source_locks: BTreeSet<ProbabilityProductKey>,
+    /// Original workload free-proposal/idle freedom, independent of abstract corners.
+    residual_choice: bool,
     #[cfg(test)]
     key_attempts: usize,
     #[cfg(test)]
@@ -1402,8 +1405,8 @@ impl SourceGraph {
     }
 }
 
-/// The Every/free source lane. Other original source lanes are retained for
-/// subsequent construction; this function never reauthors their claim as Origin.
+/// The original free/Given region source retains both scheduler families and
+/// the authored activation context; it never reauthors a claim as Origin.
 #[implements(
     "FR-921-AC-33",
     "FR-196-AC-30",
@@ -1464,9 +1467,6 @@ fn enumerate_stages(
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    if !matches!(claim.scheduler, ProbScheduler::Every) {
-        return Err(unavailable());
-    }
     if scale == 0 || caps.len() != timed_system.places().len() {
         return Err(unavailable());
     }
@@ -1526,6 +1526,7 @@ fn enumerate_stages(
         ready_plans: BTreeMap::new(),
         zero_time_locks: BTreeSet::new(),
         source_locks: BTreeSet::new(),
+        residual_choice: false,
         #[cfg(test)]
         key_attempts: 0,
         #[cfg(test)]
@@ -1592,6 +1593,19 @@ fn enumerate_stages(
         let zero = Rational::from_integer(Integer::from(0_u64));
         match &current.control {
             GeneralLongRunControl::Ready { .. } => {
+                if current.tail == DigitalTail::Running {
+                    workload::note_choices(
+                        &mut graph,
+                        &current,
+                        claim,
+                        &SourceContext {
+                            timed: timed_system,
+                            caps,
+                            scale,
+                        },
+                        budget,
+                    )?;
+                }
                 if current.tail == DigitalTail::Running
                     && given::draw_public(
                         &mut graph,
@@ -1809,6 +1823,7 @@ fn enumerate_stages(
                     &key,
                     &current,
                     choices,
+                    claim,
                     &SourceContext {
                         timed: timed_system,
                         caps,
@@ -1913,6 +1928,7 @@ fn enumerate_stages(
                 &mut graph,
                 &key,
                 &current,
+                claim,
                 timed_system,
                 caps,
                 scale,

@@ -15,7 +15,13 @@ mod conditional;
 
 /// A decoded document remains untrusted until every reconstructed premise and
 /// numerical row has passed. This helper also serves strict refutation replay.
-#[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+#[implements(
+    "FR-921-AC-33",
+    "FR-924-AC-10",
+    "FSpec-FR-725-AC-15",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-20"
+)]
 fn checked_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -53,23 +59,21 @@ fn checked_subject(
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    // The remaining source lanes retain their native route-unavailable result.
-    // Their claims are never replaced by Origin/Every claims.
-    if !matches!(original.scheduler, ProbScheduler::Every) {
-        return Err(unavailable());
-    }
     let timed = TimedSystem::for_subject(&worker, &original.subject).map_err(|_| unavailable())?;
     let grid = grid::reconstruct(&timed, original, budget)?;
     let minimum = matches!(bound, Bound::AtLeast(_));
-    let expected_optimization = if minimum {
-        crate::LongRunOptimization::Minimum
-    } else {
-        crate::LongRunOptimization::Maximum
-    };
     let expected_reading = if minimum {
         crate::ProbabilityLimitReading::Liminf
     } else {
         crate::ProbabilityLimitReading::Limsup
+    };
+    let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, budget)?;
+    let expected_optimization = match (&original.scheduler, graph.residual_choice, minimum) {
+        (ProbScheduler::Every, _, true) => crate::LongRunOptimization::Minimum,
+        (ProbScheduler::Every, _, false) => crate::LongRunOptimization::Maximum,
+        (ProbScheduler::Workload(_), false, _) => crate::LongRunOptimization::Workload,
+        (ProbScheduler::Workload(_), true, true) => crate::LongRunOptimization::WorkloadMinimum,
+        (ProbScheduler::Workload(_), true, false) => crate::LongRunOptimization::WorkloadMaximum,
     };
     let offered = document::general_long_run::read_with_metadata(
         bytes,
@@ -115,7 +119,6 @@ fn checked_subject(
     )? {
         return Err(Error::ObjectiveMismatch);
     }
-    let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, budget)?;
     for (key, node) in &graph.nodes {
         budget.work(1)?;
         if matches!(node.control, GeneralLongRunControl::Fire { .. })

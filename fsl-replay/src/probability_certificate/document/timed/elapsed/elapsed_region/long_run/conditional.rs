@@ -144,6 +144,7 @@ fn phase_graph(
         ready_plans,
         zero_time_locks,
         source_locks,
+        residual_choice: graph.residual_choice,
         #[cfg(test)]
         key_attempts: 0,
         #[cfg(test)]
@@ -578,6 +579,9 @@ pub(super) fn check(
     {
         return Err(Error::MalformedMember("predicate_states"));
     }
+    if offered.certificate.optimization == crate::LongRunOptimization::Workload {
+        return ratio(graph, timed, original, offered, budget);
+    }
     let active_graph = phase_graph(graph, true, budget)?;
     super::continuation_domain(&active_graph, timed, offered.scale, budget)?;
     let components = active_graph.accepting_components(timed, original, offered.scale, budget)?;
@@ -750,6 +754,257 @@ pub(super) fn check(
     Ok(None)
 }
 
+#[implements("FR-196-AC-15", "FR-204-AC-46", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
+fn activation_rows(
+    graph: &SourceGraph,
+    targets: &BTreeSet<ProbabilityProductKey>,
+    can_activate: &BTreeSet<ProbabilityProductKey>,
+    values: &BTreeMap<&ProbabilityProductKey, &Rational>,
+    ranks: &BTreeMap<&ProbabilityProductKey, u64>,
+    budget: &mut Budget<'_>,
+) -> Result<Option<ProbabilityCertificateRejection>, Error> {
+    for (key, node) in &graph.nodes {
+        budget.work(1)?;
+        let value = *values.get(key).ok_or(Error::MalformedMember("values"))?;
+        let rank = *ranks.get(key).ok_or(Error::MalformedMember("ranking"))?;
+        let mut valid = if targets.contains(key) {
+            value == &one() && rank == 0
+        } else if !can_activate.contains(key) {
+            value == &zero() && rank == 0
+        } else {
+            value > &zero() && rank > 0
+        };
+        let mut progress = false;
+        if !targets.contains(key) && can_activate.contains(key) {
+            for action in &node.actions {
+                let mut expected = zero();
+                let mut advances = false;
+                for (target, probability) in &action.successors {
+                    budget.work(1)?;
+                    let next = *values.get(target).ok_or(Error::MalformedMember("values"))?;
+                    let weighted = arithmetic(
+                        filament_exact::RationalArithmetic::Multiply(probability, next),
+                        budget,
+                    )?;
+                    expected = arithmetic(
+                        filament_exact::RationalArithmetic::Add(&expected, &weighted),
+                        budget,
+                    )?;
+                    advances |= probability > &zero()
+                        && next > &zero()
+                        && ranks.get(target).is_some_and(|next| *next < rank);
+                }
+                valid &= &expected == value;
+                progress |= advances;
+            }
+            if valid && !progress {
+                return Ok(failed(key, ProbabilityCertificateRule::RankBroken)
+                    .map(|r| part(r, ProbabilityCertificatePart::Denominator)));
+            }
+        }
+        if !valid {
+            return Ok(failed(key, ProbabilityCertificateRule::InequalityFails)
+                .map(|r| part(r, ProbabilityCertificatePart::Denominator)));
+        }
+    }
+    Ok(None)
+}
+
+/// A workload without original residual freedom uses one original chain.
+/// The numerator is the full original inactive-false abstract envelope; locks
+/// never erase original activation successors from the denominator graph.
+#[implements(
+    "FR-196-AC-15",
+    "FR-204-AC-46",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-15",
+    "FSpec-FR-725-AC-20"
+)]
+fn ratio(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    original: &CheckedProbabilisticClaim,
+    offered: &GeneralLongRunDocument,
+    budget: &mut Budget<'_>,
+) -> Result<Option<ProbabilityCertificateRejection>, Error> {
+    super::continuation_domain(graph, timed, offered.scale, budget)?;
+    let mut targets = BTreeSet::new();
+    for (key, node) in &graph.nodes {
+        budget.work(1)?;
+        if active(node) {
+            budget.retain(key.as_bytes().len().saturating_add(128))?;
+            targets.insert(key.clone());
+        }
+    }
+    budget.retain(
+        targets
+            .iter()
+            .map(|key| key.as_bytes().len().saturating_add(128))
+            .sum(),
+    )?;
+    let can_activate = predecessors(graph, targets.clone(), budget)?;
+    budget.work(
+        graph
+            .zero_time_locks
+            .len()
+            .saturating_add(graph.source_locks.len()),
+    )?;
+    if graph
+        .zero_time_locks
+        .iter()
+        .chain(&graph.source_locks)
+        .any(|key| {
+            can_activate.contains(key) && graph.nodes.get(key).is_some_and(|node| !active(node))
+        })
+    {
+        // Numerical lock payoff does not establish whether original first
+        // activation continues through that lock. Retain every original action
+        // while this conditional source premise is unestablished.
+        return Err(unavailable());
+    }
+    let activating = graph
+        .roots
+        .iter()
+        .find(|(_, key, _)| can_activate.contains(key));
+    let Some(conditional) = &offered.conditional else {
+        return Err(Error::MalformedMember("conditional"));
+    };
+    if matches!(conditional, ProbabilityConditional::Vacuous) {
+        return Ok(activating
+            .and_then(|(_, key, _)| failed(key, ProbabilityCertificateRule::InequalityFails)));
+    }
+    let ProbabilityConditional::Ratio {
+        numerator,
+        denominator,
+    } = conditional
+    else {
+        return Err(Error::MalformedMember("conditional"));
+    };
+    if activating.is_none() {
+        return Err(Error::MalformedMember("conditional"));
+    }
+    let numerator = crate::probability_certificate::document::general_long_run::read_with_metadata(
+        numerator,
+        budget.limits,
+        budget.cancel,
+        budget.meter,
+        budget.storage,
+        |identity, unit, scale, optimization, reading| {
+            if identity != &offered.certificate.identity {
+                return Err(Error::IdentityMismatch);
+            }
+            if unit != &offered.unit || scale != offered.scale || reading != offered.reading {
+                return Err(Error::ObjectiveMismatch);
+            }
+            if optimization != crate::LongRunOptimization::Workload {
+                return Err(Error::OptimizationMismatch);
+            }
+            Ok(())
+        },
+    )?;
+    same_objective(offered, &numerator, budget)?;
+    let minimum = offered.reading == crate::ProbabilityLimitReading::Liminf;
+    if let Some(rejection) =
+        super::check_graph_rows(graph, timed, original, &numerator, minimum, budget)?
+    {
+        return Ok(Some(part(rejection, ProbabilityCertificatePart::Numerator)));
+    }
+    let denominator =
+        crate::probability_certificate::document::read_general_activation_with_budget(
+            denominator,
+            budget.limits,
+            budget.cancel,
+            budget.meter,
+            budget.storage,
+        )?;
+    if denominator.identity != offered.certificate.identity {
+        return Err(Error::IdentityMismatch);
+    }
+    let Some(objective) = &denominator.timed else {
+        return Err(Error::ObjectiveMismatch);
+    };
+    if objective.unit != offered.unit || objective.scale != offered.scale {
+        return Err(Error::ObjectiveMismatch);
+    }
+    coverage(
+        targets.iter(),
+        denominator.targets.iter(),
+        "targets",
+        budget,
+    )?;
+    coverage(
+        graph.nodes.keys(),
+        denominator.values.iter().map(|row| &row.state),
+        "values",
+        budget,
+    )?;
+    coverage(
+        graph.nodes.keys(),
+        denominator.ranking.iter().map(|(key, _)| key),
+        "ranking",
+        budget,
+    )?;
+    budget.retain(denominator.values.len().saturating_mul(256))?;
+    let values = denominator
+        .values
+        .iter()
+        .map(|row| (&row.state, &row.value))
+        .collect::<BTreeMap<_, _>>();
+    let ranks = denominator
+        .ranking
+        .iter()
+        .map(|(key, rank)| (key, *rank))
+        .collect::<BTreeMap<_, _>>();
+    if let Some(rejection) =
+        activation_rows(graph, &targets, &can_activate, &values, &ranks, budget)?
+    {
+        return Ok(Some(rejection));
+    }
+    budget.retain(numerator.certificate.values.len().saturating_mul(128))?;
+    let numerators = numerator
+        .certificate
+        .values
+        .iter()
+        .map(|row| (&row.state, &row.value))
+        .collect::<BTreeMap<_, _>>();
+    let mut expected = BTreeMap::new();
+    for (_, key, _) in &graph.roots {
+        budget.work(1)?;
+        let denominator = *values.get(key).ok_or(Error::MalformedMember("values"))?;
+        if denominator.is_zero() {
+            if can_activate.contains(key) {
+                return Ok(failed(key, ProbabilityCertificateRule::InequalityFails)
+                    .map(|r| part(r, ProbabilityCertificatePart::Denominator)));
+            }
+            continue;
+        }
+        let numerator = *numerators
+            .get(key)
+            .ok_or(Error::MalformedMember("values"))?;
+        let quotient = arithmetic(
+            filament_exact::RationalArithmetic::Divide(numerator, denominator),
+            budget,
+        )?;
+        budget.retain(128)?;
+        expected.insert(key, quotient);
+    }
+    coverage(
+        expected.keys().copied(),
+        offered.certificate.values.iter().map(|row| &row.state),
+        "values",
+        budget,
+    )?;
+    for row in &offered.certificate.values {
+        if expected.get(&row.state) != Some(&row.value) {
+            return Ok(failed(
+                &row.state,
+                ProbabilityCertificateRule::InequalityFails,
+            ));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -784,6 +1039,184 @@ mod tests {
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
         enumerate_every_free(&timed, claim, 1, &[1], budget).unwrap()
+    }
+
+    #[trace(
+        "FR-196-AC-15",
+        "FR-204-AC-46",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-15",
+        "FSpec-FR-725-AC-20"
+    )]
+    #[test]
+    fn general_workload_activation_rows_reject_wrong_denominator_targets_values_and_progress() {
+        let world = crate::timed_world::general_original_share_world(
+            true,
+            ">= rational(1, 10)",
+            "<= rational(1, 4)",
+        );
+        let system = world.system();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        limits.states = 16384;
+        limits.edges = 65536;
+        limits.storage_bytes = 512_000_000;
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        let mut graph =
+            enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
+        let targets = graph
+            .nodes
+            .iter()
+            .filter(|(_, node)| active(node))
+            .map(|(key, _)| key.clone())
+            .collect::<BTreeSet<_>>();
+        let can_activate = predecessors(&graph, targets.clone(), &mut budget).unwrap();
+        let dead = graph
+            .nodes
+            .keys()
+            .filter(|key| !can_activate.contains(*key))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let can_fail = predecessors(&graph, dead, &mut budget).unwrap();
+        let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
+        // One independent Boolean B draw is the only activation event.
+        let values = graph
+            .nodes
+            .keys()
+            .map(|key| {
+                (
+                    key.clone(),
+                    if !can_activate.contains(key) {
+                        zero()
+                    } else if can_fail.contains(key) {
+                        half.clone()
+                    } else {
+                        one()
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut ranks = graph
+            .nodes
+            .keys()
+            .filter(|key| targets.contains(*key) || !can_activate.contains(*key))
+            .map(|key| (key.clone(), 0_u64))
+            .collect::<BTreeMap<_, _>>();
+        while ranks.len() < graph.nodes.len() {
+            let mut additions = Vec::new();
+            for (key, node) in &graph.nodes {
+                if ranks.contains_key(key) {
+                    continue;
+                }
+                if let Some(rank) = node
+                    .actions
+                    .iter()
+                    .flat_map(|action| &action.successors)
+                    .filter(|(target, probability)| {
+                        probability > &zero() && values[target] > zero()
+                    })
+                    .filter_map(|(target, _)| ranks.get(target))
+                    .min()
+                {
+                    additions.push((key.clone(), rank + 1));
+                }
+            }
+            assert!(
+                !additions.is_empty(),
+                "every positive row has an actual finite path to first activation"
+            );
+            ranks.extend(additions);
+        }
+        let verify = |values: &BTreeMap<ProbabilityProductKey, Rational>,
+                      ranks: &BTreeMap<ProbabilityProductKey, u64>,
+                      budget: &mut Budget<'_>| {
+            let values = values
+                .iter()
+                .map(|(key, value)| (key, value))
+                .collect::<BTreeMap<_, _>>();
+            let ranks = ranks
+                .iter()
+                .map(|(key, rank)| (key, *rank))
+                .collect::<BTreeMap<_, _>>();
+            activation_rows(&graph, &targets, &can_activate, &values, &ranks, budget)
+        };
+        assert!(verify(&values, &ranks, &mut budget).unwrap().is_none());
+        let root = graph.roots[0].1.clone();
+        assert_eq!(values[&root], half);
+        let fire = graph.nodes.iter().find(|(_, node)| matches!(&node.control, GeneralLongRunControl::Fire { tie, .. } if tie.len() == 3)).unwrap().0;
+        let numerator = workload::tests::terminal_mass(&graph, fire, &mut BTreeSet::new());
+        assert_eq!(
+            numerator,
+            Rational::new(1_u64.into(), 12_u64.into()).unwrap()
+        );
+        assert_eq!(
+            numerator.div(&half).unwrap(),
+            Rational::new(1_u64.into(), 6_u64.into()).unwrap()
+        );
+        let mut forged = values.clone();
+        forged.insert(root.clone(), one());
+        assert!(matches!(
+            verify(&forged, &ranks, &mut budget).unwrap(),
+            Some(ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::InequalityFails,
+                at: ProbabilityCertificateLocus::ProductPart {
+                    part: ProbabilityCertificatePart::Denominator,
+                    ..
+                }
+            })
+        ));
+        forged.insert(root, zero());
+        assert!(
+            verify(&forged, &ranks, &mut budget).unwrap().is_some(),
+            "reachable activation is not a zero denominator or vacuity"
+        );
+        let forged_ranks = ranks
+            .iter()
+            .map(|(key, rank)| (key.clone(), if *rank > 0 { 1 } else { 0 }))
+            .collect();
+        assert!(matches!(
+            verify(&values, &forged_ranks, &mut budget).unwrap(),
+            Some(ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::RankBroken,
+                ..
+            })
+        ));
+        let held = graph
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.control.held())
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>();
+        assert!(
+            coverage(targets.iter(), held.into_iter(), "targets", &mut budget).is_err(),
+            "P states are not first activation targets"
+        );
+        assert!(coverage(
+            graph.nodes.keys(),
+            graph.nodes.keys().skip(1),
+            "values",
+            &mut budget
+        )
+        .is_err());
     }
 
     #[trace("FR-196-AC-16", "FR-921-AC-33")]

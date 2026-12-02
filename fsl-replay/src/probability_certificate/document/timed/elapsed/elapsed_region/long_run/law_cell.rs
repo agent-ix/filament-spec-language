@@ -400,6 +400,65 @@ impl LawCell {
         Ok(!self.relation.is_empty())
     }
 
+    /// Test both proposal choices against the SAME original origins. Empty
+    /// overlaps are irrelevant; every nonempty overlap must force equality.
+    #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+    pub(super) fn same_unique_proposal(
+        &self,
+        other: &Self,
+        racer: usize,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        if self.shift != other.shift
+            || self.proposals != other.proposals
+            || self.proposals.len() != 1
+            || racer != 0
+        {
+            return Err(unavailable());
+        }
+        let proposal = self.proposals[0];
+        // windows() never constrains winner beyond its original lower bound.
+        // Reusing that existing free coordinate keeps a second independent
+        // proposal; original source coordinates keep their identities.
+        let second = self.winner;
+        if second != proposal + 1 || self.relation.dim() != second + 1 {
+            return Err(unavailable());
+        }
+        budget.retain(
+            self.relation
+                .dim()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )?;
+        let mut swap = (0..self.relation.dim()).collect::<Vec<_>>();
+        swap.swap(proposal, second);
+        budget.matrix(other.relation.dim())?;
+        let other = other.relation.reindex(&swap).map_err(zone_error)?;
+        let mut combined = self.fork(budget)?;
+        for left in 0..other.dim() {
+            for right in 0..other.dim() {
+                budget.work(1)?;
+                if let Some((value, strict)) = other.bound(left, right).map_err(zone_error)? {
+                    combined.bound(left, right, &value, strict, budget)?;
+                }
+            }
+        }
+        if combined.relation.is_empty() {
+            return Ok(true);
+        }
+        budget.matrix(combined.relation.dim())?;
+        let zero = Integer::from(0_u64);
+        Ok(combined
+            .relation
+            .bound(proposal, second)
+            .map_err(zone_error)?
+            == Some((zero.clone(), false))
+            && combined
+                .relation
+                .bound(second, proposal)
+                .map_err(zone_error)?
+                == Some((zero, false)))
+    }
+
     /// The entire public vector is fixed before a free assignment cell is selected.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     pub(super) fn given(
@@ -748,6 +807,74 @@ pub(super) fn post_ages(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn general_workload_two_proposals_share_original_origins_and_distinguish_open_windows() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let region = CheckerRegion::from_places(
+            &[2, 2],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+            ],
+        )
+        .unwrap();
+        let (base, ages) = LawCell::new(&region, &[0, 1], &[2, 2], 2, 1, &mut budget).unwrap();
+        let (Age::Origin(left), Age::Origin(right)) = (&ages[0], &ages[1]) else {
+            panic!("original live origins");
+        };
+        let mut a = base.fork(&mut budget).unwrap();
+        let q = a.proposals[0];
+        a.bound(q, *left, &Integer::from(1_u64), false, &mut budget)
+            .unwrap();
+        a.bound(*left, q, &Integer::from(-1_i64), false, &mut budget)
+            .unwrap();
+        let mut b = base.fork(&mut budget).unwrap();
+        b.bound(q, *right, &Integer::from(1_u64), false, &mut budget)
+            .unwrap();
+        b.bound(*right, q, &Integer::from(-1_i64), false, &mut budget)
+            .unwrap();
+        assert!(
+            a.same_unique_proposal(&b, 0, &mut budget).unwrap(),
+            "different origin names denote the same exact point throughout this source region"
+        );
+        let mut another = base.fork(&mut budget).unwrap();
+        another.given(0, 1, &mut budget).unwrap();
+        assert!(
+            !a.same_unique_proposal(&another, 0, &mut budget).unwrap(),
+            "distinct lawful point windows are residual choices"
+        );
+        assert!(
+            !base.same_unique_proposal(&base, 0, &mut budget).unwrap(),
+            "an interval is not made deterministic by a shared rounded corner"
+        );
+        let mut empty = base.fork(&mut budget).unwrap();
+        empty
+            .bound(*left, 0, &Integer::from(0_u64), false, &mut budget)
+            .unwrap();
+        assert!(
+            empty
+                .same_unique_proposal(&another, 0, &mut budget)
+                .unwrap(),
+            "empty same-Ready intersections contribute no alternative"
+        );
+    }
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-18")]
     #[test]

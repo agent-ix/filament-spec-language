@@ -535,9 +535,36 @@ pub(super) fn dispatch(
     key: &ProbabilityProductKey,
     current: &SourceNode,
     choices: Vec<PhysicalChoice>,
+    original: &fsl_semantics::check::CheckedProbabilisticClaim,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    if let fsl_semantics::check::ProbScheduler::Workload(workload) = &original.scheduler {
+        return super::workload::dispatch(graph, key, current, choices, workload, source, budget);
+    }
+    for choice in choices {
+        let action = operation_row(graph, key, current, choice, source, budget)?;
+        graph.action(key, action, budget)?;
+    }
+    Ok(())
+}
+
+/// Shared current-draw/Operation staging, before either Every selection or
+/// the workload's automatic mixture is attached at the physical pre-position.
+#[implements(
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
+pub(super) fn operation_row(
+    graph: &mut SourceGraph,
+    key: &ProbabilityProductKey,
+    current: &SourceNode,
+    choice: PhysicalChoice,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<SourceAction, Error> {
     let (fire, remaining) = match &current.control {
         GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
         GeneralLongRunControl::Tied {
@@ -547,65 +574,81 @@ pub(super) fn dispatch(
     };
 
     let super::SourceContext { timed, caps, scale } = *source;
-    for choice in choices {
-        if remaining.binary_search(&choice.schedule).is_err() {
-            return Err(unavailable());
-        }
-        let rest = remaining
+    if remaining.binary_search(&choice.schedule).is_err() {
+        return Err(unavailable());
+    }
+    budget.work(remaining.len())?;
+    budget.retain(
+        remaining
             .iter()
             .filter(|schedule| *schedule != &choice.schedule)
-            .cloned()
-            .collect::<Vec<_>>();
-        budget.retain(rest.len().saturating_mul(std::mem::size_of::<Schedule>()))?;
-        let continuation = (!rest.is_empty()).then(|| (fire.clone(), rest));
-        let mut successors = Vec::new();
-        for draw in choice.draws {
-            budget.work(1)?;
-            let target = graph.admit(
-                timed,
-                caps,
-                scale,
-                SourceNode {
-                    frame: current.frame.clone(),
-                    control: GeneralLongRunControl::Operation {
-                        held: current.control.held(),
-                        physical_pre: key.clone(),
-                        identity: Box::new(choice.schedule.clone()),
-                    },
-                    binding: current.binding.clone(),
-                    activation: current.activation.clone(),
-                    pending: Some(draw.pending),
-                    tail: DigitalTail::Running,
-                    payload: Payload::Operation {
-                        continuation: continuation.clone(),
-                        posts: draw.posts,
-                    },
-                    actions: Vec::new(),
-                },
-                budget,
-            )?;
-            budget.retain(
-                target
+            .map(|schedule| {
+                schedule
                     .as_bytes()
                     .len()
-                    .saturating_add(std::mem::size_of::<(ProbabilityProductKey, Rational)>()),
-            )?;
-            successors.push((target, draw.probability));
-        }
-        successors.sort_by(|left, right| left.0.cmp(&right.0));
-        graph.action(
-            key,
-            SourceAction {
-                choice: ProductAction::Identity(choice.schedule),
-                successors,
-                elapsed: Rational::from_integer(Integer::from(0_u64)),
-                taken: None,
-                observed: false,
+                    .saturating_add(std::mem::size_of::<Schedule>())
+            })
+            .sum(),
+    )?;
+    let count = remaining.len().checked_sub(1).ok_or_else(unavailable)?;
+    let mut rest = Vec::new();
+    rest.try_reserve_exact(count).map_err(|_| {
+        Error::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+            requested: count.saturating_mul(std::mem::size_of::<Schedule>()),
+        })
+    })?;
+    rest.extend(
+        remaining
+            .iter()
+            .filter(|schedule| *schedule != &choice.schedule)
+            .cloned(),
+    );
+    if !rest.is_empty() {
+        budget.retain(fire.as_bytes().len())?;
+    }
+    let continuation = (!rest.is_empty()).then(|| (fire.clone(), rest));
+    let mut successors = Vec::new();
+    for draw in choice.draws {
+        budget.work(1)?;
+        let target = graph.admit(
+            timed,
+            caps,
+            scale,
+            SourceNode {
+                frame: current.frame.clone(),
+                control: GeneralLongRunControl::Operation {
+                    held: current.control.held(),
+                    physical_pre: key.clone(),
+                    identity: Box::new(choice.schedule.clone()),
+                },
+                binding: current.binding.clone(),
+                activation: current.activation.clone(),
+                pending: Some(draw.pending),
+                tail: DigitalTail::Running,
+                payload: Payload::Operation {
+                    continuation: continuation.clone(),
+                    posts: draw.posts,
+                },
+                actions: Vec::new(),
             },
             budget,
         )?;
+        budget.retain(
+            target
+                .as_bytes()
+                .len()
+                .saturating_add(std::mem::size_of::<(ProbabilityProductKey, Rational)>()),
+        )?;
+        successors.push((target, draw.probability));
     }
-    Ok(())
+    successors.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(SourceAction {
+        choice: ProductAction::Identity(choice.schedule),
+        successors,
+        elapsed: Rational::from_integer(Integer::from(0_u64)),
+        taken: None,
+        observed: false,
+    })
 }
 
 #[implements(
@@ -618,6 +661,7 @@ pub(super) fn tied(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     timed: &TimedSystem<'_, '_>,
     caps: &[u64],
     scale: u64,
@@ -641,6 +685,21 @@ pub(super) fn tied(
     }
     let mut choices = physical_choices(&current.frame, timed, scale, budget)?;
     choices.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
+    if matches!(
+        claim.scheduler,
+        fsl_semantics::check::ProbScheduler::Workload(_)
+    ) && !choices.is_empty()
+    {
+        return dispatch(
+            graph,
+            key,
+            current,
+            choices,
+            claim,
+            &super::SourceContext { timed, caps, scale },
+            budget,
+        );
+    }
     // A prior actual post may disable an original due identity. Retain the
     // original Tied state first, then consume each disabled identity through
     // neutral bookkeeping, without another actual position or P reading.
@@ -706,12 +765,19 @@ pub(super) fn tied(
             ),
             budget,
         )?;
+        if matches!(
+            claim.scheduler,
+            fsl_semantics::check::ProbScheduler::Workload(_)
+        ) {
+            return Ok(());
+        }
     }
     dispatch(
         graph,
         key,
         current,
         choices,
+        claim,
         &super::SourceContext { timed, caps, scale },
         budget,
     )

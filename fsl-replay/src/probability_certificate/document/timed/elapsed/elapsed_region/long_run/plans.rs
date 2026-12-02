@@ -17,7 +17,7 @@ pub(super) struct Plan {
 }
 
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-fn windows(
+pub(super) fn windows(
     initial: &law_cell::LawCell,
     ages: &[law_cell::Age],
     racer: usize,
@@ -122,22 +122,21 @@ fn targets(
     Ok(result)
 }
 
-/// Each returned Fire target has a full strictly lawful assignment to EVERY
-/// eligible original racer. All original minimum ties and every ordered
-/// current-draw/post tree are fixed before closure. Candidate cells sharing
-/// the same complete Fire law use the first canonical feasible completion.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-pub(super) fn enumerate(
+/// Complete original legal racer inventory before a minimum or tie is selected.
+#[implements(
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-20"
+)]
+pub(super) fn eligible_racers(
     ready: &Frame,
     given: &[(Schedule, u64)],
     timed: &TimedSystem<'_, '_>,
     caps: &[u64],
     scale: u64,
     budget: &mut Budget<'_>,
-) -> Result<Vec<Plan>, Error> {
-    if ready.commit.is_some() {
-        return Err(unavailable());
-    }
+) -> Result<Vec<PhysicalChoice>, Error> {
     let live_caps = ready
         .live_slots
         .iter()
@@ -200,9 +199,34 @@ pub(super) fn enumerate(
     {
         return Err(unavailable());
     }
+    Ok(eligible)
+}
+
+/// Each returned Fire target has a full strictly lawful assignment to EVERY
+/// eligible original racer. All original minimum ties and every ordered
+/// current-draw/post tree are fixed before closure. Candidate cells sharing
+/// the same complete Fire law use the first canonical feasible completion.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+pub(super) fn enumerate(
+    ready: &Frame,
+    given: &[(Schedule, u64)],
+    timed: &TimedSystem<'_, '_>,
+    caps: &[u64],
+    scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Plan>, Error> {
+    if ready.commit.is_some() {
+        return Err(unavailable());
+    }
+    let eligible = eligible_racers(ready, given, timed, caps, scale, budget)?;
     if eligible.is_empty() {
         return Ok(Vec::new());
     }
+    let live_caps = ready
+        .live_slots
+        .iter()
+        .map(|slot| caps.get(*slot).copied().ok_or_else(unavailable))
+        .collect::<Result<Vec<_>, _>>()?;
     let (base, ages) = law_cell::LawCell::new(
         &ready.region,
         &ready.live_slots,
