@@ -580,6 +580,12 @@ pub struct QuantifiedFamily {
 }
 
 impl QuantifiedFamily {
+    /// Construct a nested family for traversal tests without source admission.
+    #[cfg(feature = "test-support")]
+    pub fn fixture(path: Vec<String>, each: bool, parts: Vec<ConvexPart>) -> Self {
+        Self { path, each, parts }
+    }
+
     /// The path of field names from the receiver to the collection the
     /// quantifier ranges over.
     pub fn path(&self) -> &[String] {
