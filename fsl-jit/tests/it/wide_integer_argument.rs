@@ -77,7 +77,7 @@ fn wide_integer_producers_consumers_and_calls_match_the_interpreter() {
  function field using v(a: Integer): Integer pure { let r = Wide{x: a} in r.x }\n\
  function compare using v(a: Integer): Boolean pure { a > 9223372036854775807 }\n\
  function equal using v(a: Integer): Boolean pure { a = echo(a) }\n\
- function branch using v(a: Integer): Integer pure { if a > 0 then echo(a) else -a }\n\
+ function chooseValue using v(a: Integer): Integer pure { if a > 0 then echo(a) else -a }\n\
  function literal using v(): Integer pure { 1267650600228229401496703205376 }\n\
  function sizeValue using v(a: Integer): Integer pure { size(sequence[a, echo(a)]) }\n\
  function project using v(a: Integer): Integer pure { sequence[a, echo(a)][1] }\n",
@@ -91,7 +91,7 @@ fn wide_integer_producers_consumers_and_calls_match_the_interpreter() {
         "field",
         "compare",
         "equal",
-        "branch",
+        "chooseValue",
         "literal",
         "sizeValue",
         "project",

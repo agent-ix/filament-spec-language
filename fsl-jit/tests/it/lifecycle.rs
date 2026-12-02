@@ -307,22 +307,17 @@ const REMAINDER_FUNCTIONS: &str = "\
  function z using v(a: Int[-10, 0], d: Int[2, 5], b: Int[0, 9223372036854775807]): Integer pure { (a rem d) + b }\n\
  function m using v(a: Int[-10, 10], d: Int[2, 5], b: Int[-9223372036854775808, 0]): Integer pure { (a rem d) + b }\n";
 
-/// The `rem` result interval is the one the package's division law admits.
-#[trace("TC-1385")]
+/// Each law preserves the exact remainder and charges at wide sum boundaries.
+#[trace("FR-560-AC-2", "FR-295-AC-1")]
 #[test]
 fn a_remainder_has_the_interval_of_the_selected_law() {
-    for (law, refused) in [
-        ("euclidean", vec!["n", "z"]),
-        ("floor", vec!["z"]),
-        ("truncating", vec!["n", "m"]),
-    ] {
+    for law in ["euclidean", "floor", "truncating"] {
         let package = package_of(&format!(
             " profile law = \"filament.value.integer-division.{law}/v1\";\n{REMAINDER_FUNCTIONS}"
         ));
         let prepared = prepare(&package, &["p", "n", "z", "m"]);
-        assert_eq!(
-            crate::common::unsupported_names(&prepared),
-            refused,
+        assert!(
+            crate::common::unsupported_names(&prepared).is_empty(),
             "{law}"
         );
         for (function, dividends, divisors, addends) in [
@@ -331,10 +326,6 @@ fn a_remainder_has_the_interval_of_the_selected_law() {
             ("z", [-10, -9, 0], [2, 5], [4, i64::MAX]),
             ("m", [-9, 0, 9], [2, 5], [i64::MIN, 0]),
         ] {
-            if refused.contains(&function) {
-                continue;
-            }
-            // The sum leaves 64 bits at no pair the declared interval admits.
             for a in dividends {
                 for d in divisors {
                     for b in addends {
