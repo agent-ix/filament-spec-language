@@ -1874,7 +1874,7 @@ fn replay_instance(
         backend: en1::BACKEND_ID.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
         accounting_limits: read.limits.accounting,
-        stage_limits: std::collections::BTreeMap::new(),
+        stage_limits: read.limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
