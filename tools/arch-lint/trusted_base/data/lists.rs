@@ -323,10 +323,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-56"],
     ),
     (
-        "fsl_replay::model_check::hyper_replay::replay_model_relation_input",
-        &["R-56"],
-    ),
-    (
         "fsl_replay::model_check::finite_hyper_replay::replay_finite_hyper_refutation",
         &["R-57"],
     ),
