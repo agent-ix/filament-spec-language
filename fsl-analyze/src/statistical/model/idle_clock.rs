@@ -171,7 +171,8 @@ mod tests {
 
     fn three_halves_ms() -> Option<MeasureHorizon> {
         Some(MeasureHorizon::Time {
-            value: Rational::new(Integer::from(3), Integer::from(2)).expect("nonzero denominator"),
+            value: Rational::new(Integer::from(3_i64), Integer::from(2_i64))
+                .expect("nonzero denominator"),
             unit: "ms".to_owned(),
         })
     }
