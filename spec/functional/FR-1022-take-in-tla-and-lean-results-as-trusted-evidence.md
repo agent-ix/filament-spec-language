@@ -27,14 +27,16 @@ driver's `export --evidence <request>` verb runs the same intake.
 
 ### Admission while evidence checking is unavailable
 
-Until original generated-package binding and target-result verification are
-implemented, FSL SHALL admit the closed `export_evidence` input shape and
-then refuse admitted evidence with `unimplemented_capability` /
-`unimplemented-meaning`, `details.capability` `export_evidence`, category
-`unsupported`, exit `21`. This boundary performs no package-key or
-obligation binding, artifact read, tool probe, tool execution or native
-trace replay; it writes no proof result. Malformed evidence retains its
-member-specific admission refusal before this capability refusal.
+Until target-result verification is implemented, FSL SHALL admit the closed
+`export_evidence` input shape, bind the evidence to the export it names as
+"Binding by re-derivation" states, and then refuse bound evidence with
+`unimplemented_capability` / `unimplemented-meaning`, `details.capability`
+`export_evidence`, category `unsupported`, exit `21`. Binding is verified and
+tool verification is pending: this boundary performs no artifact read, trace
+read, tool probe, tool execution or native trace replay, and writes no proof
+result. Malformed evidence retains its member-specific admission refusal, and
+a package that does not bind retains its binding refusal, before this
+capability refusal.
 
 ### Evidence checking contract
 
@@ -304,8 +306,8 @@ re-derived under) and `diagnostics`. Exit codes follow FR-301's categories:
 | --- | --- | --- |
 | FR-1022-AC-1 | A Lean proof of `Ob_Low` accepted by the Lean child process settles `proved`, `trusted`, extent `unbounded`, never `certified`; with `lean` absent the intake settles `unsupported`, `tool-unavailable`, exit `21`. | Test (TC-2872) |
 | FR-1022-AC-2 | A TLC trace of a seeded violation reads back through the name map and settles `refuted` after native replay; the same trace edited so it no longer replays settles nothing. | Test (TC-2872) |
-| FR-1022-AC-3 | Until original generated-package binding and target-result verification are implemented, a well-shaped `export_evidence` input carrying an assembled export's `package`, a nonempty obligation, a declared tool and a nonempty artifact path is admitted and then refused with `unimplemented_capability` / `unimplemented-meaning`, `details.capability` `export_evidence`, category `unsupported`, exit `21`, with null `last_stage` and `result`. No artifact is read or tool probed or run; no proof, counterexample or package binding is accepted. Malformed evidence is refused at its own member before this capability refusal. | Test |
-| FR-1022-AC-4 | `export_evidence` admits the optional members `trace` (a non-empty string) and `export` (an object) beside `package`, `obligation`, `tool` and `artifact`, and refuses any other member `invalid-value`/`unknown-member` at that member; an `export` that is not an object, or a `trace` that is not a non-empty string, refuses at its member. | Test (TC-2872) |
+| FR-1022-AC-3 | Until target-result verification is implemented, a well-shaped `export_evidence` input carrying the `package` of its own re-derived export, a nonempty obligation whose record is `preserved` or `conditional`, a declared tool and a nonempty artifact path is admitted, bound and then refused with `unimplemented_capability` / `unimplemented-meaning`, `details.capability` `export_evidence`, category `unsupported`, exit `21`, with null `last_stage` and `result`: binding verified, tool verification pending. No artifact or trace is read or tool probed or run; no proof, counterexample or verdict is accepted. Malformed evidence is refused at its own member, and an unbound package at `/export_evidence/package`, before this capability refusal. | Test |
+| FR-1022-AC-4 | `export_evidence` admits the optional members `trace` (a non-empty string, with the tool `tlc` or `apalache`) and `export` (an object) beside `package`, `obligation`, `tool` and `artifact`, and refuses any other member `invalid_runtime_input`/`unknown-member` at that member; an `export` that is not an object, a `trace` that is not a non-empty string, and a `trace` with another tool refuse at their own member. | Test (TC-2872) |
 | FR-1022-AC-5 | A nested `export` carrying `output`, carrying `observer`, or whose `obligations` omit the evidence `obligation` refuses `invalid-value` at `/export_evidence/export/output`, `/export_evidence/export/observer` and `/export_evidence/export/obligations`; a nested `export` whose profile is not the tool's refuses at `/export_evidence/export/profile`; no tool is probed and no artifact read. | Test (TC-2872) |
 | FR-1022-AC-6 | The checks run in this order and stop at the first failure: shape, re-derivation, the obligation's record, package equality, tool probe, artifact and trace read, run. A request whose obligation record is `unrepresented`, `refused` or missing and whose `package` is also stale refuses at `/export_evidence/obligation`, not at `/export_evidence/package`; a request with a bound package and an absent tool settles `tool-unavailable` before its artifact is read. | Test (TC-2872) |
 | FR-1022-AC-7 | The re-derivation of an `export_evidence` request equals the ordinary export of the same request over the same program: the same `package` member, records, `target_text` and `name_map`, with the profile fixed by the tool (`lean`: `filament.output.lean4/v1`; `tlc`, `apalache`, `tlaps`: `filament.output.tla2/v1`), the nested `export` or the default `[obligation]` export, and the floor `any`. | Test (TC-2872) |

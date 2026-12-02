@@ -315,6 +315,8 @@ fn request_without_export(
     let mut members: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
         serde_json::from_str(envelope.request.get())?;
     members.remove("export");
+    // FR-1022: an evidence run re-derives its export from the same request.
+    members.remove("export_evidence");
     let request = serde_json::value::RawValue::from_string(
         serde_json::to_string(&members).map_err(RunCause::Output)?,
     )?;
@@ -682,6 +684,63 @@ fn compile_and_map(
         },
     )?;
     Ok((mapped, program))
+}
+
+/// An export that assembled when an evidence request re-derived it.
+struct Assembled {
+    /// The `export` member of the outcome `finish` wrote: the package, the
+    /// records, the text and the name map, as the ordinary export writes them.
+    export: Value,
+    /// One record per obligation, as the mapper made them.
+    records: Vec<Record>,
+}
+
+/// What re-deriving the export of an evidence request made of it.
+enum Rederived {
+    /// The export assembled.
+    Assembled(Assembled),
+    /// The export did not assemble: its own outcome, unchanged in code, cause
+    /// and exit (a construct refusal, an `incomplete` export).
+    Outcome(Box<RunResult>),
+}
+
+/// Re-derive the export `request` states over the program `bytes` carries
+/// (FR-1022 "Binding by re-derivation"): the one compile and map of the
+/// ordinary export and its `finish`, and no file written. The caller reads
+/// `request` with the export request reader and fixes its floor.
+///
+/// # Errors
+///
+/// A refusal of the request, of its program, or a mapper failure.
+#[implements("FR-1022-AC-7", "FR-1022-AC-9")]
+fn assemble_for_evidence(
+    directory: &Path,
+    bytes: &[u8],
+    request: &Request,
+    limits: RunLimits,
+    overrides: &RequestOverrides<'_>,
+) -> Result<Rederived> {
+    let compile = request_without_export(
+        bytes,
+        fsl_foundation::wire_format::WireFormat::CompileRequest,
+    )?;
+    let compile: wire::CompileRequest = super::request(&compile)?;
+    let (mapped, program) = compile_and_map(directory, &compile, request, limits, overrides)?;
+    let Some(result) = finish(request, &mapped, &program, None)? else {
+        return Err(RunCause::ExportMapper {
+            construct: "export_evidence".to_owned(),
+            reason: "the export wrote no outcome".to_owned(),
+        });
+    };
+    match &mapped {
+        Mapped::Assembled { records, .. } if result.exit_code == Category::Success.exit_code() => {
+            Ok(Rederived::Assembled(Assembled {
+                export: result.value.as_value()["export"].clone(),
+                records: records.clone(),
+            }))
+        }
+        _ => Ok(Rederived::Outcome(Box::new(result))),
+    }
 }
 
 #[ix_trace_rs::string_edge]
