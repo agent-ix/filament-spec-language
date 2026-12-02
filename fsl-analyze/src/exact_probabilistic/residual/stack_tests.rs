@@ -322,14 +322,23 @@ fn the_walks_match_the_recursive_bodies_on_generated_sources() {
             format!("{new_root:#?}"),
             format!("{:#?}", nnf_mirror(&old_root))
         );
-        let negated_new = nnf(&source, true, &mut Vec::new());
-        let negated_old = nnf_recursive(&source, true, &mut Vec::new());
+        let mut negated_new_operators = Vec::new();
+        let negated_new = nnf(&source, true, &mut negated_new_operators);
+        let mut negated_old_operators = Vec::new();
+        let negated_old = nnf_recursive(&source, true, &mut negated_old_operators);
         assert_eq!(format!("{negated_new:?}"), format!("{negated_old:?}"));
+        assert_eq!(
+            format!("{negated_new_operators:?}"),
+            format!("{negated_old_operators:?}")
+        );
         let cloned = new_root.clone();
         assert_eq!(format!("{cloned:?}"), format!("{old_root:?}"));
 
+        // The negated reads use the operator table of the negated source.
         let formula = Formula::of(&source);
-        for node in [&formula.root, &negated_new] {
+        let negated = Formula::of(&Source::Not(Box::new(source.clone())));
+        assert_eq!(format!("{:?}", negated.root), format!("{negated_old:?}"));
+        for (formula, node) in [(&formula, &formula.root), (&negated, &negated.root)] {
             assert_eq!(has_operator(node), has_operator_recursive(node));
             assert_eq!(
                 has_clock_atom(node, &formula),
@@ -380,7 +389,7 @@ fn deep_source(clocked: bool) -> Source {
 
 /// A 100,000-deep source is copied, written, put in normal form, read and
 /// dropped on a 512 KiB stack, and the reads return what the levels give.
-#[trace("FR-356-AC-5", "FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+#[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn a_deep_source_runs_on_a_small_stack() {
     std::thread::Builder::new()
@@ -406,8 +415,86 @@ fn a_deep_source_runs_on_a_small_stack() {
             let unclocked = Formula::of(&deep_source(false));
             assert!(unclocked.in_fragment());
             assert!(has_operator(&unclocked.root));
-            let _ = tail_truth(&unclocked, &unclocked.root, &|_| true);
+            let truth = tail_truth(&unclocked, &unclocked.root, &|_| true);
+            let expected = on_big_stack(|| tail_truth_recursive(&unclocked, &unclocked.root, &|_| true));
+            assert_eq!(truth, expected);
             drop((formula, kept, unclocked));
+        })
+        .expect("the thread starts")
+        .join()
+        .expect("no overflow or panic on a 512 KiB stack");
+}
+
+/// Run `body` on a thread whose stack holds the recursive oracle at the
+/// depth of the deep inputs.
+fn on_big_stack<T: Send>(body: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn_scoped(scope, body)
+            .expect("the thread starts")
+            .join()
+            .expect("the recursive oracle fits its stack")
+    })
+}
+
+/// A source of `DEPTH` And and Or levels, with a `not` on every tenth, and no
+/// interval operator, so its normal form is itself `DEPTH` levels deep. The
+/// constants leave the atom's value as the formula's: `p and true`,
+/// `false or p`.
+fn plain_source() -> Source {
+    let mut source = Source::Atom {
+        atom: 0,
+        clocked: false,
+    };
+    for level in 0..DEPTH {
+        if level % 10 == 0 {
+            source = Source::Not(Box::new(source));
+        }
+        let inner = Box::new(source);
+        source = if level % 2 == 0 {
+            Source::And(inner, Box::new(Source::Constant(true)))
+        } else {
+            Source::Or(Box::new(Source::Constant(false)), inner)
+        };
+    }
+    source
+}
+
+/// A 100,000-deep And/Or/Not source with no interval operator, whose normal
+/// form is 100,000 deep, is copied, written, put in normal form, read and
+/// dropped on a 512 KiB stack.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn a_deep_plain_source_runs_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(|| {
+            let source = plain_source();
+            let copy = source.clone();
+            let text = format!("{source:?}");
+            assert_eq!(format!("{copy:?}"), text);
+            assert!(text.starts_with("Or(Constant(false), "));
+            drop(copy);
+            let formula = Formula::of(&source);
+            drop(source);
+            assert!(formula.operators.is_empty());
+            assert!(!has_operator(&formula.root));
+            assert!(!has_clock_atom(&formula.root, &formula));
+            assert!(formula.in_fragment());
+            assert_eq!(formula.horizon(), 0);
+            let kept = formula.clone();
+            let form = format!("{:?}", formula.root);
+            assert_eq!(format!("{:?}", kept.root), form);
+            assert!(form.starts_with("Or(Constant(false), "));
+            // The atom is true and only the `not`s change it: one per tenth level.
+            let nots = (0..DEPTH).filter(|level| level % 10 == 0).count();
+            let expected = Some(nots % 2 == 0);
+            assert_eq!(tail_truth(&formula, &formula.root, &|_| true), expected);
+            // The recursive oracle, on a stack that holds it, writes the same.
+            let mirror = on_big_stack(|| format!("{:?}", nnf_mirror(&formula.root)));
+            assert_eq!(form, mirror);
+            drop((formula, kept));
         })
         .expect("the thread starts")
         .join()
