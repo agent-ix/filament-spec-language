@@ -1321,7 +1321,8 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         .as_array_mut()
         .expect("the emitted twin clauses retain consuming-use rows");
     assert!(
-        uses.iter().all(|row| is_clause(&row["root"]["declaration"])),
+        uses.iter()
+            .all(|row| is_clause(&row["root"]["declaration"])),
         "this fixture has one shared owning clause, so only claim order changes"
     );
     assert_eq!(
@@ -1335,7 +1336,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         row["root"]["occurrence"] = renumber(&row["root"]["occurrence"]);
     }
     // The declaration is shared; stable sorting retains slot/visit order and
-    // each root's existing relative path sequence while claims ascend3,7.
+    // each root's existing relative path sequence while claims ascend 3,7.
     uses.sort_by_key(|row| row["root"]["occurrence"].as_u64());
     if let Some(rows) = wire
         .get_mut("requirement_items")
