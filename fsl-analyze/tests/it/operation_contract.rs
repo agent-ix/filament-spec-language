@@ -16,12 +16,12 @@ use filament_semantic_value::temporal::StateClauseKind;
 use fsl_analyze::analyze::{
     analyze_items, contract_item, AnalyzeItem, AnalyzeRecord, Engines, Settlement,
 };
-use fsl_analyze::contract_check::{manifest, ContractRequest};
+use fsl_analyze::contract_check::{manifest, select_contract, ContractRequest, ContractTarget};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};
 use fsl_foundation::RequestIndex;
 use fsl_replay::contract_check::{
-    select_contract, CaseVerdict, ContractCase, ContractCounterexampleDocument, ContractObligation,
-    ContractSelection, ContractTarget, ReadDocument,
+    CaseVerdict, ContractCase, ContractCounterexampleDocument, ContractObligation,
+    ContractSelection, ReadDocument,
 };
 use fsl_replay::{
     Certification, IncompleteCause, InconclusiveCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
@@ -270,11 +270,19 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
     else {
         panic!("a contract counterexample");
     };
-    let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
+    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
-    assert!(target.replay(counterexample).unwrap().is_some());
+    assert!(fsl_replay::contract_check::replay_contract_counterexample(
+        &replay_request(&checked, target.claim()),
+        counterexample
+    )
+    .unwrap()
+    .is_some());
 }
 
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-2")]
@@ -389,14 +397,21 @@ fn the_replay_boundary_reproduces_the_written_document_and_refuses_a_broken_one(
     let claim = clause(&world, "Low");
     let selected = select_contract(&world.package, &claim).expect("selects");
     let wire = written(&world, "Low");
-    let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
+    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
     let read = |wire: &serde_json::Value| {
         let document: ContractCounterexampleDocument =
             serde_json::from_value(wire.clone()).expect("a document");
-        target.read_document(&document).expect("no fault")
+        fsl_replay::contract_check::read_contract_counterexample_document(
+            &replay_request(&checked, target.claim()),
+            &document,
+        )
+        .expect("no fault")
     };
     assert!(matches!(read(&wire), ReadDocument::Reproduced(_)));
 
@@ -435,13 +450,20 @@ fn read_received(
 ) -> fsl_replay::contract_check::ReadDocument {
     use fsl_replay::contract_check::ContractCounterexampleDocument;
     let selected = select_contract(&world.package, &clause(world, name)).expect("selects");
-    let system = ModelSystem::new(world.subject(keys, UNLIMITED).simulation).expect("admits");
+    let subject_for_replay = world.subject(keys, UNLIMITED).simulation;
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
     let document: ContractCounterexampleDocument =
         serde_json::from_value(wire.clone()).expect("a document");
-    target.read_document(&document).expect("no fault")
+    fsl_replay::contract_check::read_contract_counterexample_document(
+        &replay_request(&checked, target.claim()),
+        &document,
+    )
+    .expect("no fault")
 }
 
 /// FSpec FR-485-AC-18: replay evaluates the `initial-state` obligation at
@@ -557,14 +579,21 @@ fn a_step_counterexample_replays_its_recorded_application_alone() {
     // One application's argument vector and candidate post-states fit; the
     // applications at all four receivers do not.
     subject.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 8 };
-    let system = ModelSystem::new(subject).expect("admits");
+    let subject_for_replay = subject;
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
     let read = |wire: &serde_json::Value| {
         let document: ContractCounterexampleDocument =
             serde_json::from_value(wire.clone()).expect("a document");
-        target.read_document(&document).expect("no fault")
+        fsl_replay::contract_check::read_contract_counterexample_document(
+            &replay_request(&checked, target.claim()),
+            &document,
+        )
+        .expect("no fault")
     };
     assert!(
         matches!(read(&received), ReadDocument::Reproduced(_)),
@@ -637,14 +666,21 @@ fn a_precondition_counterexample_replays_its_recorded_application_alone() {
     let mut subject = world.subject(&keys, UNLIMITED).simulation;
     // One argument vector fits; the vectors at all four receivers do not.
     subject.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 };
-    let system = ModelSystem::new(subject).expect("admits");
+    let subject_for_replay = subject;
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
     let read = |wire: &serde_json::Value| {
         let document: ContractCounterexampleDocument =
             serde_json::from_value(wire.clone()).expect("a document");
-        target.read_document(&document).expect("no fault")
+        fsl_replay::contract_check::read_contract_counterexample_document(
+            &replay_request(&checked, target.claim()),
+            &document,
+        )
+        .expect("no fault")
     };
     assert!(
         matches!(read(&received), ReadDocument::Reproduced(_)),
@@ -849,16 +885,29 @@ fn a_counterexample_the_replay_does_not_reproduce_is_not_a_refutation() {
         0,
     );
     let (selected, counterexample) = target_and_violation(&world, "Low");
-    let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
+    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
-    assert!(target.replay(&counterexample).unwrap().is_some());
+    assert!(fsl_replay::contract_check::replay_contract_counterexample(
+        &replay_request(&checked, target.claim()),
+        &counterexample
+    )
+    .unwrap()
+    .is_some());
     // The recorded post-state is replaced by one the operation does not
     // reach: the replay does not reproduce it.
     let mut tampered = counterexample.clone();
     tampered.executions[0].post_state = Some(tampered.executions[0].pre_state.clone());
-    assert!(target.replay(&tampered).unwrap().is_none());
+    assert!(fsl_replay::contract_check::replay_contract_counterexample(
+        &replay_request(&checked, target.claim()),
+        &tampered
+    )
+    .unwrap()
+    .is_none());
     // A case that holds is no violation.
     let holds = system
         .declared_states()
@@ -889,22 +938,38 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
     let selected = select_contract(&world.package, &clause(&world, "Low")).expect("selects");
     let counterexample: ContractCounterexampleDocument =
         serde_json::from_value(written(&world, "Low")).expect("a document");
-    let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
+    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
     let mut bound = counterexample.clone();
     bound.bound = true;
     assert!(matches!(
-        target.read_document(&bound).unwrap(),
+        fsl_replay::contract_check::read_contract_counterexample_document(
+            &replay_request(&checked, target.claim()),
+            &bound
+        )
+        .unwrap(),
         ReadDocument::ReplayRefused
     ));
-    let refused = target.read_document(&bound).unwrap().inconclusive_cause();
+    let refused = fsl_replay::contract_check::read_contract_counterexample_document(
+        &replay_request(&checked, target.claim()),
+        &bound,
+    )
+    .unwrap()
+    .inconclusive_cause();
     assert!(
         matches!(refused, Some(InconclusiveCause::ReplayRefused(_))),
         "{refused:?}"
     );
-    let unbound = target.read_document(&counterexample).unwrap();
+    let unbound = fsl_replay::contract_check::read_contract_counterexample_document(
+        &replay_request(&checked, target.claim()),
+        &counterexample,
+    )
+    .unwrap();
     assert!(matches!(unbound, ReadDocument::Reproduced(_)));
     assert!(unbound.inconclusive_cause().is_none(), "it settles refuted");
 }
@@ -1287,20 +1352,17 @@ mod simulation {
             panic!("one refuted item");
         };
         let wire = found.wire.clone().expect("the violation is spelled");
-        let concrete = world.concrete_system(UNLIMITED);
-        let abstract_system = world.abstract_system(UNLIMITED);
-        let simulation = CasSimulation(&world);
-        let target = ContractTarget {
-            claim: select_contract(world.package(), &claim).expect("selects"),
-            package: None,
-            simulation: Some(&simulation),
-            concrete: &concrete,
-            abstract_system: Some(&abstract_system),
+        let replay = fsl_replay::contract_check::ContractReplayRequest {
+            subject: fsl_replay::checked_subject(&world.concrete_request(UNLIMITED), Vec::new())
+                .expect("checked owner"),
+            claim: claim.clone(),
+            abstract_initial: vec![world.abstract_initial()],
         };
         let read = |wire: &serde_json::Value| {
             let document: ContractCounterexampleDocument =
                 serde_json::from_value(wire.clone()).expect("a document");
-            target.read_document(&document).expect("no fault")
+            fsl_replay::contract_check::read_contract_counterexample_document(&replay, &document)
+                .expect("no fault")
         };
         assert!(matches!(read(&wire), ReadDocument::Reproduced(_)), "{wire}");
 
@@ -1722,7 +1784,10 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
     execution.result = Some(source_color(&world.package, "blue"));
 
     let selected = select_contract(&world.package, &claim).expect("selects");
-    let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
+    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
@@ -1904,7 +1969,10 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
         .clone()
         .expect("the counterexample is spelled");
     assert_eq!(wire["obligation"], "preservation", "{wire}");
-    let system = ModelSystem::new(subject()).expect("admits");
+    let subject_for_replay = subject();
+    let checked =
+        fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
+    let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(
         select_contract(&world.package, &claim).expect("selects"),
         &world.package,
@@ -1916,7 +1984,11 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
     let read = |wire: &serde_json::Value| {
         let document: ContractCounterexampleDocument =
             serde_json::from_value(wire.clone()).expect("a document");
-        target.read_document(&document).expect("no fault")
+        fsl_replay::contract_check::read_contract_counterexample_document(
+            &replay_request(&checked, target.claim()),
+            &document,
+        )
+        .expect("no fault")
     };
     assert!(matches!(read(&wire), ReadDocument::Reproduced(_)), "{wire}");
 
@@ -2092,4 +2164,15 @@ fn a_source_declared_models_populations_follow_its_source_order() {
         .filter_map(|field| field["name"].as_str())
         .collect();
     assert_eq!(names, ["lit", "zeds", "alphas"], "{wire}");
+}
+
+fn replay_request<'a>(
+    subject: &fsl_replay::CheckedSubject<'a>,
+    claim: &OccurrenceKey,
+) -> fsl_replay::contract_check::ContractReplayRequest<'a> {
+    fsl_replay::contract_check::ContractReplayRequest {
+        subject: subject.clone(),
+        claim: claim.clone(),
+        abstract_initial: Vec::new(),
+    }
 }

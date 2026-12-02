@@ -305,6 +305,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-58"],
     ),
     (
+        "fsl_replay::model_check::refinement_replay::replay_refinement_trace_accounted",
+        &["R-58"],
+    ),
+    (
         "fsl_replay::model_check::refinement_replay::replay_timed_refinement_trace",
         &["R-59"],
     ),
@@ -316,7 +320,8 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         "fsl_replay::model_check::refinement_replay::replay_protocol_assumption_witness",
         &["R-61"],
     ),
-    ("fsl_replay::contract_check::ContractTarget::replay", &["R-62"]),
+    ("fsl_replay::contract_check::entry::replay_contract_counterexample", &["R-62"]),
+    ("fsl_replay::contract_check::entry::read_contract_counterexample_document", &["R-62"]),
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[

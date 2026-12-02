@@ -706,8 +706,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::hybrid_replay::interval::Interval::whole",
         1,
     ),
-    call("P-12", "fsl_replay::contract_check::ContractTarget::new", 2),
-    call("P-12", "fsl_replay::contract_check::select_contract", 6),
     call(
         "P-13",
         "fsl_replay::certificate::zone::Zone::from_matrix",
@@ -825,11 +823,5 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::model_check::hyper_replay::replay_model_relation_tuple",
         "ModelSystem",
         1,
-    ),
-    object(
-        "O-6",
-        "fsl_replay::contract_check::ContractTarget::replay",
-        "ModelSystem",
-        2,
     ),
 ];

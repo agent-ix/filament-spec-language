@@ -1686,7 +1686,7 @@ fn work<'a>(
             )
             .map(|routed| routed.with_options(item.options.backend_options.clone()));
             let selection =
-                fsl_replay::contract_check::select_contract(package, &item.claim).map(|claim| {
+                crate::contract_check::select_contract(package, &item.claim).map(|claim| {
                     let abstract_subject = match (claim.subject(), item.form.as_ref()) {
                         (
                             fsl_replay::contract_check::ContractSubject::Simulation { .. },
@@ -1697,7 +1697,7 @@ fn work<'a>(
                         }),
                         _ => None,
                     };
-                    let contract_input = (claim.refusal()
+                    let contract_input = (crate::contract_check::refusal(&claim)
                         == Some(
                             fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
                         ))
@@ -1725,7 +1725,7 @@ fn work<'a>(
         }
         Some(ItemForm::Temporal(_)) | None if item.kind == Capability::OperationContract => {
             let selection =
-                fsl_replay::contract_check::select_contract(package, &item.claim).map(|claim| {
+                crate::contract_check::select_contract(package, &item.claim).map(|claim| {
                     let abstract_subject = match (claim.subject(), item.form.as_ref()) {
                         (
                             fsl_replay::contract_check::ContractSubject::Simulation { .. },
@@ -1736,7 +1736,7 @@ fn work<'a>(
                         }),
                         _ => None,
                     };
-                    let contract_input = (claim.refusal()
+                    let contract_input = (crate::contract_check::refusal(&claim)
                         == Some(
                             fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
                         ))
@@ -1829,10 +1829,10 @@ fn work<'a>(
         }
         Some(ItemForm::Temporal(_))
             if item.kind == Capability::OperationContract
-                && fsl_replay::contract_check::select_contract(package, &item.claim)
+                && crate::contract_check::select_contract(package, &item.claim)
                     .is_ok_and(|claim| {
                         claim.form() == fsl_replay::contract_check::ContractForm::Simulation
-                            || claim.refusal()
+                            || crate::contract_check::refusal(&claim)
                                 == Some(
                                     fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
                                 )

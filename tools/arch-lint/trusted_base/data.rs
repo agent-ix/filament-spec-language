@@ -598,11 +598,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[("hybrid_replay/**", &["fsl-replay/src/hybrid_replay/**"])],
     ),
     row(
-        "P-12",
-        Rule::ProducerCall,
-        &[("contract_check.rs", &["fsl-replay/src/contract_check.rs"])],
-    ),
-    row(
         "P-13",
         Rule::ProducerCall,
         &[(
@@ -635,11 +630,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
                 &["fsl-replay/src/certificate/product.rs"],
             ),
         ],
-    ),
-    row(
-        "O-6",
-        Rule::ProducerObject,
-        &[("contract_check.rs", &["fsl-replay/src/contract_check.rs"])],
     ),
 ];
 
