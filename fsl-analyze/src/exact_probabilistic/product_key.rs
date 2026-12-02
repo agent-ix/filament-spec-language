@@ -3,7 +3,7 @@
 
 use fsl_replay::{
     ClaimClock, DigitalProductKeyInput, DigitalTail, ExactProbabilityGraphError,
-    ProbabilityProductKey, RegionKey,
+    MonitorMember, ProbabilityProductKey, RegionKey,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -129,7 +129,7 @@ pub(super) fn digital(input: DigitalProductKeyInput) -> EncodeResult<Probability
         null,
         null,
         model,
-        monitor,
+        monitor.map(MonitorMember::into_value),
         accumulator,
         pending
     ]);
@@ -156,6 +156,9 @@ fn valid_place(place: fsl_replay::ClockPlace, cap: u64) -> bool {
 
 fn claim_cap_and_place(claim: ClaimClock) -> Option<(u64, Option<fsl_replay::ClockPlace>)> {
     match claim {
+        // The COMMIT clock belongs to the General projection; a timed
+        // product key carries only a deadline or elapsed claim clock.
+        ClaimClock::Commit { .. } => None,
         ClaimClock::Deadline { limit, place } => Some((limit.checked_add(1)?, Some(place))),
         ClaimClock::Elapsed { window, place } => Some((window.checked_add(1)?, place)),
     }
@@ -312,7 +315,7 @@ pub(super) fn region(key: &RegionKey) -> EncodeResult<ProbabilityProductKey> {
         null,
         null,
         ["filament.simulation.state-key/v1", region],
-        key.monitor,
+        key.monitor.clone().map(MonitorMember::into_value),
         key.accumulator,
         key.pending
     ]);
