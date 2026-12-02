@@ -1148,6 +1148,7 @@ fn entries(
 }
 
 /// Whether `scope`'s witness scheduler names `action`'s choice.
+#[implements("FR-196-AC-16", "FR-202-AC-3")]
 fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
     match scope {
         WitnessScope::EveryScheduler => true,
@@ -1161,7 +1162,8 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
             | ProductAction::FreeDelays(_) => true,
             ProductAction::Identity(_)
             | ProductAction::PostState(_)
-            | ProductAction::TerminalStutter => false,
+            | ProductAction::TerminalStutter
+            | ProductAction::Reset => false,
         },
     }
 }

@@ -1781,12 +1781,13 @@ impl<'a> Graph<'a> {
 }
 
 /// Whether two product action bodies are the same scheduler choice.
-#[implements("FR-201-AC-82", "FR-202-AC-3")]
+#[implements("FR-201-AC-82", "FR-202-AC-3", "FR-196-AC-16")]
 pub(crate) fn same_action(left: &ProductAction, right: &ProductAction) -> bool {
     match (left, right) {
         (ProductAction::Identity(a), ProductAction::Identity(b)) => a == b,
         (ProductAction::PostState(a), ProductAction::PostState(b)) => a == b,
-        (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        (ProductAction::Reset, ProductAction::Reset)
+        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
         | (ProductAction::UnitDelay, ProductAction::UnitDelay)
         | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
         | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)

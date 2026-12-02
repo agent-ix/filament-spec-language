@@ -176,7 +176,7 @@ pub use unbounded::{
 };
 pub(crate) use unbounded::{
     charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_meter, Graph,
+    decide_long_run_mdp_with_meter, decide_proper_terminal, Graph,
 };
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,

@@ -80,6 +80,12 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    #[implements("FR-196-AC-15", "FSpec-FR-725-AC-15")]
+    pub(crate) fn active(&self, state: ProbStateId) -> bool {
+        self.positions
+            .get(state.index())
+            .is_some_and(|position| position.phase == Some(ActivationPhase::Active))
+    }
     #[implements("FR-921-AC-33")]
     pub(crate) fn model_at(&self, state: ProbStateId) -> Option<&ModelSimState> {
         self.positions

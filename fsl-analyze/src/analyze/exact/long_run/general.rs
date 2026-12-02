@@ -13,6 +13,8 @@ use fsl_replay::{write_general_long_run_probability_certificate, ProbabilitySubs
 use fsl_semantics::check::{ClaimActivation, TemporalProfile};
 use ix_trace_rs::implements;
 
+#[path = "general/conditional.rs"]
+mod conditional;
 #[path = "general/document.rs"]
 mod document;
 
@@ -33,6 +35,9 @@ pub(in crate::analyze::exact) fn run_in_scope(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: WorkScope,
 ) -> EngineReport {
+    if matches!(request.claim.activation, ClaimActivation::Each { .. }) {
+        return conditional::run_in_scope(request, cancel, tamper, tamper_witness, work);
+    }
     let claim = request.claim;
     let ProbForm::LongRunFraction {
         predicate: _,

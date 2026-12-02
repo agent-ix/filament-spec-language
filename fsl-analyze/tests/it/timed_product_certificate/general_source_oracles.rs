@@ -113,6 +113,145 @@ fn general_mixed_persistent_offset_preserves_given_setup_then_free_cycle() {
     }
 }
 
+fn each_cycle(activation: &str, comparison: &str, retry: bool) -> World {
+    let mut operations = vec![("up", &["phase", "x"][..]), ("down", &["phase", "x"][..])];
+    if retry {
+        operations.push(("retry", &["x"][..]));
+    }
+    let package = timed_world::document(&["x"], &operations);
+    let retry = if retry {
+        "pre RetryReady using v on M::Call::retry { self.phase = 0 and self.x = 1 ms }\n\
+        post Retried using v on M::Call::retry { self.x = 0 ms }\n"
+    } else {
+        ""
+    };
+    let body = format!(
+        "{}\
+        pre UpReady using v on M::Call::up {{ self.phase = 0 and self.x = 1 ms }}\n\
+        post Raised using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}\n\
+        pre DownReady using v on M::Call::down {{ self.phase = 1 and self.x = 2 ms }}\n\
+        post Lowered using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}\n\
+        time invariant TrueTime when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+        time invariant FalseTime when {{ self.phase = 1 }} {{ self.x <= 2 ms }}\n\
+        {retry}\
+        probabilistic Each using inf on M over (c: M::Call) under every scheduler \
+        {activation} {{ long_run_fraction holds(q.phase = 0) weighted by delay {comparison} }}\n",
+        timed_world::DENSE
+    );
+    timed_world::world(&package, PROFILES, &body)
+}
+
+fn each_proof(world: &World, expected: &Rational) -> Value {
+    let record = settle(world, "Each");
+    assert_eq!(proved_value(&record), *expected);
+    let proof = document(&record);
+    assert_eq!(proof["kind"], "conditional");
+    assert_eq!(proof["conditional"]["mode"], "optimum");
+    assert!(proof.get("realization").is_none());
+    assert_general_metadata(&proof["conditional"]["post"]);
+    assert_eq!(proof["conditional"]["reset"]["kind"], "exact");
+    assert!(general_accepted(world, "Each", &proof));
+    proof
+}
+
+#[trace("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15", "FR-921-AC-33")]
+#[test]
+fn general_each_initial_and_later_activation_certify_original_history() {
+    for activation in [
+        "on each (q: M::Call)",
+        "on each (q: M::Call) when (q.phase = 1)",
+    ] {
+        for comparison in [">= rational(1, 3)", "<= rational(1, 3)"] {
+            let world = each_cycle(activation, comparison, false);
+            each_proof(&world, &ratio(1, 3));
+        }
+    }
+}
+
+#[trace("FR-196-AC-16", "FR-201-AC-54", "FSpec-FR-725-AC-15", "FR-921-AC-33")]
+#[test]
+fn general_each_never_activating_retry_cannot_supply_a_zero_conditional_minimum() {
+    let world = each_cycle(
+        "on each (q: M::Call) when (q.phase = 1)",
+        ">= rational(1, 3)",
+        true,
+    );
+    let proof = each_proof(&world, &ratio(1, 3));
+    assert!(!proof["conditional"]["reset"]["ranking"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    for part in ["post", "reset"] {
+        let mut changed = proof.clone();
+        let value = &mut changed["conditional"][part]["values"][0]["value"];
+        *value = if *value == json!({"numerator":"0","denominator":"1"}) {
+            json!({"numerator":"1","denominator":"1"})
+        } else {
+            json!({"numerator":"0","denominator":"1"})
+        };
+        assert!(
+            !general_accepted(&world, "Each", &changed),
+            "the independent {part} proof rejects a forged value"
+        );
+    }
+}
+
+#[trace("FR-196-AC-16", "FR-201-AC-53", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
+#[test]
+fn general_each_unreachable_activation_has_a_value_free_vacuous_certificate() {
+    let world = each_cycle(
+        "on each (q: M::Call) when (false)",
+        ">= rational(1, 1)",
+        false,
+    );
+    let record = settle(&world, "Each");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                ..
+            })
+        ),
+        "{record:#?}"
+    );
+    let proof = document(&record);
+    assert_eq!(proof["conditional"], json!({"mode":"vacuous"}));
+    assert_eq!(proof["values"], json!([]));
+    assert!(matches!(
+        general_check(&world, "Each", &proof),
+        Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(_))
+    ));
+}
+
+#[trace("FR-204-AC-46", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
+#[test]
+fn general_each_refutation_preserves_the_original_failing_instance() {
+    let world = each_cycle(
+        "on each (q: M::Call) when (q.phase = 1)",
+        ">= rational(1, 2)",
+        false,
+    );
+    let record = settle(&world, "Each");
+    assert!(is_refuted(&record), "{record:#?}");
+    let witness = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap()
+        .found
+        .evidence();
+    assert!(witness.instance.is_some());
+    assert!(matches!(
+        world.checker().replay_witness(
+            &witness.item,
+            witness,
+            &ExactProbLimits::default(),
+            &Cancel::new()
+        ),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+}
+
 fn fresh_grid(fresh: &str) -> World {
     let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
         1,
