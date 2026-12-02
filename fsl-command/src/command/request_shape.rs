@@ -945,7 +945,7 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         std::fs::write(directory.path().join("unit.native"), PROGRAM).unwrap();
         std::fs::write(
             directory.path().join("counter.json"),
-            include_bytes!("../../../tests/fixtures/cli-contract/counter.semantic-ir.json"),
+            include_bytes!("../../tests/fixtures/cli-contract/counter.semantic-ir.json"),
         )
         .unwrap();
         let path = directory.path().join("request.json");
