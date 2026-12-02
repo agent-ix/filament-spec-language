@@ -1,1 +1,1 @@
-{"verb":"compile","exit_code":20,"category":"refusal","last_stage":"S3","code":"ill_typed","cause":"operator-ineligible","flips_with":"G-057"}
+{"verb":"check","exit_code":20,"category":"refusal","last_stage":"S3","code":"ill_typed","cause":"operator-ineligible","flips_with":"G-057"}

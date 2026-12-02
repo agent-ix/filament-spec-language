@@ -378,6 +378,19 @@ fn execute_request(
                         result: outcome
                             .and_then(|outcome| outcome.get("value"))
                             .or_else(|| value.pointer("/disposition/outcome/value"))
+                            .or_else(|| {
+                                (value.get("format").and_then(Value::as_str)
+                                    == Some("filament-outcome/1"))
+                                .then(|| value.get("result"))
+                                .flatten()
+                            })
+                            .or_else(|| {
+                                (value.get("format").and_then(Value::as_str)
+                                    == Some("native-run-result/2"))
+                                .then(|| value.get("outcome"))
+                                .flatten()
+                            })
+                            .or_else(|| outcome.filter(|outcome| outcome.get("kind").is_some()))
                             .cloned(),
                     })
                 }

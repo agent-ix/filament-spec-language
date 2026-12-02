@@ -1,1 +1,1 @@
-{"verb":"run","exit_code":10,"category":"violation","last_stage":"S6a","result":{"kind":"undefined","reason":"division-by-zero"}}
+{"verb":"run","exit_code":10,"category":"undefined","last_stage":"S6a","result":{"kind":"undefined","reason":"division-by-zero"}}

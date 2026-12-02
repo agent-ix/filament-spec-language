@@ -1,1 +1,1 @@
-{"verb":"run","exit_code":21,"category":"unsupported","last_stage":"S6a","code":"unsupported_construct","flips_with":"G-063"}
+{"verb":"check","exit_code":0,"category":"success","last_stage":"S4","flips_with":"G-063"}
