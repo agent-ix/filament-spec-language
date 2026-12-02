@@ -2,7 +2,6 @@
 //! FR-186-AC-7: the admitted bounded timed Eventually form.
 
 use super::*;
-use base64::Engine as _;
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_bounded_event, DeadlineKind, DeadlinePhase, FhResult, MonitorState,
     ProbBuild,
