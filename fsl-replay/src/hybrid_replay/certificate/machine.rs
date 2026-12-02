@@ -220,7 +220,7 @@ impl<'g, 'w> Machine<'g, 'w> {
     fn raw_value(&mut self, exp: &Exp, bx: &[Interval]) -> Result<IValue, Stop> {
         Ok(
             IntervalEvaluator::new(&mut self.expander, zero(), &mut self.scratch)
-                .evaluate(exp.clone(), bx)?,
+                .evaluate(exp.map_reads(&|_| None), bx)?,
         )
     }
 
