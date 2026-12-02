@@ -312,6 +312,392 @@ pub(super) struct Kernel<'a> {
     prefix: Vec<Coordinate>,
 }
 
+/// Polynomial operands are borrowed from the query/prefix or shared only
+/// while both a suspended continuation and its child need an intermediate.
+#[derive(Clone)]
+enum PolynomialArg<'p> {
+    Borrowed(&'p Polynomial),
+    Owned(std::rc::Rc<Polynomial>),
+}
+
+impl PolynomialArg<'_> {
+    fn owned(polynomial: Polynomial) -> Self {
+        Self::Owned(std::rc::Rc::new(polynomial))
+    }
+}
+
+impl AsRef<Polynomial> for PolynomialArg<'_> {
+    fn as_ref(&self) -> &Polynomial {
+        match self {
+            Self::Borrowed(polynomial) => polynomial,
+            Self::Owned(polynomial) => polynomial,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Endpoint<'p> {
+    Below,
+    At(&'p Rational),
+    Above,
+}
+
+impl<'p> Endpoint<'p> {
+    fn of(bound: &'p Bound) -> Self {
+        match bound {
+            Bound::Below => Self::Below,
+            Bound::At(value) => Self::At(value),
+            Bound::Above => Self::Above,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Ends<'p> {
+    low: Endpoint<'p>,
+    high: Endpoint<'p>,
+}
+
+struct Remainder<'p> {
+    divisor: PolynomialArg<'p>,
+    lead: std::rc::Rc<Polynomial>,
+    coordinate: usize,
+    degree: usize,
+    negative: bool,
+    odd: bool,
+}
+
+struct Variation<'p> {
+    sequence: Vec<std::rc::Rc<Polynomial>>,
+    coordinate: usize,
+    ends: Ends<'p>,
+    index: usize,
+    previous: Ordering,
+    changes: i64,
+    low: Option<i64>,
+}
+
+enum Query<'p> {
+    Sign(PolynomialArg<'p>, usize),
+    Trim(PolynomialArg<'p>, usize),
+    TrimNext(Polynomial, usize),
+    SignAt(PolynomialArg<'p>, usize, Endpoint<'p>),
+    Remainder(PolynomialArg<'p>, PolynomialArg<'p>, usize),
+    RemainderNext(Polynomial, Remainder<'p>),
+    Tarski(PolynomialArg<'p>, PolynomialArg<'p>, usize, Ends<'p>),
+    Sequence(Vec<std::rc::Rc<Polynomial>>, usize, Ends<'p>),
+    Variation(Variation<'p>),
+}
+
+enum QueryValue {
+    Sign(Ordering),
+    Polynomial(Polynomial),
+    Number(i64),
+}
+
+impl QueryValue {
+    fn sign(self) -> Ordering {
+        match self {
+            Self::Sign(sign) => sign,
+            Self::Polynomial(_) | Self::Number(_) => {
+                unreachable!("a sign continuation receives a sign")
+            }
+        }
+    }
+
+    fn polynomial(self) -> Polynomial {
+        match self {
+            Self::Polynomial(polynomial) => polynomial,
+            Self::Sign(_) | Self::Number(_) => {
+                unreachable!("a polynomial continuation receives a polynomial")
+            }
+        }
+    }
+
+    fn number(self) -> i64 {
+        match self {
+            Self::Number(number) => number,
+            Self::Sign(_) | Self::Polynomial(_) => {
+                unreachable!("a Tarski continuation receives a variation difference")
+            }
+        }
+    }
+}
+
+enum Resume<'p> {
+    RootSign,
+    Trim(Polynomial, usize, usize),
+    ReverseSign,
+    RemainderStart(PolynomialArg<'p>, usize),
+    RemainderLead(Polynomial, Remainder<'p>),
+    RemainderTrim(Remainder<'p>),
+    TarskiStart(PolynomialArg<'p>, usize, Ends<'p>),
+    TarskiSecond(std::rc::Rc<Polynomial>, usize, Ends<'p>),
+    TarskiRemainder(Vec<std::rc::Rc<Polynomial>>, usize, Ends<'p>),
+    Variation(Variation<'p>),
+}
+
+enum QueryStep<'p> {
+    Call(Query<'p>),
+    Return(QueryValue),
+}
+
+/// The five sign-query bodies suspend at exactly their former recursive
+/// calls. Prefix roots stay borrowed; only live parent/child intermediates
+/// share a polynomial. Polynomial storage itself has no recursive owners.
+#[implements("FR-450-AC-20")]
+fn run_query<'p>(
+    time: &ExactReal,
+    prefix: &'p [Coordinate],
+    meter: &mut HybridReplayMeter,
+    query: Query<'p>,
+) -> Result<QueryValue> {
+    use std::rc::Rc;
+
+    let mut pending = Vec::new();
+    let mut step = QueryStep::Call(query);
+    loop {
+        step = match step {
+            QueryStep::Call(query) => match query {
+                Query::Sign(mut polynomial, mut depth) => loop {
+                    let p = polynomial.as_ref();
+                    meter.charge_by(p.size())?;
+                    if p.0.is_empty() {
+                        break QueryStep::Return(QueryValue::Sign(Ordering::Equal));
+                    }
+                    if depth == 0 {
+                        let p = p.univariate(meter)?;
+                        let sign = time.sign_with(&p, &mut |weight| meter.charge_by(weight))?;
+                        break QueryStep::Return(QueryValue::Sign(sign));
+                    }
+                    if p.degree(depth) == Some(0) {
+                        depth -= 1;
+                        continue;
+                    }
+                    match &prefix[depth - 1] {
+                        Coordinate::Rational(value) => {
+                            polynomial = PolynomialArg::owned(p.at(depth, value, meter)?);
+                            depth -= 1;
+                        }
+                        Coordinate::Root(root) => {
+                            pending.push(Resume::RootSign);
+                            break QueryStep::Call(Query::Tarski(
+                                PolynomialArg::Borrowed(&root.polynomial),
+                                polynomial,
+                                depth,
+                                Ends {
+                                    low: Endpoint::At(&root.low),
+                                    high: Endpoint::At(&root.high),
+                                },
+                            ));
+                        }
+                    }
+                },
+                Query::Trim(polynomial, coordinate) => {
+                    QueryStep::Call(Query::TrimNext(polynomial.as_ref().clone(), coordinate))
+                }
+                Query::TrimNext(polynomial, coordinate) => {
+                    if let Some(degree) = polynomial.degree(coordinate) {
+                        meter.charge_by(polynomial.size())?;
+                        let coefficient = polynomial.coefficient(coordinate, degree);
+                        pending.push(Resume::Trim(polynomial, coordinate, degree));
+                        QueryStep::Call(Query::Sign(
+                            PolynomialArg::owned(coefficient),
+                            coordinate - 1,
+                        ))
+                    } else {
+                        QueryStep::Return(QueryValue::Polynomial(polynomial.primitive(meter)?))
+                    }
+                }
+                Query::SignAt(polynomial, coordinate, bound) => match bound {
+                    Endpoint::At(value) => QueryStep::Call(Query::Sign(
+                        PolynomialArg::owned(polynomial.as_ref().at(coordinate, value, meter)?),
+                        coordinate - 1,
+                    )),
+                    Endpoint::Below | Endpoint::Above => {
+                        if let Some(degree) = polynomial.as_ref().degree(coordinate) {
+                            if matches!(bound, Endpoint::Below) && degree % 2 == 1 {
+                                pending.push(Resume::ReverseSign);
+                            }
+                            QueryStep::Call(Query::Sign(
+                                PolynomialArg::owned(
+                                    polynomial.as_ref().coefficient(coordinate, degree),
+                                ),
+                                coordinate - 1,
+                            ))
+                        } else {
+                            QueryStep::Return(QueryValue::Sign(Ordering::Equal))
+                        }
+                    }
+                },
+                Query::Remainder(a, b, coordinate) => {
+                    pending.push(Resume::RemainderStart(b, coordinate));
+                    QueryStep::Call(Query::Trim(a, coordinate))
+                }
+                Query::RemainderNext(remainder, state) => {
+                    if let Some(top) = remainder
+                        .degree(state.coordinate)
+                        .filter(|top| *top >= state.degree)
+                    {
+                        let divisor = state.divisor.as_ref();
+                        meter.charge_by(remainder.size().saturating_mul(divisor.size()))?;
+                        let factor = remainder.coefficient(state.coordinate, top);
+                        let subtrahend = divisor
+                            .shifted(state.coordinate, top - state.degree, meter)?
+                            .mul(&factor, meter)?;
+                        let next = remainder.mul(&state.lead, meter)?.sub(&subtrahend, meter)?;
+                        let coordinate = state.coordinate;
+                        pending.push(Resume::RemainderTrim(state));
+                        QueryStep::Call(Query::Trim(PolynomialArg::owned(next), coordinate))
+                    } else if state.negative && state.odd {
+                        QueryStep::Return(QueryValue::Polynomial(remainder))
+                    } else {
+                        QueryStep::Return(QueryValue::Polynomial(remainder.neg(meter)?))
+                    }
+                }
+                Query::Tarski(p, q, coordinate, ends) => {
+                    meter.charge_by(p.as_ref().size().saturating_mul(q.as_ref().size()))?;
+                    pending.push(Resume::TarskiStart(q, coordinate, ends));
+                    QueryStep::Call(Query::Trim(p, coordinate))
+                }
+                Query::Sequence(sequence, coordinate, ends) => {
+                    if sequence.len() > 1 {
+                        let len = sequence.len();
+                        let a = PolynomialArg::Owned(Rc::clone(&sequence[len - 2]));
+                        let b = PolynomialArg::Owned(Rc::clone(&sequence[len - 1]));
+                        pending.push(Resume::TarskiRemainder(sequence, coordinate, ends));
+                        QueryStep::Call(Query::Remainder(a, b, coordinate))
+                    } else {
+                        QueryStep::Call(Query::Variation(Variation {
+                            sequence,
+                            coordinate,
+                            ends,
+                            index: 0,
+                            previous: Ordering::Equal,
+                            changes: 0,
+                            low: None,
+                        }))
+                    }
+                }
+                Query::Variation(mut state) => {
+                    if let Some(polynomial) = state.sequence.get(state.index) {
+                        let polynomial = PolynomialArg::Owned(Rc::clone(polynomial));
+                        let endpoint = if state.low.is_some() {
+                            state.ends.high
+                        } else {
+                            state.ends.low
+                        };
+                        let coordinate = state.coordinate;
+                        pending.push(Resume::Variation(state));
+                        QueryStep::Call(Query::SignAt(polynomial, coordinate, endpoint))
+                    } else if let Some(low) = state.low {
+                        QueryStep::Return(QueryValue::Number(low - state.changes))
+                    } else {
+                        state.low = Some(state.changes);
+                        state.index = 0;
+                        state.previous = Ordering::Equal;
+                        state.changes = 0;
+                        QueryStep::Call(Query::Variation(state))
+                    }
+                }
+            },
+            QueryStep::Return(value) => {
+                let Some(resume) = pending.pop() else {
+                    return Ok(value);
+                };
+                match resume {
+                    Resume::RootSign => QueryStep::Return(QueryValue::Sign(value.number().cmp(&0))),
+                    Resume::ReverseSign => {
+                        QueryStep::Return(QueryValue::Sign(value.sign().reverse()))
+                    }
+                    Resume::Trim(mut polynomial, coordinate, degree) => {
+                        if value.sign() == Ordering::Equal {
+                            polynomial.0.retain(|powers, _| {
+                                powers.get(coordinate).copied().unwrap_or(0) != degree
+                            });
+                            QueryStep::Call(Query::TrimNext(polynomial, coordinate))
+                        } else {
+                            QueryStep::Return(QueryValue::Polynomial(polynomial.primitive(meter)?))
+                        }
+                    }
+                    Resume::RemainderStart(divisor, coordinate) => {
+                        let remainder = value.polynomial();
+                        let degree = divisor
+                            .as_ref()
+                            .degree(coordinate)
+                            .expect("a PRS divisor is nonzero");
+                        let lead = Rc::new(divisor.as_ref().coefficient(coordinate, degree));
+                        let sign = PolynomialArg::Owned(Rc::clone(&lead));
+                        pending.push(Resume::RemainderLead(
+                            remainder,
+                            Remainder {
+                                divisor,
+                                lead,
+                                coordinate,
+                                degree,
+                                negative: false,
+                                odd: false,
+                            },
+                        ));
+                        QueryStep::Call(Query::Sign(sign, coordinate - 1))
+                    }
+                    Resume::RemainderLead(remainder, mut state) => {
+                        state.negative = value.sign() == Ordering::Less;
+                        QueryStep::Call(Query::RemainderNext(remainder, state))
+                    }
+                    Resume::RemainderTrim(mut state) => {
+                        let remainder = value.polynomial();
+                        state.odd = !state.odd;
+                        QueryStep::Call(Query::RemainderNext(remainder, state))
+                    }
+                    Resume::TarskiStart(q, coordinate, ends) => {
+                        let p = Rc::new(value.polynomial());
+                        let second = p.derivative(coordinate, meter)?.mul(q.as_ref(), meter)?;
+                        pending.push(Resume::TarskiSecond(p, coordinate, ends));
+                        QueryStep::Call(Query::Trim(PolynomialArg::owned(second), coordinate))
+                    }
+                    Resume::TarskiSecond(p, coordinate, ends) => {
+                        let second = value.polynomial();
+                        let mut sequence = vec![p];
+                        if !second.0.is_empty() {
+                            sequence.push(Rc::new(second));
+                        }
+                        QueryStep::Call(Query::Sequence(sequence, coordinate, ends))
+                    }
+                    Resume::TarskiRemainder(mut sequence, coordinate, ends) => {
+                        let next = value.polynomial();
+                        if next.0.is_empty() {
+                            QueryStep::Call(Query::Variation(Variation {
+                                sequence,
+                                coordinate,
+                                ends,
+                                index: 0,
+                                previous: Ordering::Equal,
+                                changes: 0,
+                                low: None,
+                            }))
+                        } else {
+                            sequence.push(Rc::new(next));
+                            QueryStep::Call(Query::Sequence(sequence, coordinate, ends))
+                        }
+                    }
+                    Resume::Variation(mut state) => {
+                        let sign = value.sign();
+                        if sign != Ordering::Equal {
+                            if state.previous != Ordering::Equal && state.previous != sign {
+                                state.changes += 1;
+                            }
+                            state.previous = sign;
+                        }
+                        state.index += 1;
+                        QueryStep::Call(Query::Variation(state))
+                    }
+                }
+            }
+        };
+    }
+}
+
 impl<'a> Kernel<'a> {
     pub(super) fn new(time: &'a ExactReal, meter: &'a mut HybridReplayMeter) -> Self {
         Self {
@@ -325,114 +711,66 @@ impl<'a> Kernel<'a> {
         self.sign_over(p, self.prefix.len())
     }
 
-    #[implements("FR-356-AC-5")]
+    #[implements("FR-356-AC-5", "FR-450-AC-20")]
     fn sign_over(&mut self, p: &Polynomial, depth: usize) -> Result<Ordering> {
-        let mut depth = depth;
-        let mut p = std::borrow::Cow::Borrowed(p);
-        loop {
-            self.meter.charge_by(p.size())?;
-            if p.0.is_empty() {
-                return Ok(Ordering::Equal);
-            }
-            if depth == 0 {
-                let p = p.univariate(self.meter)?;
-                return self.time.sign_with(&p, &mut |w| self.meter.charge_by(w));
-            }
-            if p.degree(depth) == Some(0) {
-                depth -= 1;
-                continue;
-            }
-            match self.prefix[depth - 1].clone() {
-                Coordinate::Rational(q) => {
-                    let next = p.at(depth, &q, self.meter)?;
-                    p = std::borrow::Cow::Owned(next);
-                    depth -= 1;
-                }
-                Coordinate::Root(root) => {
-                    let value = self.tarski(
-                        &root.polynomial,
-                        &p,
-                        depth,
-                        &Bound::At(root.low),
-                        &Bound::At(root.high),
-                    )?;
-                    return Ok(value.cmp(&0));
-                }
-            }
-        }
+        run_query(
+            self.time,
+            &self.prefix,
+            self.meter,
+            Query::Sign(PolynomialArg::Borrowed(p), depth),
+        )
+        .map(QueryValue::sign)
     }
 
     /// Specialization can lower the degree at every remainder, and can
     /// nullify an entire fiber. Drop those coefficients before all degree,
     /// parity, leading-sign and infinity decisions.
+    #[implements("FR-450-AC-20")]
     fn trimmed(&mut self, p: &Polynomial, coordinate: usize) -> Result<Polynomial> {
-        let mut p = p.clone();
-        while let Some(degree) = p.degree(coordinate) {
-            self.meter.charge_by(p.size())?;
-            if self.sign_over(&p.coefficient(coordinate, degree), coordinate - 1)?
-                != Ordering::Equal
-            {
-                break;
-            }
-            p.0.retain(|powers, _| powers.get(coordinate).copied().unwrap_or(0) != degree);
-        }
-        p.primitive(self.meter)
+        run_query(
+            self.time,
+            &self.prefix,
+            self.meter,
+            Query::Trim(PolynomialArg::Borrowed(p), coordinate),
+        )
+        .map(QueryValue::polynomial)
     }
 
+    #[implements("FR-450-AC-20")]
     fn sign_at(&mut self, p: &Polynomial, coordinate: usize, bound: &Bound) -> Result<Ordering> {
-        match bound {
-            Bound::At(q) => {
-                let p = p.at(coordinate, q, self.meter)?;
-                self.sign_over(&p, coordinate - 1)
-            }
-            Bound::Below | Bound::Above => {
-                let Some(degree) = p.degree(coordinate) else {
-                    return Ok(Ordering::Equal);
-                };
-                let lead = self.sign_over(&p.coefficient(coordinate, degree), coordinate - 1)?;
-                Ok(if matches!(bound, Bound::Below) && degree % 2 == 1 {
-                    lead.reverse()
-                } else {
-                    lead
-                })
-            }
-        }
+        run_query(
+            self.time,
+            &self.prefix,
+            self.meter,
+            Query::SignAt(PolynomialArg::Borrowed(p), coordinate, Endpoint::of(bound)),
+        )
+        .map(QueryValue::sign)
     }
 
     /// Positive multiple of the negative Euclidean remainder. Each actual
     /// cancellation multiplies by the specialized divisor lead; correct
     /// its sign using the ACTUAL number of steps, including degree drops.
+    #[cfg(test)]
     fn negated_remainder(
         &mut self,
         a: &Polynomial,
         b: &Polynomial,
         coordinate: usize,
     ) -> Result<Polynomial> {
-        let mut remainder = self.trimmed(a, coordinate)?;
-        let degree = b.degree(coordinate).expect("a PRS divisor is nonzero");
-        let lead = b.coefficient(coordinate, degree);
-        let negative = self.sign_over(&lead, coordinate - 1)? == Ordering::Less;
-        let mut odd = false;
-        while let Some(top) = remainder.degree(coordinate).filter(|top| *top >= degree) {
-            self.meter
-                .charge_by(remainder.size().saturating_mul(b.size()))?;
-            let factor = remainder.coefficient(coordinate, top);
-            let subtrahend = b
-                .shifted(coordinate, top - degree, self.meter)?
-                .mul(&factor, self.meter)?;
-            remainder = remainder
-                .mul(&lead, self.meter)?
-                .sub(&subtrahend, self.meter)?;
-            remainder = self.trimmed(&remainder, coordinate)?;
-            odd = !odd;
-        }
-        if negative && odd {
-            Ok(remainder)
-        } else {
-            remainder.neg(self.meter)
-        }
+        run_query(
+            self.time,
+            &self.prefix,
+            self.meter,
+            Query::Remainder(
+                PolynomialArg::Borrowed(a),
+                PolynomialArg::Borrowed(b),
+                coordinate,
+            ),
+        )
+        .map(QueryValue::polynomial)
     }
 
+    #[implements("FR-450-AC-20")]
     fn tarski(
         &mut self,
         p: &Polynomial,
@@ -441,38 +779,21 @@ impl<'a> Kernel<'a> {
         low: &Bound,
         high: &Bound,
     ) -> Result<i64> {
-        self.meter.charge_by(p.size().saturating_mul(q.size()))?;
-        let p = self.trimmed(p, coordinate)?;
-        let second = p.derivative(coordinate, self.meter)?.mul(q, self.meter)?;
-        let second = self.trimmed(&second, coordinate)?;
-        let mut sequence = vec![p];
-        if !second.0.is_empty() {
-            sequence.push(second);
-        }
-        while sequence.len() > 1 {
-            let len = sequence.len();
-            let next =
-                self.negated_remainder(&sequence[len - 2], &sequence[len - 1], coordinate)?;
-            if next.0.is_empty() {
-                break;
-            }
-            sequence.push(next);
-        }
-        let mut variation = |bound: &Bound| -> Result<i64> {
-            let mut previous = Ordering::Equal;
-            let mut changes = 0_i64;
-            for p in &sequence {
-                let sign = self.sign_at(p, coordinate, bound)?;
-                if sign != Ordering::Equal {
-                    if previous != Ordering::Equal && previous != sign {
-                        changes += 1;
-                    }
-                    previous = sign;
-                }
-            }
-            Ok(changes)
-        };
-        Ok(variation(low)? - variation(high)?)
+        run_query(
+            self.time,
+            &self.prefix,
+            self.meter,
+            Query::Tarski(
+                PolynomialArg::Borrowed(p),
+                PolynomialArg::Borrowed(q),
+                coordinate,
+                Ends {
+                    low: Endpoint::of(low),
+                    high: Endpoint::of(high),
+                },
+            ),
+        )
+        .map(QueryValue::number)
     }
 
     fn count(
@@ -962,6 +1283,9 @@ pub(super) fn project(
     }
     Ok((levels, time))
 }
+
+#[cfg(test)]
+mod continuation_tests;
 
 #[cfg(test)]
 mod tests {
