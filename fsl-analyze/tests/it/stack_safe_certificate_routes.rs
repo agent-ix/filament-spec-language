@@ -11,7 +11,7 @@ use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::{ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package::CheckedPackage;
+use fsl_package::{CheckedPackage, V2ReadLimits};
 use fsl_replay::{
     check_closure, check_components, CertificateRequest, ModelCheckItem, ModelCheckLimits,
     ModelCheckOutcome, ProofCertificate, TemporalCertificateCheck,
@@ -35,6 +35,20 @@ const DEPTH: usize = 100_000;
 // acceptance. The default 16 MiB storage refused at a use-location record.
 const USE_LOCATION_WORK: u64 = 2 * 1024 * 1024 * 1024;
 const USE_LOCATION_STORAGE: u64 = 128 * 1024 * 1024;
+
+// The emitted 100,000-node fixture is 194,368,489 bytes. Its explicit finite
+// read profile admits that artifact and its generated graph/metadata rows;
+// the bounded defaults allow only 10,000 nodes and 16 MiB of input.
+fn deep_read_limits() -> V2ReadLimits {
+    V2ReadLimits {
+        artifact_bytes: 256 * 1024 * 1024,
+        nodes: 2_000_000,
+        edges: 8_000_000,
+        occurrences: 8_000_000,
+        work: 2 * 1024 * 1024 * 1024,
+        ..V2ReadLimits::bounded(0)
+    }
+}
 
 /// A right-nested Boolean expression retained inside one `holds` atom.
 /// Temporal occurrence keys store every full operand path, so putting this
@@ -119,6 +133,7 @@ impl Counter {
         );
         subject.simulation.emit.use_location_work_units = USE_LOCATION_WORK;
         subject.simulation.emit.use_location_storage = USE_LOCATION_STORAGE;
+        subject.simulation.emit = subject.simulation.emit.with_read(deep_read_limits());
         subject
     }
 
@@ -280,6 +295,7 @@ fn stack_safe_prove_provider_deep() {
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         limits.emit.use_location_work_units = USE_LOCATION_WORK;
         limits.emit.use_location_storage = USE_LOCATION_STORAGE;
+        limits.read = deep_read_limits();
         let results = fsl_analyze::provider::run(
             &world.package,
             &SubjectBinding {
