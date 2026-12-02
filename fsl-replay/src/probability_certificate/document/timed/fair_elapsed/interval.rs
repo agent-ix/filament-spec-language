@@ -57,7 +57,9 @@ impl Interval {
             upper: self
                 .upper
                 .as_ref()
-                .map(|(upper, included)| Ok((budget.copy(upper)?, *included)))
+                .map(|(upper, included)| -> Result<_, Error> {
+                    Ok((budget.copy(upper)?, *included))
+                })
                 .transpose()?,
         })
     }

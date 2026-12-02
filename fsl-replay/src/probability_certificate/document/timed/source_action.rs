@@ -5,6 +5,7 @@ use crate::probability_certificate::ModelKeyScope;
 use crate::{FreeDelayActionRow, FreeDelayRow, ProductAction, Schedule};
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSystem, ScheduledIdentity};
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
@@ -22,11 +23,38 @@ pub(super) fn schedule(
 ) -> Result<Schedule, ModelKeyError> {
     let source = system.pending_key_bytes_with_budget(identity, &[], limits, budget, cancel)?;
     let scope = ModelKeyScope::new(limits, budget, cancel);
+    let receiver = scope.encode(&Receiver(&identity.receiver))?;
     project(
         &scope,
         &identity.operation,
-        &identity.receiver,
+        &receiver,
         identity.arguments.len(),
+        &source,
+    )
+}
+
+/// Project a complete scheduled transition, including opaque clock selectors.
+/// The original source owns the pending fact; the checker separately selects
+/// its operation, receiver and full nonrandom argument fields.
+#[implements("FR-196-AC-25", "FR-921-AC-37", "FR-921-AC-29")]
+pub(super) fn schedule_transition(
+    system: &ModelSystem<'_>,
+    transition: &ModelTransition,
+    limits: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Schedule, ModelKeyError> {
+    let source =
+        system.pending_transition_key_bytes_with_budget(transition, &[], limits, budget, cancel)?;
+    let scope = ModelKeyScope::new(limits, budget, cancel);
+    let receiver = transition
+        .receiver()
+        .ok_or(ModelKeyError::Unsupported("source scheduled receiver"))?;
+    project(
+        &scope,
+        transition.operation(),
+        receiver.as_bytes(),
+        transition.arguments().len(),
         &source,
     )
 }
@@ -38,7 +66,7 @@ pub(super) fn schedule(
 fn project(
     scope: &ModelKeyScope<'_>,
     operation: &str,
-    receiver: &ObjectReference,
+    receiver_bytes: &[u8],
     argument_count: usize,
     source: &[u8],
 ) -> Result<Schedule, ModelKeyError> {
@@ -100,14 +128,16 @@ fn project(
     {
         return Err(ModelKeyError::Unsupported("source scheduled fields"));
     }
-    let receiver_bytes = scope.encode(&Receiver(receiver))?;
+    let receiver = scope.read(receiver_bytes)?;
+    if !matches!(receiver.root().node(), Node::Object(_)) {
+        return Err(ModelKeyError::Unsupported("source scheduled receiver"));
+    }
     if !scope
-        .compare(&receiver_bytes, &scope.encode(&encoded_receiver)?)?
+        .compare(receiver_bytes, &scope.encode(&encoded_receiver)?)?
         .is_eq()
     {
         return Err(ModelKeyError::Unsupported("source scheduled receiver"));
     }
-    let receiver = scope.read(&receiver_bytes)?;
     let Node::Array(encoded_arguments) = encoded_arguments.node() else {
         return Err(ModelKeyError::Unsupported("source scheduled arguments"));
     };
@@ -299,7 +329,7 @@ mod tests {
                 let arguments = format!(r#"{{"type":"integer","value":"7"}},{{"field":{{"node":"Call/{field}","package":"fixture"}},"object":{receiver_text},"path":[],"type":"clock_place"}}"#);
                 let expected = format!("[{operation},{receiver_text},[{arguments}]]");
                 let source = format!(r#"["drawn",{expected},[]]"#);
-                let schedule = project(scope, operation, &receiver, 2, source.as_bytes())?;
+                let schedule = project(scope, operation, &receiver_bytes, 2, source.as_bytes())?;
                 assert_eq!(schedule.as_bytes(), expected.as_bytes());
                 projected.push(schedule);
             }
@@ -311,7 +341,6 @@ mod tests {
     #[test]
     #[trace("FR-921-AC-29")]
     fn source_field_projection_retains_actual_storage_work_byte_and_cancel_stops() {
-        let receiver = receiver();
         let operation = r#"{"node":"Call/choose","package":"fixture"}"#;
         // Denial and cancellation precede reading these deliberately invalid
         // source facts, so neither may be collapsed into a shape refusal.
@@ -323,7 +352,7 @@ mod tests {
                 IdentityLimits::default(),
                 crate::AccountingLimits::default().0,
                 &cancel,
-                |scope| { project(scope, operation, &receiver, 0, source) }
+                |scope| { project(scope, operation, b"{}", 0, source) }
             ),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,
@@ -338,7 +367,7 @@ mod tests {
                 IdentityLimits::default(),
                 no_work,
                 &cancel,
-                |scope| project(scope, operation, &receiver, 0, source)
+                |scope| project(scope, operation, b"{}", 0, source)
             ),
             Err(ProbabilityDocumentError::Accounting(_))
         ));
@@ -348,7 +377,7 @@ mod tests {
                 IdentityLimits { input_bytes: 1 },
                 crate::AccountingLimits::default().0,
                 &cancel,
-                |scope| project(scope, operation, &receiver, 0, source),
+                |scope| project(scope, operation, b"{}", 0, source),
             ),
             Err(ProbabilityDocumentError::KeyEncoding(_))
         ));
@@ -359,9 +388,160 @@ mod tests {
                 IdentityLimits::default(),
                 crate::AccountingLimits::default().0,
                 &cancel,
-                |scope| { project(scope, operation, &receiver, 0, source) }
+                |scope| { project(scope, operation, b"{}", 0, source) }
             ),
             Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        ));
+    }
+
+    fn selector_world() -> crate::timed_world::World {
+        use serde_json::json;
+        let mut package: serde_json::Value = serde_json::from_slice(&crate::timed_world::document(
+            &["x", "y"],
+            &[("choose", &["x", "y"])],
+        ))
+        .unwrap();
+        package["types"][1]["operations"][0]["params"] = json!([{
+            "identity":crate::timed_world::ident("Call/choose/c"),"name":"c",
+            "typeRef":"ix://filament/native/Clock","presence":"required","nullable":false,
+            "defaultKind":"none","multiplicity":{"lower":1,"upper":1,"ordered":false,"unique":true},
+            "origin":{"source":{"sourceIdentity":crate::timed_world::ident("spec"),"path":"spec.fspec","startLine":1,"startColumn":1}},
+        }]);
+        crate::timed_world::world(
+            &serde_json::to_vec(&package).unwrap(),
+            crate::timed_hand_models::PROFILES,
+            &format!(
+                "{}\
+            pre Choose using v on M::Call::choose {{ c >= 1 ms }}\n\
+            post Chosen using v on M::Call::choose {{ self.x = 0 ms and self.y = 0 ms }}\n\
+            time invariant Bound when {{ true }} {{ self.x <= 2 ms }}\n\
+            probabilistic Mean using inf on M over (c: M::Call) under every scheduler on origin \
+            {{ expected elapsed until holds(c.late) >= 1 ms }}\n",
+                crate::timed_world::DENSE
+            ),
+        )
+    }
+
+    fn projected(
+        system: &ModelSystem<'_>,
+        scheduled: &ModelTransition,
+        storage_bound: u64,
+        accounting: ScalarLimits,
+        cancel: &Cancel,
+    ) -> Result<Schedule, ProbabilityDocumentError> {
+        let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, storage_bound, cancel);
+        schedule_transition(
+            system,
+            scheduled,
+            IdentityLimits::default(),
+            &mut admission,
+            cancel,
+        )
+        .map_err(|error| admission.refusal(error))
+    }
+
+    #[trace("FR-196-AC-25", "FR-921-AC-37")]
+    #[test]
+    fn complete_transition_projection_preserves_both_actual_selector_tails() {
+        let world = selector_world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Mean")
+            .unwrap();
+        let timed =
+            fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let initial = timed.initial().pop().unwrap();
+        let steps = timed.guarded_steps(initial.discrete()).unwrap();
+        let cancel = Cancel::new();
+        let mut schedules = std::collections::BTreeSet::new();
+        for step in steps {
+            let scheduled = system.scheduled_transition(step.transition()).unwrap();
+            let schedule = projected(
+                &system,
+                &scheduled,
+                u64::MAX,
+                crate::AccountingLimits::default().0,
+                &cancel,
+            )
+            .unwrap();
+            let expected = format!(
+                "[{},{},[{}]]",
+                scheduled.operation(),
+                scheduled.receiver().unwrap(),
+                scheduled.arguments().join(",")
+            );
+            assert_eq!(schedule.as_bytes(), expected.as_bytes());
+            assert_eq!(
+                scheduled.arguments().len(),
+                1,
+                "the actual clock selector remains scheduled"
+            );
+            schedules.insert(schedule.as_bytes().to_vec());
+        }
+        assert_eq!(
+            schedules.len(),
+            2,
+            "x and y are distinct complete source identities"
+        );
+    }
+
+    #[trace("FR-921-AC-29", "FR-921-AC-37")]
+    #[test]
+    fn complete_transition_projection_retains_actual_denials() {
+        let world = selector_world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Mean")
+            .unwrap();
+        let timed =
+            fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let initial = timed.initial().pop().unwrap();
+        let steps = timed.guarded_steps(initial.discrete()).unwrap();
+        let scheduled = system.scheduled_transition(steps[0].transition()).unwrap();
+        let cancel = Cancel::new();
+        assert!(matches!(
+            projected(
+                &system,
+                &scheduled,
+                0,
+                crate::AccountingLimits::default().0,
+                &cancel
+            ),
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound: 0,
+                ..
+            })
+        ));
+        let mut no_work = crate::AccountingLimits::default().0;
+        no_work.work_units = 0;
+        assert!(matches!(
+            projected(&system, &scheduled, u64::MAX, no_work, &cancel),
+            Err(ProbabilityDocumentError::Accounting(_))
+        ));
+        cancel.cancel(CancelCause::Requested);
+        assert!(matches!(
+            projected(
+                &system,
+                &scheduled,
+                u64::MAX,
+                crate::AccountingLimits::default().0,
+                &cancel
+            ),
+            Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
         ));
     }
 }
