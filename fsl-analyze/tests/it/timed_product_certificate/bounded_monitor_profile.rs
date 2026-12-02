@@ -2,6 +2,7 @@
 //! FR-186-AC-7: the admitted bounded timed Eventually form.
 
 use super::*;
+use base64::Engine as _;
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_bounded_event, DeadlineKind, DeadlinePhase, FhResult, MonitorState,
     ProbBuild,
@@ -1583,5 +1584,85 @@ fn nested_window_with_horizon_110_reads_its_closed_end() {
         assert_proved_values(&world, &[(proved, ratio(i64::from(holds), 1))]);
         let record = settle(&world, refuted);
         assert!(is_refuted(&record), "{fall_ms} ms {refuted}: {record:#?}");
+    }
+}
+
+/// A given-delay workload uses the same pointwise nested monitor: the fall
+/// at 110 ms belongs to the inner closed window, whereas the fall at 111 ms
+/// does not. Each phase has one enabled given identity, so both values and
+/// the refutation masses are deterministic.
+#[trace("FR-204-AC-21", "FR-921-AC-5", "FR-196-AC-19")]
+#[test]
+fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
+    for (fall_ms, holds) in [(11, true), (10, false)] {
+        let claims = claim_under("Holds", "under One", ">= 0.99", HORIZON_110)
+            + &claim_under("Fails", "under One", "<= 0.01", HORIZON_110)
+            + "workload One on M { weight Call::rise = 1; weight Call::fall = 1; }\n";
+        let invariants = format!(
+            "time invariant WaitRise when {{ self.phase = 0 }} {{ self.x <= 100 ms }}\n\
+             time invariant WaitFall when {{ self.phase = 1 }} {{ self.x <= {fall_ms} ms }}\n"
+        );
+        let world = rise_and_fall(100, fall_ms, &invariants, &claims);
+        let (proved, refuted) = if holds {
+            ("Holds", "Fails")
+        } else {
+            ("Fails", "Holds")
+        };
+        let record = settle(&world, proved);
+        assert_eq!(proved_value(&record), ratio(i64::from(holds), 1));
+        let mut forged = document(&record);
+        assert_eq!(forged["objective"]["timed"]["route"], json!("region"));
+        assert!(accepted(&world, proved, &forged));
+
+        let product = match build_product(request(&world, proved), &Cancel::new()) {
+            Ok(ProbBuild::Built(product)) => product,
+            other => panic!("the nested workload product builds: {other:?}"),
+        };
+        let initial = product.initial[0].2;
+        let initial = URL_SAFE_NO_PAD.encode(
+            product.states[initial.index()]
+                .certificate_state
+                .as_ref()
+                .expect("initial region key")
+                .as_bytes(),
+        );
+        let row = forged["values"]
+            .as_array_mut()
+            .expect("certificate values")
+            .iter_mut()
+            .find(|row| row["state"].as_str() == Some(initial.as_str()))
+            .expect("the certificate states the actual initial value");
+        row["value"] = json!({"numerator": "1", "denominator": "7"});
+        assert_eq!(
+            rejected_rule(&world, proved, &forged),
+            ProbabilityCertificateRule::InequalityFails
+        );
+
+        let record = settle(&world, refuted);
+        assert!(is_refuted(&record), "{fall_ms} ms: {record:#?}");
+        assert_eq!(
+            record
+                .probabilistic_counterexample
+                .as_ref()
+                .expect("the independent replay accepts the refutation")
+                .mass()
+                .expect("finite path mass"),
+            &ratio(1, 1)
+        );
+
+        let stopped = settle_limited(&world, proved, |limits| {
+            limits.model.limits.max_states = 1;
+        });
+        let terminal = stopped.terminal().expect("the configured stop is terminal");
+        assert_eq!(
+            terminal.value(),
+            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxStates,
+                value: 1,
+                required: None,
+            })
+        );
+        assert!(terminal.exact_certificate_document().is_none());
+        assert!(stopped.probabilistic_counterexample.is_none());
     }
 }

@@ -391,8 +391,7 @@ pub enum RouteChoice {
 /// free or given delays. A nested window (FR-196's window monitor, QSL-3324) is
 /// built over free or given delays. An `and`/`or` combination of bounded
 /// windows (QSL-3693) is built only over free delays. A workload window is
-/// built over free delays (a single or nested window), and over given delays
-/// only when it is a single window. Free-delay elapsed
+/// built over free or given delays, for single and nested windows. Free-delay elapsed
 /// quantiles use the symbolic region quotient, including later activation and
 /// source time-locks. Workload and fairness capabilities remain distinct. A
 /// claim named and not built stays `incomplete`.
@@ -421,8 +420,7 @@ pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bo
             matches!(conditions.delays, DelayClass::Given | DelayClass::Free)
         }
         RegionCause::NestedWindow => {
-            matches!(conditions.delays, DelayClass::Free)
-                || (matches!(conditions.delays, DelayClass::Given) && !conditions.workload)
+            matches!(conditions.delays, DelayClass::Free | DelayClass::Given)
         }
         RegionCause::LaterPosition | RegionCause::OtherElapsed => {
             conditions.elapsed_quantile
@@ -699,8 +697,8 @@ mod tests {
             );
         }
         // QSL-3324 / QSL-3845: a nested window is not a grid-walk form. Its
-        // region monitor is built for every scheduler over free or given
-        // delays, while nested workload cases remain out.
+        // region monitor is built over free or given delays under either
+        // scheduler mode.
         for delays in [DelayClass::Given, DelayClass::Free] {
             assert_eq!(
                 en5_admission(strict(closed(delays, F::NestedWindow, Origin))),
@@ -724,7 +722,7 @@ mod tests {
         );
         assert_eq!(
             en5_route(workload_nested(DelayClass::Given), never),
-            Ok(RouteChoice::NotBuilt(RegionCause::NestedWindow))
+            Ok(RouteChoice::Region)
         );
         assert_eq!(
             en5_route(closed(DelayClass::Given, F::SingleWindow, Origin), never),
