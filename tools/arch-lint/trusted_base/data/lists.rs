@@ -55,6 +55,19 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::select",
     "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
 ];
+pub(super) const B12_NATIVE_QUERY: &[&str] = &[
+    "fsl_eval::smt::kind::SmtQueryKind",
+    "fsl_eval::smt::limits::SmtEncodingLimits",
+    "fsl_eval::smt::query::SmtItem",
+    "fsl_eval::smt::refinement::RefinementCertificateRequest",
+    "fsl_eval::smt::refinement::RefinementQueryKind",
+    "fsl_eval::smt::refusal::ExpressionLocus",
+    "fsl_eval::smt::refusal::LifecycleLocus",
+    "fsl_eval::smt::refusal::Measure",
+    "fsl_eval::smt::refusal::Refusal",
+    "fsl_eval::smt::refusal::SmtEncodingRefusal",
+];
+
 pub(super) const B12: &[&str] = &[
     "fsl_replay::model_check::counterexample::UndefinedEvaluation::of_contract",
     "fsl_replay::model_check::hyper_counterexample::HyperUndefined::of_closed",

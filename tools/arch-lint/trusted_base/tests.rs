@@ -20,6 +20,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::WholeCrate,
         except: &[],
         recorded: &[],
+        type_items: &[],
     },
     BaseRow {
         id: "B-4",
@@ -28,6 +29,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::WholeCrate,
         except: &[],
         recorded: &[],
+        type_items: &[],
     },
     BaseRow {
         id: "B-5",
@@ -36,6 +38,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::Module,
         except: &[],
         recorded: &[],
+        type_items: &[],
     },
 ];
 
@@ -174,6 +177,71 @@ pub fn f(_: BTreeMap<StateKey, Integer>) -> Option<ModelSystem> { None }
     );
     let outcome = fixture.run(&BARE);
     assert!(outcome.passed(), "{}", outcome.report());
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_query_data_admits_only_the_named_type() {
+    const QUERY_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval::smt::query::SmtItem"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod smt {
+        pub mod query { pub struct SmtItem; pub fn encode_smt_query() {} }
+        pub mod script { pub struct Term; }
+    }",
+    );
+    fixture.checker(
+        "use fsl_eval::smt::query::SmtItem;
+use fsl_eval::smt::script::Term;
+use fsl_eval::smt::query::encode_smt_query;
+",
+    );
+    let outcome = fixture.run(&Policy {
+        base: QUERY_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::smt::query::encode_smt_query outside the trusted base: fsl-replay/src/certificate.rs:3",
+        "checker code names fsl_eval::smt::script::Term outside the trusted base: fsl-replay/src/certificate.rs:2",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn a_native_query_function_cannot_be_declared_as_type_data() {
+    const BAD_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval::smt::encode"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write("fsl-eval/src/lib.rs", "pub mod smt { pub fn encode() {} }");
+    fixture.checker("use fsl_eval::smt::encode;\n");
+    let outcome = fixture.run(&Policy {
+        base: BAD_DATA,
+        ..BARE
+    });
+    assert!(has(
+        &outcome.errors,
+        "B-12 native type fsl_eval::smt::encode: is not a type item"
+    ));
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::smt::encode outside the trusted base: fsl-replay/src/certificate.rs:1",
+    ]);
 }
 
 #[trace("FR-1051-AC-2")]
@@ -1163,6 +1231,7 @@ fn wrong_data_is_named() {
         extent: Extent::DataItems,
         except: &[],
         recorded: &["fsl_eval::probabilistic::step"],
+        type_items: &[],
     }];
     let fixture = Fixture::new();
     let outcome = fixture.run(&Policy {
@@ -1300,6 +1369,22 @@ fn the_requirement_and_the_data_agree() {
         spec::differences(&read(REQUIREMENT), &data::FSL),
         Vec::<String>::new()
     );
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_changed_native_query_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_eval::smt::query::SmtItem`",
+        "- `fsl_eval::smt::script::Term`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(
+        &differences,
+        "B-12 native query type items: FR-1051 has fsl_eval::smt::script::Term, the data does not"
+    ));
+    assert!(has(&differences,
+        "B-12 native query type items: the data has fsl_eval::smt::query::SmtItem, FR-1051 does not"));
 }
 
 #[trace("FR-1051-AC-9")]

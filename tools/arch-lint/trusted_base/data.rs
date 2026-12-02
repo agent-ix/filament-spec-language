@@ -15,6 +15,7 @@ const CLASSES: Classes = Classes {
         "probability_certificate_wire.rs",
         "certificate.rs",
         "certificate/**",
+        "smt/independent_query/**",
         "hybrid_replay.rs",
         "hybrid_replay/**",
         "model_check/replay.rs",
@@ -25,6 +26,7 @@ const CLASSES: Classes = Classes {
         "model_check/graph_evidence_read.rs",
         "model_check/graph_hyper.rs",
         "model_check/hyper_replay.rs",
+        "model_check/hyper_replay/**",
         "model_check/finite_hyper_replay.rs",
         "refinement.rs",
         "refinement/**",
@@ -169,6 +171,7 @@ const CLASSES: Classes = Classes {
         "spine/clause/late_data.rs",
         "spine/clause/ledger_wire.rs",
         "spine/clause/model_trace.rs",
+        "spine/clause/trace_engine/**",
         "spine/clause/package_authentication.rs",
         "spine/clause/progress.rs",
         "spine/clause.rs",
@@ -262,6 +265,7 @@ const fn whole(id: &'static str, modules: &'static [&'static str]) -> BaseRow {
         extent: Extent::WholeCrate,
         except: &[],
         recorded: &[],
+        type_items: &[],
     }
 }
 
@@ -277,6 +281,7 @@ const fn module(
         extent: Extent::Module,
         except,
         recorded: &[],
+        type_items: &[],
     }
 }
 
@@ -334,6 +339,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::Recorded,
         except: &[],
         recorded: lists::B9,
+        type_items: &[],
     },
     BaseRow {
         id: "B-10",
@@ -342,6 +348,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::DataItems,
         except: &[],
         recorded: lists::B10,
+        type_items: &[],
     },
     BaseRow {
         id: "B-11",
@@ -362,6 +369,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::TypeItems,
         except: &[],
         recorded: lists::B11,
+        type_items: &[],
     },
     BaseRow {
         id: "B-12",
@@ -400,6 +408,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::TypeItems,
         except: &[],
         recorded: lists::B12,
+        type_items: lists::B12_NATIVE_QUERY,
     },
 ];
 
