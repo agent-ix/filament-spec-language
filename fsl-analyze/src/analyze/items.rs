@@ -307,7 +307,9 @@ fn settle_model_item_inner(
                 (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
                     let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                         Ok(wire) => wire,
-                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                        Err(error) => {
+                            return EngineReport::Refused(counterexample_wire_refusal(error))
+                        }
                     };
                     match super::reference_output::with_system(system, cancel, |scope| {
                         scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
@@ -581,21 +583,25 @@ pub fn statistical_item<'a>(
                 Err(StatisticalOutputRefusal::Reference(refusal)) => {
                     EngineReport::Refused(Refusal::ReferenceOutput(Box::new(refusal)))
                 }
-                Err(StatisticalOutputRefusal::Wire(
-                    fsl_replay::CounterexampleWireError::Unspelled(member),
-                )) => EngineReport::Refused(Refusal::failed_with_detail(
-                    BROKEN,
-                    serde_json::Map::from_iter([("member".to_owned(), member.into())]),
-                )),
-                Err(StatisticalOutputRefusal::Wire(
-                    fsl_replay::CounterexampleWireError::CrossModelState { models },
-                )) => EngineReport::Refused(Refusal::failed_with_detail(
-                    BROKEN,
-                    serde_json::Map::from_iter([("models".to_owned(), models.into())]),
-                )),
+                Err(StatisticalOutputRefusal::Wire(error)) => {
+                    EngineReport::Refused(counterexample_wire_refusal(error))
+                }
             }
         },
     )
+}
+
+/// Preserve the native counterexample writer's exact refused member or model set.
+fn counterexample_wire_refusal(error: fsl_replay::CounterexampleWireError) -> Refusal {
+    let detail = match error {
+        fsl_replay::CounterexampleWireError::Unspelled(member) => {
+            serde_json::Map::from_iter([("member".to_owned(), member.into())])
+        }
+        fsl_replay::CounterexampleWireError::CrossModelState { models } => {
+            serde_json::Map::from_iter([("models".to_owned(), models.into())])
+        }
+    };
+    Refusal::failed_with_detail(BROKEN, detail)
 }
 
 /// An EN-6 item over a timed subject (FR-243): the zone search, the
@@ -713,7 +719,9 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                 Some(found) if subject.system().input().reference_budget().is_some() => {
                     let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                         Ok(wire) => wire,
-                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                        Err(error) => {
+                            return EngineReport::Refused(counterexample_wire_refusal(error))
+                        }
                     };
                     match super::reference_output::with_system(subject.system(), cancel, |scope| {
                         scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
@@ -1749,6 +1757,46 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[test]
+    #[trace("FR-621-AC-40")]
+    fn temporal_conversion_refusal_retains_the_actual_unspelled_member() {
+        let mut found: fsl_replay::TemporalCounterexample = fsl_replay::TemporalCounterexample {
+            initial_state: 0,
+            prefix: Vec::new(),
+            over_binding: None,
+            fairness: Vec::new(),
+            kind: fsl_replay::CounterexampleKind::Formula,
+            lasso: Some(fsl_replay::Lasso {
+                entry: 0,
+                terminal_stutter: true,
+                terminal_stutter_delay: None,
+            }),
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        };
+        let error = fsl_replay::temporal_wire(&found, None, None)
+            .expect_err("an initial terminal stutter has no retained terminal state");
+        let Refusal::FailedWithDetail(code, detail) = counterexample_wire_refusal(error) else {
+            panic!("the original conversion fault retains its detail");
+        };
+        assert_eq!(code, BROKEN);
+        assert_eq!(
+            detail.as_ref(),
+            &serde_json::Map::from_iter([(
+                "member".to_owned(),
+                serde_json::json!("initial terminal stutter")
+            )])
+        );
+        found.lasso = None;
+        let wire = fsl_replay::temporal_wire(&found, None, None)
+            .expect("the finite empty prefix has its ordinary spelling");
+        assert_eq!(wire["kind"], "formula");
+        assert_eq!(wire["prefix"], serde_json::json!([]));
+        assert_eq!(wire["loop"], serde_json::json!([]));
+    }
 
     fn record(code: Code, cause: &'static str) -> AdmissionRecord {
         AdmissionRecord {
