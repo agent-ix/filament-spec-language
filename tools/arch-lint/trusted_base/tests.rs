@@ -484,6 +484,8 @@ fn native_task_records_do_not_admit_plan_or_rank_derivation() {
         type_items: &[
             "fsl_eval::simulation::model::task_automaton::TaskControl",
             "fsl_eval::simulation::model::task_product::TaskProductPlan",
+            "fsl_eval::simulation::model::task_product::TaskProductJob",
+            "fsl_eval::simulation::model::task_product::TaskTransitionIdentity",
         ],
     }];
     let fixture = Fixture::new();
@@ -491,12 +493,16 @@ fn native_task_records_do_not_admit_plan_or_rank_derivation() {
         "fsl-eval/src/lib.rs",
         "pub mod simulation { pub mod model {
     pub mod task_automaton { pub struct TaskControl; impl TaskControl { pub fn rank() {} } }
-    pub mod task_product { pub struct TaskProductPlan; impl TaskProductPlan { pub fn new() {} } }
+    pub mod task_product {
+        pub struct TaskProductPlan; impl TaskProductPlan { pub fn new() {} }
+        pub struct TaskProductJob;
+        pub struct TaskTransitionIdentity;
+    }
 } }",
     );
     fixture.checker(
         "use fsl_eval::simulation::model::task_automaton::TaskControl;
-use fsl_eval::simulation::model::task_product::TaskProductPlan;
+use fsl_eval::simulation::model::task_product::{TaskProductPlan, TaskProductJob, TaskTransitionIdentity};
 pub fn probe() { TaskControl::rank(); TaskProductPlan::new(); }",
     );
     let outcome = fixture.run(&Policy {
@@ -507,6 +513,43 @@ pub fn probe() { TaskControl::rank(); TaskProductPlan::new(); }",
     assert_eq!(outcome.findings, [
         "checker code names fsl_eval::simulation::model::task_automaton::TaskControl::rank outside the trusted base: fsl-replay/src/certificate.rs:3",
         "checker code names fsl_eval::simulation::model::task_product::TaskProductPlan::new outside the trusted base: fsl-replay/src/certificate.rs:3",
+    ]);
+}
+
+#[trace("FR-1051-AC-2", "FR-1051-AC-8")]
+#[test]
+fn literal_vertex_assembly_does_not_admit_graph_construction() {
+    const VERTEX_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval::fairness::graph::Vertex"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod fairness { pub mod graph {
+pub struct Vertex(usize); impl Vertex { pub fn new(index: usize) -> Self { Self(index) } }
+pub struct Graph; impl Graph { pub fn new() {} }
+} }",
+    );
+    const CALLS: &str = "pub fn probe() {
+    fsl_eval::fairness::graph::Vertex::new(0);
+    fsl_eval::fairness::graph::Graph::new();
+}";
+    fixture.checker(CALLS).analyze(CALLS);
+    let outcome = fixture.run(&Policy {
+        base: VERTEX_DATA,
+        codec: &[("fsl_eval::fairness::graph::Vertex::new", "C-2")],
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::fairness::graph::Graph outside the trusted base: fsl-replay/src/certificate.rs:3",
+        "function fsl_eval::fairness::graph::Graph::new is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:3, producer code at fsl-analyze/src/lib.rs:3",
     ]);
 }
 

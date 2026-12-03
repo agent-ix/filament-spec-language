@@ -167,12 +167,14 @@ pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_eval::simulation::model::task_product::CriticalityMode",
     "fsl_eval::simulation::model::task_product::TaskProductClock",
     "fsl_eval::simulation::model::task_product::TaskProductClockKind",
+    "fsl_eval::simulation::model::task_product::TaskProductJob",
     "fsl_eval::simulation::model::task_product::TaskProductModeSwitch",
     "fsl_eval::simulation::model::task_product::TaskProductPlan",
     "fsl_eval::simulation::model::task_product::TaskProductPlanRefusal",
     "fsl_eval::simulation::model::task_product::TaskProductRelease",
     "fsl_eval::simulation::model::task_product::TaskProductTask",
     "fsl_eval::simulation::model::task_product::TaskTransitionAction",
+    "fsl_eval::simulation::model::task_product::TaskTransitionIdentity",
     "fsl_eval::value::collections::Halt",
     "fsl_eval::value::collections::Shape",
     "fsl_eval::value::collections::Spec",
@@ -464,6 +466,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_eval::fairness::graph::Vertex::new", "C-2"),
     ("fsl_replay::hybrid_replay::certificate::wire::HybridCertificate::body", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::TaskSet::tasks", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::TaskSet::name", "C-3"),
