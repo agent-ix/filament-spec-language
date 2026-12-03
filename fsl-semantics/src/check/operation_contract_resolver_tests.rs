@@ -51,15 +51,17 @@ fn frame(declaring: EffectiveId, name: &str, anchor: &str) -> CheckedOperationFr
 
 fn record(graph: &mut FslCheckedGraph, name: &str, references: ModelReferences) -> OccurrenceKey {
     let key = OccurrenceKey::new(node(name), Origin::new(Role::new("claim"), 0));
-    graph.requirements.insert(
-        key.clone(),
-        RequirementRecord::unguarded(
-            Requirements::new(Capability::OperationContract, ClaimExtent::Bounded),
-            ValueType::Boolean,
-            node("Boolean"),
-            references,
-        ),
-    );
+    graph.requirements = std::mem::take(&mut graph.requirements)
+        .extended([(
+            key.clone(),
+            RequirementRecord::unguarded(
+                Requirements::new(Capability::OperationContract, ClaimExtent::Bounded),
+                ValueType::Boolean,
+                node("Boolean"),
+                references,
+            ),
+        )])
+        .expect("distinct literal requirement occurrences");
     key
 }
 
