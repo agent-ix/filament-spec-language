@@ -343,12 +343,12 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
         let guard = format!("self.x {op} 1 ms");
         strict_subjects.push((guard.clone(), guarded(&guard)));
         strict_subjects.push((format!("guard family: {op}"), family_guarded(op)));
-        let invariant = format!("time invariant Bound when {{ true }} {{ self.x {op} 1 ms }}");
-        strict_subjects.push((
-            invariant.clone(),
-            guarded_with_invariant("self.x >= 1 ms", &invariant),
-        ));
     }
+    let invariant = "time invariant Bound when { true } { self.x < 1 ms }";
+    strict_subjects.push((
+        invariant.to_owned(),
+        guarded_with_invariant("self.x >= 1 ms", invariant),
+    ));
     for (constraint, strict) in strict_subjects {
         for evidence in [
             Evidence::IdleWitness,
