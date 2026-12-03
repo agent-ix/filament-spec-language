@@ -21,7 +21,12 @@ pub(super) enum Skeleton {
 /// Read the selected model through its admitted, typed body references.
 /// Predicates remain graph nodes until the existing iterative text emitter
 /// writes them; no owned expression tree or second work tariff is created.
-#[implements("FSpec-FR-811-AC-7", "FSpec-FR-812-AC-7", "FR-1035-AC-2")]
+#[implements(
+    "FSpec-FR-811-AC-7",
+    "FSpec-FR-812-AC-7",
+    "FR-1035-AC-2",
+    "FSpec-FR-193-AC-11"
+)]
 pub(super) fn lower(
     graph: &Graph<'_>,
     position: usize,
@@ -346,6 +351,7 @@ pub(super) fn lower(
     Ok(Skeleton::Assembled(text, output.names, definitions))
 }
 
+#[implements("FR-1015-AC-19")]
 fn stopped(
     graph: &Graph<'_>,
     position: usize,
@@ -447,6 +453,7 @@ impl Definitions<'_, '_> {
         Ok(())
     }
 
+    #[implements("FSpec-FR-811-AC-7")]
     fn map_existing(&mut self, position: usize, name: &str) -> Result<()> {
         let (node, _) = self.graph.locate(position)?;
         let region =
@@ -504,6 +511,7 @@ impl NodeFamily {
 
 /// Visit each admitted DAG node once and put its operands before its named
 /// definition. The existing export meter already owns the closure charges.
+#[implements("FR-356-AC-10")]
 fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Result<Vec<usize>> {
     struct Order<'g, 'p> {
         graph: &'g Graph<'p>,
@@ -516,6 +524,7 @@ fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Re
         type Frame = Option<usize>;
         type Stop = RunCause;
 
+        #[implements("FR-356-AC-10")]
         fn enter(
             &mut self,
             position: usize,
@@ -535,6 +544,7 @@ fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Re
             ControlFlow::Continue(Some(position))
         }
 
+        #[implements("FR-356-AC-10")]
         fn exit(&mut self, position: Option<usize>) -> ControlFlow<RunCause> {
             if let Some(position) = position {
                 self.nodes.push(position);
@@ -558,6 +568,7 @@ fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Re
 
 /// A formula remains a predicate over a supplied hybrid state function.
 /// This introduces no transition system, executable Spec or flow theorem.
+#[implements("FSpec-FR-811-AC-7")]
 fn formula(
     graph: &Graph<'_>,
     position: usize,
@@ -655,7 +666,7 @@ fn formula(
 
 /// Format borrowed graph nodes through the same iterative emitter as the
 /// state and temporal mappers.
-#[implements("FSpec-FR-812-AC-7")]
+#[implements("FSpec-FR-812-AC-7", "FR-1015-AC-19")]
 fn expression(
     graph: &Graph<'_>,
     root: usize,

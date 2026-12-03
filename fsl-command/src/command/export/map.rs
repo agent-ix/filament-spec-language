@@ -478,6 +478,7 @@ impl<'a> Graph<'a> {
 
     /// The `node_tag/semantic_form` of the node at `position`.
     /// An obligation the mapper does not lower, at the node at `position`.
+    #[implements("FR-1015-AC-19")]
     fn unlowered(
         &self,
         obligation: &str,
