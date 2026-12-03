@@ -2496,6 +2496,54 @@ mod family_incomplete_call_wire_tests {
     }
 
     #[test]
+    #[trace("FR-644-AC-7", "FR-644-AC-12")]
+    fn public_disposition_changes_include_refusal_fields_and_ignore_usage() {
+        use crate::spine::TemporalTraceRefusal;
+        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::LimitExceeded;
+        let refused = |bound, actual| {
+            report(ClauseDisposition::TemporalRefusal(
+                TemporalTraceRefusal::Encoding(EncodingRefusal::Limit(LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    bound,
+                    actual,
+                ))),
+            ))
+        };
+        let before = refused(9, 10);
+        let mut usage_only = refused(9, 10);
+        usage_only.usage.trace_positions = 3;
+        usage_only.usage.evaluation_admissions = 7;
+        assert!(
+            super::same_clause_run_disposition(&before, &usage_only, None)
+                .expect("valid public reports")
+        );
+        let changed = refused(10, 11);
+        assert!(!super::same_clause_run_disposition(&before, &changed, None)
+            .expect("valid public refusal fields"));
+        let before_wire: serde_json::Value = serde_json::from_slice(
+            &write_clause_run_result(&before).expect("public before report"),
+        )
+        .expect("native JSON");
+        let after_wire: serde_json::Value = serde_json::from_slice(
+            &write_clause_run_result(&changed).expect("public after report"),
+        )
+        .expect("native JSON");
+        assert_eq!(
+            before_wire["disposition"]["outcome"]["fields"]["bound"],
+            "9"
+        );
+        assert_eq!(
+            after_wire["disposition"]["outcome"]["fields"]["bound"],
+            "10"
+        );
+        assert_eq!(
+            before_wire["disposition"]["category"],
+            after_wire["disposition"]["category"]
+        );
+    }
+
+    #[test]
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     fn identity_encoding_refusals_keep_resource_fields_in_native_results() {
         use crate::spine::TemporalTraceRefusal;
@@ -3585,6 +3633,32 @@ pub fn item_run_result_value(
         evidence_ledger: None,
     };
     Ok(serde_json::to_value(&document)?)
+}
+
+/// Compare the published disposition and basis of two reports through the native writer.
+/// Usage and unpublished retained state do not determine whether the public disposition changed.
+///
+/// # Errors
+/// Returns the same report/selection and projection errors as the native clause writer.
+pub fn same_clause_run_disposition(
+    before: &ClauseRunReport,
+    after: &ClauseRunReport,
+    selection: Option<&super::ClauseRunSelection>,
+) -> Result<bool, NativeRunResultError> {
+    check_report(before, selection)?;
+    check_report(after, selection)?;
+    Ok(before.basis == after.basis
+        && Disposition::of(
+            &before.disposition,
+            before.counterexample.as_ref(),
+            selection,
+            before.refused_at,
+        )? == Disposition::of(
+            &after.disposition,
+            after.counterexample.as_ref(),
+            selection,
+            after.refused_at,
+        )?)
 }
 
 /// Serialize one FR-109 report as RFC 8785 `native-run-result/2` bytes.

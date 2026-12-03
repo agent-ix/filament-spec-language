@@ -3,7 +3,8 @@
   "$id": "urn:filament:monitor-summary:1",
   "title": "filament.monitor-summary/1",
   "type": "object",
-  "required": ["format", "clauses", "records", "refused", "ledger"],
+  "required": ["format", "clauses", "records", "refused"],
+  "$comment": "Ledger presence requires validate_summary_context with the actual request MonitorTraceKind; this document does not encode that kind.",
   "properties": {
     "format": {"const": "filament.monitor-summary/1"},
     "clauses": {"type": "array", "items": {"type": "object"}},

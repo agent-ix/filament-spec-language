@@ -94,6 +94,15 @@ fn a_decided_stream_writes_status_changes_and_exits_10() {
     assert_eq!(changes(events), expected);
     assert_eq!(summary["records"], 5, "{summary}");
     assert_eq!(summary["refused"], 0, "{summary}");
+    assert!(
+        summary.get("ledger").is_none(),
+        "finite summary has no ledger: {summary}"
+    );
+    fsl_command::command::monitor::validate_summary_context(
+        summary,
+        fsl_analyze::monitor_session::MonitorTraceKind::Finite,
+    )
+    .expect("request-aware ledger presence");
 }
 
 /// FR-285-AC-9, FR-286-AC-13: a good finite prefix stays `pending`, exit 0;
@@ -883,4 +892,116 @@ fn qsl_2750_empty_missing_is_refused_on_other_trace_kinds() {
     let clean = monitor(&path, &records(&[2, 4, 9], true));
     let (_, clean_summary) = clean.completed(10);
     assert_eq!(summary["clauses"], clean_summary["clauses"]);
+}
+
+/// STD705 RUN002's independently authored window and snapshot identities,
+/// using this target's existing Counter model (the same value range and inc operation).
+#[test]
+#[trace("FR-643-AC-7", "FR-644-AC-1", "FR-644-AC-7", "FR-644-AC-12")]
+fn finite_packet_emits_changed_counterexample_prefixes_and_omits_ledger() {
+    const UNIT: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.event-position.false-extension/v1";
+model M = "test/counter";
+function Noop using v(): Boolean pure { true }
+temporal Reach using t0 over (c: M::Counter) clock "model-steps" on origin { eventually[0,2] holds(c.value = 2) }
+temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin { eventually[0,1] holds(c.value = 2) }
+"#;
+    let records = b"{\"observation\":\"s0\"}\n{\"observation\":\"s1\"}\n{\"observation\":\"s2\"}\n";
+    for (name, last_record, exit, final_category, horizon) in [
+        ("Reach", 2, 0, "success", "2"),
+        ("Short", 1, 10, "violation", "1"),
+    ] {
+        let case = Case::new();
+        case.write("run-002.native", UNIT.as_bytes());
+        case.write(
+            "run-002-model.json",
+            include_bytes!("../../fixtures/cli-contract/counter.semantic-ir.json"),
+        );
+        case.write("run-002-records.jsonl", records);
+        for (index, value) in [0, 1, 2].into_iter().enumerate() {
+            case.json(&format!("run-002-s{index}.json"),&json!({
+                "format":"filament.state.snapshot/v1", "identity":{"authority":"test","identity":format!("f-{index}")},
+                "observation":"current", "model":{"identity":"test/counter"}, "anchor":{"kind":"initialization","name":"start"},
+                "populations":[{"population":"ix://test/counter/counters","complete":true,"objects":[{"key":"c1","type":"ix://test/counter/Counter","fields":{"value":{"integer":value.to_string()}}}]}]
+            }));
+        }
+        let request = json!({"format":"native-monitor/1","request":{
+            "program":{"source":{"file":"run-002.native","authority":"test","identity":"counter-monitor","document":"CounterMonitor","formal_revision":1}},
+            "models":[{"format":"semantic-ir/2.0.0","source":{"file":"run-002-model.json","authority":"test","identity":"counter-model","document":"CounterModel","formal_revision":1}}],
+            "clauses":[{"name":name,"over":{"reference":{"population":"ix://test/counter/counters","key":"c1"}}}],
+            "trace":{"kind":"finite"},"observations":{"s0":"run-002-s0.json","s1":"run-002-s1.json","s2":"run-002-s2.json"},"records":"run-002-records.jsonl"
+        }});
+        let path = case.json("monitor-batch.json", &request);
+        let result = fsl_command::command::run_with_limits_and_overrides(
+            &path,
+            fsl_command::command::RunLimits::default(),
+            &fsl_command::command::RequestOverrides::default(),
+            &crate::negotiation::Fr290,
+        )
+        .expect("records-backed native monitor runs");
+        let document = result.value.as_value();
+        assert_eq!(result.exit_code, exit, "{document}");
+        let events = document["events"].as_array().expect("public batch events");
+        let summary = &document["summary"];
+        let positions: Vec<_> = events
+            .iter()
+            .map(|event| event["record"].as_u64().expect("record index"))
+            .collect();
+        assert_eq!(
+            (positions, summary.get("ledger").is_some()),
+            ((0..=last_record).collect::<Vec<_>>(), false),
+            "public prefix changes and finite ledger absence: {document}"
+        );
+        for (index, event) in events.iter().enumerate() {
+            assert_eq!(event["position"], index);
+            assert_eq!(event["basis"], "closed-scope");
+            super::assert_event_schema(event);
+            if index < last_record as usize {
+                assert_eq!(event["settled"], false);
+                assert!(event.get("settlement").is_none());
+                assert_eq!(event["category"], "violation");
+                let expected:Vec<_>=(0..=index).map(|position|json!({"document":{"authority":"test","identity":format!("f-{position}")}})).collect();
+                assert_eq!(
+                    event["disposition"]["temporal"]["counterexample"]["prefix"],
+                    json!(expected)
+                );
+            }
+        }
+        let final_event = events.last().expect("deciding event");
+        assert_eq!(final_event["settled"], true);
+        assert_eq!(final_event["category"], final_category);
+        assert_eq!(
+            final_event["settlement"]["step"],
+            (last_record + 1).to_string()
+        );
+        assert_eq!(final_event["settlement"]["trigger"], "decided");
+        assert_eq!(final_event["settlement"]["horizon"], horizon);
+        assert_eq!(summary["records"], 3);
+        assert_eq!(summary["refused"], 0);
+        assert_eq!(
+            summary["clauses"][0]["disposition"],
+            final_event["disposition"]
+        );
+        assert_eq!(
+            summary["clauses"][0]["settlement"],
+            final_event["settlement"]
+        );
+        super::assert_summary_schema(summary);
+        fsl_command::command::monitor::validate_summary_context(
+            summary,
+            fsl_analyze::monitor_session::MonitorTraceKind::Finite,
+        )
+        .expect("finite request context");
+        let mut streaming = request;
+        streaming["request"]
+            .as_object_mut()
+            .expect("request object")
+            .remove("records");
+        let path = case.json("monitor-stream.json", &streaming);
+        let stream = monitor(&path, records);
+        let (stream_events, stream_summary) = stream.completed(exit);
+        assert_eq!(stream_events, events);
+        assert_eq!(stream_summary, summary);
+    }
 }
