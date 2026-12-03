@@ -318,7 +318,7 @@ where
         geometry.region = region;
         geometry.corner = corner;
         let model = std::rc::Rc::clone(&self.source.positions[at].model);
-        let ready_at = *self.known.get(ready.as_bytes()).ok_or(
+        let ready_at = Self::known_id(&self.known, &mut self.admission, ready.as_bytes())?.ok_or(
             fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
         )?;
         self.reserve_region(&geometry.region)?;
@@ -417,7 +417,7 @@ where
         let GeneralLongRunControl::Wait { fire, .. } = &self.source.positions[at].control else {
             return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
         };
-        let fire_at = *self.known.get(fire.as_bytes()).ok_or(
+        let fire_at = Self::known_id(&self.known, &mut self.admission, fire.as_bytes())?.ok_or(
             fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
         )?;
         let current = &self.source.positions[at].geometry;

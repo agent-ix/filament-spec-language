@@ -287,17 +287,13 @@ where
             .probabilistic
             .workload(name)
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-        let original = *self
-            .known
-            .get(fire.as_bytes())
+        let original = Self::known_id(&self.known, &mut self.admission, fire.as_bytes())?
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
         let GeneralLongRunControl::Fire { ready, .. } = &self.source.positions[original].control
         else {
             return Err(ProbabilityDocumentError::MalformedMember("state").into());
         };
-        let ready = *self
-            .known
-            .get(ready.as_bytes())
+        let ready = Self::known_id(&self.known, &mut self.admission, ready.as_bytes())?
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
         let windows = self.current_windows(ready)?;
         self.reserve(windows.len().saturating_mul(std::mem::size_of::<usize>()))?;

@@ -40,10 +40,10 @@ where
     ) -> Result<(ProbabilityProductKey, Vec<Schedule>), Error> {
         self.work(1)?;
         let physical = match &self.source.positions[at].control {
-            GeneralLongRunControl::Operation { physical_pre, .. } => *self
-                .known
-                .get(physical_pre.as_bytes())
-                .ok_or(ProbabilityDocumentError::MalformedMember("state"))?,
+            GeneralLongRunControl::Operation { physical_pre, .. } => {
+                Self::known_id(&self.known, &mut self.admission, physical_pre.as_bytes())?
+                    .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
+            }
             GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. } => at,
             _ => return Err(ProbabilityDocumentError::MalformedMember("state").into()),
         };
@@ -236,9 +236,7 @@ where
     #[implements("FR-196-AC-29", "FR-204-AC-45")]
     pub(super) fn complete_free_ties(&mut self, at: usize) -> Result<Vec<Vec<Schedule>>, Error> {
         let ready_key = self.ready_reference(at)?;
-        let ready = *self
-            .known
-            .get(ready_key.as_bytes())
+        let ready = Self::known_id(&self.known, &mut self.admission, ready_key.as_bytes())?
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
         let geometry = self.cloned_geometry(at)?;
         self.complete_ties_in(ready, &geometry, &[])

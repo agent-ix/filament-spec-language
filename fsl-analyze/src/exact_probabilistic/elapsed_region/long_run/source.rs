@@ -547,6 +547,18 @@ where
         Ok(left.cmp(right))
     }
 
+    fn known_id(
+        known: &SourceMap<Vec<u8>, usize>,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        key: &[u8],
+    ) -> Result<Option<usize>, Error> {
+        Ok(known
+            .get_borrowed_by(key, &mut |left, right| {
+                Self::compare_key_bytes(admission, left, right)
+            })?
+            .copied())
+    }
+
     #[implements("FR-204-AC-45")]
     fn copy_key_bytes(
         admission: &mut ProbabilityKeyAdmission<'_>,
@@ -573,13 +585,8 @@ where
     fn intern(&mut self, position: Position) -> Result<usize, Error> {
         self.work(1)?;
         let key = (self.key)(&position, &mut self.admission)?;
-        if let Some(id) = self
-            .known
-            .get_borrowed_by(key.as_bytes(), &mut |left, right| {
-                Self::compare_key_bytes(&mut self.admission, left, right)
-            })?
-        {
-            return Ok(*id);
+        if let Some(id) = Self::known_id(&self.known, &mut self.admission, key.as_bytes())? {
+            return Ok(id);
         }
         let id = self.source.positions.len();
         if id >= self.limits.states {
@@ -2221,9 +2228,7 @@ where
         if self.source.positions[at].tail != DigitalTail::Running {
             return Ok(false);
         }
-        let ready = *self
-            .known
-            .get(ready.as_bytes())
+        let ready = Self::known_id(&self.known, &mut self.admission, ready.as_bytes())?
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
         if !self.current_windows(ready)?.is_empty() {
             return Ok(false);
