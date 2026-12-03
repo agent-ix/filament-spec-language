@@ -3107,14 +3107,8 @@ mod tests {
             source.frame.state.reached_by()
         );
         assert_eq!(
-            copied
-                .frame
-                .key(context.timed, context.caps, context.scale, copied, budget)
-                .unwrap(),
-            source
-                .frame
-                .key(context.timed, context.caps, context.scale, source, budget)
-                .unwrap()
+            copied.frame.key(context, copied, budget).unwrap(),
+            source.frame.key(context, source, budget).unwrap()
         );
         assert_eq!(copied.actions.len(), source.actions.len());
         for (source, copied) in source.actions.iter().zip(&copied.actions) {
@@ -4373,9 +4367,7 @@ mod tests {
         let forged_law = given_node
             .frame
             .key(
-                &timed,
-                &[2],
-                1,
+                &SourceContext::new(&timed, &[2], 1),
                 &SourceNode {
                     control: forged_control,
                     ..given_node.clone()
@@ -4447,9 +4439,7 @@ mod tests {
         .unwrap();
         let foreign_key = foreign_frame
             .key(
-                &foreign_timed,
-                &[2],
-                1,
+                &SourceContext::new(&foreign_timed, &[2], 1),
                 &SourceNode {
                     frame: foreign_frame.clone(),
                     binding: Some(foreign_binding.clone()),
