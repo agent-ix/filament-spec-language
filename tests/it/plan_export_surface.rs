@@ -4883,42 +4883,62 @@ fn float32_and_float64_native_result_order_uses_bit_identity() {
              filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{}))",
             bit_patterns[0], bit_patterns[1], bit_patterns[2], bit_patterns[3]
         );
-        let unit = format!(
-            "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"filament.temporal.infinite-trace/v1\";\n\
-             profile g = \"filament.model.complete/v1\";\n\
-             profile n = \"filament.value.complete/v1\";\n\
-             model Config = \"example/config-version\";\n\
-             post FiniteResults using n on Config::ConfigVersion::attemptUpdate {{ {finite_results} }}\n\
-             post PreserveState using g on Config::ConfigVersion::attemptUpdate {{ self.versionNumber = pre(self.versionNumber) }}\n\
-             type Lengths = Int[1,1];\n\
-             synthesis Reach using v grammar Config::ConfigVersion domain Lengths\n\
-               minimize Reach.length satisfies {{ Reach.final.versionNumber = 0 }};\n"
-        );
-        let (exit, value) = plan_in(
-            directory.path(),
-            &unit,
-            "planning-model.semantic-ir.json",
-            "planning-initial.json",
-            json!({}),
-        );
-        assert_eq!(exit, 0, "{result_type}: {value}");
-        let outcome = &value["synthesis"];
-        assert_eq!(outcome["status"], "optimal", "{result_type}: {value}");
+        let mut observed_nan_ordinals = Vec::new();
+        for (nan_index, expected_ordinal) in [(2, 2), (3, 3)] {
+            let selected_nan = bit_patterns[nan_index];
+            let unit = format!(
+                "language \"ix:native\" edition \"1-draft\";\n\
+                 profile v = \"filament.temporal.infinite-trace/v1\";\n\
+                 profile g = \"filament.model.complete/v1\";\n\
+                 profile n = \"filament.value.complete/v1\";\n\
+                 model Config = \"example/config-version\";\n\
+                 post FiniteResults using n on Config::ConfigVersion::attemptUpdate {{ {finite_results} }}\n\
+                 post SelectNaN using n on Config::ConfigVersion::attemptUpdate {{ filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{selected_nan})) }}\n\
+                 post PreserveState using g on Config::ConfigVersion::attemptUpdate {{ self.versionNumber = pre(self.versionNumber) }}\n\
+                 type Lengths = Int[1,1];\n\
+                 synthesis Reach using v grammar Config::ConfigVersion domain Lengths\n\
+                   minimize Reach.length satisfies {{ Reach.final.versionNumber = 0 }};\n"
+            );
+            let (exit, value) = plan_in(
+                directory.path(),
+                &unit,
+                "planning-model.semantic-ir.json",
+                "planning-initial.json",
+                json!({}),
+            );
+            assert_eq!(exit, 0, "{result_type} NaN {selected_nan}: {value}");
+            let outcome = &value["synthesis"];
+            assert_eq!(
+                outcome["status"], "optimal",
+                "{result_type} NaN {selected_nan}: {value}"
+            );
+            assert_eq!(
+                outcome["objective"]["value"],
+                json!({"type":"integer", "value":"1"}),
+                "{result_type} NaN {selected_nan}: {value}"
+            );
+            assert_eq!(
+                outcome["explored"]["nan_objectives"], 0,
+                "result NaNs are not objective NaNs: {result_type} {selected_nan}: {value}"
+            );
+            let outcome_ordinal = outcome["plan"]["steps"][0]["outcome_ordinal"]
+                .as_u64()
+                .expect("native result ordinal is an unsigned integer");
+            assert_eq!(
+                outcome_ordinal, expected_ordinal,
+                "the exact NaN payload remains a distinct ordered candidate: {result_type} {selected_nan}: {value}"
+            );
+            observed_nan_ordinals.push(outcome_ordinal);
+            assert_eq!(
+                outcome["replay"]["outcome"], "reproduced",
+                "{result_type} NaN {selected_nan}: {value}"
+            );
+        }
         assert_eq!(
-            outcome["objective"]["value"],
-            json!({"type":"integer", "value":"1"}),
-            "{result_type}: {value}"
+            observed_nan_ordinals,
+            [2, 3],
+            "both distinct NaN payloads survive as separate ordered outcomes for {result_type}"
         );
-        assert_eq!(
-            outcome["explored"]["nan_objectives"], 0,
-            "{result_type}: result NaNs are not objective NaNs: {value}"
-        );
-        assert_eq!(
-            outcome["plan"]["steps"][0]["outcome_ordinal"], 0,
-            "{result_type}: totalOrder selects negative zero first: {value}"
-        );
-        assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
     }
 }
 
