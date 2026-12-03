@@ -611,7 +611,7 @@ fn a_synthesis_goal_is_typed_under_the_callers_node_limit() {
 
 /// A float occurring only in a synthesis objective activates the same literal
 /// policy as other authored expressions, without a declared float type.
-#[trace("FR-397-AC-10", "FSpec-FR-802-AC-5")]
+#[trace("FR-397-AC-10")]
 #[test]
 fn a_synthesis_objective_alone_admits_its_ieee_literal() {
     let checked = check(
