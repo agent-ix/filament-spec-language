@@ -838,7 +838,100 @@ pub struct RequirementItem {
     options: BTreeMap<String, String>,
 }
 
+/// The typed, FSL-derived portion of a provider request item, excluding the
+/// candidate outcome selected by the orchestrating caller.
+///
+/// This is a data carrier for adapters over admitted package representations.
+/// Its fields must be derived from the same checked requirement and package
+/// context as the item's occurrence; this constructor does not compute or
+/// validate that provenance. Candidate selection remains the caller's job.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RequirementItemParts {
+    /// The item's position in its request.
+    pub index: RequestIndex,
+    /// The checked claim occurrence.
+    pub occurrence: OccurrenceKey,
+    /// The requested capability.
+    pub kind: Capability,
+    /// Whether the item uses timed or hybrid dynamics.
+    pub hybrid_dynamics: bool,
+    /// Whether the item is backed by a checked task product.
+    pub task_product: bool,
+    /// The finite/unbounded classification derived by FSL.
+    pub extent: ExtentClassification,
+    /// The item's unbounded domains in canonical order.
+    pub unbounded: Vec<(DomainKey, DomainKind)>,
+    /// The extent proof bounds, empty for an initial request item.
+    pub proof_bounds: Vec<ProofBound>,
+    /// The temporal subject proof bounds, when applicable.
+    pub subject_proof_bounds: Vec<ProofBound>,
+    /// Whether the item is checked against a model subject.
+    pub model_subject: bool,
+    /// The result type node.
+    pub result_bound: NodeKey,
+    /// The direct conversion occurrence, when present.
+    pub conversion_context: Option<OccurrenceKey>,
+    /// Ordered guards of the checked path condition.
+    pub path_condition: Vec<PathGuard>,
+    /// An FSL-derived unsupported reason, when one applies.
+    pub unsupported: Option<UnsupportedItem>,
+    /// The selected evidence kind for probabilistic items.
+    pub evidence: Option<EvidenceKind>,
+    /// Options selected for the named backend.
+    pub options: BTreeMap<String, String>,
+}
+
 impl RequirementItem {
+    /// The full typed item context before its candidate disposition. The
+    /// returned parts preserve every item-specific field; callers that
+    /// adapt an admitted package may replace the request index while keeping
+    /// the checked identity and guards intact.
+    pub fn parts(&self) -> RequirementItemParts {
+        RequirementItemParts {
+            index: self.index,
+            occurrence: self.occurrence.clone(),
+            kind: self.kind,
+            hybrid_dynamics: self.hybrid_dynamics,
+            task_product: self.task_product,
+            extent: self.extent,
+            unbounded: self.unbounded.clone(),
+            proof_bounds: self.proof_bounds.clone(),
+            subject_proof_bounds: self.subject_proof_bounds.clone(),
+            model_subject: self.model_subject,
+            result_bound: self.result_bound.clone(),
+            conversion_context: self.conversion_context.clone(),
+            path_condition: self.path_condition.clone(),
+            unsupported: self.unsupported.clone(),
+            evidence: self.evidence,
+            options: self.options.clone(),
+        }
+    }
+
+    /// Assemble one request item from its already-derived typed context and
+    /// the candidate outcome supplied by the orchestrator. No candidate
+    /// filtering, fallback, or selection occurs here.
+    pub fn from_parts(parts: RequirementItemParts, candidates: CandidateOutcome) -> Self {
+        Self {
+            index: parts.index,
+            occurrence: parts.occurrence,
+            kind: parts.kind,
+            hybrid_dynamics: parts.hybrid_dynamics,
+            task_product: parts.task_product,
+            extent: parts.extent,
+            unbounded: parts.unbounded,
+            proof_bounds: parts.proof_bounds,
+            subject_proof_bounds: parts.subject_proof_bounds,
+            model_subject: parts.model_subject,
+            result_bound: parts.result_bound,
+            conversion_context: parts.conversion_context,
+            path_condition: parts.path_condition,
+            candidates,
+            unsupported: parts.unsupported,
+            evidence: parts.evidence,
+            options: parts.options,
+        }
+    }
+
     /// An admitted scalar-operation item with its recorded bound and guards.
     pub fn value_operation(
         index: RequestIndex,

@@ -2915,6 +2915,8 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::IntakeInputBytes
             | Setting::ReplayInputBytes
             | Setting::FormatOutputBytes
+            | Setting::GenerateOutputBytes
+            | Setting::GenerateWorkUnits
             | Setting::RenderOutputBytes
             | Setting::PrepareCompileWorkUnits
             | Setting::PrepareCodeBytes

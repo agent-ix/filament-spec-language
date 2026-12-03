@@ -3336,6 +3336,7 @@ pub struct OutcomeDocument {
     diagnostics: Vec<OutcomeDiagnostic>,
     result: Option<OutcomeResult>,
     requirements: Option<Box<RequirementItems>>,
+    generate: Option<Box<GenerateItems>>,
     /// An `analyze` or `prove` document writes an `aggregate` and `registry`.
     empty_lifecycle_members: bool,
 }
@@ -3358,6 +3359,262 @@ pub struct OutcomeDocumentRead {
     registry: Option<Vec<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     aggregate: Option<serde_json::Value>,
+}
+
+/// The terminal result of one `native-generate/1` request item (FR-286-AC-43).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GenerateItemResult {
+    /// The selected target produced its requested artifacts.
+    Generated,
+    /// The request claim or capability was invalid.
+    InvalidRequest,
+    /// The request was refused.
+    Refusal,
+    /// No selected backend supports the requested capability.
+    Unsupported,
+    /// A limit or cancellation stopped generation.
+    Incomplete,
+    /// An internal or output failure stopped generation.
+    InternalFailure,
+}
+
+impl GenerateItemResult {
+    fn result(self) -> &'static str {
+        match self {
+            Self::Generated => "generated",
+            Self::InvalidRequest => "invalid-request",
+            Self::Refusal => "refusal",
+            Self::Unsupported => "unsupported",
+            Self::Incomplete => "incomplete",
+            Self::InternalFailure => "internal-failure",
+        }
+    }
+
+    fn category(self) -> Category {
+        match self {
+            Self::Generated => Category::Success,
+            Self::InvalidRequest | Self::Refusal => Category::Refusal,
+            Self::Unsupported => Category::Unsupported,
+            Self::Incomplete => Category::Incomplete,
+            Self::InternalFailure => Category::InternalFailure,
+        }
+    }
+}
+
+/// A requested generation target.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GenerateTarget {
+    /// A Kani proof harness.
+    ProofHarness,
+    /// An ahead-of-time crate.
+    AotCrate,
+    /// A runtime monitor.
+    RuntimeMonitor,
+}
+
+/// The typed terminal record of a generate item.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "settled_by", rename_all = "kebab-case")]
+pub enum GenerateItemRecord {
+    /// The selected backend produced the item.
+    Backend {
+        /// The backend selected for this request item.
+        backend: String,
+    },
+    /// FSL or the driver settled the item with a typed diagnostic.
+    Disposition {
+        /// The typed diagnostic that settled this request item.
+        diagnostic: OutcomeDiagnostic,
+    },
+}
+
+/// One generated artifact with its original bytes and byte-based source map.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GenerateArtifact {
+    request_index: usize,
+    kind: String,
+    identity: String,
+    bytes: Vec<u8>,
+    source_map: Vec<GenerateSourceMapEntry>,
+}
+
+/// A source-map range in UTF-8 byte offsets.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerateSourceMapEntry {
+    node: String,
+    occurrence: String,
+    start: u64,
+    end: u64,
+}
+
+impl GenerateSourceMapEntry {
+    /// Construct one typed source-map entry.
+    #[implements("FR-286-AC-43")]
+    pub fn new(node: String, occurrence: String, start: u64, end: u64) -> Self {
+        Self {
+            node,
+            occurrence,
+            start,
+            end,
+        }
+    }
+}
+
+impl GenerateArtifact {
+    /// Construct an artifact. Its request index is written on the artifact as
+    /// required by FR-286; byte-span association is checked by its FSL owner.
+    #[implements("FR-286-AC-43")]
+    pub fn new(
+        request_index: usize,
+        kind: String,
+        identity: String,
+        bytes: Vec<u8>,
+        source_map: Vec<GenerateSourceMapEntry>,
+    ) -> Self {
+        Self {
+            request_index,
+            kind,
+            identity,
+            bytes,
+            source_map,
+        }
+    }
+}
+
+impl Serialize for GenerateArtifact {
+    #[implements("FR-286-AC-43")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use base64::Engine as _;
+        let mut artifact = serializer.serialize_struct("GenerateArtifact", 5)?;
+        artifact.serialize_field("request_index", &self.request_index)?;
+        artifact.serialize_field("kind", &self.kind)?;
+        artifact.serialize_field("identity", &self.identity)?;
+        artifact.serialize_field(
+            "bytes",
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&self.bytes),
+        )?;
+        artifact.serialize_field("source_map", &self.source_map)?;
+        artifact.end()
+    }
+}
+
+/// One typed item in the native-generate outcome.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerateOutcomeItem {
+    request_index: usize,
+    target: GenerateTarget,
+    required: bool,
+    result: &'static str,
+    #[serde(serialize_with = "category_str")]
+    category: Category,
+    record: GenerateItemRecord,
+    diagnostics: Vec<OutcomeDiagnostic>,
+    artifacts: Vec<GenerateArtifact>,
+}
+
+impl GenerateOutcomeItem {
+    /// Construct one ordered item using the terminal's closed result/category.
+    #[implements("FR-286-AC-43")]
+    pub fn new(
+        request_index: usize,
+        target: GenerateTarget,
+        required: bool,
+        result: GenerateItemResult,
+        record: GenerateItemRecord,
+        diagnostics: Vec<OutcomeDiagnostic>,
+        artifacts: Vec<GenerateArtifact>,
+    ) -> Self {
+        let category = result.category();
+        Self {
+            request_index,
+            target,
+            required,
+            result: result.result(),
+            category,
+            record,
+            diagnostics,
+            artifacts,
+        }
+    }
+
+    fn category(&self) -> Category {
+        self.category
+    }
+}
+
+/// One backend/tool pair in the generation registry.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerateRegistryEntry {
+    backend: String,
+    tool: GenerateTool,
+}
+
+impl GenerateRegistryEntry {
+    /// Construct one registered backend with the descriptor's FR-331 tool.
+    #[implements("FR-286-AC-43")]
+    pub fn new(backend: String, tool: GenerateTool) -> Self {
+        Self { backend, tool }
+    }
+}
+
+/// The shared FR-331 `{name, version}` tool record written in a registry.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerateTool {
+    name: String,
+    version: String,
+}
+
+impl GenerateTool {
+    /// Construct a nonempty FR-331 tool record.
+    #[implements("FSpec-FR-331-AC-37")]
+    pub fn new(name: String, version: String) -> Result<Self, EmptyGenerateTool> {
+        if name.is_empty() || version.is_empty() {
+            return Err(EmptyGenerateTool);
+        }
+        Ok(Self { name, version })
+    }
+
+    /// The descriptor's tool name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The descriptor's tool version.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+}
+
+/// An FR-331 tool record with an empty name or version.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("a registry tool requires nonempty name and version")]
+pub struct EmptyGenerateTool;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct GenerateItems {
+    items: Vec<GenerateOutcomeItem>,
+    registry: Vec<GenerateRegistryEntry>,
+    aggregate: GenerateAggregate,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GenerateAggregate {
+    status: &'static str,
+    gaps: Vec<GenerateGap>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GenerateGap {
+    request_index: usize,
+    reason: &'static str,
+    result: &'static str,
 }
 
 impl OutcomeDocumentRead {
@@ -3525,6 +3782,7 @@ struct RequirementItems {
 }
 
 impl Serialize for OutcomeDocument {
+    #[implements("FR-286-AC-43")]
     #[implements(
         "FR-355-AC-1",
         "FR-355-AC-2",
@@ -3533,10 +3791,10 @@ impl Serialize for OutcomeDocument {
         "FR-355-AC-5"
     )]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let fields = if self.requirements.is_some() {
-            9
-        } else if self.empty_lifecycle_members {
+        let fields = if self.generate.is_some() || self.empty_lifecycle_members {
             10
+        } else if self.requirements.is_some() {
+            9
         } else {
             8
         };
@@ -3545,7 +3803,9 @@ impl Serialize for OutcomeDocument {
         document.serialize_field("operation", &self.operation)?;
         document.serialize_field("last_stage", &self.last_stage)?;
         document.serialize_field("category", self.category.as_str())?;
-        if let Some(requirements) = &self.requirements {
+        if let Some(generate) = &self.generate {
+            document.serialize_field("items", &generate.items)?;
+        } else if let Some(requirements) = &self.requirements {
             document.serialize_field("items", &requirements.entries)?;
         } else {
             #[cfg(feature = "quire-extraction")]
@@ -3562,7 +3822,10 @@ impl Serialize for OutcomeDocument {
         document.serialize_field("diagnostics", &self.diagnostics)?;
         document.serialize_field("artifacts", &[(); 0])?;
         document.serialize_field("result", &self.result)?;
-        if let Some(requirements) = &self.requirements {
+        if let Some(generate) = &self.generate {
+            document.serialize_field("registry", &generate.registry)?;
+            document.serialize_field("aggregate", &generate.aggregate)?;
+        } else if let Some(requirements) = &self.requirements {
             document.serialize_field("registry", &requirements.registry)?;
         } else if self.empty_lifecycle_members {
             document.serialize_field("registry", &[(); 0])?;
@@ -3722,8 +3985,68 @@ impl OutcomeDocument {
             diagnostics: Vec::new(),
             result: None,
             requirements: None,
+            generate: None,
             empty_lifecycle_members: false,
         }
+    }
+
+    /// The last lifecycle stage represented by this typed document.
+    pub const fn last_stage(&self) -> Option<OutcomeStage> {
+        self.last_stage
+    }
+
+    /// Build the typed `native-generate/1` outcome with ordered item artifacts,
+    /// a backend registry and the required aggregate (FR-286-AC-43).
+    #[implements("FR-286-AC-43")]
+    pub fn from_generate(
+        items: Vec<GenerateOutcomeItem>,
+        registry: Vec<GenerateRegistryEntry>,
+    ) -> Self {
+        Self::from_generate_at(Some(OutcomeStage::S5), items, registry)
+    }
+
+    /// Build the typed generate outcome at the stage the caller actually
+    /// reached, including source/package admission failures before S5.
+    #[implements("FR-286-AC-43")]
+    pub fn from_generate_at(
+        last_stage: Option<OutcomeStage>,
+        items: Vec<GenerateOutcomeItem>,
+        mut registry: Vec<GenerateRegistryEntry>,
+    ) -> Self {
+        registry.sort_by(|left, right| left.backend.cmp(&right.backend));
+        let gaps = items
+            .iter()
+            .filter(|item| {
+                item.required && (item.result != "generated" || item.artifacts.is_empty())
+            })
+            .map(|item| GenerateGap {
+                request_index: item.request_index,
+                reason: "required-item-not-generated",
+                result: item.result,
+            })
+            .collect::<Vec<_>>();
+        let category = Category::most_severe(items.iter().map(|item| item.category().exit_code()))
+            .and_then(|worst| {
+                items
+                    .iter()
+                    .find(|item| item.category().exit_code() == worst)
+            })
+            .map_or(Category::Success, |item| item.category());
+        let aggregate = GenerateAggregate {
+            status: if gaps.is_empty() {
+                "complete"
+            } else {
+                "incomplete"
+            },
+            gaps,
+        };
+        let mut document = Self::new(Operation::Generate, last_stage, category);
+        document.generate = Some(Box::new(GenerateItems {
+            items,
+            registry,
+            aggregate,
+        }));
+        document
     }
 
     /// A document of `operation` over its requested `items`, in request
@@ -4609,6 +4932,128 @@ mod tests {
     use super::*;
     use crate::identity::QualifiedName;
     use crate::SpillStorageFailure;
+
+    #[test]
+    #[trace("FR-286-AC-43")]
+    fn generate_outcome_writes_typed_registry_tools_and_item_artifacts() {
+        let tool = GenerateTool::new("filament-driver".to_owned(), "1.2.3".to_owned())
+            .expect("tool metadata is nonempty");
+        let item = GenerateOutcomeItem::new(
+            0,
+            GenerateTarget::ProofHarness,
+            true,
+            GenerateItemResult::Generated,
+            GenerateItemRecord::Backend {
+                backend: "kani".to_owned(),
+            },
+            Vec::new(),
+            vec![GenerateArtifact::new(
+                0,
+                "proof-harness".to_owned(),
+                "Counter::step".to_owned(),
+                b"fn harness() {}".to_vec(),
+                vec![GenerateSourceMapEntry::new(
+                    "test/input/Counter/step".to_owned(),
+                    "declaration:0".to_owned(),
+                    0,
+                    15,
+                )],
+            )],
+        );
+        let document = OutcomeDocument::from_generate(
+            vec![item],
+            vec![GenerateRegistryEntry::new("kani".to_owned(), tool)],
+        );
+
+        let wire = json_of(&document);
+        assert_eq!(wire["operation"], "generate");
+        assert_eq!(wire["registry"][0]["backend"], "kani");
+        assert_eq!(
+            wire["registry"][0]["tool"],
+            json!({"name": "filament-driver", "version": "1.2.3"})
+        );
+        assert_eq!(wire["items"][0]["target"], "proof-harness");
+        assert_eq!(
+            wire["items"][0]["artifacts"][0]["bytes"],
+            "Zm4gaGFybmVzcygpIHt9"
+        );
+        assert_eq!(wire["artifacts"], json!([]));
+        assert_eq!(
+            read_outcome_document(&document.to_bytes().expect("encodes"))
+                .expect("strict schema reader accepts the writer")
+                .operation(),
+            Operation::Generate
+        );
+    }
+
+    #[trace("FR-286-AC-43")]
+    #[test]
+    fn generate_item_diagnostic_admits_only_the_typed_claim_occurrence_detail() {
+        let occurrence = json!({
+            "node": "test/package/node/claim",
+            "role": "claim",
+            "ordinal": 0
+        });
+        let details = serde_json::Map::from_iter([
+            ("request_index".to_owned(), json!(0)),
+            ("claim".to_owned(), json!("sq")),
+            ("kind".to_owned(), json!("value-validity")),
+            ("target".to_owned(), json!("aot-crate")),
+            ("locus".to_owned(), json!("/request/items/0/claim")),
+            ("claim_occurrence".to_owned(), occurrence.clone()),
+        ]);
+        let diagnostic = OutcomeDiagnostic::new(
+            Some("unsupported-requested-capability"),
+            "unsupported_projection",
+            None,
+            "the requested item is not supported",
+        )
+        .with_details(Some(details));
+        let item = GenerateOutcomeItem::new(
+            0,
+            GenerateTarget::AotCrate,
+            true,
+            GenerateItemResult::Unsupported,
+            GenerateItemRecord::Disposition {
+                diagnostic: diagnostic.clone(),
+            },
+            vec![diagnostic.clone()],
+            Vec::new(),
+        );
+        let document = OutcomeDocument::from_generate(vec![item], Vec::new());
+        let wire = json_of(&document);
+        assert_eq!(
+            wire["items"][0]["diagnostics"][0]["details"]["claim_occurrence"],
+            occurrence
+        );
+
+        let mut bad_role = wire.clone();
+        bad_role["items"][0]["diagnostics"][0]["details"]["claim_occurrence"]["role"] =
+            json!("invented");
+        let bad_role_bytes = fsl_foundation::canonical_json::encode(&bad_role)
+            .expect("the malformed role remains canonical JSON");
+        assert!(matches!(
+            read_outcome_document(&bad_role_bytes),
+            Err(OutcomeReadError::Schema { .. })
+        ));
+
+        let mut extra_detail = wire.clone();
+        extra_detail["items"][0]["diagnostics"][0]["details"]["unowned"] = json!(true);
+        let extra_detail_bytes = fsl_foundation::canonical_json::encode(&extra_detail)
+            .expect("the extra detail remains canonical JSON");
+        assert!(matches!(
+            read_outcome_document(&extra_detail_bytes),
+            Err(OutcomeReadError::Schema { .. })
+        ));
+
+        let non_generate = OutcomeDocument::new(Operation::Check, None, Category::Unsupported)
+            .with_diagnostics(vec![diagnostic]);
+        let non_generate_bytes = non_generate.to_bytes().expect("the document serializes");
+        assert!(matches!(
+            read_outcome_document(&non_generate_bytes),
+            Err(OutcomeReadError::Schema { .. })
+        ));
+    }
 
     #[trace("TC-3136", "FR-621-AC-15")]
     #[test]

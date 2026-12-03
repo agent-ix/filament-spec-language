@@ -1217,6 +1217,7 @@ dependencies = [
  "libproc",
  "nix",
  "quire-canonical",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

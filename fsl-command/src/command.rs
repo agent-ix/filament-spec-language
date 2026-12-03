@@ -6,6 +6,7 @@ mod clause;
 mod dependency_manifest;
 mod export;
 mod flow;
+mod generate;
 mod handoff;
 mod hybrid_plan_synthesis;
 mod items;
@@ -38,6 +39,16 @@ pub use analyze::{
 };
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
 pub use fsl_replay::spine::RouteResult;
+pub use generate::{
+    generate, generate_bytes, generate_from_path, GenerateAdmissionError, GenerateAdmittedInputs,
+    GenerateArtifact, GenerateBoundary, GenerateClaimContext, GenerateDispositionDiagnostic,
+    GenerateDispositionError, GenerateExecution, GenerateExecutor, GenerateItemResult,
+    GenerateKaniContext, GenerateLibrarySource, GenerateLimits, GenerateModelSource,
+    GeneratePackageInputs, GeneratePackageItemError, GeneratePackageRequirementRows,
+    GeneratePrepared, GenerateRequest, GenerateRequestItem, GenerateResult, GenerateRunFailure,
+    GenerateSelection, GenerateSettlement, GenerateSettlementError, GenerateSourceInputs,
+    GenerateSourceMapEntry, GenerateTarget, GenerateTerminal, GenerateValueValidityRecord,
+};
 pub use limits::{
     CommandLimits, LimitedOperation, MonitorPreparationLimits, OperationMismatch, PreparationBound,
     PreparationRefusal, SettingUnavailable,
@@ -6437,7 +6448,7 @@ mod tests {
         ));
     }
 
- /// FR-869: a raised `s1.input_bytes` raises check's source read
+    /// FR-869: a raised `s1.input_bytes` raises check's source read
     /// ceiling, so the S1 limit is the bound that refuses.
     #[test]
     #[trace("TC-2457")]

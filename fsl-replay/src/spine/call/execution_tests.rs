@@ -48,9 +48,14 @@ fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
     )
     .expect("parses")
     .into_value();
-    let models = front_end::select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), Default::default(), &cancel)
-        .expect("selects")
-        .into_value();
+    let models = front_end::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        Default::default(),
+        &cancel,
+    )
+    .expect("selects")
+    .into_value();
     front_end::check(
         &parsed,
         "fixture".to_owned(),

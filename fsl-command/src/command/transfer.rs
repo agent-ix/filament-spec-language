@@ -94,6 +94,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         .map(|library| wire::Library {
             identity: library.identity,
             refinement_internals: library.refinement_internals,
+            integer_division: library.integer_division,
             source: library.source,
         })
         .collect::<Vec<_>>();
