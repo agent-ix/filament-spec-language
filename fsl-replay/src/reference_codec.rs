@@ -3957,7 +3957,14 @@ mod tests {
         ));
         let native = system.object_reference(&derived, "c").unwrap();
         let cancel = Cancel::new();
-        let observation = system.observe(system.initial_states()[0].state()).unwrap();
+        let observation = system
+            .observe(
+                system
+                    .initial_states()
+                    .expect("the initial states construct")[0]
+                    .state(),
+            )
+            .unwrap();
         let codec = ReferenceCodec::new(&catalog, &system)
             .unwrap()
             .with_observation(&observation)

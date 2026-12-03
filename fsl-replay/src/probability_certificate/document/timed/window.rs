@@ -2657,7 +2657,10 @@ mod tests {
             .unwrap()
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &data.subject).unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the timed initial states construct")
+            .remove(0);
         let delayed = timed.delay(&initial, &int(2)).unwrap().unwrap();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let initial_key = system.state_key(initial.discrete(), identity).unwrap().0;

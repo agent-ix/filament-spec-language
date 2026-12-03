@@ -2760,7 +2760,10 @@ mod tests {
             .unwrap();
         let foreign_timed =
             TimedSystem::for_subject(&foreign_system, &foreign_claim.subject).unwrap();
-        let initial = foreign_timed.initial()?.remove(0);
+        let initial = foreign_timed
+            .initial()
+            .expect("the foreign timed initial states construct")
+            .remove(0);
         let foreign_frame = Frame::initial(&foreign_timed, &initial, &[2], &mut budget).unwrap();
         let foreign_binding = activation::references(
             &foreign_system,
