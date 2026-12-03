@@ -2882,6 +2882,7 @@ fn check_document_bytes(
     if relation.misplaced(&bound) {
         return Ok(misplaced_kind());
     }
+    let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
     if bound_side.is_none()
         && reward.is_some()
         && matches!(claim.form, ProbForm::ExpectedReward { .. })
@@ -2893,6 +2894,7 @@ fn check_document_bytes(
             reward.as_ref().ok_or(ProbabilityDocumentError::Malformed)?,
             &document.values,
             &positive_infinity_values,
+            &ranks,
             bytes,
             limits,
             cancel,
@@ -2901,7 +2903,6 @@ fn check_document_bytes(
         );
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
-    let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
@@ -2998,25 +2999,15 @@ fn check_document_bytes(
         if document.cyclic_dtmc && reward.is_some() {
             control.phase(super::reward::RewardProbabilityPhase::Progress)?;
             let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-            let progress = if state.terminal == Some(true) {
-                *rank == 0
-            } else {
-                let mut progress = false;
-                for edge in state.choices.iter().flatten() {
-                    super::reward::visit(cancel, &mut meter)?;
-                    // A successor a partial `lower` omits has no rank row,
-                    // and progress goes through it: an expected reward
-                    // `lower` is sound without ranks (FR-1042 "Conditions").
-                    let omitted = partial && !named.contains(&edge.target);
-                    if edge.probability > rational(0)
-                        && (omitted || ranks.get(&edge.target).is_some_and(|next| next < rank))
-                    {
-                        progress = true;
-                        break;
-                    }
-                }
-                *rank > 0 && progress
-            };
+            let progress = reward_rank_progress(
+                state,
+                *rank,
+                &ranks,
+                partial.then_some(&named),
+                None,
+                &mut meter,
+                cancel,
+            )?;
             if !progress {
                 return Ok(rejected(
                     ProbabilityCertificateRule::RankBroken,
@@ -3081,6 +3072,36 @@ fn malformed_ranking() -> ExactProbabilityCertificateCheck {
         rule: ProbabilityCertificateRule::Malformed,
         at: ProbabilityCertificateLocus::Member("ranking"),
     })
+}
+
+fn reward_rank_progress(
+    state: &CheckerState,
+    rank: u64,
+    ranks: &BTreeMap<ProbabilityProductKey, u64>,
+    named: Option<&BTreeSet<ProbabilityProductKey>>,
+    infinite: Option<&BTreeSet<ProbabilityProductKey>>,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityDocumentError> {
+    if state.terminal == Some(true) {
+        return Ok(rank == 0);
+    }
+    let mut progress = false;
+    for edge in state.choices.iter().flatten() {
+        super::reward::visit(cancel, meter)?;
+        // A partial lower may progress through an omitted state; an exact
+        // finite row must progress within the independently finite region.
+        let omitted = named.is_some_and(|named| !named.contains(&edge.target));
+        let finite = infinite.is_none_or(|infinite| !infinite.contains(&edge.target));
+        if edge.probability > rational(0)
+            && finite
+            && (omitted || ranks.get(&edge.target).is_some_and(|next| *next < rank))
+        {
+            progress = true;
+            break;
+        }
+    }
+    Ok(rank > 0 && progress)
 }
 
 pub(super) fn document_admission_error(
@@ -3198,6 +3219,7 @@ fn check_dtmc_expected_reward_exact(
     reward: &super::reward::RewardGraph,
     finite_rows: &[ExactProbabilityValue],
     infinity_rows: &[ProbabilityProductKey],
+    ranks: &BTreeMap<ProbabilityProductKey, u64>,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -3310,6 +3332,25 @@ fn check_dtmc_expected_reward_exact(
         || values.len().saturating_add(markers.len()) != graph.states.len()
     {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+
+    if ranks.len() != graph.states.len() || ranks.keys().any(|key| !graph.states.contains_key(key))
+    {
+        return Ok(malformed_ranking());
+    }
+    for (key, state) in &graph.states {
+        poll(cancel)?;
+        if infinite.contains(key) {
+            continue;
+        }
+        control.phase(super::reward::RewardProbabilityPhase::Progress)?;
+        let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        if !reward_rank_progress(state, *rank, ranks, None, Some(&infinite), meter, cancel)? {
+            return Ok(rejected(
+                ProbabilityCertificateRule::RankBroken,
+                key.clone(),
+            ));
+        }
     }
 
     for (key, state) in &graph.states {

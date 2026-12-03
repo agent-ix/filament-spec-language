@@ -439,3 +439,130 @@ fn a_declared_claim_target_refuses_an_unproved_divisor_under_a_kernel_world() {
         "{refusals:?}"
     );
 }
+
+#[trace("FR-201-AC-91", "FR-201-AC-36", "FR-201-AC-38", "FSpec-FR-412-AC-45")]
+#[test]
+fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
+    let mut source = model("1", 0, "x.phase = 1", ">= 1", true);
+    source.body = source
+        .body
+        .replace("under Even on origin", "under every scheduler on origin")
+        .replace(
+            "(pre(self.phase) = 1 and self.phase = 2) or (pre(self.phase) = 2 and self.phase = 1)",
+            "self.phase = 2",
+        );
+    let world = World::with_object_initials(
+        &source,
+        &["x"],
+        &[
+            serde_json::json!({"phase":{"integer":"0"}}),
+            serde_json::json!({"phase":{"integer":"2"}}),
+        ],
+    );
+    let produced = produce(&world, "Cost");
+    let mut wire: serde_json::Value = serde_json::from_slice(&produced).unwrap();
+    assert_eq!(
+        wire["objective"]["profile"],
+        "filament.probability-objective/cyclic-mdp-expected-reward/v1"
+    );
+    // Each state has one actual action. The same supplied proof rows also
+    // exercise the published DTMC profile over these two admitted roots.
+    wire["objective"]["profile"] =
+        serde_json::json!("filament.probability-objective/dtmc-expected-reward/v1");
+    let encode = |wire: &serde_json::Value| fsl_foundation::canonical_json::encode(wire).unwrap();
+    let bytes = encode(&wire);
+    let document =
+        fsl_replay::read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+    assert!(document.document().cyclic_dtmc);
+    assert_eq!(document.positive_infinity_values().len(), 1);
+    let finite = document
+        .document()
+        .values
+        .iter()
+        .find(|row| row.value == ratio(2, 1))
+        .expect("the retry root has exact value two")
+        .state
+        .clone();
+    let finite_wire = wire["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["value"] == serde_json::json!({"numerator":"2","denominator":"1"}))
+        .unwrap()["state"]
+        .clone();
+    let checked = check(&world, &bytes, &Cancel::new(), limits()).unwrap();
+    let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
+        panic!("the finite minimum and infinite trap are checked: {checked:?}");
+    };
+    assert_eq!(accepted.value(), &ratio(2, 1));
+    assert_eq!(accepted.document(), Some(bytes.as_slice()));
+
+    for replacement in [
+        serde_json::json!({"numerator":"3","denominator":"1"}),
+        serde_json::json!({"positive_infinity":true}),
+    ] {
+        let mut wrong = wire.clone();
+        wrong["values"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["state"] == finite_wire)
+            .unwrap()["value"] = replacement;
+        assert_eq!(
+            check(&world, &encode(&wrong), &Cancel::new(), limits()).unwrap(),
+            ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::InequalityFails,
+                at: ProbabilityCertificateLocus::ProductState(finite.clone()),
+            })
+        );
+    }
+
+    let mut bad = wire.clone();
+    bad["ranking"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["state"] == finite_wire)
+        .unwrap()["rank"] = serde_json::json!(0);
+    assert_eq!(
+        check(&world, &encode(&bad), &Cancel::new(), limits()).unwrap(),
+        ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            rule: ProbabilityCertificateRule::RankBroken,
+            at: ProbabilityCertificateLocus::ProductState(finite),
+        })
+    );
+    let mut missing = wire.clone();
+    missing["ranking"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["state"] != finite_wire);
+    assert_eq!(
+        check(&world, &encode(&missing), &Cancel::new(), limits()).unwrap(),
+        ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            rule: ProbabilityCertificateRule::Malformed,
+            at: ProbabilityCertificateLocus::Member("ranking"),
+        })
+    );
+    let subject = world.checker();
+    let claims = world.package.graph().probabilistic_model().claims();
+    let item = claim_identity(world.claim("Cost")).unwrap();
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        let mut probe = fsl_replay::PhaseProbe::stopping_at(
+            fsl_replay::RewardProbabilityPhase::Progress,
+            cause,
+        );
+        assert_eq!(
+            subject.check_cyclic_reward_observing(
+                claims,
+                &item,
+                &bytes,
+                limits(),
+                &cancel,
+                &mut probe,
+            ),
+            Err(ProbabilityDocumentError::Cancelled(cause))
+        );
+        assert!(probe.has_reached(fsl_replay::RewardProbabilityPhase::Progress));
+    }
+}
