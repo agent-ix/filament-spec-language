@@ -53,8 +53,7 @@ pub fn from_bytes(data: &[u8], ill_typed: bool) -> GeneratedExpression {
             )
         }
         1 => {
-            let denominator =
-                u8::from(data.get(4).copied().unwrap_or(0) % rational_max_denominator) + 1;
+            let denominator = data.get(4).copied().unwrap_or(0) % rational_max_denominator + 1;
             let numerator = i16::from(data.get(3).copied().unwrap_or(0) % 5) - 2;
             let numerator = if operator % 6 == 3 && numerator == 0 {
                 1
