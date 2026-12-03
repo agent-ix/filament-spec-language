@@ -1464,6 +1464,9 @@ pub struct ProtocolCheckRequest<'a> {
     /// The item: a safety clause over the subject's model, or the
     /// deadlock-freedom item, whose deadlocks are FR-211's.
     pub item: ModelCheckItem<'a>,
+    /// The current-state protocol constraint, when selected by the request.
+    /// A false state is retained as a boundary and never expanded (FR-225-AC-4).
+    pub constraint: Option<&'a str>,
     /// The search horizon `k`; `None` sets none.
     pub max_depth: Option<usize>,
     /// Opt-in inexact identity for protocol state searches (FR-126-AC-33).
@@ -1547,48 +1550,23 @@ pub fn protocol_certificate_request<'a>(
 /// [`ModelCheckRefusal`] as [`check_model`] returns it,
 /// and [`ModelCheckRefusal::Protocol`] when the protocol system does not
 /// build.
+#[implements("FR-225-AC-4")]
 pub fn check_protocol(
     request: ProtocolCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    check_protocol_constrained(request, None, cancel)
-}
-
-/// [`check_protocol`] under the state constraint `constraint` (FR-158, FSL
-/// FR-225-AC-4): a state where the constraint is false is stored and read but
-/// never expanded, and a run that reached one settles `ConstraintReached`
-/// before any memory bound it also reached, for a liveness clause as for a
-/// safety item.
-///
-/// # Errors
-///
-/// As [`check_protocol`], and [`ModelCheckRefusal::UnknownConstraint`] when the
-/// package declares no `at current` state clause named `constraint`.
-#[implements("FR-225-AC-4")]
-pub fn check_protocol_constrained(
-    request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
-    cancel: &Cancel,
-) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let retained = published_budget(&request.subject.model, cancel);
-    check_protocol_retaining(
-        request,
-        constraint,
-        &Reductions::default(),
-        cancel,
-        &retained,
-    )
+    check_protocol_retaining(request, &Reductions::default(), cancel, &retained)
 }
 
-/// [`check_protocol_constrained`] storing its states on the item's allowance
+/// [`check_protocol`] storing its states on the item's allowance
 /// `retained`.
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-33")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
     reductions: &Reductions,
     cancel: &Cancel,
     retained: &Budget,
@@ -1610,6 +1588,7 @@ pub(crate) fn check_protocol_retaining(
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
+            let constraint = request.constraint;
             return check_protocol_liveness(request, constraint, cancel, retained);
         }
     }
@@ -1733,7 +1712,7 @@ pub(crate) fn check_protocol_retaining(
         retained,
         max_automaton_states,
         instance_bound,
-        constraint,
+        constraint: request.constraint,
     };
     let memory = SubjectMemory::of(
         &subject.memory,
@@ -2071,7 +2050,7 @@ impl ProtocolRun<'_> {
     /// The run over `system`, under the memory bound `bound` when its memory
     /// model has one (ADR-025 MB-3, MB-4), and the state constraint when the
     /// request names one.
-    #[implements("FR-159-AC-2", "FR-159-AC-3")]
+    #[implements("FR-159-AC-2", "FR-159-AC-3", "FR-225-AC-4")]
     fn decide<M>(
         &self,
         system: &ProtocolSystem<'_, M>,
@@ -3758,7 +3737,7 @@ where
     /// An unreduced run's outcome: explore, then settle what it found. Under
     /// the trivial group the path to a violation is already concrete, so no
     /// expansion runs that could stop.
-    #[implements("FR-126-AC-33", "FR-126-AC-34")]
+    #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-225-AC-4")]
     fn decide(
         &mut self,
         instances: &[Instance],

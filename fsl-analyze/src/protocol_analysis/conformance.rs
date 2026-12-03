@@ -1495,6 +1495,7 @@ fn every_behavior_result(
         subject,
         temporal_clock_selections: &[],
         item,
+        constraint: None,
         max_depth: form.max_depth,
         max_store_buffer: form.max_store_buffer,
         max_messages: form.max_messages,
