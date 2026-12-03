@@ -275,13 +275,18 @@ pub enum ObjectReferenceError {
 /// compiles under.
 ///
 /// ```
-/// use std::collections::BTreeMap;
 /// use fsl_replay::{object_reference_witness, DeclarationKey, ObjectReferenceError, ModelNormalizationLimits};
 ///
 /// let limits = ModelNormalizationLimits::default();
 /// let node = DeclarationKey { package: "test/graph".to_owned(), node: "ix://test/graph/Node".to_owned() };
 /// // No model is selected, so no model declares `Node`.
-/// let refusal = object_reference_witness(&[], &BTreeMap::new(), limits, &node, "a");
+/// let refusal = object_reference_witness(
+///     &[],
+///     &fsl_semantics::model::intake::PackageInput::new(),
+///     limits,
+///     &node,
+///     "a",
+/// );
 /// assert!(matches!(refusal, Err(ObjectReferenceError::UndeclaredType(_))));
 /// ```
 ///
