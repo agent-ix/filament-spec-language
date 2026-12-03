@@ -1118,7 +1118,8 @@ fn fork_point(
     "FSpec-FR-725-AC-16",
     "FSpec-FR-725-AC-18",
     "FR-204-AC-20",
-    "FSpec-FR-725-AC-20"
+    "FSpec-FR-725-AC-20",
+    "FR-204-AC-45"
 )]
 fn ordered_trees_with(
     cell: LawCell,
@@ -1617,7 +1618,8 @@ fn symbolic_choices<'a, Post: std::borrow::Borrow<GuardedStep>>(
     "FR-204-AC-20",
     "FR-921-AC-33",
     "FSpec-FR-725-AC-18",
-    "FSpec-FR-725-AC-20"
+    "FSpec-FR-725-AC-20",
+    "FR-204-AC-45"
 )]
 fn symbolic_node(
     cell: LawCell,

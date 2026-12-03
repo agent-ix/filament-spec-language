@@ -1446,6 +1446,7 @@ impl LawCell {
     /// Derive the existing fixed Ready coordinates once for a causal episode.
     /// Reuse is confined to this cell lineage's immutable source mapping,
     /// original physical Ready clocks and scale, never a later post frame.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]
     pub(super) fn ready_projection(
         &self,
         ready: &ClockValuation,
@@ -1540,6 +1541,7 @@ impl LawCell {
 
     /// Check a current strict relation against its own episode's fixed Ready
     /// coordinates. All relation-specific bounds are read again for each cell.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]
     pub(super) fn contains_ready_with_projection(
         &self,
         fixed: &[(usize, Rational)],
@@ -1552,6 +1554,7 @@ impl LawCell {
         self.contains_projection_bounds(fixed, budget)
     }
 
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]
     fn contains_projection_bounds(
         &self,
         fixed: &[(usize, Rational)],
