@@ -67,6 +67,7 @@ fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentEr
         .map_err(|_| admission.refusal(ModelKeyError::Denied))
 }
 
+#[implements("FR-204-AC-45")]
 fn scalar_buffer<T>(
     count: usize,
     candidate: &mut CandidateBudget<'_>,
@@ -76,6 +77,7 @@ fn scalar_buffer<T>(
     Ok(values)
 }
 
+#[implements("FR-204-AC-45")]
 fn scalar_work(
     count: usize,
     candidate: &mut CandidateBudget<'_>,
@@ -83,6 +85,7 @@ fn scalar_work(
     kernel::source_collection_work(&mut candidate.admission(), Some(count))
 }
 
+#[implements("FR-204-AC-45")]
 fn reserve_scalar_append<T>(
     values: &mut Vec<T>,
     candidate: &mut CandidateBudget<'_>,
@@ -90,6 +93,7 @@ fn reserve_scalar_append<T>(
     kernel::reserve_source_capacity(&mut candidate.admission(), values, 1)
 }
 
+#[implements("FR-204-AC-45")]
 fn filled_mask(
     count: usize,
     value: bool,
@@ -101,6 +105,7 @@ fn filled_mask(
     Ok(values)
 }
 
+#[implements("FR-204-AC-45")]
 fn phase_mask(
     source: &kernel::Source,
     candidate: &mut CandidateBudget<'_>,
@@ -113,6 +118,7 @@ fn phase_mask(
     Ok(values)
 }
 
+#[implements("FR-204-AC-45")]
 fn accepting_indices(
     components: &[Vec<usize>],
     mask: &[bool],
@@ -229,6 +235,7 @@ fn predecessors(
     "FSpec-FR-725-AC-15",
     "FSpec-FR-421-AC-19"
 )]
+#[implements("FR-204-AC-45")]
 fn reset(
     system: &ModelSystem<'_>,
     part: &ConditionalPart,

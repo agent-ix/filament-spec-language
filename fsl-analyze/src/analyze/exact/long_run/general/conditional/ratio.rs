@@ -8,6 +8,7 @@ use fsl_replay::{
 };
 
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
+#[implements("FR-204-AC-45")]
 fn denominator(
     part: &mut ConditionalPart,
     identity: fsl_package::ObligationIdentity,
@@ -124,6 +125,7 @@ fn denominator(
 )]
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FSpec-FR-725-AC-15")]
 #[implements("FSpec-FR-421-AC-19")]
+#[implements("FR-204-AC-45")]
 pub(super) fn prepare(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
