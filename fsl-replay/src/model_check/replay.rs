@@ -795,18 +795,88 @@ pub enum ModelTraceSettlement {
 /// warning-severity diagnostic, [`Self::CODE`], on the item's terminal
 /// record, outside the counterexample, its replay identity and the
 /// obligation identity, and it changes no verdict.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StrongFairnessHint {
     /// The suggested constraint: kind `Strong`, the operation and the
     /// granularity.
+    #[serde(
+        rename = "constraint",
+        serialize_with = "write_hint_constraint",
+        deserialize_with = "read_hint_constraint"
+    )]
     pub suggested: FairnessConstraint,
     /// For a `Each` hint, the transition identity that is enabled in the
     /// loop and never taken.
+    #[serde(
+        serialize_with = "write_hint_identity",
+        deserialize_with = "read_hint_identity"
+    )]
     pub identity: Option<ModelTransition>,
     /// The first loop position (zero-based from the loop's entry, so the
     /// loop's first state is 0 whatever the stem's length) at which the
     /// operation, or for `Each` the identity, is enabled.
+    #[serde(
+        rename = "position",
+        serialize_with = "write_hint_position",
+        deserialize_with = "read_hint_position"
+    )]
     pub first_enabled_position: u64,
+}
+
+fn write_hint_constraint<S: serde::Serializer>(
+    constraint: &FairnessConstraint,
+    writer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::Serialize;
+    crate::spine::fairness_wire(constraint)
+        .map_err(serde::ser::Error::custom)?
+        .serialize(writer)
+}
+
+fn read_hint_constraint<'de, D: serde::Deserializer<'de>>(
+    reader: D,
+) -> Result<FairnessConstraint, D::Error> {
+    use serde::Deserialize;
+    let constraint = crate::spine::FairnessRead::deserialize(reader)?.typed();
+    if constraint.kind() != FairnessKind::Strong {
+        return Err(serde::de::Error::custom(
+            "a strong-fairness warning requires a strong constraint",
+        ));
+    }
+    Ok(constraint)
+}
+
+fn write_hint_identity<S: serde::Serializer>(
+    identity: &Option<ModelTransition>,
+    writer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::Serialize;
+    identity
+        .as_ref()
+        .map(crate::shared_wire::TransitionIdentity::borrowed)
+        .serialize(writer)
+}
+
+fn read_hint_identity<'de, D: serde::Deserializer<'de>>(
+    reader: D,
+) -> Result<Option<ModelTransition>, D::Error> {
+    use serde::Deserialize;
+    Option::<crate::shared_wire::TransitionIdentity<'static>>::deserialize(reader)
+        .map(|identity| identity.map(crate::shared_wire::TransitionIdentity::into_model))
+}
+
+fn write_hint_position<S: serde::Serializer>(position: &u64, writer: S) -> Result<S::Ok, S::Error> {
+    use serde::Serialize;
+    crate::outcome::accounting::AccountingCount::new(*position)
+        .map_err(serde::ser::Error::custom)?
+        .serialize(writer)
+}
+
+fn read_hint_position<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<u64, D::Error> {
+    use serde::Deserialize;
+    crate::outcome::accounting::AccountingCount::deserialize(reader)
+        .map(crate::outcome::accounting::AccountingCount::get)
 }
 
 impl StrongFairnessHint {

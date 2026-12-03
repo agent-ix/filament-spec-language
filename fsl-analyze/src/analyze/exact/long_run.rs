@@ -27,26 +27,30 @@ pub(super) use general::run_in_scope as run_delay_general_in_scope;
 #[implements("FR-199-AC-4")]
 #[implements("FR-199-AC-5")]
 #[implements("FR-199-AC-6")]
+#[implements("FR-286-AC-31")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let work = filament_exact::WorkScope::new(request.subject.simulation.meter);
-    run_in_scope(request, cancel, tamper, tamper_witness, work)
+    run_in_scope(request, cancel, tamper, tamper_witness, work, accounting)
 }
 
 /// Preserve the item's consumed work when a source scan discovers an
 /// undefined read that needs the existing concrete-path replay owner.
 #[implements("FR-203-AC-29", "FR-203-AC-33", "FR-203-AC-25")]
 #[implements("FR-940-AC-39")]
+#[implements("FR-286-AC-31")]
 pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: filament_exact::WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
@@ -116,7 +120,11 @@ pub(super) fn run_in_scope(
     let timed_subject =
         fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).is_ok();
     if delay_weight || (every && weight.is_some() && timed_subject) {
-        return match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
+        return match build_retaining_monitor_in_scope(
+            accounting::product(accounting, request),
+            work.clone(),
+            cancel,
+        ) {
             Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(
                 simulation.clone(),
                 claim,
@@ -127,6 +135,7 @@ pub(super) fn run_in_scope(
                 subject,
                 tamper_witness,
                 &work,
+                accounting,
             ),
             Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
             // A timed walk that reaches no undefined read is refused as the
@@ -137,13 +146,17 @@ pub(super) fn run_in_scope(
             Err(error) => build_refusal(error, subject),
         };
     }
-    let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
+    let mut candidate = CandidateBudget::new(
+        accounting::candidate(accounting, document_limits),
+        &work,
+        cancel,
+    );
     let product = {
         let identity = candidate.identity;
         let mut admission = candidate.admission();
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
         match build_retaining_monitor_with_budget_in_scope(
-            request,
+            accounting::product(accounting, request),
             identity,
             &mut admission,
             work.clone(),
@@ -163,6 +176,7 @@ pub(super) fn run_in_scope(
                     subject,
                     tamper_witness,
                     &work,
+                    accounting,
                 );
             }
             Err(BudgetedProductError::Product(error)) => return build_refusal(error, subject),
@@ -178,7 +192,11 @@ pub(super) fn run_in_scope(
                     claim,
                     limits,
                 };
-                match build_retaining_monitor_in_scope(undefined_request, work.clone(), cancel) {
+                match build_retaining_monitor_in_scope(
+                    accounting::product(accounting, undefined_request),
+                    work.clone(),
+                    cancel,
+                ) {
                     Ok((ProbBuild::Undefined(path), monitor)) => {
                         return undefined::run(
                             simulation.clone(),
@@ -190,6 +208,7 @@ pub(super) fn run_in_scope(
                             subject,
                             tamper_witness,
                             &work,
+                            accounting,
                         );
                     }
                     Ok((ProbBuild::Partial { .. }, _)) => {
@@ -261,13 +280,14 @@ pub(super) fn run_in_scope(
             },
             &mut candidate,
             tamper_witness,
+            accounting,
         );
     }
     let solution = match decide_long_run_workload(
         &product,
         &predicate,
         weight.map(|name| name.as_str()),
-        &limits,
+        accounting::solver(accounting, &limits),
         cancel,
     ) {
         Ok(solution) => solution,
@@ -378,7 +398,7 @@ pub(super) fn run_in_scope(
                 &item,
                 certificate.values,
                 components,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 Some(&work),
             )
@@ -396,7 +416,7 @@ pub(super) fn run_in_scope(
                 &item,
                 certificate.values,
                 components,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 Some(&work),
             )
@@ -433,7 +453,13 @@ pub(super) fn run_in_scope(
             tamper(&mut witness);
         }
         return finish_replay(
-            checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
+            checker.replay_witness_with_work_scope(
+                &item,
+                &witness,
+                accounting::replay(accounting, &limits),
+                cancel,
+                Some(&work),
+            ),
             claim,
             &system,
             ReplayWitness {
@@ -460,12 +486,16 @@ pub(super) fn run_in_scope(
             &item,
             certificate.values.clone(),
             components,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             Some(&work),
         )
         .and_then(|document| {
-            write_weighted_long_run_probability_certificate(&document, document_limits, cancel)
+            write_weighted_long_run_probability_certificate(
+                &document,
+                accounting::document(accounting, document_limits),
+                cancel,
+            )
         })
     } else {
         long_run_document(
@@ -474,12 +504,16 @@ pub(super) fn run_in_scope(
             &item,
             certificate.values.clone(),
             components,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             Some(&work),
         )
         .and_then(|document| {
-            write_long_run_probability_certificate(&document, document_limits, cancel)
+            write_long_run_probability_certificate(
+                &document,
+                accounting::document(accounting, document_limits),
+                cancel,
+            )
         })
     };
     let checked = bytes.and_then(|bytes| {
@@ -488,7 +522,7 @@ pub(super) fn run_in_scope(
             &item,
             &bytes,
             fsl_replay::CertificateRole::Claim,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             &work,
         )
@@ -528,10 +562,12 @@ struct EveryScheduler<'a> {
 /// induces and settled only after FR-202 replay reproduces it (FR-412-AC-27).
 #[implements("FR-199-AC-6")]
 #[implements("FR-203-AC-29")]
+#[implements("FR-286-AC-31")]
 fn every_scheduler(
     request: EveryScheduler<'_>,
     candidate: &mut CandidateBudget<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
         decide_fair_long_run_mdp_with_meter, deterministic_policy_is_fair, induced_chain,
@@ -686,12 +722,16 @@ fn every_scheduler(
                 item,
                 certificate.values.clone(),
                 components,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 Some(candidate.work_scope()),
             )
             .and_then(|document| {
-                write_weighted_long_run_probability_certificate(&document, document_limits, cancel)
+                write_weighted_long_run_probability_certificate(
+                    &document,
+                    accounting::document(accounting, document_limits),
+                    cancel,
+                )
             })
         } else {
             long_run_document(
@@ -700,12 +740,16 @@ fn every_scheduler(
                 item,
                 certificate.values.clone(),
                 components,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 Some(candidate.work_scope()),
             )
             .and_then(|document| {
-                write_long_run_probability_certificate(&document, document_limits, cancel)
+                write_long_run_probability_certificate(
+                    &document,
+                    accounting::document(accounting, document_limits),
+                    cancel,
+                )
             })
         };
         let checked = bytes.and_then(|bytes| {
@@ -714,7 +758,7 @@ fn every_scheduler(
                 item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 candidate.work_scope(),
             )
@@ -749,6 +793,7 @@ fn every_scheduler(
                 subject,
                 candidate,
                 tamper_witness,
+                accounting,
             );
         }
         // A deterministic witness counts only when its induced chain is fair;
@@ -889,7 +934,7 @@ fn every_scheduler(
             item,
             rows,
             components,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             Some(candidate.work_scope()),
         )
@@ -907,7 +952,7 @@ fn every_scheduler(
             item,
             rows,
             components,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             Some(candidate.work_scope()),
         )
@@ -950,7 +995,7 @@ fn every_scheduler(
     let replayed = checker.replay_witness_with_work_scope(
         item,
         &witness,
-        limits,
+        accounting::replay(accounting, limits),
         cancel,
         Some(candidate.work_scope()),
     );
@@ -969,6 +1014,7 @@ fn every_scheduler(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-286-AC-31")]
 fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -984,6 +1030,7 @@ fn fair_randomized_refutation(
     subject: SubjectLimits<'_>,
     budget: &mut CandidateBudget<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
         decide_long_run_workload, induced_fair_randomized_chain, policy_action, ActionChoice,
@@ -1018,12 +1065,16 @@ fn fair_randomized_refutation(
         item,
         certificate.values,
         components,
-        document_limits,
+        accounting::document(accounting, document_limits),
         cancel,
         Some(budget.work_scope()),
     )
     .and_then(|document| {
-        write_long_run_probability_certificate(&document, document_limits, cancel)
+        write_long_run_probability_certificate(
+            &document,
+            accounting::document(accounting, document_limits),
+            cancel,
+        )
     });
     let bytes = match bytes {
         Ok(bytes) => bytes,
@@ -1155,7 +1206,7 @@ fn fair_randomized_refutation(
         checker.replay_witness_with_work_scope(
             item,
             &witness,
-            limits,
+            accounting::replay(accounting, limits),
             cancel,
             Some(budget.work_scope()),
         ),

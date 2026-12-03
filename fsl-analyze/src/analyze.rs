@@ -32,6 +32,7 @@
 //! A cancelled [`Cancel`] settles every item that would run `incomplete`,
 //! with the cancellation cause kept.
 
+mod accounting;
 mod clause_item;
 mod derived_item;
 mod digital_item;
@@ -1588,6 +1589,11 @@ impl std::fmt::Debug for DocumentGraphs {
 pub struct ItemDetail {
     /// The item's request index.
     pub request_index: RequestIndex,
+    /// The actual non-diagnostic accounting captured before route settlement.
+    pub accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
     /// The admitted recording identity, retained even if correspondence declines.
     pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
     /// The states, transitions and automaton states an explicit-state
@@ -1641,6 +1647,7 @@ impl ItemDetail {
         let protocol = record.protocol_check.as_deref();
         Self {
             request_index: record.request_index,
+            accounting: record.accounting.clone(),
             recording_identity: record.recording_identity.clone(),
             exploration: model
                 .and_then(|model| model.exploration)
@@ -2660,6 +2667,16 @@ pub struct Disposed {
 /// What an engine reports for one item. Only the crate's item adapters
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
+    /// Actual route parameters captured before their original report is consumed.
+    Accounted {
+        original: Box<EngineReport>,
+        accounting: Box<
+            Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    },
     /// Provenance admitted before a recording assessment's terminal result.
     RecordingIdentity {
         original: Box<EngineReport>,
@@ -2749,6 +2766,47 @@ pub(crate) struct FiniteHyperReport {
 }
 
 impl EngineReport {
+    /// Carry the shared accounting owner through the existing settlement path.
+    pub(crate) fn with_accounting(
+        self,
+        accounting: Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
+    ) -> Self {
+        Self::Accounted {
+            original: Box::new(self),
+            accounting: Box::new(accounting),
+        }
+    }
+
+    /// Add a performed stage's parameters to the same canonical capture.
+    pub(crate) fn update_accounting(
+        self,
+        index: RequestIndex,
+        apply: impl FnOnce(
+            &mut fsl_replay::outcome::accounting::ItemAccounting,
+        ) -> Result<(), fsl_replay::outcome::accounting::AccountingError>,
+    ) -> Self {
+        let (original, mut accounting) = match self {
+            Self::Accounted {
+                original,
+                accounting,
+            } => (original, *accounting),
+            report => (
+                Box::new(report),
+                fsl_replay::outcome::accounting::ItemAccounting::new(
+                    index,
+                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                ),
+            ),
+        };
+        accounting::update(&mut accounting, apply);
+        Self::Accounted {
+            original,
+            accounting: Box::new(accounting),
+        }
+    }
     /// Retain a provisioned recording identity after its header was admitted.
     pub(crate) fn with_recording_identity(
         self,
@@ -3174,6 +3232,11 @@ fn unsupported_kind(kind: Capability) -> Diagnostic {
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord {
+    /// The actual route's accounting core, without a fabricated diagnostic stream.
+    pub accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
     /// The provisioned identity admitted before recording correspondence.
     pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
     /// Backend counterexample spelling prepared against the actual runtime.
@@ -3282,8 +3345,23 @@ pub enum Settlement {
 impl AnalyzeRecord {
     /// A record of `settlement` that holds no engine record.
     fn of(request_index: RequestIndex, settlement: Settlement) -> Self {
+        let settled_by = match &settlement {
+            Settlement::Disposed(_) => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+            }
+            Settlement::Terminal(record) if record.settled_by_disposition() => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+            }
+            Settlement::Terminal(_) => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Result
+            }
+        };
         Self {
             request_index,
+            accounting: fsl_replay::outcome::accounting::ItemAccounting::new(
+                request_index,
+                settled_by,
+            ),
             recording_identity: None,
             backend_counterexample: None,
             reference_output_error: None,
@@ -4068,10 +4146,12 @@ fn run(
             IncompleteCause::Cancelled { source },
         )));
     }
-    AnalyzeRecord {
+    let mut record = AnalyzeRecord {
         claim,
         ..settle(index, kind, engine, report)
-    }
+    };
+    accounting::finish(&mut record, engine);
+    record
 }
 
 fn terminal(record: TerminalRecord) -> Settlement {
@@ -4177,6 +4257,14 @@ fn settle(
         )
     };
     match report {
+        EngineReport::Accounted {
+            original,
+            accounting,
+        } => {
+            let mut record = settle(index, kind, engine, *original);
+            record.accounting = *accounting;
+            record
+        }
         EngineReport::RecordingIdentity { original, identity } => {
             let mut record = settle(index, kind, engine, *original);
             if !matches!(&record.settlement, Settlement::Disposed(_)) {

@@ -21,6 +21,7 @@ use ix_trace_rs::implements;
 #[implements("FR-921-AC-29")]
 #[implements("FR-1042-AC-11")]
 #[implements("FR-940-AC-39")]
+#[implements("FR-286-AC-31")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -31,6 +32,7 @@ pub(super) fn run(
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &filament_exact::WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // The checked-subject undefined entry is independent of the numerical
     // threshold and covers each supported product-predicate read.
@@ -81,7 +83,7 @@ pub(super) fn run(
     let replay = checker.replay_undefined_with_work_scope(
         &witness.path.item,
         &witness,
-        limits,
+        accounting::replay(accounting, limits),
         cancel,
         Some(work),
     );

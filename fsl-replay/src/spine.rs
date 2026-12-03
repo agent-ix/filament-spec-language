@@ -313,6 +313,7 @@ pub use refinement::{
     RefinementClass, RefusalCause, RunClassification,
 };
 mod native_result;
+pub(crate) use native_result::fairness_wire;
 mod protocol_premises;
 mod protocol_proof;
 mod protocol_structure;

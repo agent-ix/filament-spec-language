@@ -126,6 +126,28 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
         strong(&world.clauses[0], FairnessGranularity::Each)
     );
     assert_eq!(hint.first_enabled_position, 0);
+    let warning = fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone());
+    let wire = serde_json::to_value(&warning).expect("native warning projection");
+    assert_eq!(wire["code"], "fairness.strong-would-exclude");
+    assert_eq!(wire["constraint"]["operation"]["name"], "setTo");
+    assert_eq!(wire["position"], 0);
+    assert_eq!(
+        serde_json::from_value::<fsl_replay::RecordedWarning>(wire.clone())
+            .expect("strict warning read"),
+        warning
+    );
+    let mut weak = wire.clone();
+    weak["constraint"]["kind"] = serde_json::json!("weak");
+    assert!(serde_json::from_value::<fsl_replay::RecordedWarning>(weak).is_err());
+    let mut missing_identity = wire.clone();
+    missing_identity
+        .as_object_mut()
+        .expect("warning object")
+        .remove("identity");
+    assert!(serde_json::from_value::<fsl_replay::RecordedWarning>(missing_identity).is_err());
+    let mut unsafe_position = wire;
+    unsafe_position["position"] = serde_json::json!(9007199254740992_u64);
+    assert!(serde_json::from_value::<fsl_replay::RecordedWarning>(unsafe_position).is_err());
     let identity = hint.identity.as_ref().expect("an identity");
     assert!(identity.operation().contains("attemptUpdate"));
     assert!(
