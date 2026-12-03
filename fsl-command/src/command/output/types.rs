@@ -56,6 +56,15 @@ pub(super) struct Diagnostic<'a> {
     pub path: &'a str,
     pub span: LocatedSpan,
     pub upstream: Option<&'a ir::Diagnostic>,
+    /// FR-272's unbuilt feature name, carried by a located native refusal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<&'a str>,
+    /// FR-272's owning declaration for an unimplemented feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<&'a str>,
+    /// FR-272's exact selected profile for an unimplemented feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<&'a str>,
     /// FR-001: `cause` and `label`, on an `invalid_source_identity`
     /// refusal only.
     #[serde(flatten)]

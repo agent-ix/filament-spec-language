@@ -1355,7 +1355,7 @@ fn population_name(population: &DeclarationKey) -> Enc {
 
 impl<'t> Typing<'t> {
     /// No declarations: a record, tuple or enum value has no form.
-    fn none() -> Self {
+    pub(super) fn none() -> Self {
         Self {
             types: None,
             variants: &[],

@@ -149,6 +149,9 @@ fn objective(
             scale: decimal.max_scale(),
         },
         Some(ValueType::Rational(_)) => ValueForm::Rational,
+        Some(ValueType::Float(float)) => ValueForm::Float {
+            width: float.width(),
+        },
         Some(ValueType::Quantity(unit)) => quantity_value_form(package, package_name, unit)?,
         Some(ValueType::BoundedQuantity(quantity)) => {
             quantity_value_form(package, package_name, quantity.unit())?
@@ -874,8 +877,8 @@ fn source_failure(
     intake: &Intake<'_>,
 ) -> RunCause {
     let location = match &error {
-        PlanSourceError::UnsupportedObjective { location, .. }
-        | PlanSourceError::UnsupportedForm { location, .. } => location,
+        PlanSourceError::UnsupportedForm { location, .. } => location,
+        PlanSourceError::UnsupportedResultDomain { location, .. } => location,
         PlanSourceError::NotAPlan(_) | PlanSourceError::UnknownOperation(_) => {
             return method_failure(&error.to_string());
         }
@@ -910,6 +913,21 @@ fn source_failure(
     let Some(span) = source.render(&region) else {
         return broken();
     };
+    let (feature, declaration, profile) = match &error {
+        PlanSourceError::UnsupportedResultDomain {
+            declaration,
+            profile,
+            ..
+        } => (
+            Some(
+                "finite native plan result-set generation for non-enumerable result types"
+                    .to_owned(),
+            ),
+            Some(declaration.clone()),
+            Some(profile.clone()),
+        ),
+        _ => (None, None, None),
+    };
     RunCause::SynthesisUnsupported {
         diagnostic: fsl_foundation::diagnostic::error(
             source,
@@ -919,6 +937,9 @@ fn source_failure(
             span.end.byte,
             error.to_string(),
         ),
+        feature,
+        declaration,
+        profile,
     }
 }
 

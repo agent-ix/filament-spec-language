@@ -3555,6 +3555,7 @@ impl PackageDeclarations {
                 source: &self.source,
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
+                profile_selections: &self.profile_selections,
                 models: &self.models,
                 hybrid_models: &self
                     .hybrids

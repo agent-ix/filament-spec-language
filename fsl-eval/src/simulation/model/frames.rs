@@ -16,10 +16,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::node::{Connective, NodeKind};
 use filament_exact::{
     FieldValue, IeeeValue, IeeeWidth, Integer, ObjectReference, OrderingOperator, Value, ValueType,
 };
+use filament_semantic_value::declaration::EqualityOperator;
+use filament_semantic_value::location::OperationClauseKind;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_semantics::check::{CheckedOperationClause, CheckedStateClause, StatePredicate};
 use fsl_semantics::model::domain_package::OperationEffect;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, Observation, SelfKind,
@@ -55,6 +59,274 @@ use fsl_semantics::source::CollectionWrite;
 /// The most values a result domain may hold and still be put in canonical
 /// order; a larger one stops the expansion.
 const RESULT_ORDER_LIMIT: u128 = 1 << 16;
+
+#[implements("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
+fn order_result_candidates(
+    candidates: Vec<Value>,
+    typing: Typing<'_>,
+) -> Result<Vec<Value>, ExpansionStop> {
+    let mut keyed = Vec::with_capacity(candidates.len());
+    for value in candidates {
+        let bytes = quire_canonical::to_vec(&value_enc(&value, typing), text_limits())
+            .map_err(|_| stop(BROKEN))?;
+        keyed.push((bytes, value));
+    }
+    let mut incomparable = false;
+    keyed.sort_by(|(left_bytes, left), (right_bytes, right)| {
+        let value_order = match (left, right) {
+            (Value::Float(left), Value::Float(right)) => {
+                Some(left.total_order_key().cmp(&right.total_order_key()))
+            }
+            _ => filament_exact::compare_keys(left, right),
+        };
+        incomparable |= value_order.is_none();
+        value_order
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left_bytes.cmp(right_bytes))
+    });
+    if incomparable {
+        return Err(stop(BROKEN));
+    }
+    keyed.dedup_by(|left, right| left.0 == right.0);
+    if keyed.len() as u128 > RESULT_ORDER_LIMIT {
+        return Err(stop(EXHAUSTED));
+    }
+    Ok(keyed.into_iter().map(|(_, value)| value).collect())
+}
+
+#[cfg(test)]
+mod result_order_tests {
+    use super::super::encode::Typing;
+    use super::order_result_candidates;
+    use filament_exact::{IeeeValue, Value};
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-804-AC-6")]
+    #[test]
+    fn float32_and_float64_invocation_results_use_total_order() {
+        for (values, expected) in [
+            (
+                vec![
+                    Value::Float(IeeeValue::binary32(0x7fc0_0002)),
+                    Value::Float(IeeeValue::binary32(0x0000_0000)),
+                    Value::Float(IeeeValue::binary32(0x7fc0_0001)),
+                    Value::Float(IeeeValue::binary32(0x8000_0000)),
+                ],
+                vec![0x8000_0000, 0x0000_0000, 0x7fc0_0001, 0x7fc0_0002],
+            ),
+            (
+                vec![
+                    Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0002)),
+                    Value::Float(IeeeValue::binary64(0x0000_0000_0000_0000)),
+                    Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0001)),
+                    Value::Float(IeeeValue::binary64(0x8000_0000_0000_0000)),
+                ],
+                vec![
+                    0x8000_0000_0000_0000,
+                    0x0000_0000_0000_0000,
+                    0x7ff8_0000_0000_0001,
+                    0x7ff8_0000_0000_0002,
+                ],
+            ),
+        ] {
+            let ordered = order_result_candidates(values, Typing::none())
+                .expect("the finite IEEE values are comparable");
+            let bits: Vec<_> = ordered
+                .into_iter()
+                .map(|value| match value {
+                    Value::Float(value) => value.bits(),
+                    other => panic!("expected Float result, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(bits, expected);
+        }
+    }
+}
+
+/// The complete constant set proved by an operation's checked `ensures`,
+/// when a top-level conjunct restricts `result` to one or more typed
+/// literals. A returned empty vector proves that no declared result value
+/// can satisfy the finite fragment.
+#[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
+pub(super) fn finite_result_constants<'a>(
+    clauses: impl IntoIterator<Item = &'a CheckedOperationClause>,
+    result_type: &ValueType,
+) -> Option<Vec<Value>> {
+    for clause in clauses {
+        if clause.kind() != OperationClauseKind::Ensures || !clause.binds_result() {
+            continue;
+        }
+        let result_slot = clause
+            .parameters()
+            .iter()
+            .position(|(name, _)| name == "result")?;
+        let mut pending = vec![StatePredicate::body(clause)?];
+        while let Some(node) = pending.pop() {
+            if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
+                pending.push(node.at(*right));
+                pending.push(node.at(*left));
+                continue;
+            }
+            let Some(values) = result_constant_disjunction(node, result_slot) else {
+                continue;
+            };
+            return Some(
+                values
+                    .into_iter()
+                    .filter(|value| result_type.admits(value))
+                    .collect(),
+            );
+        }
+    }
+    None
+}
+
+/// The authored predicate locus of the first checked `ensures` that reads
+/// `result`, when one exists.
+pub(super) fn result_contract_locus<'a>(
+    clauses: impl IntoIterator<Item = &'a CheckedOperationClause>,
+) -> Option<filament_semantic_value::location::ExpressionLocation> {
+    for clause in clauses {
+        if clause.kind() != OperationClauseKind::Ensures || !clause.binds_result() {
+            continue;
+        }
+        let result_slot = clause
+            .parameters()
+            .iter()
+            .position(|(name, _)| name == "result")?;
+        let root = StatePredicate::body(clause)?;
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if matches!(node.kind(), NodeKind::Local(slot) if *slot == result_slot) {
+                return Some(root.location().clone());
+            }
+            pending.extend(node.children());
+        }
+    }
+    None
+}
+
+/// The finite constant set proved by an operation-bound source postcondition.
+pub(super) fn finite_state_result_constants<'a>(
+    clauses: impl IntoIterator<Item = &'a CheckedStateClause>,
+    result_type: &ValueType,
+) -> Option<Vec<Value>> {
+    for clause in clauses {
+        if clause.kind() != filament_semantic_value::temporal::StateClauseKind::Postcondition
+            || clause.operation().is_none()
+            || !clause.binds_result()
+        {
+            continue;
+        }
+        let result_slot = clause
+            .parameters()
+            .iter()
+            .position(|(name, _)| name == "result")?;
+        let root = clause.body();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
+                pending.push(node.at(*right));
+                pending.push(node.at(*left));
+                continue;
+            }
+            let Some(values) = result_constant_disjunction(node, result_slot) else {
+                continue;
+            };
+            return Some(
+                values
+                    .into_iter()
+                    .filter(|value| result_type.admits(value))
+                    .collect(),
+            );
+        }
+    }
+    None
+}
+
+/// The authored locus of an operation-bound source postcondition that reads
+/// `result`, when one exists.
+pub(super) fn state_result_contract_locus<'a>(
+    clauses: impl IntoIterator<Item = &'a CheckedStateClause>,
+) -> Option<filament_semantic_value::location::ExpressionLocation> {
+    for clause in clauses {
+        if clause.kind() != filament_semantic_value::temporal::StateClauseKind::Postcondition
+            || clause.operation().is_none()
+            || !clause.binds_result()
+        {
+            continue;
+        }
+        let result_slot = clause
+            .parameters()
+            .iter()
+            .position(|(name, _)| name == "result")?;
+        let root = clause.body();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if matches!(node.kind(), NodeKind::Local(slot) if *slot == result_slot) {
+                return Some(root.location().clone());
+            }
+            pending.extend(node.children());
+        }
+    }
+    None
+}
+
+/// A finite disjunction whose every leaf equates the result slot with a
+/// typed literal. Non-literal expressions do not establish completeness.
+fn result_constant_disjunction(
+    node: fsl_semantics::check::CheckedNode<'_>,
+    result_slot: usize,
+) -> Option<Vec<Value>> {
+    let mut pending = vec![node];
+    let mut values = Vec::new();
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            NodeKind::Connective(Connective::Or, _, left, right) => {
+                pending.push(node.at(*right));
+                pending.push(node.at(*left));
+            }
+            NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
+                let constant = if result_local(node.at(*left), result_slot) {
+                    node.at(*right)
+                } else if result_local(node.at(*right), result_slot) {
+                    node.at(*left)
+                } else {
+                    return None;
+                };
+                values.push(typed_literal(constant)?);
+            }
+            NodeKind::IeeeBitIdentical(left, right) => {
+                let constant = if result_local(node.at(*left), result_slot) {
+                    node.at(*right)
+                } else if result_local(node.at(*right), result_slot) {
+                    node.at(*left)
+                } else {
+                    return None;
+                };
+                values.push(typed_literal(constant)?);
+            }
+            _ => return None,
+        }
+    }
+    (!values.is_empty()).then_some(values)
+}
+
+fn result_local(node: fsl_semantics::check::CheckedNode<'_>, result_slot: usize) -> bool {
+    match node.kind() {
+        NodeKind::Local(slot) => *slot == result_slot,
+        NodeKind::Coerce(inner, _) => result_local(node.at(*inner), result_slot),
+        _ => false,
+    }
+}
+
+fn typed_literal(node: fsl_semantics::check::CheckedNode<'_>) -> Option<Value> {
+    match node.kind() {
+        NodeKind::Literal(value) if node.value_type().admits(&value.0) => Some(value.0.clone()),
+        NodeKind::Coerce(inner, _) => typed_literal(node.at(*inner)),
+        _ => None,
+    }
+}
 
 #[implements("FR-120-AC-29")]
 fn is_scalar_observation_field(value_type: &ValueType) -> bool {
@@ -965,8 +1237,8 @@ struct Run<'w, 's, 'a> {
     /// The argument vector's reference-valued arguments, by parameter name:
     /// the only arguments the frame decision reads.
     references: References,
-    /// Canonical result order for the current post-state object universe.
-    result_order_cache: RefCell<Option<(Vec<ObjectReference>, Vec<u128>)>>,
+    /// Canonical result values for the current post-state object universe.
+    result_order_cache: RefCell<Option<(Vec<ObjectReference>, Vec<Value>)>>,
     /// What the frame decision found for the application's argument
     /// vectors.
     frames: &'w ArgumentFrames,
@@ -2067,54 +2339,58 @@ impl Run<'_, '_, '_> {
         })
     }
 
-    /// The result domain over the post-state and its values' positions in
-    /// ascending order of their typed canonical bytes; `None` for an
-    /// operation with no result. Only the order is held, never the values:
-    /// each pair is read lazily and counted when it is evaluated.
+    /// The complete result set over the post-state, in typed value order;
+    /// `None` for an operation with no result. Values are retained only after
+    /// the finite set has been generated, coalesced and ordered.
     ///
     /// A result domain with more than [`RESULT_ORDER_LIMIT`] values cannot be
     /// ordered and stops the expansion.
     fn result_order(
         &self,
         post_references: &[ObjectReference],
-    ) -> Result<Option<(Domain, Vec<u128>)>, ExpansionStop> {
+    ) -> Result<Option<Vec<Value>>, ExpansionStop> {
         let Some(result_type) = self.application.declaration.result() else {
             return Ok(None);
         };
-        let domain = self
-            .walk
-            .value_domain(result_type, post_references)
-            .ok_or_else(|| stop(BROKEN))?;
-        if domain.len() > RESULT_ORDER_LIMIT {
-            return Err(stop(EXHAUSTED));
-        }
         let known = self
             .result_order_cache
             .borrow()
             .as_ref()
             .filter(|(references, _)| references == post_references)
             .map(|(_, order)| order.clone());
-        let order = match known {
-            Some(order) => order,
+        let values = match known {
+            Some(values) => values,
             None => {
-                let mut keyed = Vec::new();
-                for index in 0..domain.len() {
-                    let value = domain.nth(index).ok_or_else(|| stop(BROKEN))?;
-                    let bytes = quire_canonical::to_vec(
-                        &value_enc(&value, self.walk.system.typing()),
-                        text_limits(),
-                    )
-                    .map_err(|_| stop(BROKEN))?;
-                    keyed.push((bytes, index));
-                }
-                keyed.sort();
-                let order: Vec<u128> = keyed.into_iter().map(|(_, index)| index).collect();
+                let candidates = match self.walk.value_domain(result_type, post_references) {
+                    Some(domain) => {
+                        if domain.len() > RESULT_ORDER_LIMIT {
+                            return Err(stop(EXHAUSTED));
+                        }
+                        (0..domain.len())
+                            .map(|index| domain.nth(index).ok_or_else(|| stop(BROKEN)))
+                            .collect::<Result<Vec<_>, _>>()?
+                    }
+                    None => self
+                        .walk
+                        .system
+                        .source_package()
+                        .and_then(|package| {
+                            self.walk.system.finite_native_result_values(
+                                package,
+                                &self.application.declaring,
+                                &self.application.name,
+                                result_type,
+                            )
+                        })
+                        .ok_or_else(|| stop(BROKEN))?,
+                };
+                let values = order_result_candidates(candidates, self.walk.system.typing())?;
                 *self.result_order_cache.borrow_mut() =
-                    Some((post_references.to_vec(), order.clone()));
-                order
+                    Some((post_references.to_vec(), values.clone()));
+                values
             }
         };
-        Ok(Some((domain, order)))
+        Ok(Some(values))
     }
 
     /// The conjunction of this application's postconditions over `candidate`
@@ -2414,37 +2690,29 @@ impl Run<'_, '_, '_> {
             self.application
                 .declaration
                 .result()
-                .map(|result_type| {
-                    self.walk
-                        .value_domain(result_type, post_references)
-                        .ok_or_else(|| stop(BROKEN))
-                })
-                .transpose()?
+                .and_then(|result_type| self.walk.value_domain(result_type, post_references))
         } else {
             None
         };
-        let ordered = if self.walk.candidate_visitor.is_some() {
-            None
-        } else {
+        let ordered = if plain.is_none() {
             self.result_order(post_references)?
+        } else {
+            None
         };
         let count = plain
             .as_ref()
             .map(Domain::len)
-            .or_else(|| ordered.as_ref().map(|(_, order)| order.len() as u128))
+            .or_else(|| ordered.as_ref().map(|values| values.len() as u128))
             .unwrap_or(1);
         let mut evidence: Option<Evidence> = None;
         let mut independent_verdict: Option<Conjunction> = None;
         for pick in 0..count {
             let result = match (&plain, &ordered) {
                 (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
-                (None, Some((domain, order))) => Some(
-                    domain
-                        .nth(
-                            *order
-                                .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
-                                .ok_or_else(|| stop(BROKEN))?,
-                        )
+                (None, Some(values)) => Some(
+                    values
+                        .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
+                        .cloned()
                         .ok_or_else(|| stop(BROKEN))?,
                 ),
                 (None, None) => None,

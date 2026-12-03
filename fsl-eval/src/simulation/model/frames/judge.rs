@@ -422,10 +422,7 @@ impl Run<'_, '_, '_> {
             Some(bound) => vec![Some(bound.clone())],
             None => match self.result_order(&post_references)? {
                 None => vec![None],
-                Some((domain, order)) => order
-                    .into_iter()
-                    .map(|index| domain.nth(index).map(Some).ok_or_else(|| stop(BROKEN)))
-                    .collect::<Result<_, _>>()?,
+                Some(values) => values.into_iter().map(Some).collect(),
             },
         };
         let mut evidence = None;

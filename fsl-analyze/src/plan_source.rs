@@ -42,40 +42,13 @@ use num_integer::Integer as _;
 use num_traits::One;
 
 use crate::plan_search::{
-    Direction, MonitorStep, ObjectiveKind, PlanRules, PlanStep, PlanView, RuleStop, StepTotal,
+    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanRules, PlanStep, PlanView,
+    RuleStop, StepTotal,
 };
-
-/// A numeric objective family whose planning ordering and certificate
-/// implementation is not available in this source adapter.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UnsupportedObjectiveFamily {
-    /// IEEE floating-point objectives, including NaNs.
-    Float,
-    /// Unit-bearing quantity objectives.
-    Quantity,
-}
-
-impl std::fmt::Display for UnsupportedObjectiveFamily {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Float => "Float",
-            Self::Quantity => "Quantity",
-        })
-    }
-}
 
 /// Why a checked synthesis cannot be judged as a plan.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PlanSourceError {
-    /// The expression is well typed, but its numeric ordering and
-    /// certificate family is not implemented by the source planner.
-    #[error("plan objectives of numeric family {family} are not yet implemented")]
-    UnsupportedObjective {
-        /// The unsupported numeric family.
-        family: UnsupportedObjectiveFamily,
-        /// The checked objective expression's exact source location.
-        location: filament_semantic_value::location::ExpressionLocation,
-    },
     /// An admitted source form whose plan adapter is not implemented yet.
     #[error("source planning of {form} is not yet implemented")]
     UnsupportedForm {
@@ -83,6 +56,20 @@ pub enum PlanSourceError {
         form: String,
         /// The authored expression that selects it.
         location: filament_semantic_value::location::ExpressionLocation,
+    },
+    /// A result type has no declared finite domain and its checked operation
+    /// contract does not prove a finite candidate set.
+    #[error("native operation `{operation}` has no complete finite result domain")]
+    UnsupportedResultDomain {
+        /// The operation whose declared result cannot be enumerated.
+        operation: String,
+        /// The result-bearing contract predicate, or the nearest available
+        /// source locus when the model result declaration has no source map.
+        location: filament_semantic_value::location::ExpressionLocation,
+        /// The selected plan declaration that owns the refusal.
+        declaration: String,
+        /// The exact selected profile identity.
+        profile: String,
     },
     /// The declaration's grammar is not a model object type.
     #[error("the synthesis `{0}` is not a plan synthesis")]
@@ -162,6 +149,9 @@ pub struct SourcePlan<'a> {
     /// non-reference `over` binding, not an empty object policy.
     policy_instances: Option<Vec<Option<std::sync::Arc<[ModelInstance]>>>>,
     trace_ids: BTreeMap<(usize, Vec<Vec<u8>>), usize>,
+    /// Whether the last objective read produced a NaN, kept separate from an
+    /// ordinary undefined objective for FR-802 result accounting.
+    last_objective_nan: bool,
     fault: Option<String>,
 }
 
@@ -210,18 +200,6 @@ impl<'a> SourcePlan<'a> {
         let plan = synthesis
             .plan()
             .ok_or_else(|| PlanSourceError::NotAPlan(synthesis.name().to_owned()))?;
-        if let Some(body) = synthesis.objective() {
-            let family = match body.root().value_type() {
-                ValueType::Float(_) => Some(UnsupportedObjectiveFamily::Float),
-                _ => None,
-            };
-            if let Some(family) = family {
-                return Err(PlanSourceError::UnsupportedObjective {
-                    family,
-                    location: body.root().location().clone(),
-                });
-            }
-        }
         let positive_length =
             !matches!(synthesis.domain(), ValueType::Int(domain) if domain.upper().is_zero());
         let positive_policies = policies
@@ -259,17 +237,29 @@ impl<'a> SourcePlan<'a> {
                 .find(|declaration| declaration.name() == operation.name)
                 .ok_or_else(|| PlanSourceError::UnknownOperation(operation.name.clone()))?;
             if let Some(result) = declaration.result() {
-                if matches!(
+                if !system.has_complete_native_result_domain(
+                    package,
+                    &operation.declaring,
+                    &operation.name,
                     result,
-                    ValueType::Float(_) | ValueType::Rational(_) | ValueType::Decimal(_)
-                ) && !system.has_native_result_domain(result)
-                {
-                    return Err(PlanSourceError::UnsupportedForm {
-                        form: format!(
-                            "operation `{}` result type {result:?} (native result domain is not enumerable)",
-                            operation.name
-                        ),
-                        location: synthesis.satisfies().root().location().clone(),
+                ) {
+                    let profile = synthesis
+                        .profile_identity()
+                        .ok_or_else(|| {
+                            PlanSourceError::UnknownOperation("synthesis profile".to_owned())
+                        })?
+                        .to_owned();
+                    return Err(PlanSourceError::UnsupportedResultDomain {
+                        operation: operation.name.clone(),
+                        location: system
+                            .native_result_contract_locus(
+                                package,
+                                &operation.declaring,
+                                &operation.name,
+                            )
+                            .unwrap_or_else(|| synthesis.satisfies().root().location().clone()),
+                        declaration: synthesis.name().to_owned(),
+                        profile,
                     });
                 }
             }
@@ -422,6 +412,7 @@ impl<'a> SourcePlan<'a> {
             policy_cache: Vec::new(),
             policy_instances: None,
             trace_ids: BTreeMap::new(),
+            last_objective_nan: false,
             fault: None,
         })
     }
@@ -1308,6 +1299,9 @@ impl<'a> SourcePlan<'a> {
             Value::Rational(value) => Some(value.clone()),
             Value::Decimal(value) => Some(value.representation().to_rational()),
             Value::Quantity(value) => Some(value.magnitude().clone()),
+            Value::Float(value) if !value.is_nan() => Some(Rational::from_integer(Integer::from(
+                value.total_order_key(),
+            ))),
             _ => None,
         }
     }
@@ -2016,9 +2010,15 @@ impl PlanRules for SourcePlan<'_> {
         self.objective(plan)
     }
 
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements(
+        "FSpec-FR-802-AC-5",
+        "FSpec-FR-808-AC-1",
+        "FSpec-FR-808-AC-2",
+        "FSpec-FR-808-AC-3"
+    )]
     fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
         self.poll_cancellation()?;
+        self.last_objective_nan = false;
         let Some(body) = self.synthesis.objective() else {
             return Ok(self.elapsed(plan).or_else(|| {
                 Some(Rational::from_integer(Integer::from(
@@ -2036,8 +2036,24 @@ impl PlanRules for SourcePlan<'_> {
             return Ok(None);
         };
         Ok(match self.evaluate(body, value)? {
+            Evaluated::Value(Value::Float(value)) if value.is_nan() => {
+                self.last_objective_nan = true;
+                None
+            }
             Evaluated::Value(value) => Self::exact(&value),
             Evaluated::Undefined => None,
+        })
+    }
+
+    #[implements("FSpec-FR-802-AC-5")]
+    fn objective_evaluation(
+        &mut self,
+        plan: &PlanView<'_>,
+    ) -> Result<crate::plan_search::ObjectiveEvaluation, RuleStop> {
+        Ok(match self.objective(plan)? {
+            Some(value) => ObjectiveEvaluation::Value(value),
+            None if self.last_objective_nan => ObjectiveEvaluation::NaN,
+            None => ObjectiveEvaluation::Undefined,
         })
     }
 

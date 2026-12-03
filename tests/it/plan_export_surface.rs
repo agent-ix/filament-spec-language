@@ -3437,58 +3437,117 @@ fn policy_accounting_exhaustion_is_an_incomplete_run() {
     );
 }
 
-/// A typed numeric family awaiting its planning ordering/certificate
-/// implementation refuses before a low search budget can produce a verdict.
+/// A finite one-object planning fixture for objective expressions over the
+/// final state.
+fn single_version_plan(directory: &Path) {
+    crate::support::plan_model::write(directory);
+    let path = directory.join("planning-initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let population = snapshot["populations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["population"] == "ix://example/config-version/config_history")
+        .expect("config_history population");
+    let objects = population["objects"].as_array_mut().unwrap();
+    let mut root = objects
+        .iter()
+        .find(|object| object["key"] == "root")
+        .expect("root object")
+        .clone();
+    root["fields"]["versionNumber"] = json!({"integer":"0"});
+    *objects = vec![root];
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+}
+
+/// General float objectives exclude NaNs and undefined conversions, then use
+/// the profile's IEEE totalOrder so negative zero ranks before positive zero.
 #[test]
-#[trace("FR-1013", "FR-1036-AC-2")]
-fn unsupported_numeric_objectives_refuse_before_plan_search() {
-    for (family, declarations, expression) in [
-        (
-            "Float",
-            "function Cost using n(): Float32[nearest-even] pure { float32(bits:0x3f800000) }\n",
-            "Cost()",
-        ),
-        (
-            "Float",
-            "function Cost using n(): Float32[nearest-even] pure { float32(bits:0x7fc00001) }\n",
-            "Cost()",
-        ),
-        (
-            "Quantity",
-            "dimension Time;\nunit s : Time = rational(1, 1);\nfunction Cost using n(): Quantity<s> pure { 1 s }\n",
-            "Cost()",
-        ),
-    ] {
-        let header = PLAN_HEADER.replace(
-            "model Config",
-            "profile n = \"filament.value.complete/v1\";\nmodel Config",
-        );
-        let unit = format!(
-            "{header}{declarations}type Lengths = Int[0,3];\n\
-            synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
-            minimize {expression} satisfies {{ true }};\n"
-        );
-        let (exit, value) = plan(&unit, json!({"limits": {"max_work": 1}}));
-        assert_eq!(exit, 21, "{value}");
-        assert_eq!(value["code"], "unsupported_construct", "{value}");
-        assert_eq!(value["cause"], "not-yet-implemented", "{value}");
-        names(&value, family);
-        assert_eq!(value["details"]["path"], "unit.native", "{value}");
-        assert_eq!(
-            value["details"]["span"]["start"]["byte"],
-            unit.rfind(expression).unwrap(),
-            "{value}"
-        );
-        assert_eq!(
-            value["details"]["span"]["end"]["byte"],
-            unit.rfind(expression).unwrap() + expression.len(),
-            "{value}"
-        );
-        assert!(
-            value.get("synthesis").is_none(),
-            "no truth/plan outcome is written: {value}"
-        );
-    }
+#[trace("FSpec-FR-802-AC-5")]
+fn float_plan_objectives_exclude_nan_and_use_total_order() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let header = PLAN_HEADER.replace(
+        "model Config",
+        "profile n = \"filament.value.complete/v1\";\nmodel Config",
+    );
+    let unit = format!(
+        "{header}function Cost using n(x: Int[0,3]): Float64[nearest-even] pure {{ \
+         if x = 0 then float64(bits:0x7ff8000000000001) \
+         else if x = 1 then convert<Float64[nearest-even]>(\"not-a-number\") \
+         else if x = 2 then float64(bits:0x0000000000000000) \
+         else float64(bits:0x8000000000000000) }}\n\
+         type Lengths = Int[0,3];\n\
+         synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
+         minimize Cost(Reach.final.versionNumber) satisfies {{ true }};\n"
+    );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type":"float64","bits":"8000000000000000"}),
+        "{value}"
+    );
+    assert_eq!(outcome["explored"]["states"], 10, "{value}");
+    assert_eq!(outcome["explored"]["nan_objectives"], 4, "{value}");
+    assert_eq!(outcome["explored"]["undefined_objectives"], 3, "{value}");
+    assert_eq!(
+        outcome["explored"]["nan_objectives"].as_u64().unwrap()
+            + outcome["explored"]["undefined_objectives"]
+                .as_u64()
+                .unwrap()
+            + 3,
+        outcome["explored"]["states"],
+        "all ten eligible nodes receive one objective evaluation: {value}"
+    );
+    assert_eq!(outcome["certificate"]["type"], "closure", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+}
+
+/// Float sums evaluate in step order under their selected FloatProfile and
+/// remain general objectives with closure certificates.
+#[test]
+#[trace("FSpec-FR-802-AC-5")]
+fn float_step_sum_uses_profile_rounding_in_step_order_and_closure() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let header = PLAN_HEADER.replace(
+        "model Config",
+        "profile n = \"filament.value.complete/v1\";\nmodel Config",
+    );
+    let unit = format!(
+        "{header}type Lengths = Int[3,3];\n\
+         synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
+         minimize Reach.steps.sum(s => if s.index = 0 then float64(bits:0x4341c37937e08000) \
+         else if s.index = 1 then float64(bits:0xc341c37937e08000) \
+         else float64(bits:0x3ff0000000000000)) satisfies {{ Reach.final.versionNumber = 3 }};\n"
+    );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type":"float64","bits":"3ff0000000000000"}),
+        "{value}"
+    );
+    assert_eq!(outcome["certificate"]["type"], "closure", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
 }
 
 /// Supported objective families keep their exact typed outcome values and
@@ -4534,77 +4593,319 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert!(outcome["plan"].is_null(), "{value}");
 }
 
-/// Native result-domain capability is checked before a search budget can
-/// produce an incomplete or infeasible verdict for a non-enumerable family.
+/// An unbounded result constrained only by a lower bound is refused before
+/// search, at the source predicate that cannot prove a finite candidate set.
 #[test]
-#[trace("FR-1013")]
-fn unsupported_native_result_domains_refuse_before_plan_search() {
-    // This is an authored SemanticIR source fixture, built from the real
-    // spine document. Native model-unit aliases currently cannot declare
-    // Rational/Decimal policies, so no compiler output is patched here.
-    for family in ["Float", "Rational", "Decimal"] {
-        let directory = tempfile::tempdir().unwrap();
-        crate::support::plan_model::write(directory.path());
-        let mut model: Value = serde_json::from_slice(include_bytes!(
-            "../../examples/config-version/model.semantic-ir.json"
-        ))
+#[trace("FSpec-FR-806-AC-9")]
+fn unsupported_unbounded_integer_result_without_finite_fragment_refuses_before_search() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let mut model: Value = serde_json::from_slice(include_bytes!(
+        "../../examples/config-version/model.semantic-ir.json"
+    ))
+    .unwrap();
+    let owner = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
         .unwrap();
-        let result_ref = if family == "Float" {
-            "ix://filament/native/Float32".to_owned()
-        } else {
-            let identity = "ix://example/config-version/Reply";
-            let origin = json!({"generated":{"generatorIdentity":identity,"generatorVersion":"1.0.0","inputIdentities":[identity]}});
-            let constraints = if family == "Rational" {
-                [("minNumerator",0), ("maxNumerator",1), ("minDenominator",1), ("maxDenominator",2)].into_iter().map(|(keyword, value)| json!({
-                    "identity":format!("{identity}/constraints/{keyword}"), "keyword":keyword,
-                    "operands":{"value":value}, "appliesTo":identity, "diagnosticCode":format!("bound.{keyword}"), "origin":origin.clone()
-                })).collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            };
-            let mut declaration = json!({"identity":identity,"displayName":"Reply", "kind":{"module":"example/config-version","name":"value_type"}, "roles":[], "origin":origin, "extensions":[], "unknownPolicy":"reject", "scalar":family.to_ascii_lowercase(), "constraints":constraints});
-            if family == "Decimal" {
-                declaration["decimal"] = json!({"precision":2,"scale":1});
-            }
-            model["types"].as_array_mut().unwrap().push(declaration);
-            identity.to_owned()
-        };
+    owner["operations"][0]["returns"]["typeRef"] = json!("ix://filament/native/Integer");
+    std::fs::write(
+        directory
+            .path()
+            .join("numeric-result-model.semantic-ir.json"),
+        serde_json::to_vec(&model).unwrap(),
+    )
+    .unwrap();
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+model Config = "example/config-version";
+post Nonnegative using v on Config::ConfigVersion::attemptUpdate { result >= 0 }
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
+"#;
+    let (exit, value) = plan_in(
+        directory.path(),
+        unit,
+        "numeric-result-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"limits":{"max_work":1}}),
+    );
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(value["code"], "unsupported_construct", "{value}");
+    assert_eq!(value["cause"], "not-yet-implemented", "{value}");
+    assert_eq!(
+        value["details"]["feature"],
+        "finite native plan result-set generation for non-enumerable result types",
+        "{value}"
+    );
+    assert_eq!(value["details"]["declaration"], "Reach", "{value}");
+    assert_eq!(
+        value["details"]["profile"], "filament.temporal.infinite-trace/v1",
+        "{value}"
+    );
+    assert_eq!(value["details"]["path"], "unit.native", "{value}");
+    assert_eq!(
+        value["details"]["span"]["start"]["byte"],
+        unit.find("result >= 0").unwrap(),
+        "{value}"
+    );
+    assert!(value.get("synthesis").is_none(), "{value}");
+}
+
+/// An equality conjunct proves a complete finite result set; the full
+/// postcondition, replay and closure checker all consume that candidate.
+#[test]
+#[trace("FSpec-FR-804-AC-7")]
+fn non_enumerable_integer_result_uses_complete_finite_contract_candidate() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let model_path = directory.path().join("planning-model.semantic-ir.json");
+    let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
+    let owner = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+        .unwrap();
+    owner["operations"][0]["returns"]["typeRef"] = json!("ix://filament/native/Integer");
+    std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
+
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+profile g = "filament.model.complete/v1";
+model Config = "example/config-version";
+post ResultTwo using g on Config::ConfigVersion::attemptUpdate {
+  result = 2 and self.versionNumber = pre(self.versionNumber)
+}
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths
+  minimize Reach.length satisfies { Reach.final.versionNumber = 0 };
+"#;
+    let (exit, value) = plan_in(
+        directory.path(),
+        unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type":"integer","value":"1"}),
+        "{value}"
+    );
+    assert_eq!(
+        outcome["plan"]["states"][1]["populations"][0]["objects"][0]["fields"]["versionNumber"]
+            ["value"],
+        "0",
+        "{value}"
+    );
+    assert!(
+        outcome["plan"]["steps"][0].get("outcome_ordinal").is_none(),
+        "{value}"
+    );
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+    assert_eq!(outcome["certificate"]["type"], "potential", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
+}
+
+/// Native Float operation arguments retain the model slot's scalar identity
+/// in the emitted precondition capture.
+#[test]
+#[trace("FSpec-FR-804-AC-9")]
+fn float32_and_float64_operation_argument_slots_admit() {
+    for width in ["Float32", "Float64"] {
+        let directory = tempfile::tempdir().unwrap();
+        single_version_plan(directory.path());
+        let model = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             domain \"example/config-version\";\n\
+             type VersionNumber = Int[0, 3];\n\
+             object ConfigVersion {{\n\
+               versionNumber: VersionNumber;\n\
+               parent: ConfigVersion?;\n\
+             operation attemptUpdate(amount: {width}): Boolean modifies self.versionNumber;\n\
+             }}\n\
+             population config_history: ConfigVersion;\n"
+        );
+        std::fs::write(
+            directory.path().join("planning-model.semantic-ir.json"),
+            crate::support::plan_model::compile(&model),
+        )
+        .unwrap();
+        let unit = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile g = \"filament.model.complete/v1\";\n\
+             model Config = \"example/config-version\";\n\
+             pre FloatArgument using g on Config::ConfigVersion::attemptUpdate {{ true }}\n"
+        );
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let request = json!({"format":"native-compile/1","request":{
+            "models":[{"format":"semantic-ir/2.0.0","source":source("planning-model.semantic-ir.json")}],
+            "program":{"source":source("unit.native")}
+        }});
+        let request_path = directory.path().join("compile.json");
+        std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let compiled = fsl_command::command::compile_outcome(&request_path)
+            .unwrap_or_else(|error| panic!("{width}: {}", error.value().unwrap()));
+        let package: Value = serde_json::from_slice(compiled.package_bytes()).unwrap();
+        let parameter = package["semantic_graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| {
+                node["node_tag"] == "value"
+                    && node["semantic_form"] == "parameter"
+                    && node["node_id"]["path"].to_string().contains("amount")
+            })
+            .unwrap_or_else(|| panic!("{width}: amount parameter node missing"));
+        assert_eq!(
+            parameter["semantic_type"]["path"],
+            json!(["scalar_type", width.to_lowercase()]),
+            "{width}: {parameter}"
+        );
+    }
+}
+
+/// Float result outcomes are admitted by bit identity and ordered before a
+/// length objective can interpret any selected result as an objective value.
+#[test]
+#[trace("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
+fn float32_and_float64_native_result_order_uses_bit_identity() {
+    for (result_type, literal, bit_patterns) in [
+        (
+            "Float32",
+            "float32",
+            vec!["80000000", "00000000", "7fc00001", "7fc00002"],
+        ),
+        (
+            "Float64",
+            "float64",
+            vec![
+                "8000000000000000",
+                "0000000000000000",
+                "7ff8000000000001",
+                "7ff8000000000002",
+            ],
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        single_version_plan(directory.path());
+        let model_path = directory.path().join("planning-model.semantic-ir.json");
+        let mut model: Value =
+            serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
         let owner = model["types"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
             .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
             .unwrap();
-        owner["operations"][0]["returns"]["typeRef"] = json!(result_ref);
-        std::fs::write(
-            directory
-                .path()
-                .join("numeric-result-model.semantic-ir.json"),
-            serde_json::to_vec(&model).unwrap(),
-        )
-        .unwrap();
-        let unit = r#"language "ix:native" edition "1-draft";
-profile v = "filament.temporal.infinite-trace/v1";
-model Config = "example/config-version";
-type Lengths = Int[1,1];
-synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
-"#;
+        owner["operations"][0]["returns"]["typeRef"] =
+            json!(format!("ix://filament/native/{result_type}"));
+        std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
+
+        let finite_results = format!(
+            "filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{})) or \
+             filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{}))",
+            bit_patterns[0], bit_patterns[1]
+        );
+        let unit = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.temporal.infinite-trace/v1\";\n\
+             profile g = \"filament.model.complete/v1\";\n\
+             profile n = \"filament.value.complete/v1\";\n\
+             model Config = \"example/config-version\";\n\
+             post FiniteResults using n on Config::ConfigVersion::attemptUpdate {{ {finite_results} }}\n\
+             post PreserveState using g on Config::ConfigVersion::attemptUpdate {{ self.versionNumber = pre(self.versionNumber) }}\n\
+             type Lengths = Int[1,1];\n\
+             synthesis Reach using v grammar Config::ConfigVersion domain Lengths\n\
+               minimize Reach.length satisfies {{ Reach.final.versionNumber = 0 }};\n"
+        );
         let (exit, value) = plan_in(
             directory.path(),
-            unit,
-            "numeric-result-model.semantic-ir.json",
+            &unit,
+            "planning-model.semantic-ir.json",
             "planning-initial.json",
-            json!({"limits":{"max_work":1}}),
+            json!({}),
         );
-        assert_eq!(exit, 21, "{value}");
-        assert_eq!(value["code"], "unsupported_construct", "{value}");
-        assert_eq!(value["cause"], "not-yet-implemented", "{value}");
-        names(&value, "attemptUpdate");
-        names(&value, family);
-        names(&value, "result");
-        assert_eq!(value["details"]["path"], "unit.native", "{value}");
-        assert!(value.get("synthesis").is_none(), "{value}");
+        assert_eq!(exit, 0, "{result_type}: {value}");
+        let outcome = &value["synthesis"];
+        assert_eq!(outcome["status"], "optimal", "{result_type}: {value}");
+        assert_eq!(
+            outcome["objective"]["value"],
+            json!({"type":"integer", "value":"1"}),
+            "{result_type}: {value}"
+        );
+        assert_eq!(
+            outcome["explored"]["nan_objectives"], 0,
+            "{result_type}: result NaNs are not objective NaNs: {value}"
+        );
+        assert_eq!(
+            outcome["plan"]["steps"][0]["outcome_ordinal"], 0,
+            "{result_type}: totalOrder selects negative zero first: {value}"
+        );
+        assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
     }
+}
+
+/// Exhaustion partway through a finite native result set exposes no partial
+/// outcome ordinal, plan, or completeness certificate.
+#[test]
+#[trace("FSpec-FR-804-AC-8")]
+fn finite_native_result_enumeration_exhaustion_exposes_no_partial_plan() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let model_path = directory.path().join("planning-model.semantic-ir.json");
+    let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
+    let owner = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+        .unwrap();
+    owner["operations"][0]["returns"]["typeRef"] = json!("ix://filament/native/Integer");
+    std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
+
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+profile g = "filament.model.complete/v1";
+model Config = "example/config-version";
+post TwoResults using g on Config::ConfigVersion::attemptUpdate {
+  (result = 1 or result = 2) and self.versionNumber = pre(self.versionNumber)
+}
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths
+  minimize Reach.length satisfies { Reach.final.versionNumber = 0 };
+"#;
+    let (exit, value) = plan_in(
+        directory.path(),
+        unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"accounting":{"value_occurrences":6}}),
+    );
+    assert_eq!(exit, 22, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "incomplete", "{value}");
+    assert_eq!(
+        outcome["cause"],
+        json!({
+            "type":"limit-reached",
+            "limit":"value_occurrences",
+            "value":6,
+            "setting":"accounting.value_occurrences"
+        }),
+        "{value}"
+    );
+    assert_eq!(outcome["explored"]["states"], 1, "{value}");
+    assert_eq!(outcome["explored"]["work"], 1, "{value}");
+    assert!(outcome["plan"].is_null(), "{value}");
+    assert!(outcome["certificate"].is_null(), "{value}");
 }
 
 /// The real host request enables a canonical bounded policy at positive

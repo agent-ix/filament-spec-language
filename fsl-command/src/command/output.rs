@@ -179,6 +179,9 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
         path: &value.path,
         span: value.span,
         upstream: None,
+        feature: None,
+        declaration: None,
+        profile: None,
         identity: value
             .identity_cause()
             .and_then(SourceReadCause::identity_fields),
@@ -190,6 +193,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FR-267-AC-35")]
 #[implements("FR-267-AC-36")]
 #[implements("FR-267-AC-37")]
+#[implements("FSpec-FR-806-AC-9")]
 #[ix_trace_rs::string_edge]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     let (stage, details) = match &error.cause {
@@ -418,11 +422,20 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             )
         }
         RunCause::SynthesisUnsupported {
-            diagnostic: native, ..
-        } => (
-            types::Stage::Native(native.phase),
-            types::Details::Native(diagnostic(native)),
-        ),
+            diagnostic: native,
+            feature,
+            declaration,
+            profile,
+        } => {
+            let mut projected = diagnostic(native);
+            projected.feature = feature.as_deref();
+            projected.declaration = declaration.as_deref();
+            projected.profile = profile.as_deref();
+            (
+                types::Stage::Native(native.phase),
+                types::Details::Native(projected),
+            )
+        }
         RunCause::Native(error) => (
             types::Stage::Native(error.phase),
             types::Details::Native(diagnostic(error)),
