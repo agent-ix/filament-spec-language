@@ -251,6 +251,8 @@ pub struct StateClauseDeclaration {
     /// postcondition's `present(self.v)` that FR-230 keeps in its body
     /// (FSpec FR-322 `CW-05`); empty otherwise.
     pub presence_places: Vec<super::timed_model::PresencePlace>,
+    /// Original CW-05 classifier result; not an evaluator/profile decision.
+    pub(crate) presence_only_postcondition: bool,
 }
 
 impl StateClauseDeclaration {
@@ -1214,6 +1216,7 @@ pub struct CheckedStateClause {
     pub(crate) spans: DeclarationSpans,
     pub(crate) has_result: bool,
     pub(crate) bounds: Vec<AuthoredBound>,
+    pub(crate) presence_only_postcondition: bool,
 }
 
 impl DebugWith for CheckedStateClause {
@@ -1232,6 +1235,7 @@ impl DebugWith for CheckedStateClause {
             spans,
             has_result,
             bounds,
+            presence_only_postcondition: _,
         } = self;
         f.debug_struct("CheckedStateClause")
             .field("name", &name)
@@ -1326,6 +1330,13 @@ impl CheckedStateClause {
     /// the read's location.
     pub fn reads(&self) -> impl Iterator<Item = (&Location, Observation)> {
         self.observations.iter()
+    }
+
+    /// Whether this declaration has a package clause node. A presence-only
+    /// postcondition remains its original presence-read expression (CW-05).
+    /// The result is retained from the original timed conjunct classifier.
+    pub fn has_package_clause_node(&self) -> bool {
+        !self.presence_only_postcondition
     }
 
     /// The clause's node identity: its `state_clause` node's key. Two

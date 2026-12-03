@@ -8753,6 +8753,14 @@ fn candidates_of<'g>(
     interned: &[InternedNode<'g>],
 ) -> Result<Candidates<'g>, EmitRefusal> {
     let mut recorded = recorded_occurrences(graph)?;
+    // CW-05 is an original compiler product: keep the presence expression,
+    // without publishing its declaration as a separate clause node.
+    let unwritten_clauses: HashSet<NodeKey> = graph
+        .state_clauses()
+        .iter()
+        .filter(|clause| !clause.has_package_clause_node())
+        .map(|clause| clause.identity())
+        .collect();
     let local: HashSet<NodeKey> = graph
         .semantic_graph()
         .nodes()
@@ -8768,6 +8776,7 @@ fn candidates_of<'g>(
     let mut candidates: Vec<Candidate<'g>> = graph
         .semantic_graph()
         .nodes()
+        .filter(|node| !unwritten_clauses.contains(&node.key()))
         .map(|node| {
             let occurrences = recorded.remove(&node.key()).unwrap_or_default();
             Candidate::of(ids, foreign, &local, node, occurrences)

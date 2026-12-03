@@ -6833,6 +6833,7 @@ fn state_clauses(
             body: form.body,
             spans: form.spans,
             presence_places: Vec::new(),
+            presence_only_postcondition: false,
         });
     }
     if errors.is_empty() {

@@ -285,6 +285,7 @@ pub(super) fn with_checking<R>(
             measure: None,
         },
         presence_places: Vec::new(),
+        presence_only_postcondition: false,
     };
     let operation = ClauseOperation {
         declaring: fixture.context.clone(),

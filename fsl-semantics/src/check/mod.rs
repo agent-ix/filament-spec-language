@@ -7944,6 +7944,7 @@ impl PackageDeclarations {
                     spans: form.spans,
                     has_result: typed.has_result,
                     bounds: typed.bounds,
+                    presence_only_postcondition: form.presence_only_postcondition,
                 })
             })
             .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;

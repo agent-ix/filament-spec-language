@@ -2404,3 +2404,67 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
             .collect::<Vec<_>>()
     );
 }
+
+#[trace("FSpec-FR-322-AC-267", "FSpec-FR-825-AC-3", "FSpec-FR-825-AC-10")]
+#[test]
+fn a_mixed_presence_and_data_postcondition_keeps_its_original_clause_node() {
+    let document = dropping_document();
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        .expect("the original model input");
+    let unit = clocked_unit(
+        "post Mixed using v on Config::ConfigVersion::attemptUpdate { present(self.v) and self.versionNumber >= 0 }",
+    );
+    let graph = assemble_with_models(unit.as_bytes(), &packages)
+        .expect("the mixed clause assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the mixed clause checks: {refusals:?}"));
+    let original = graph
+        .state_clause("Mixed")
+        .expect("the original mixed clause");
+    assert!(original.has_package_clause_node());
+    let occurrence = checked_occurrence(original.claim()).expect("original occurrence");
+    let package = CheckedPackage::link(graph);
+    let read = crate::read_evaluation_package(
+        &package,
+        library(),
+        &packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+    )
+    .unwrap_or_else(|refusal| panic!("the complete mixed package strictly admits: {refusal:?}"));
+    assert!(read.emission().omitted().is_empty());
+    let names = read.admitted().claim_names().expect("actual naming rows");
+    let named = names
+        .iter()
+        .filter(|row| row.name.as_ref() == "Mixed" && row.occurrence == occurrence)
+        .collect::<Vec<_>>();
+    let [named] = named.as_slice() else {
+        panic!("one original mixed declaration: {named:?}");
+    };
+    let node = read
+        .admitted()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == named.declaration)
+        .expect("the declaration is really emitted");
+    assert_eq!(node.node_tag.as_ref(), "state");
+    assert_eq!(node.semantic_form.as_ref(), "state_clause");
+    let rows = read
+        .admitted()
+        .requirement_items()
+        .iter()
+        .filter(|row| row.claim == named.declaration && row.occurrence == occurrence)
+        .collect::<Vec<_>>();
+    let [row] = rows.as_slice() else {
+        panic!("one original mixed contract: {rows:?}");
+    };
+    assert!(matches!(
+        row.record,
+        Some(filament_contract_model::RequirementRecord::OperationContract(_))
+    ));
+}
