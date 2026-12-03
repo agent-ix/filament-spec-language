@@ -39,6 +39,7 @@ use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
+use fsl_replay::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
 use fsl_replay::ReplayRefusal;
 use fsl_replay::{
     settle_state_graph, AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause,
@@ -57,6 +58,23 @@ use super::check::{fault, BOUND_POSITIONS};
 use super::ModelCheckRefusal;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
+
+#[implements("FR-286-AC-31")]
+pub(super) fn capture_accounting(
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    apply: impl FnOnce(&mut ItemAccounting) -> Result<(), AccountingError>,
+) {
+    if let Some(accounting) = accounting {
+        crate::analyze::accounting::update(accounting, apply);
+    }
+}
+
+#[implements("FR-286-AC-31")]
+fn capture_stop(accounting: Option<&mut Result<ItemAccounting, AccountingError>>, halt: &Halt) {
+    capture_accounting(accounting, |record| {
+        crate::analyze::accounting::reached(record, halt.limit)
+    });
+}
 
 /// One state-graph item of a request: a checked claim. Its instances are
 /// derived from the subject's universes (FR-125 Instancing): one per key of
@@ -324,6 +342,12 @@ pub struct StateGraphRun {
     pub deadlock: Option<ModelCheckOutcome>,
     /// The seed phase 0 ran under.
     pub seed: u64,
+    /// Whether phase 0 entered an actual seeded witness walk.
+    pub phase_zero_started: bool,
+    /// Whether the native breadth-first exploration was entered.
+    pub exploration_started: bool,
+    /// The original measured key count, only for a fingerprint exploration.
+    pub fingerprint_key_inputs: Option<u64>,
 }
 
 /// The predicates of a checked form, each with its role; the constant
@@ -607,9 +631,19 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 /// [`ModelCheckRefusal`] when the subject does not admit, a root is
 /// unbounded, or an identity cannot be encoded; nothing is decided then.
 #[implements("FR-167-AC-7", "FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-35")]
+#[implements("FR-286-AC-31")]
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
+) -> Result<StateGraphRun, ModelCheckRefusal> {
+    check_state_graph_with_accounting(request, cancel, None)
+}
+
+#[implements("FR-286-AC-31")]
+fn check_state_graph_with_accounting(
+    request: StateGraphRequest<'_>,
+    cancel: &Cancel,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
@@ -649,6 +683,9 @@ pub fn check_state_graph(
                     stats: fsl_replay::RunStats::default(),
                 }),
             seed,
+            phase_zero_started: false,
+            exploration_started: false,
+            fingerprint_key_inputs: None,
         });
     }
     if views.iter().all(Vec::is_empty) && !request.deadlock_freedom {
@@ -657,6 +694,9 @@ pub fn check_state_graph(
             items: views.iter().map(|_| vec![no_instance()]).collect(),
             deadlock: None,
             seed,
+            phase_zero_started: false,
+            exploration_started: false,
+            fingerprint_key_inputs: None,
         });
     }
     let reductions = request
@@ -693,6 +733,9 @@ pub fn check_state_graph(
                 .collect(),
             deadlock: None,
             seed,
+            phase_zero_started: false,
+            exploration_started: false,
+            fingerprint_key_inputs: None,
         });
     }
     let declared_symmetry = super::reduce::admit(&system, &request.reductions.symmetry)
@@ -707,6 +750,21 @@ pub fn check_state_graph(
         .collect();
     let check_closure = !declared_symmetry.is_trivial();
     let sample = request.limits.witness_samples != 0 && !possible.is_empty();
+    capture_accounting(accounting.as_deref_mut(), |record| {
+        let max_depth = request
+            .max_depth
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| AccountingError::UnsafeCount)?;
+        record.set_method(AccountingMethod::Exploration, max_depth)?;
+        for (limit, value) in request.limits.used() {
+            record.set_limit(limit.as_str(), value)?;
+        }
+        record.set_limit(
+            ModelCheckLimit::MaxCandidates.as_str(),
+            budgets.max_candidates,
+        )
+    });
     let initial = match explore::Initial::admit(
         &system,
         &symmetry_group,
@@ -716,12 +774,15 @@ pub fn check_state_graph(
     )? {
         Ok(initial) => initial,
         Err(halt) => {
+            capture_stop(accounting.as_deref_mut(), &halt);
             return Ok(stopped_before_exploring(
                 &system,
                 &views,
                 request.deadlock_freedom,
                 halt,
                 seed,
+                false,
+                None,
             ));
         }
     };
@@ -747,18 +808,25 @@ pub fn check_state_graph(
         budgets,
         walks: fsl_eval::simulation::model::WalkMemo::new(),
     };
-    let sampled = match phase_zero.run(&possible, &initial.starts)? {
-        Ok(sampled) => sampled,
-        Err(halt) => {
-            return Ok(stopped_before_exploring(
-                &system,
-                &views,
-                request.deadlock_freedom,
-                halt,
-                seed,
-            ));
-        }
-    };
+    let mut phase_zero_started = false;
+    let (sampled, halt) = phase_zero.run(
+        &possible,
+        &initial.starts,
+        &mut phase_zero_started,
+        accounting.as_deref_mut(),
+    )?;
+    if let Some(halt) = halt {
+        capture_stop(accounting.as_deref_mut(), &halt);
+        return Ok(stopped_before_exploring(
+            &system,
+            &views,
+            request.deadlock_freedom,
+            halt,
+            seed,
+            phase_zero_started,
+            Some(&sampled),
+        ));
+    }
     let por_instances: Vec<ModelInstance> = views
         .iter()
         .flatten()
@@ -806,7 +874,7 @@ pub fn check_state_graph(
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
     }
-    .run(initial)?;
+    .run(initial, accounting.as_deref_mut())?;
     let items = views
         .iter()
         .zip(&request.items)
@@ -890,6 +958,9 @@ pub fn check_state_graph(
             )
         }),
         seed,
+        phase_zero_started,
+        exploration_started: true,
+        fingerprint_key_inputs: request.fingerprint.map(|_| explored.fingerprint_key_inputs),
     })
 }
 
@@ -998,7 +1069,21 @@ pub fn check_and_settle_state_graph(
     cancel: &Cancel,
     replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
-    check_and_settle_state_graph_until(request, cancel, replay)
+    check_and_settle_state_graph_until(request, cancel, replay, None)
+}
+
+/// Settle one native analyzer item while retaining actual producer metadata even on a later refusal.
+///
+/// # Errors
+/// Returns the same native pipeline refusal as `check_and_settle_state_graph`.
+#[implements("FR-286-AC-31")]
+pub fn check_and_settle_state_graph_with_accounting(
+    request: StateGraphRequest<'_>,
+    cancel: &Cancel,
+    replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
+    check_and_settle_state_graph_until(request, cancel, replay, Some(accounting))
 }
 
 /// The native item's local resource stop ends settlement immediately after
@@ -1009,6 +1094,7 @@ fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
     mut replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
     let max_depth = request
         .max_depth
@@ -1025,7 +1111,7 @@ fn check_and_settle_state_graph_until(
     let temporal_clock_selections = request.temporal_clock_selections.clone();
     let limits = request.limits;
     let state_constraint = request.reductions.constraint.is_some();
-    let run = check_state_graph(request, cancel)?;
+    let run = check_state_graph_with_accounting(request, cancel, accounting.as_deref_mut())?;
     let subject = ModelSubject {
         simulation,
         proof_bounds,
@@ -1061,6 +1147,16 @@ fn check_and_settle_state_graph_until(
                     result
                 },
             );
+            capture_accounting(accounting.as_deref_mut(), |core| {
+                crate::analyze::accounting::reached(core, record.limit_reached)?;
+                if run.phase_zero_started || run.exploration_started {
+                    core.set_method(
+                        crate::analyze::accounting::exploration_method(&record.value),
+                        record.max_depth,
+                    )?;
+                }
+                Ok(())
+            });
             if let Some(record) = allocation {
                 return Err(
                     ModelCheckRefusal::Admission(Box::new(AdmissionFailure::Incomplete(record)))
@@ -1169,12 +1265,15 @@ mod fingerprint_tests {
 /// The run phase 0 stopped before any exploration: every instance and the
 /// deadlock-freedom item decide nothing.
 #[implements("FR-126-AC-26")]
+#[implements("FR-286-AC-31")]
 fn stopped_before_exploring(
     system: &ModelSystem<'_>,
     views: &[Vec<InstanceView<'_>>],
     deadlock_freedom: bool,
     halt: Halt,
     seed: u64,
+    phase_zero_started: bool,
+    sampled: Option<&sample::Sampled>,
 ) -> StateGraphRun {
     let mut graph = explore::empty(halt.end());
     #[cfg(feature = "test-support")]
@@ -1200,7 +1299,7 @@ fn stopped_before_exploring(
                             open: std::collections::BTreeSet::new(),
                         },
                         sampled: Vec::new(),
-                        walks_stopped: 0,
+                        walks_stopped: sampled.map_or(0, |sampled| sampled.stopped(view)),
                         boundary_states: 0,
                     })
                     .collect()
@@ -1218,6 +1317,9 @@ fn stopped_before_exploring(
             },
         }),
         seed,
+        phase_zero_started,
+        exploration_started: false,
+        fingerprint_key_inputs: None,
     }
 }
 

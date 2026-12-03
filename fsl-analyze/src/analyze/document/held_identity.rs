@@ -381,6 +381,39 @@ mod tests {
         assert_eq!(held["claim"]["path"][1], json!({"node": 0}));
     }
 
+    #[trace("FR-286-AC-31", "FR-621-AC-17", "FR-621-AC-31")]
+    #[test]
+    fn accounting_references_share_the_items_actual_graph_scope() {
+        use fsl_replay::outcome::accounting::ItemAccounting;
+        let value = json!({"accounting": {
+            "request_index": 2,
+            "settled_by": "result",
+            "constraint": id("own", "own", "leaf")
+        }});
+        let own = graph("own");
+        let held = hold(&value, &own, None, None).expect("whole item projection");
+        assert_eq!(
+            held["accounting"]["constraint"]["path"][1],
+            json!({"node": 0})
+        );
+        let core = ItemAccounting::read_native(held["accounting"].clone()).expect("held native id");
+        core.validate_references_in(&own).expect("actual own graph");
+        assert!(core
+            .validate_references_in(&WireGraph::of_node_values(&[]).unwrap())
+            .is_err());
+        let mut bad = held["accounting"].clone();
+        bad["constraint"]["path"][1] = json!({"node": 99});
+        ItemAccounting::read_native(bad)
+            .expect("syntactic index")
+            .validate_references_in(&own)
+            .expect_err("out of graph");
+        let structural = value["accounting"].clone();
+        assert!(
+            ItemAccounting::read_native(structural).is_err(),
+            "native read rejects unheld operands"
+        );
+    }
+
     /// FR-621-AC-16, FSpec FR-412-AC-34: a certificate identity keeps its
     /// structural `node_id` and takes the owning model, while every other id
     /// of the item is held.

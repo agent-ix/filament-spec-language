@@ -1673,9 +1673,9 @@ fn run_timed(
     };
     // Write `certificate` as an exact document, or as `side`'s end of an
     // interval, and have the checker accept or reject it.
-    let mut verify = |certificate: &ExactProbabilityCertificate,
-                      side: Option<fsl_replay::SubsystemBoundKind>,
-                      limits: ProbabilityDocumentLimits| {
+    let verify = |certificate: &ExactProbabilityCertificate,
+                  side: Option<fsl_replay::SubsystemBoundKind>,
+                  limits: ProbabilityDocumentLimits| {
         let mut optimization = candidates[0];
         let mut checked = Err(ProbabilityDocumentError::OptimizationMismatch);
         for candidate in candidates.iter().copied() {
@@ -2954,7 +2954,7 @@ fn run_timed_mean(
 fn region_not_built(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    accounting: &mut accounting::Capture,
+    _accounting: &mut accounting::Capture,
 ) -> Result<Option<bool>, Box<EngineReport>> {
     // Long-run fractions own their source-specific routing. In particular,
     // the reset-position delay-ratio owner must inspect its original-source
@@ -2982,13 +2982,12 @@ fn region_not_built(
     let Ok(timed) = TimedSystem::for_subject(&system, &request.claim.subject) else {
         return Ok(None);
     };
-    let issue = match crate::exact_probabilistic::timed_route_with_limits(
+    let issue = match crate::exact_probabilistic::timed_route(
         &system,
         &timed,
         request.claim,
         &request.limits,
         cancel,
-        &mut |limits, clocks, stop| accounting::zone(accounting, limits, clocks, stop),
     ) {
         None => return Ok(None),
         Some(TimedRoute::Product { region: true })
@@ -3033,18 +3032,11 @@ fn region_of(
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    accounting: &mut accounting::Capture,
+    _accounting: &mut accounting::Capture,
 ) -> Result<bool, ProductStop> {
     match decided {
         Some(region) => Ok(region),
-        None => crate::exact_probabilistic::region_product_with_limits(
-            system,
-            timed,
-            claim,
-            limits,
-            cancel,
-            &mut |limits, clocks, stop| accounting::zone(accounting, limits, clocks, stop),
-        ),
+        None => crate::exact_probabilistic::region_product(system, timed, claim, limits, cancel),
     }
 }
 
@@ -4599,17 +4591,17 @@ fn run(
             &product,
             reference,
             &values,
-            accounting::io(
-                accounting,
-                if state_predicate || expected_reward {
+            if state_predicate || expected_reward {
+                accounting::io(
+                    accounting,
                     fsl_replay::ProbabilityDocumentIoLimits {
                         bytes: document_limits.bytes,
                         storage_bytes: document_limits.storage_bytes,
-                    }
-                } else {
-                    fsl_replay::ProbabilityDocumentIoLimits::default()
-                },
-            ),
+                    },
+                )
+            } else {
+                fsl_replay::ProbabilityDocumentIoLimits::default()
+            },
             cancel,
         ),
         (Some(_), None) => return broken(),
@@ -7796,6 +7788,11 @@ mod threshold_tests {
                 RequestIndex::new(17),
                 fsl_replay::outcome::accounting::AccountingSettlement::Result,
             );
+        accounting::limit(
+            &mut accounting,
+            ModelCheckLimit::MaxCandidates,
+            subject.expansion.max_candidates,
+        );
         accounting::stopped(&mut accounting, &stopped);
         assert_eq!(
             serde_json::to_value(accounting.expect("a genuine finite expansion stop"))

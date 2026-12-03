@@ -409,7 +409,7 @@ fn the_full_canonical_grant_and_caller_key_distinguish_requests() {
 }
 
 #[test]
-#[trace("FR-1046-AC-5", "FR-1046-AC-6", "FR-1046-AC-10")]
+#[trace("FR-1046-AC-5", "FR-1046-AC-6", "FR-1046-AC-10", "FR-286-AC-31")]
 fn retries_reconcile_but_changed_effect_request_refuses_later_selector() {
     let mut fixture = Fixture::new();
     fixture.valid();
@@ -427,6 +427,11 @@ fn retries_reconcile_but_changed_effect_request_refuses_later_selector() {
         "invalid-value",
         "request-key-contradiction",
         "/effect_request",
+    );
+    assert_eq!(
+        outcome.document["items"][0]["accounting"],
+        json!({"request_index": 0, "settled_by": "disposition"}),
+        "the actual replacement disposition drops all prior result metadata"
     );
     let message = outcome.document["diagnostics"][0]["message"]
         .as_str()

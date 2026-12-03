@@ -13,6 +13,7 @@
 
 use std::num::NonZeroUsize;
 
+use super::accounting;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -24,6 +25,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
+use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
     GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceFold, InstanceVerdict,
@@ -51,7 +53,8 @@ use super::{
 use crate::model_check::digitisable::{digitisation_decline, DigitalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::{
-    check_and_settle_state_graph, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest,
+    check_and_settle_state_graph_with_accounting, StateGraphItem, StateGraphPipelineRefusal,
+    StateGraphRequest,
 };
 use crate::zone_check::{
     explore_timed_state_graph, undecided_cause, TimedStateGraphDecision, ZoneCheckLimit,
@@ -130,6 +133,7 @@ pub(super) fn state_graph_item<'a>(
             move |cancel| {
                 run(
                     &Run {
+                        index,
                         source: Source::Checked { package, provision },
                         input: &input,
                         binding: &binding,
@@ -152,6 +156,7 @@ pub(super) fn state_graph_item<'a>(
 /// What one state-graph run reads.
 #[derive(Clone, Copy)]
 struct Run<'r, 'a> {
+    index: RequestIndex,
     source: Source<'a>,
     input: &'r ModelCheckInput<'a>,
     binding: &'r SubjectBinding<'a>,
@@ -189,13 +194,29 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
-#[implements("FR-621-AC-25")]
+#[implements("FR-621-AC-25", "FR-286-AC-31")]
 fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
+    let mut accounting = ItemAccounting::new(read.index, AccountingSettlement::Result);
+    let report = run_with_accounting(read, cancel, &mut accounting);
+    if let EngineReport::Refused(Refusal::Incomplete(cause)) = &report {
+        accounting::update(&mut accounting, |record| {
+            accounting::value_stop(record, &TerminalValue::Incomplete(cause.clone()))
+        });
+    }
+    report.with_accounting(accounting)
+}
+
+#[implements("FR-286-AC-31")]
+fn run_with_accounting(
+    read: &Run<'_, '_>,
+    cancel: &Cancel,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> EngineReport {
     if read.digital {
-        return run_digital(read, cancel);
+        return run_digital(read, cancel, accounting);
     }
     if read.timed {
-        return run_timed(read, cancel);
+        return run_timed(read, cancel, accounting);
     }
     let Run { claim, form, .. } = *read;
     let Ok(system) = ModelSystem::new(read.simulation()) else {
@@ -226,6 +247,12 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         seed: form.seed,
         retained: Some(&retained),
     };
+    accounting::update(accounting, |record| {
+        if let Some(constraint) = resolved_constraint(read, &system) {
+            record.set_constraint(constraint)?;
+        }
+        Ok(())
+    });
     let replay = |instance: &StateGraphInstanceOutcome| {
         #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
         let mut evidence = evidence_of(&system, claim, instance)
@@ -236,19 +263,20 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         replay_instance(read, evidence, None, false).map_err(|refusal| *refusal)
     };
-    let settled = match check_and_settle_state_graph(request, cancel, replay) {
-        Ok(settled) => settled,
-        Err(StateGraphPipelineRefusal::Engine(refusal)) => {
-            return EngineReport::Refused(model_refusal(refusal));
-        }
-        Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
-            return EngineReport::Refused(Refusal::Declined(
-                fsl_replay::ProofRefusalCause::InvalidInput,
-                fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                INVALID_VALUE,
-            ));
-        }
-    };
+    let settled =
+        match check_and_settle_state_graph_with_accounting(request, cancel, replay, accounting) {
+            Ok(settled) => settled,
+            Err(StateGraphPipelineRefusal::Engine(refusal)) => {
+                return EngineReport::Refused(model_refusal(&refusal));
+            }
+            Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
+                return EngineReport::Refused(Refusal::Declined(
+                    fsl_replay::ProofRefusalCause::InvalidInput,
+                    fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                    INVALID_VALUE,
+                ));
+            }
+        };
     let (Some(records), Some(instances)) = (settled.records.first(), settled.run.items.first())
     else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
@@ -257,6 +285,15 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
+    accounting::update(accounting, |core| {
+        if settled.run.phase_zero_started || settled.run.exploration_started {
+            core.set_method(
+                accounting::exploration_method(&record.value),
+                record.max_depth,
+            )?;
+        }
+        accounting::reached(core, record.limit_reached)
+    });
     let spelled = evidence_of(&system, claim, instance)
         .map(|evidence| evidence_wire(read, &evidence, instance.over.as_ref()));
     let refuted = matches!(record.value, TerminalValue::Refuted);
@@ -323,7 +360,12 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     "FR-621-AC-25"
 )]
 #[implements("FR-1051-AC-22")]
-fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
+#[implements("FR-286-AC-31")]
+fn run_digital(
+    read: &Run<'_, '_>,
+    cancel: &Cancel,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> EngineReport {
     let Some(model) = read
         .input
         .time_sources
@@ -340,6 +382,16 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         .form
         .max_clocks
         .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS);
+    accounting::update(accounting, |record| {
+        record.set_limit(
+            fsl_replay::ModelCheckLimit::MaxClocks.as_str(),
+            max_clocks.get(),
+        )?;
+        if let Some(constraint) = resolved_constraint(read, &system) {
+            record.set_constraint(constraint)?;
+        }
+        Ok(())
+    });
     let timed = match TimedSystem::with_max_clocks(&system, &model, max_clocks) {
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
@@ -364,10 +416,25 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         Ok(instances) => instances,
         Err(settled) => return *settled,
     };
+    let max_states = u64::try_from(read.form.limits.limits.max_states).unwrap_or(u64::MAX);
+    let max_transitions =
+        u64::try_from(read.form.limits.limits.max_transitions).unwrap_or(u64::MAX);
+    accounting::update(accounting, |record| {
+        record.set_method(
+            fsl_replay::outcome::accounting::AccountingMethod::Exploration,
+            None,
+        )?;
+        record.set_limit("max_states", max_states)?;
+        record.set_limit("max_transitions", max_transitions)?;
+        record.set_limit(
+            fsl_replay::ModelCheckLimit::MaxCandidates.as_str(),
+            read.form.max_candidates,
+        )
+    });
     let graph = match fsl_replay::explore_digital_state_graph(
         &timed,
-        u64::try_from(read.form.limits.limits.max_states).unwrap_or(u64::MAX),
-        u64::try_from(read.form.limits.limits.max_transitions).unwrap_or(u64::MAX),
+        max_states,
+        max_transitions,
         cancel,
     ) {
         Ok(graph) => graph,
@@ -1259,7 +1326,12 @@ fn no_timed_graph_decision(
     "FR-621-AC-25"
 )]
 #[implements("FR-1051-AC-4")]
-fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
+#[implements("FR-286-AC-31")]
+fn run_timed(
+    read: &Run<'_, '_>,
+    cancel: &Cancel,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> EngineReport {
     let Some(model) = read
         .input
         .time_sources
@@ -1277,6 +1349,16 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         .form
         .max_clocks
         .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS);
+    accounting::update(accounting, |record| {
+        record.set_limit(
+            fsl_replay::ModelCheckLimit::MaxClocks.as_str(),
+            max_clocks.get(),
+        )?;
+        if let Some(constraint) = resolved_constraint(read, &system) {
+            record.set_constraint(constraint)?;
+        }
+        Ok(())
+    });
     let timed = match TimedSystem::with_max_clocks(&system, &model, max_clocks) {
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
@@ -1291,6 +1373,13 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     };
     let bounds = super::timed_item::zone_bounds(read.form, read.limits.engines);
     let limits = super::timed_item::zone_limits(&bounds);
+    accounting::update(accounting, |record| {
+        accounting::zone_limits(record, limits)?;
+        record.set_limit(
+            fsl_replay::ModelCheckLimit::MaxCandidates.as_str(),
+            read.form.max_candidates,
+        )
+    });
     let graph = match explore_timed_state_graph(&timed, limits, cancel) {
         Ok(graph) => graph,
         Err(refusal) => return stopped(refusal, read, cancel),
@@ -1357,6 +1446,10 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         };
+        let checker_limits = super::timed_item::certificate_limits(&bounds);
+        accounting::update(accounting, |record| {
+            accounting::zone_checker(record, checker_limits)
+        });
         let check = fsl_replay::check_state_graph_certificate(
             ZoneCertificateRequest {
                 subject,
@@ -1369,7 +1462,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             },
             &obligation,
             &certificate,
-            super::timed_item::certificate_limits(&bounds),
+            checker_limits,
             cancel,
         );
         if let Ok((ZoneCertificateVerdict::Stopped(cause), _)) = &check {
@@ -1786,6 +1879,16 @@ enum Source<'a> {
     },
 }
 
+#[implements("FR-286-AC-31")]
+fn resolved_constraint(
+    read: &Run<'_, '_>,
+    system: &ModelSystem<'_>,
+) -> Option<fsl_package::CheckedNodeId> {
+    let name = read.form.reductions.constraint.as_deref()?;
+    let key = system.constraint_node(name)?;
+    Some(fsl_semantics::check::wire_id::structural_id(&key))
+}
+
 /// The FSpec FR-393 document of `evidence`: the one writer both the record and
 /// the replayed envelope use. An undefined arm's `locus` is the occurrence of
 /// the expression with no value.
@@ -2030,6 +2133,7 @@ impl<'a> PackageStateGraphSubject<'a> {
             move |cancel| {
                 run(
                     &Run {
+                        index,
                         source: Source::Bytes {
                             package_bytes: self.package_bytes,
                             supply: self.supply,

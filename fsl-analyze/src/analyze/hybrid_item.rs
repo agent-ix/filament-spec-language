@@ -82,152 +82,175 @@ pub(super) fn hybrid_item<'a>(
             Mode::Bounded,
             fsl_hybrid_reference::BACKEND,
             move |cancel, engine| {
-                // The package is emitted once for the item. When FSL cannot
-                // emit it, no locus can be spelled or read: an FSL fault, not
-                // the provider's.
-                let Some(emitted) = emitted_bytes(package, spelling) else {
-                    return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                        "runtime_invariant",
-                        "established-invariant-broken",
-                    )));
-                };
-                let Ok(wire) = WireGraph::of_package_bytes(&emitted) else {
-                    return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                        "runtime_invariant",
-                        "established-invariant-broken",
-                    )));
-                };
-                let answer = if let Some(provider) = engine.hybrid_provider() {
-                    // FSpec FR-779: an option value outside its domain
-                    // settles before any solver step.
-                    if let Err(refusal) = provider.check_options(&form.options) {
-                        return EngineReport::Refused(Refusal::InvalidOptionValue {
-                            option: refusal.option,
-                            value: refusal.value,
-                        });
-                    }
-                    let bounds = engine.descriptor().solver_bounds();
-                    let budget = form.limits.resolved_budget(
-                        bounds
-                            .and_then(|bounds| bounds.max_solver_time)
-                            .unwrap_or(u64::MAX),
-                        bounds
-                            .and_then(|bounds| bounds.max_solver_steps)
-                            .unwrap_or(u64::MAX),
-                    );
-                    let request = HybridSolveRequest {
-                        graph,
-                        wire: &wire,
-                        claim: checked,
-                        model,
-                        budget,
-                        options: form.options.clone(),
-                        deadline_ms: match deadline {
-                            DeadlineSupply::Unbounded => None,
-                            DeadlineSupply::Milliseconds(milliseconds) => Some(milliseconds),
-                        },
-                        plan_schedule: None,
-                    };
-                    provider.solve(&request, cancel)
-                } else if let Some(exchange) = engine.hybrid_exchange() {
-                    let Some(dependencies) =
-                        super::request::dependency_packages(package, spelling.emit)
-                    else {
+                let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+                    request_index,
+                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                );
+                let report = (|| {
+                    // The package is emitted once for the item. When FSL cannot
+                    // emit it, no locus can be spelled or read: an FSL fault, not
+                    // the provider's.
+                    let Some(emitted) = emitted_bytes(package, spelling) else {
                         return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
                         )));
                     };
-                    let call = super::hybrid_process::ProcessCall {
-                        exchange,
-                        backend: engine.descriptor().id(),
-                        candidates: &candidates,
-                        manifest: &manifest,
-                        dependencies: &dependencies,
-                        package: &emitted,
-                        claim,
-                        graph,
-                        checked,
-                        wire: &wire,
-                        budget: form.limits,
-                        options: &form.options,
-                        deadline_ms: provider_limits.deadline_ms,
+                    let Ok(wire) = WireGraph::of_package_bytes(&emitted) else {
+                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        )));
                     };
-                    match super::hybrid_process::answer(&call, cancel) {
-                        Ok(answer) => answer,
-                        Err(report) => return report,
-                    }
-                } else {
-                    return EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
-                        "unsupported_projection",
-                        "tool-unavailable",
-                    )));
-                };
-                let trusted = engine.hybrid_exchange().is_some();
-                let certificate = match answer.read_certificate(graph, checked) {
-                    Ok(certificate) => certificate,
-                    Err(refusal) => {
-                        let mut detail = Map::new();
-                        detail.insert("pointer".to_owned(), refusal.pointer.into());
-                        return EngineReport::Refused(Refusal::failed_with_detail(
-                            CatalogCode::new("invalid_result", refusal.code.as_str()),
-                            detail,
-                        ));
-                    }
-                };
-                let mut meter = HybridReplayMeter::new(work_units);
-                let settled = match answer.verdict {
-                    HybridVerdict::Solved(result) => {
-                        result.settle_certified(graph, checked, certificate.as_ref(), &mut meter)
-                    }
-                    HybridVerdict::Refuted(claimed) => HybridSettlement::from_provider_certified(
-                        graph,
-                        checked,
-                        *claimed,
-                        certificate.as_ref(),
-                        &mut meter,
-                    ),
-                    HybridVerdict::Unsupported(construct) => {
-                        return unsupported_construct(graph, &wire, position, model, &construct);
-                    }
-                };
-                match settled {
-                    Ok(settled) => {
-                        let disagreement = match &settled.value {
-                            TerminalValue::Inconclusive(
-                                fsl_replay::InconclusiveCause::ReplayParity(
-                                    fsl_replay::DisagreementCause::HybridTrace(found),
-                                ),
-                            ) => counterexample_wire(
-                                graph,
-                                &wire,
-                                position,
-                                model,
-                                found.counterexample(),
-                            )
-                            .ok(),
-                            _ => None,
-                        };
-                        let wire = match &settled.counterexample {
-                            Some(found) => {
-                                counterexample_wire(graph, &wire, position, model, found)
-                            }
-                            None => Ok(Value::Null),
-                        };
-                        EngineReport::Hybrid(Box::new(HybridReport {
-                            disagreement,
-                            value: if trusted {
-                                plugin_trust(settled.value)
-                            } else {
-                                settled.value
+                    let answer = if let Some(provider) = engine.hybrid_provider() {
+                        // FSpec FR-779: an option value outside its domain
+                        // settles before any solver step.
+                        if let Err(refusal) = provider.check_options(&form.options) {
+                            return EngineReport::Refused(Refusal::InvalidOptionValue {
+                                option: refusal.option,
+                                value: refusal.value,
+                            });
+                        }
+                        let bounds = engine.descriptor().solver_bounds();
+                        let budget = form.limits.resolved_budget(
+                            bounds
+                                .and_then(|bounds| bounds.max_solver_time)
+                                .unwrap_or(u64::MAX),
+                            bounds
+                                .and_then(|bounds| bounds.max_solver_steps)
+                                .unwrap_or(u64::MAX),
+                        );
+                        let request = HybridSolveRequest {
+                            graph,
+                            wire: &wire,
+                            claim: checked,
+                            model,
+                            budget,
+                            options: form.options.clone(),
+                            deadline_ms: match deadline {
+                                DeadlineSupply::Unbounded => None,
+                                DeadlineSupply::Milliseconds(milliseconds) => Some(milliseconds),
                             },
-                            counterexample: settled.counterexample.map(Box::new),
-                            certificate: settled.certificate,
-                            wire,
-                        }))
+                            plan_schedule: None,
+                        };
+                        super::accounting::update(&mut accounting, |record| {
+                            if let Some(seconds) = budget.time_seconds() {
+                                record.set_limit("max_solver_time", seconds)?;
+                            }
+                            if let Some(steps) = budget.steps() {
+                                record.set_limit("max_solver_steps", steps)?;
+                            }
+                            Ok(())
+                        });
+                        provider.solve(&request, cancel)
+                    } else if let Some(exchange) = engine.hybrid_exchange() {
+                        let Some(dependencies) =
+                            super::request::dependency_packages(package, spelling.emit)
+                        else {
+                            return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                                "runtime_invariant",
+                                "established-invariant-broken",
+                            )));
+                        };
+                        let call = super::hybrid_process::ProcessCall {
+                            exchange,
+                            backend: engine.descriptor().id(),
+                            candidates: &candidates,
+                            manifest: &manifest,
+                            dependencies: &dependencies,
+                            package: &emitted,
+                            claim,
+                            graph,
+                            checked,
+                            wire: &wire,
+                            budget: form.limits,
+                            options: &form.options,
+                            deadline_ms: provider_limits.deadline_ms,
+                        };
+                        match super::hybrid_process::answer(&call, cancel) {
+                            Ok(answer) => answer,
+                            Err(report) => return report,
+                        }
+                    } else {
+                        return EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+                            "unsupported_projection",
+                            "tool-unavailable",
+                        )));
+                    };
+                    let trusted = engine.hybrid_exchange().is_some();
+                    let certificate = match answer.read_certificate(graph, checked) {
+                        Ok(certificate) => certificate,
+                        Err(refusal) => {
+                            let mut detail = Map::new();
+                            detail.insert("pointer".to_owned(), refusal.pointer.into());
+                            return EngineReport::Refused(Refusal::failed_with_detail(
+                                CatalogCode::new("invalid_result", refusal.code.as_str()),
+                                detail,
+                            ));
+                        }
+                    };
+                    let mut meter = HybridReplayMeter::new(work_units);
+                    let settled = match answer.verdict {
+                        HybridVerdict::Solved(result) => result.settle_certified(
+                            graph,
+                            checked,
+                            certificate.as_ref(),
+                            &mut meter,
+                        ),
+                        HybridVerdict::Refuted(claimed) => {
+                            HybridSettlement::from_provider_certified(
+                                graph,
+                                checked,
+                                *claimed,
+                                certificate.as_ref(),
+                                &mut meter,
+                            )
+                        }
+                        HybridVerdict::Unsupported(construct) => {
+                            return unsupported_construct(
+                                graph, &wire, position, model, &construct,
+                            );
+                        }
+                    };
+                    match settled {
+                        Ok(settled) => {
+                            let disagreement = match &settled.value {
+                                TerminalValue::Inconclusive(
+                                    fsl_replay::InconclusiveCause::ReplayParity(
+                                        fsl_replay::DisagreementCause::HybridTrace(found),
+                                    ),
+                                ) => counterexample_wire(
+                                    graph,
+                                    &wire,
+                                    position,
+                                    model,
+                                    found.counterexample(),
+                                )
+                                .ok(),
+                                _ => None,
+                            };
+                            let wire = match &settled.counterexample {
+                                Some(found) => {
+                                    counterexample_wire(graph, &wire, position, model, found)
+                                }
+                                None => Ok(Value::Null),
+                            };
+                            EngineReport::Hybrid(Box::new(HybridReport {
+                                disagreement,
+                                value: if trusted {
+                                    plugin_trust(settled.value)
+                                } else {
+                                    settled.value
+                                },
+                                counterexample: settled.counterexample.map(Box::new),
+                                certificate: settled.certificate,
+                                wire,
+                            }))
+                        }
+                        Err(refusal) => fault_of(&refusal, work_units),
                     }
-                    Err(refusal) => fault_of(&refusal, work_units),
-                }
+                })();
+                report.with_accounting(accounting)
             },
         )
         .hybrid(),
