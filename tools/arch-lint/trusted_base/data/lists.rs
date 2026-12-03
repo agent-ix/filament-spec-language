@@ -70,6 +70,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::request::package::ReplayPackage::read",
     "fsl_replay::request::ReplayRequest::decode",
     "fsl_replay::request::ReplayRequest::decode_package_route",
+    "fsl_replay::request::ReplayRequest::decode_model_subject",
     "fsl_replay::spine::call::default_accounting",
     "fsl_replay::spine::native_result::temporal::undefined_cause",
     "fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT",
@@ -82,6 +83,8 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
 ];
 pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
+    "fsl_replay::target::ModelSubjectTarget",
+    "fsl_replay::target::ReplayTarget",
     "fsl_replay::hybrid_replay::certificate::wire::HybridCertificate",
     "fsl_replay::hybrid_replay::certificate::wire::Body",
     "fsl_replay::hybrid_replay::certificate::wire::WireStep",
@@ -397,6 +400,14 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-50"],
     ),
     (
+        "fsl_replay::model_check::replay::replay_model_subject",
+        &["R-49", "R-50"],
+    ),
+    (
+        "fsl_replay::model_check::replay::replay_model_subject_from_package",
+        &["R-50"],
+    ),
+    (
         "fsl_replay::model_check::replay::replay_protocol_trace",
         &["R-51"],
     ),
@@ -481,6 +492,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay::target::ModelSubjectTarget::model_root", "C-3"),
     ("fsl_replay::contract_check::DocumentLocus::new", "C-2"),
     ("fsl_eval::fairness::graph::Vertex::new", "C-2"),
     ("fsl_eval::fairness::graph::Identity::new", "C-2"),

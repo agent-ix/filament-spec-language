@@ -6,8 +6,6 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ix_trace_rs::implements;
-
 use super::{Extent, Policy};
 
 /// The text of the section headed `heading`, up to the next heading.

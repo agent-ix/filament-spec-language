@@ -238,6 +238,60 @@ fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
+fn supplied_model_selectors_do_not_admit_occurrence_or_target_derivation() {
+    const TYPES: &[&str] = &[
+        "fsl_replay::target::ModelSubjectTarget",
+        "fsl_replay::target::ReplayTarget",
+    ];
+    const ROOT: &str = "fsl_replay::target::ModelSubjectTarget::model_root";
+    const TARGET_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: TYPES,
+    }];
+    for item in TYPES {
+        assert!(data::FSL
+            .base
+            .iter()
+            .any(|row| row.type_items.contains(item)));
+    }
+    assert!(data::FSL.codec.contains(&(ROOT, "C-3")));
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/target.rs", "pub struct ModelSubjectTarget; impl ModelSubjectTarget { pub fn model_root() {} pub fn from_occurrence() {} } pub enum ReplayTarget { ModelSubject(ModelSubjectTarget) } impl ReplayTarget { pub fn derive() {} } pub struct TargetMember;");
+    fixture.checker("use crate::target::{ModelSubjectTarget,ReplayTarget,TargetMember}; fn read(_:ModelSubjectTarget,_:ReplayTarget,_:TargetMember) { ModelSubjectTarget::model_root(); ModelSubjectTarget::from_occurrence(); ReplayTarget::derive(); }");
+    fixture.write(
+        "fsl-replay/src/lib.rs",
+        "pub mod certificate; pub mod target;",
+    );
+    let outcome = fixture.run(&Policy {
+        base: TARGET_DATA,
+        codec: &[(ROOT, "C-3")],
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), 3, "{}", outcome.report());
+    for item in [
+        "ModelSubjectTarget::from_occurrence",
+        "ReplayTarget::derive",
+        "target::TargetMember",
+    ] {
+        assert!(
+            outcome
+                .findings
+                .iter()
+                .any(|finding| finding.contains(item)),
+            "{}",
+            outcome.report()
+        );
+    }
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
 fn native_query_data_admits_only_the_named_type() {
     const QUERY_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",

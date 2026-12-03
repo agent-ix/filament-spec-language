@@ -206,7 +206,14 @@ pub fn check_contract(
         .map_err(|reason| ContractRefusal::Unsupported(form, reason))?;
     let initial = target
         .initial_cases()
-        .map_err(ContractRefusal::from)?
+        .map_err(|error| match error {
+            fsl_replay::contract_check::ContractCheckError::Expansion(stop) => {
+                ContractRefusal::Expansion(stop)
+            }
+            fsl_replay::contract_check::ContractCheckError::Fault(fault) => {
+                ContractRefusal::Fault(fault)
+            }
+        })?
         .into_iter()
         .map(Ok);
     let declared = declared
