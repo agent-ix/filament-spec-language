@@ -1812,6 +1812,12 @@ mod source_admission_tests {
             None,
             "a known projection without a fresh source member is unavailable"
         );
+        builder.source_graph = Some(Rc::new(legacy));
+        assert!(matches!(
+            builder.moves(0),
+            Err(Halt::Refusal(ProductRefusal::Internal(cause)))
+                if cause.invariant() == "elapsed-source-lock-requires-fresh-source-member"
+        ));
     }
 
     #[trace("FR-204-AC-35", "FR-877-AC-12", "FR-877-AC-17")]
