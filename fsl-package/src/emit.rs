@@ -8485,6 +8485,7 @@ fn map_embedded_body_to_original(
 /// Type references discovered while emitting a declaration do not create
 /// additional occurrences on that declaration node.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-322-AC-485")]
 fn normalize_model_declaration_occurrences(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
@@ -8569,6 +8570,7 @@ struct ModelOccurrenceUpdate<'a> {
 }
 
 /// Keep the first original row and append missing rows in node encounter order.
+#[implements("FSpec-FR-322-AC-485")]
 fn apply_model_occurrence_updates(
     source_map: &mut Vec<CheckedSourceMapEntry>,
     updates: &mut [ModelOccurrenceUpdate<'_>],
@@ -13134,6 +13136,7 @@ type SourceOccurrenceIndex<'a> =
 /// A name row's `declaration_region` (FSpec FR-322 "Clause declaration
 /// regions"): the whole declaration's span, under the source of the
 /// occurrence's own `source_map` region.
+#[implements("FSpec-FR-322-AC-460")]
 fn declaration_region<'a>(
     graph: &CheckedGraph,
     source_map: &'a [CheckedSourceMapEntry],
@@ -13188,7 +13191,7 @@ struct WrittenTemporalRows {
     refs: Vec<TemporalClauseRef>,
 }
 
-#[implements("FR-640-AC-15", "FR-621-AC-31")]
+#[implements("FR-640-AC-15", "FR-621-AC-31", "FSpec-FR-322-AC-460")]
 fn temporal_binding_rows(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,

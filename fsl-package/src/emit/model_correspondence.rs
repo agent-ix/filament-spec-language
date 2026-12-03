@@ -150,6 +150,7 @@ pub(super) fn append<'a>(
 
 /// Selection equality is the admitted package identity alone. Keep each
 /// identity's first view without changing the caller's root encounter order.
+#[implements("FR-400-AC-14")]
 fn first_model_view_positions<'a>(
     roots: impl Iterator<Item = &'a str>,
     views: impl Iterator<Item = &'a str>,
