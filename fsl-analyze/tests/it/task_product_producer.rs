@@ -719,7 +719,7 @@ fn rule_after(change: impl FnOnce(&mut Value)) -> CertificateRule {
 /// An emitted certificate edited on the wire is rejected with the checker's
 /// own rule: a changed member (FR-418-AC-11), a dropped edge, a retargeted
 /// edge, squeezed zones, and (FR-418-AC-19) an extra node and an extra edge.
-#[trace("TC-371", "FR-418-AC-19")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-19")]
 #[test]
 fn a_tampered_emitted_certificate_is_rejected() {
     // `max_jobs` of the first task one too many.

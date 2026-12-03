@@ -152,6 +152,7 @@ pub(in super::super) fn identity_work(
 
 /// Native transition cloning copies its stored strings once. Encoding work
 /// belongs to the encoder, rather than to a scheduler's data copy.
+#[implements("FR-277-AC-1")]
 pub(in super::super) fn transition_clone_work(
     funding: &dyn Funding,
     value: &filament_semantic_value::model_transition::ModelTransition,

@@ -678,6 +678,7 @@ fn big(value: u64) -> Integer {
 /// recomputes must match, so each way of changing one is malformed at
 /// `task_product`.
 #[test]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-12", "FSpec-FR-418-AC-13")]
 fn a_member_that_differs_from_its_recomputation_is_malformed() {
     type Tamper = (&'static str, &'static str, Box<dyn Fn(&mut Certificate)>);
     let tampers: Vec<Tamper> = vec![
@@ -884,7 +885,7 @@ fn the_certificate_is_the_reachable_closure() {
 
 /// Two releases at one instant are two source edges, fired in either order;
 /// removing one interleaving leaves the node's successor missing.
-#[trace("TC-371", "FR-418-AC-13")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
 #[test]
 fn one_interleaving_of_simultaneous_releases_cannot_be_removed() {
     let world = tied();
@@ -989,7 +990,7 @@ fn a_node_that_does_not_cover_is_rejected() {
 
 /// ZC-18's ready-order tamper: the queue order is part of the node key, so
 /// a node whose ready order is reversed is not the recomputed successor.
-#[trace("TC-371", "FR-418-AC-12")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-12")]
 #[test]
 fn a_reversed_ready_order_is_not_the_recomputed_key() {
     let world = tied();
@@ -1016,7 +1017,7 @@ fn a_reversed_ready_order_is_not_the_recomputed_key() {
 /// `b`) whatever the declaration order (`b`, `a`); the reversed first
 /// dispatch edge is rejected, and a `policy` member is not a
 /// `TaskProductCertificate`.
-#[trace("TC-371", "FR-418-AC-12")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-12")]
 #[test]
 fn an_edf_tie_dispatches_the_canonically_first_task() {
     let world = tied();
@@ -1526,7 +1527,7 @@ fn forged_deadline_miss_certificate(world: &World, claim_name: &str) -> Certific
     }
 }
 
-#[trace("TC-371", "FR-418-AC-2")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-2")]
 #[test]
 fn a_reachable_deadline_miss_is_bad_state_or_unchecked_when_locked() {
     let world = world_for(
@@ -1806,7 +1807,7 @@ fn two_region_node(built: &Built) -> Option<(usize, Vec<usize>)> {
 /// FR-418-AC-18: a target whose `Z` is the union of two whole refined
 /// regions covers a successor in either of them; the same node reduced to
 /// one region alone leaves the other region's successor missing.
-#[trace("TC-371", "FR-418-AC-18")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-18")]
 #[test]
 fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not() {
     let (world, claim, built, node, regions) = [
