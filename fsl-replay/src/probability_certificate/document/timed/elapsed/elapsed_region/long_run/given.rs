@@ -1423,12 +1423,12 @@ fn split_post(
 /// Partition before deciding enabledness, so no conditional positive draw
 /// or PM2 identity disappears through an existential post selection.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-fn symbolic_choices<'a>(
+fn symbolic_choices<'a, Post: std::borrow::Borrow<GuardedStep>>(
     cell: LawCell,
     frame: &Frame,
     ages: &[law_cell::Age],
     remaining: &[Schedule],
-    templates: &'a [PhysicalChoice],
+    templates: &'a [PhysicalChoice<Post>],
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<(LawCell, Vec<PhysicalChoice<&'a GuardedStep>>)>, Error> {
@@ -1452,6 +1452,7 @@ fn symbolic_choices<'a>(
                 continue;
             }
             for post in &draw.posts {
+                let post: &GuardedStep = std::borrow::Borrow::borrow(post);
                 let mut next = Vec::new();
                 for (cell, choices) in cases {
                     for (holds, cell) in split_post(cell, ages, &pre_live, post, source, budget)? {
@@ -1507,20 +1508,47 @@ fn symbolic_node(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<(LawCell, Vec<PendingTree>)>, Error> {
+    let pre_live = budget.live_places(source.timed, &frame.state)?;
+    if initial {
+        return symbolic_node_with_templates(
+            cell, frame, before, remaining, initial, pending, inventory, inventory, &pre_live,
+            scheduler, source, budget,
+        );
+    }
+    let expansion = super::physical_expansion(frame, source.timed, budget)?;
+    let templates = super::physical_templates_with(
+        frame,
+        &expansion.steps,
+        source.timed,
+        budget,
+        |step, _| Ok(step),
+    )?;
+    symbolic_node_with_templates(
+        cell, frame, before, remaining, initial, pending, inventory, &templates, &pre_live,
+        scheduler, source, budget,
+    )
+}
+
+fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
+    cell: LawCell,
+    frame: &Frame,
+    before: &[law_cell::Age],
+    remaining: &[Schedule],
+    initial: bool,
+    pending: Vec<PendingTree>,
+    inventory: &[PhysicalChoice],
+    templates: &[PhysicalChoice<Post>],
+    pre_live: &[bool],
+    scheduler: &fsl_semantics::check::ProbScheduler,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<(LawCell, Vec<PendingTree>)>, Error> {
     use fsl_semantics::check::ProbScheduler;
     let workload = match scheduler {
         ProbScheduler::Every => None,
         ProbScheduler::Workload(name) => Some(name.as_str()),
     };
     let mut result = Vec::new();
-    let pre_live = budget.live_places(source.timed, &frame.state)?;
-    let rebuilt;
-    let templates = if initial {
-        inventory
-    } else {
-        rebuilt = super::physical_templates(frame, source.timed, budget)?;
-        &rebuilt
-    };
     for (cell, choices) in
         symbolic_choices(cell, frame, before, remaining, templates, source, budget)?
     {
@@ -1622,7 +1650,7 @@ fn symbolic_node(
                     for (index, post) in draw.posts.iter().enumerate() {
                         let after = law_cell::post_ages(
                             source.timed,
-                            &pre_live,
+                            pre_live,
                             before,
                             post,
                             source.scale,
