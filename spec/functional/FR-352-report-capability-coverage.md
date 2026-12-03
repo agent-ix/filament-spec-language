@@ -45,7 +45,12 @@ asks for text. It holds:
   expected result and actual result. A vector with a lower settlement
   precedence remains visible even when it did not decide the capability;
 - each capability's `vector_counts`, grouped by the vector's authored
-  FSpec FR-336 `class`.
+  FSpec FR-336 `class`;
+- `full_inventory`, the pinned standard's full metadata assessment, independent
+  of the resolved execution scope;
+- `required_gaps`, the Required coverage facts and unknown classifications
+  retained under [FR-350](FR-350-run-the-conformance-corpus-against-fsl.md) and
+  [FR-351](FR-351-settle-each-capability-from-its-executed-vectors.md).
 
 ### Vector counts
 
@@ -73,6 +78,45 @@ For each class, `selected` SHALL equal the sum of `executed` and `unexecuted`
 and the sum of its five outcome counts. Counts SHALL come from this run's
 per-vector settlements, never from recorded corpus `results`. The text report
 SHALL expose the same per-capability, per-class counts as JSON.
+
+### Full-inventory and Required-gap assessment
+
+`full_inventory` SHALL contain `status`, either `metadata-complete` or
+`incomplete`, and `gaps`. Each metadata gap SHALL contain `capability_id`,
+`reason` (`missing-primary` or `invalid-applicability`) and `instance_path`.
+The assessment SHALL account for every ID from the pinned standard's published
+inventory under [FSpec FR-311](ix://agent-ix/filament-specification/FR-311)
+and [FSpec FR-660](ix://agent-ix/filament-specification/FR-660). An absent primary row uses `/coverage/primary`; defective declared
+applicability uses its schema instance path. Valid monitor-only or
+out-of-catalog-profile applicability is not missing or invalid. Empty `gaps`
+means metadata-complete, not global qualification of unexecuted consumers.
+
+`required_gaps` SHALL contain entries with `capability_id`, `vector_id`, `kind`,
+`basis`, `item_index` and `ticket`. The closed `kind` values are `unserved-root`,
+`unserved-item`, `unclassified-outcome` and `adverse-only`. `basis` is `actual`
+after execution or `expected` for facts assessed during a preflight refusal;
+the latter never claims observed execution. `item_index` is the zero-based
+position in the complete native item array, or null for a root or non-item
+fact. `ticket` is the retained standard policy ticket when one applies,
+otherwise null. No ticket is a substitute for the category or oracle checks.
+
+For a Required capability, the report SHALL retain each known unserved item separately, including one
+below a refusal root and one beside an unknown category. A category that cannot
+be classified SHALL additionally retain an unclassified-outcome gap. A vector
+with a Required gap SHALL retain its complete expected and actual result once
+in its capability's vector details even when its oracle settlement was passed.
+Gap rows reference that vector rather than copying or projecting its envelope.
+
+The report SHALL sort metadata gaps by capability ID, reason and instance path;
+Required gaps by capability ID, vector ID, basis, root before ascending item
+index, and kind. JSON and text SHALL expose the same gap facts and tickets.
+Neither assessment changes the class-count equations or invents applicability.
+
+A qualification preflight refusal SHALL carry the same assessment fields as
+diagnostic assessment, including metadata defects identified before admission
+and any already-known expected category gaps. It SHALL emit no qualification
+verdict, capability coverage report or percentage, and execute no vector or
+qualification part. The diagnostic assessment does not admit malformed input.
 
 ## Behavior
 
@@ -108,6 +152,9 @@ SHALL expose the same per-capability, per-class counts as JSON.
 | FR-352-AC-4 | A capability with three authored `positive` vectors settled `passed`, `failed` and `incomplete` reports that class as selected 3, executed 2, unexecuted 1 and outcome counts 1, 1, 0, 1, 0 for passed, failed, unsupported, incomplete and tool-failure. Three authored `refusal` vectors settled passed, unsupported and tool-failure report selected 3, executed 2, unexecuted 1 and counts 1, 0, 1, 0, 1. All five other class entries are present with zero counts. JSON and text expose these same values without changing the capability's failed outcome or coverage. | Test |
 | FR-352-AC-5 | A selected capability without applicable vectors reports all seven class entries as zero and remains uncovered. An out-of-scope vector and a monitor-only vector contribute no count; repeating a selected capability id leaves its counts unchanged. A planted recorded passed result changes none of these counts. Empty-scope and other preflight refusals still emit no report or vector counts. | Test |
 | FR-352-AC-6 | An authored `lower-boundary` vector whose exact expected zero-budget refusal matches is counted once as passed and executed in lower-boundary, not in refusal or unexecuted. The same runtime input expecting a value instead settles incomplete and counts once as unexecuted. An unreadable selected input settles tool-failure and counts once as unexecuted in its authored class. Each class satisfies selected = executed + unexecuted = the sum of its five outcome counts. | Test |
+| FR-352-AC-7 | With one authoritative inventory ID missing from primary, full_inventory is incomplete and names that ID with reason missing-primary and path /coverage/primary. Removing required applicability from another known row refuses preflight and includes its invalid-applicability gap with the schema path. A valid monitor-only or out-of-profile row adds no metadata defect. A metadata-complete assessment makes no global qualification claim about consumers that did not execute. | Test |
+| FR-352-AC-8 | A Required native vector with unsupported item 1 below a refusal root and null result retains an unserved-item gap at index 1 and its full expected/actual vector. Adding unknown item 2 retains that known gap and adds unclassified-outcome at index 2; reordering items changes the recorded indices without dropping any facts. A preflight refusal reports expected basis only; a completed execution reports actual basis. Neither policy arm removes the known item gap. | Test |
+| FR-352-AC-9 | Repeated runs produce byte-equal sorted assessment fields; JSON and text contain the same metadata gaps, Required gaps and tickets. Raw oracle settlements and FR-352-AC-4/AC-6 class counts are unchanged by an additional Required gap, while the capability's qualification outcome follows FR-351. | Test |
 
 ## Dependencies
 
