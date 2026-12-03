@@ -746,7 +746,7 @@ mod persisted_analyze {
                         10 => &mut limits.max_memory_bytes,
                         _ => &mut limits.max_cpu_ms,
                     };
-                    *field = u64::MAX;
+                    *field += 1;
                 }
                 let changed_path = if variant == 4 {
                     let mut input: Value =

@@ -237,7 +237,10 @@ impl<'a> AnalyzeCompute<'a> {
             return self.execute().map_err(AnalyzeFinishError::Operation);
         }
         reader
-            .check_meaning(&value.meaning)
+            .check_meaning(
+                &value.meaning,
+                u64::try_from(value.meaning.len()).unwrap_or(u64::MAX),
+            )
             .map_err(AnalyzeFinishError::Read)?;
         if self.cancel.poll() {
             return self.execute().map_err(AnalyzeFinishError::Operation);
@@ -330,11 +333,10 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     #[implements("FR-621-AC-34")]
-    fn check_meaning(&self, meaning: &[u8]) -> Result<(), AnalyzeReadError> {
-        let bound = u64::try_from(meaning.len()).unwrap_or(u64::MAX);
+    fn check_meaning(&self, meaning: &[u8], max_bytes: u64) -> Result<(), AnalyzeReadError> {
         if self
             .inputs
-            .canonical_request(&self.selection, &self.sources, bound)?
+            .canonical_request(&self.selection, &self.sources, max_bytes)?
             != meaning
         {
             return Err(AnalyzeReadError::Context("/meaning"));
@@ -362,7 +364,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 });
             }
             let stored: StoredAnalyze = serde_json::from_slice(bytes)?;
-            self.check_meaning(&stored.meaning)?;
+            self.check_meaning(&stored.meaning, limits.bytes)?;
             let value = self.validate(stored.outcome.get().as_bytes(), stored.meaning, limits)?;
             Ok(value)
         })();
