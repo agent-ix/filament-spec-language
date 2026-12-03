@@ -55,6 +55,7 @@ impl Builder<'_, '_, '_> {
         "FR-877-AC-20",
         "FR-877-AC-21"
     )]
+    #[implements("FR-204-AC-20", "FR-196-AC-13", "FR-202-AC-25")]
     pub(super) fn class_race(
         &mut self,
         at: usize,

@@ -7925,6 +7925,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-204-AC-24", "FR-921-AC-7")]
     #[implements("FR-877-AC-5", "FR-877-AC-14", "FR-877-AC-18")]
+    #[implements("FR-204-AC-20")]
     fn workload_moves(
         &mut self,
         at: usize,
@@ -8189,6 +8190,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-24", "FR-921-AC-7")]
     #[implements("FR-877-AC-5", "FR-877-AC-14")]
     #[implements("FR-196-AC-14", "FR-202-AC-8")]
+    #[implements("FR-204-AC-20")]
     fn free_delays_moves(
         &mut self,
         at: usize,
@@ -8444,6 +8446,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-20")]
     #[implements("FR-877-AC-10", "FR-877-AC-17")]
     #[implements("FR-196-AC-13", "FR-202-AC-25")]
+    #[implements("FR-204-AC-21", "FR-196-AC-30")]
     fn chain_edges(
         &mut self,
         at: usize,
