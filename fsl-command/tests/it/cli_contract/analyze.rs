@@ -637,6 +637,7 @@ mod persisted_analyze {
     )]
     fn admitted_analyze_persisted_success_source_and_package_hit_without_provider() {
         round_trip(json!({"claim":"Yes","backend":BACKEND}), "proved", true);
+        round_trip(json!({"claim":"Yes"}), "proved", false);
     }
 
     #[test]
