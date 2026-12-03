@@ -60,7 +60,7 @@ FR-295 evaluation or typed failure.
 | --- | --- | --- |
 | FR-1056-AC-1 | Self-recursive count and two mutually recursive functions at depths 10, 10000 and 1000000 return the interpreter's value and charge trace on a 512 KiB caller stack with sufficient limits. A non-tail recursive sum at the same depths reproduces the interpreter's result through saved continuations. | Test |
 | FR-1056-AC-2 | Generated IR for every intra-group edge has return_call and CallConv::Tail; no recursive edge is a native call and no trampoline dispatch loop exists. The computed native-depth bound is unchanged between depth-10 and depth-1000000 calls, and grows with a longer acyclic call chain. | Inspection |
-| FR-1056-AC-3 | Exact-limit and one-under-limit recursive calls stop at the interpreter's call point and limit, and pre-cancelled and mid-growth-cancelled calls retain cancellation. After each stop all activations are released and a later call on the same prepared value succeeds without prior-frame state. | Test |
+| FR-1056-AC-3 | For a recursive call whose interpreter-measured work cost is W, with sufficient other limits, work_units W completes with the interpreter's result; W−1 returns Incomplete at the interpreter's first unpaid charge, before performing its work or installing its frame. Pre-cancelled and mid-growth-cancelled calls retain cancellation. After completion or any stop all activations are released and a later call on the same prepared value succeeds without prior-frame state. | Test |
 
 ## Dependencies
 
