@@ -3280,6 +3280,7 @@ where
         ModelFinding: Send,
     {
         let system = self.system;
+        let identity = self.limits.identity;
         let chooser = self.chooser;
         let mut states = Vec::with_capacity(positions.len());
         for &position in positions {
@@ -3301,7 +3302,7 @@ where
             None => parallel_map(
                 states.iter().map(|(_, state)| state.clone()).collect(),
                 self.workers,
-                |state| system.successors_bounded_with_identity(state, self.limits.identity),
+                |state| system.successors_bounded_with_identity(state, identity),
             ),
         };
         Ok(states
@@ -4180,7 +4181,7 @@ where
                 }
                 let (expansion, cut) = match expanded {
                     Ok(expanded) => expanded,
-                    Err(stop) => return Err(self.expansion_stop(stop)),
+                    Err(stop) => return Err(self.key_expansion_stop(stop)),
                 };
                 self.record_weak_access_classification(&expansion.findings)?;
                 self.contracts(at, &expansion.findings)?;
@@ -4812,7 +4813,7 @@ where
                         )
                         .into());
                     }
-                    Err(stop) => return Err(self.expansion_stop(stop)),
+                    Err(stop) => return Err(self.key_expansion_stop(stop)),
                 }
             }
         }

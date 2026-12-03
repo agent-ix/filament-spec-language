@@ -1396,11 +1396,11 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         )) => Refusal::Identity(error.clone()),
         ModelCheckRefusal::KeyConstruction(
             fsl_eval::simulation::model::ModelKeyError::Cancelled(source),
-        ) => Refusal::Incomplete(IncompleteCause::Cancelled { source: *source }),
+        ) => Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source }),
         ModelCheckRefusal::KeyConstruction(
             fsl_eval::simulation::model::ModelKeyError::Denied
             | fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-        ) => Refusal::Incomplete(IncompleteCause::ResourceExhausted),
+        ) => Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted),
         ModelCheckRefusal::KeyConstruction(
             fsl_eval::simulation::model::ModelKeyError::Unsupported(_),
         ) => Refusal::Failed(INVALID_VALUE),
