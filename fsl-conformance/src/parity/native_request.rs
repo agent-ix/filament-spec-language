@@ -17,7 +17,7 @@ pub(super) enum NativeCase {
     Function(Box<BuiltCase>),
 }
 
-#[implements("FR-563-AC-17", "FR-563-AC-18")]
+#[implements("FR-563-AC-17", "FR-563-AC-18", "FR-1062-AC-4", "FR-1063-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn build(
     root: &Path,
@@ -62,6 +62,7 @@ pub(super) fn build(
         };
         if document.get("format").and_then(Value::as_str)
             != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
+            && !crate::runtime_owner_input::selects(&document)
         {
             continue;
         }
@@ -83,7 +84,9 @@ pub(super) fn build(
         return Err(UnbuildableCause::DuplicateFile);
     }
     let invalid = || UnbuildableCause::InvalidCall(path.to_owned());
-    if crate::specialized_run_input::admits_subset(&document) {
+    if crate::runtime_owner_input::selects(&document)
+        || crate::specialized_run_input::admits_subset(&document)
+    {
         return Ok(NativeCase::NotSelected);
     }
     if !crate::native_run_input::admits_subset(&document) {

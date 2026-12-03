@@ -111,6 +111,7 @@ pub(super) fn request<'a>(
 ) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
     let mut selected = None;
     let mut native = false;
+    let mut other_fixture = false;
     for (file, bytes) in &inputs.files {
         if file.kind != InputKind::Input {
             continue;
@@ -121,7 +122,11 @@ pub(super) fn request<'a>(
             .get("format")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|format| matches!(format, "native-run/1" | "native-analyze/1"));
-        if document.get("fixture").and_then(serde_json::Value::as_str) == Some("plan-authority") {
+        other_fixture |= document.get("fixture").and_then(serde_json::Value::as_str)
+            == Some(fsl_conformance::runtime_owner_input::CLOSED_POPULATION_QUERY);
+        if document.get("fixture").and_then(serde_json::Value::as_str)
+            == Some(fsl_conformance::runtime_owner_input::PLAN_AUTHORITY)
+        {
             if selected.is_some() {
                 return Err(Failure::decode(
                     "/input/files",
@@ -133,6 +138,7 @@ pub(super) fn request<'a>(
     }
     if selected.is_some()
         && (native
+            || other_fixture
             || inputs
                 .files
                 .iter()
@@ -144,6 +150,28 @@ pub(super) fn request<'a>(
         ));
     }
     Ok(selected)
+}
+
+/// Map every explicit original ceiling into the actual owner type once.
+#[implements("FR-1062-AC-2", "FR-1063-AC-1")]
+pub(super) fn observation_limits(bounds: [usize; 13]) -> filament_observation::authority::Limits {
+    let [max_input_bytes, max_output_bytes, max_depth, max_string_bytes, max_population_entries, max_positions, max_capture_bindings, max_required_sources, max_bundle_components, max_replacements, max_conflicts, max_lineage_children, max_visited_fields] =
+        bounds;
+    filament_observation::authority::Limits {
+        max_input_bytes,
+        max_output_bytes,
+        max_depth,
+        max_string_bytes,
+        max_population_entries,
+        max_positions,
+        max_capture_bindings,
+        max_required_sources,
+        max_bundle_components,
+        max_replacements,
+        max_conflicts,
+        max_lineage_children,
+        max_visited_fields,
+    }
 }
 
 /// Complete fixture execution uses the existing full-value comparator.
@@ -163,23 +191,7 @@ pub(super) fn execute(
     }
     let input =
         input::PlanInput::read(bytes).map_err(|message| Failure::decode("/fixture", message))?;
-    let [max_input_bytes, max_output_bytes, max_depth, max_string_bytes, max_population_entries, max_positions, max_capture_bindings, max_required_sources, max_bundle_components, max_replacements, max_conflicts, max_lineage_children, max_visited_fields] =
-        input.authority_limits;
-    let observation = filament_observation::authority::Limits {
-        max_input_bytes,
-        max_output_bytes,
-        max_depth,
-        max_string_bytes,
-        max_population_entries,
-        max_positions,
-        max_capture_bindings,
-        max_required_sources,
-        max_bundle_components,
-        max_replacements,
-        max_conflicts,
-        max_lineage_children,
-        max_visited_fields,
-    };
+    let observation = observation_limits(input.authority_limits);
     let [read_bytes, nodes, edges, occurrences, diagnostics, work] = input.read_limits;
     let validation = PlanAuthorityValidationCaps {
         read: CheckedPackageReadLimits {

@@ -125,6 +125,7 @@ remains alive until the completed comparison determines pass or fail.
 | FR-1062-AC-1 | Unknown or duplicate members, omitted nullable events, malformed owner node/occurrence/rational values, missing or unlisted provisions and escaping paths fail before owner invocation. Every selected byte path reaches shared staging. | Test |
 | FR-1062-AC-2 | Independent checked source and full claim node, role, ordinal and name are constructed from their original inputs. Root emission receives original source/program/models/target/settings and the caller's unchanged limits and cancellation handle. Changing the checked selection does not change root emission. | Test |
 | FR-1062-AC-3 | Complete independent expected observations compare all original artifact bytes, source/time identity, optional fields and every budget counter. Mutating any nested expected field fails with the outer variant unchanged. Typed negative variant, phase, cause and complete payload mutations fail independently; an unmapped payload cannot qualify. | Test |
+| FR-1062-AC-4 | The recognized owner fixture is outside function-entry parity and records NotSelected without an admitted function call. A neighboring genuine function remains admitted and compared; mixed or duplicate input provisions retain ingress refusal. This classification does not admit the fixture or qualify its corpus vector. | Test |
 
 ## Dependencies
 

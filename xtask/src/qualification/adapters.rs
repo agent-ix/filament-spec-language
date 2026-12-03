@@ -25,8 +25,10 @@ mod native_run;
 mod replay;
 mod runtime_authority;
 mod runtime_authority_observation;
-mod runtime_query_input;
+mod runtime_query;
+mod runtime_query_components_input;
 mod runtime_query_context_input;
+mod runtime_query_input;
 mod specialized_run;
 
 pub(super) use specialized_run::requires_host as requires_specialized_host;
@@ -562,7 +564,16 @@ pub(super) fn execute(
         }
         (ConsumerType::Runtime, Operation::Run) => {
             if let Some((file, bytes)) = runtime_authority::request(&inputs)? {
-                return runtime_authority::execute(&inputs, file, bytes, &vector.expected, limits.spine);
+                return runtime_authority::execute(
+                    &inputs,
+                    file,
+                    bytes,
+                    &vector.expected,
+                    limits.spine,
+                );
+            }
+            if let Some((file, bytes)) = runtime_query::request(&inputs)? {
+                return runtime_query::execute(&inputs, file, bytes, &vector.expected);
             }
             if let Some((file, bytes)) =
                 native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?

@@ -67,6 +67,16 @@ component, bundle, lineage or query selections. Unknown fields, missing required
 values, noncanonical decimal timestamps and invalid record indices fail at
 constructor ingress before observation admission.
 
+The top-level query descriptor is a closed object with exactly `fixture`
+(literal `closed-population-query`), `context`, `components`, `bundle`, `lineage`,
+`children` (explicit empty list for this profile), `query`, `authority_limits`
+and `query_limits`. The four artifact/recipe references are relative file paths.
+The producer reference is relative to the context recipe; component byte paths
+are relative to the component recipe. Every nested selected path must resolve
+to the original listed input closure. `authority_limits` uses the same thirteen
+original constructor coordinates as FR1062; `query_limits` supplies input bytes,
+members, arithmetic steps, work, state bytes and output bytes, in that order.
+
 The component recipe supplies every native capture, progress, closure,
 completeness, activation, position, clock, partial, availability and observation
 constructor argument. Temporal boundaries, cutoffs, intervals, position order,
@@ -74,6 +84,34 @@ complete membership and dependency facts are explicit. Original canonical
 component, bundle and lineage bytes are listed assets. The bundle profile is
 initial head with no predecessor and no direct children; unsupported revision
 modes fail at ingress rather than acquiring invented history.
+
+Each component member is a closed object with `bytes` and `selection`;
+`population` has only `bytes`, and `observations` is an ordered variable list of
+those objects. Named records remain objects; positional aliases and map aliases
+for string enum words are rejected. The constructor coordinates are:
+
+| Role | Selection coordinates |
+| --- | --- |
+| `capture` | Trigger, original anchor object, ordered capture/binding/record identity triples. |
+| `progress` | Clock identity/revision, sources, original boundary object, native open/closed word, trigger, cutoff, restoration basis. |
+| `closure` | Clock identity, revision, sources, boundary, native open/closed word. |
+| `completeness` | Boundary identity, boundary, ordered member/nullable-record/native-fact-status triples. |
+| `activation` | Closed object: trigger tuple (obligation, binding, trigger, record); interval; captures (capture, record, value type, canonical value, provenance); deadline, progress, event and cutoff intervals; three explicit progress/closure/completeness proof-inclusion flags; two nullable contribution tuples (identity and support identities). Proofs always use actual strictly admitted views. |
+| `position` | Original ledger, clock identity/revision and ordered position-number/record identity pairs. |
+| `clock` | Original clock identity and revision. |
+| `partial` | Record identity, false/true possibility flags and native reason, interval, nullable ingestion timestamp. |
+| `availability` | Required result identities, available result identities, native producer and contract dependency words. |
+| each observation | Original record identity and cutoff. |
+
+An interval tuple contains clock identity, revision, unit, earliest timestamp
+and latest timestamp. A cutoff tuple contains clock identity, revision, exact
+instant, literal `ingestion-time-at-or-before` and original rule revision.
+Every timestamp is canonical signed decimal text, including values above the
+floating point exact-integer range. An anchor retains its actual timestamp,
+event-position or fixed-sample variant and every corresponding coordinate.
+A boundary retains its actual clock family and all lower, upper-inclusive,
+carrier-end-exclusive and watermark coordinates. No interval or capture is
+inferred from a scope start, count, record index or rendered component.
 
 The independent query input is the exact 21-element native constructor array:
 lineage identity; bundle identity; revision; population, position, progress,
@@ -112,9 +150,20 @@ result or lifecycle envelope.
 ## Outputs
 
 Successful evaluation retains the original native Evaluation, its complete
-canonical bytes, identity, typed outcome and all usage counters. Existing
-complete-value comparison compares those native bytes without replacing them
-with a count or outer status. A component reference comparison is explicitly
+canonical bytes, identity, typed outcome and all usage counters. The consumer
+SHALL compare the explicit fixture-owned observation
+`{"owner":"closed-population-query","variant":"evaluated","payload":...}`.
+The closed payload contains `native_bytes` (the unchanged original canonical
+UTF-8 string), the original external `identity`, and `usage` with every native
+counter: input_bytes, members, occurrences, arithmetic_steps, work, state_bytes
+and output_bytes. The native document contains six usage fields; its external
+identity and seventh output-byte counter remain separate fixture observations
+and SHALL NOT be injected into or used to rewrite the native wire. The original
+native bytes also remain the operation's retained byte artifact. Existing
+complete-value comparison compares this entire observation without replacing
+it with a count or outer status. Native authority-error observations have owner,
+actual calling stage and an error object containing the original code, detail
+and all twelve authority Usage fields; they define no native error envelope. A component reference comparison is explicitly
 scoped evidence; it does not authorize capturing product output as a corpus
 golden or replacing an independently authored corpus expected artifact.
 
@@ -125,6 +174,7 @@ golden or replacing an independently authored corpus expected artifact.
 | FR-1063-AC-1 | Original raw producer, record, relationship-extent, membership and component facts reach actual owning admissions. Unlisted, escaping, malformed, mixed or incomplete constructor provisions cannot become trusted context. | Test |
 | FR-1063-AC-2 | Every one of the 21 independent query axes is preserved. Original adjacent half-open windows and explicit snapshot use the actual owner query, preserving complete bytes, identity, outcome, participation order and all usage. | Test |
 | FR-1063-AC-3 | Changing a component, lineage, membership, relationship or query selection reaches the corresponding original owner refusal or incomplete result. Changed complete expected participation, identity or usage fails comparison without changing the outer count. | Test |
+| FR-1063-AC-4 | The recognized owner fixture is outside function-entry parity and records NotSelected without an admitted function call. A neighboring genuine function remains admitted and compared; mixed or duplicate input provisions retain ingress refusal. This classification does not admit the fixture or qualify its corpus vector. | Test |
 
 ## Dependencies
 

@@ -73,15 +73,18 @@ pub(super) enum NativeRefusal {
 
 #[implements("FR-1063-AC-1")]
 fn timestamp(text: &str) -> Result<i128, Failure> {
-    let value: i128 = text.parse().map_err(|_| {
-        Failure::decode(
-            "/fixture/context",
-            "timestamp exceeds the native signed domain",
-        )
-    })?;
+    timestamp_at(text, "/fixture/context")
+}
+
+/// Shared scalar ingress preserves the native signed domain and exact spelling.
+#[implements("FR-1063-AC-1")]
+pub(super) fn timestamp_at(text: &str, pointer: &str) -> Result<i128, Failure> {
+    let value: i128 = text
+        .parse()
+        .map_err(|_| Failure::decode(pointer, "timestamp exceeds the native signed domain"))?;
     if value.to_string() != text {
         return Err(Failure::decode(
-            "/fixture/context",
+            pointer,
             "timestamp is not canonical signed decimal",
         ));
     }
@@ -93,7 +96,8 @@ impl ContextInput {
     pub(super) fn read(bytes: &[u8]) -> Result<Self, Failure> {
         let _ = fsl_command::unique_json::read(bytes)
             .map_err(|message| Failure::decode("/fixture/context", message))?;
-        let recipe: Self = serde_json::from_slice(bytes)
+        let mut decoder = serde_json::Deserializer::from_slice(bytes);
+        let recipe: Self = fsl_foundation::serde_object::from_object(&mut decoder)
             .map_err(|error| Failure::decode("/fixture/context", error.to_string()))?;
         if recipe.record_profile != "timestamped-external-present"
             || recipe.assignment != "owner-record-and-membership"

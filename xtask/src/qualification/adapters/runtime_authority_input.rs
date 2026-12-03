@@ -50,7 +50,9 @@ impl PlanInput {
     #[implements("FR-1062-AC-1")]
     pub(super) fn read(bytes: &[u8]) -> Result<Self, String> {
         let _ = fsl_command::unique_json::read(bytes)?;
-        let input: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        let mut decoder = serde_json::Deserializer::from_slice(bytes);
+        let input: Self = fsl_foundation::serde_object::from_object(&mut decoder)
+            .map_err(|error| error.to_string())?;
         if input.fixture != "plan-authority" || input.locus.1 != "fsl_authority_selection" {
             return Err(
                 "expected the plan-authority fixture and its original authority-selection locus"

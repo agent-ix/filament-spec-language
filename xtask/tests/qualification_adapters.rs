@@ -7,6 +7,9 @@ mod runtime_specialized_block;
 #[path = "qualification_adapters/runtime_i11_contract.rs"]
 mod runtime_i11_contract;
 
+#[path = "qualification_adapters/runtime_authority_packet.rs"]
+mod runtime_authority_packet;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
