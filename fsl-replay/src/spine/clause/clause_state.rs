@@ -529,6 +529,7 @@ fn fault(what: &'static str) -> ClauseRefusal {
 }
 
 /// A physical construction failure advances no clause state and caches no verdict.
+#[implements("FR-643-AC-12", "FR-820-AC-3")]
 fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, ClauseRefusal> {
     match report.disposition.take_native_construction() {
         Some(outcome) => Err(ClauseRefusal::NativeConstruction(outcome)),

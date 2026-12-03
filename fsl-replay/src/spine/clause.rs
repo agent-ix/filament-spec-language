@@ -905,6 +905,7 @@ impl ClauseDisposition {
 
     /// Move a native construction failure out before discarding this disposition.
     /// The hollow replacement is destroyed only; it is never a semantic output.
+    #[implements("FR-356-AC-14", "FR-643-AC-12")]
     pub(crate) fn take_native_construction(
         &mut self,
     ) -> Option<fsl_eval::simulation::model::ClauseOutcome> {
