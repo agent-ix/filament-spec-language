@@ -4231,6 +4231,7 @@ impl ClaimItem {
     ///
     /// When the claim's node key or a fairness constraint has no wire
     /// spelling.
+    #[implements("FR-621-AC-39")]
     pub fn request_item_wire(
         &self,
         subject: &SubjectSelection,
