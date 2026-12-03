@@ -21,11 +21,11 @@ cases.
    `mapped` module and `command::extraction` module and output types; confirm
    each import fails to compile because that item is absent.
 2. Read the root package record from `cargo metadata --no-deps --format-version 1`.
-   Confirm it declares no `quire-extraction` feature and no direct `fsl-source`
+   Confirm it declares no `filament-extraction` feature and no direct `fsl-source`
    dependency. Confirm the workspace still contains `fsl-source` and
-   `fsl-replay` declares its own `quire-extraction` feature.
+   `fsl-replay` declares its own `filament-extraction` feature.
 3. Before removing the root feature, run
-   `cargo test -p filament-spec-language --features quire-extraction,fsl-replay/quire-extraction --test it -- spine`
+   `cargo test -p filament-spec-language --features filament-extraction,fsl-replay/filament-extraction --test it -- spine`
    to exercise the current root-owned cases. The root crate has one integration
    target named `it`; the `spine` name filter selects both the
    `config_version_spine` and `spine_run` modules. The code change moves those
@@ -35,8 +35,8 @@ cases.
    trace tags include each of `FR-030-AC-1`, `FR-030-AC-2` and
    `FR-031-AC-2`. Confirm the existing `fsl-source` tests tagged
    `FR-030-AC-3`, `FR-030-AC-4` and `FR-030-AC-5` remain. Run
-   `cargo test -p fsl-replay --features quire-extraction` and
-   `cargo test -p fsl-source --features quire-extraction` for the
+   `cargo test -p fsl-replay --features filament-extraction` and
+   `cargo test -p fsl-source --features filament-extraction` for the
    post-retirement owning-crate suites.
 
 ## Expected Results
