@@ -4813,7 +4813,7 @@ where
                         )
                         .into());
                     }
-                    Err(stop) => return Err(self.key_expansion_stop(stop)),
+                    Err(stop) => return Err(self.expansion_stop(stop)),
                 }
             }
         }
