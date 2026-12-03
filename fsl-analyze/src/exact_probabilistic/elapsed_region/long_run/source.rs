@@ -4,7 +4,7 @@
 //! The graph keeps actual source regions, observations and current draws.
 //! Its construction grants neither a numerical envelope nor a source lock.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use ix_trace_rs::implements;
@@ -32,6 +32,7 @@ use fsl_semantics::check::{
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
 };
+use super::super::super::source_collections::SourceMap;
 use super::super::super::Builder as DigitalBuilder;
 use super::{grid::Grid, Geometry};
 
@@ -448,7 +449,7 @@ struct Builder<'b, 's, 'm, 'a, K> {
     admission: ProbabilityKeyAdmission<'a>,
     key: K,
     source: Source,
-    known: BTreeMap<Vec<u8>, usize>,
+    known: SourceMap<Vec<u8>, usize>,
     pending: VecDeque<usize>,
     // An original Ready fixes the whole current race inventory. Given draws
     // and virtual waits consult it without rebuilding its lawful windows.
@@ -523,6 +524,38 @@ where
         result.map_err(|error| Error::Document(admission.refusal(error)))
     }
 
+    fn collection_work(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        units: Option<usize>,
+    ) -> Result<(), Error> {
+        let units = units
+            .and_then(|units| u64::try_from(units).ok())
+            .ok_or_else(|| Error::Document(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        admission
+            .work(units)
+            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))
+    }
+
+    fn compare_key_bytes(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        left: &[u8],
+        right: &[u8],
+    ) -> Result<std::cmp::Ordering, Error> {
+        Self::collection_work(admission, left.len().min(right.len()).checked_add(1))?;
+        Ok(left.cmp(right))
+    }
+
+    fn copy_key_bytes(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        Self::collection_work(admission, Some(bytes.len()))?;
+        let mut copied = Vec::new();
+        Self::reserve_capacity(admission, &mut copied, bytes.len())?;
+        copied.extend_from_slice(bytes);
+        Ok(copied)
+    }
+
     #[implements("FR-204-AC-45")]
     fn ceiling(&self, limit: ProbabilityDocumentLimit, bound: usize, actual: usize) -> Error {
         ProbabilityDocumentError::Limit {
@@ -537,7 +570,12 @@ where
     fn intern(&mut self, position: Position) -> Result<usize, Error> {
         self.work(1)?;
         let key = (self.key)(&position, &mut self.admission)?;
-        if let Some(id) = self.known.get(key.as_bytes()) {
+        if let Some(id) = self
+            .known
+            .get_borrowed_by(key.as_bytes(), &mut |left, right| {
+                Self::compare_key_bytes(&mut self.admission, left, right)
+            })?
+        {
             return Ok(*id);
         }
         let id = self.source.positions.len();
@@ -548,8 +586,8 @@ where
                 id.saturating_add(1),
             ));
         }
-        // Key-copy admission stays separate from requested container capacity.
-        self.reserve(key.as_bytes().len().saturating_mul(3))?;
+        // Other retained payloads still use coarse admission.
+        self.reserve(key.as_bytes().len())?;
         Self::reserve_capacity(&mut self.admission, &mut self.source.product.states, 1)?;
         Self::reserve_capacity(&mut self.admission, &mut self.source.product.labels, 1)?;
         Self::reserve_capacity(&mut self.admission, &mut self.source.positions, 1)?;
@@ -559,10 +597,18 @@ where
         let mut held = Vec::new();
         Self::reserve_capacity(&mut self.admission, &mut held, 1)?;
         held.push(position.control.held());
-        self.known.insert(key.as_bytes().to_vec(), id);
+        let retained_key = Self::copy_key_bytes(&mut self.admission, key.as_bytes())?;
+        self.known.insert_by_with(
+            retained_key,
+            id,
+            &mut self.admission,
+            Self::collection_work,
+            Self::reserve_capacity,
+            |admission, left, right| Self::compare_key_bytes(admission, left, right),
+        )?;
         self.source.product.states.push(ProbKey {
             binding: self.instance.clone(),
-            model: key.as_bytes().to_vec(),
+            model: Self::copy_key_bytes(&mut self.admission, key.as_bytes())?,
             monitor: None,
             accumulator: None,
             pending: None,
@@ -2305,7 +2351,7 @@ where
         admission,
         key,
         source,
-        known: BTreeMap::new(),
+        known: SourceMap::new(true),
         pending: VecDeque::new(),
         windows: Vec::new(),
     };
@@ -2453,6 +2499,340 @@ mod tests {
         &Position,
         &mut ProbabilityKeyAdmission<'_>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
+
+    fn exercise_known_intern(state_cap: usize, cancel_first: bool) -> (u64, Vec<u8>) {
+        use filament_exact::{CancelCause, WorkScope};
+        let world = crate::timed_world::general_workload_waiting_lock_with_branch_delay_world(
+            0,
+            ">= rational(3,4)",
+            "<= rational(3,4)",
+        );
+        let cancel = Cancel::new();
+        let work = WorkScope::new(crate::timed_world::METER);
+        let system =
+            ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Lower")
+            .unwrap();
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+            panic!("the original delay fraction");
+        };
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let reference = world.reference("c");
+        let mut limits = ProbabilityDocumentLimits::for_exact(
+            &crate::exact_probabilistic::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        limits.states = state_cap;
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let grid = super::super::grid::derive(
+            &timed,
+            claim,
+            &crate::exact_probabilistic::ExactProbLimits::default(),
+            &cancel,
+            &mut admission,
+        )
+        .unwrap();
+        let keys = key::NativeKeys::new(
+            &timed,
+            &grid.caps,
+            grid.scale,
+            Some(&reference),
+            Some(&reference),
+            IdentityLimits::default(),
+            &mut admission,
+            &cancel,
+        )
+        .unwrap();
+        let initial = timed.initial().remove(0);
+        let places = vec![fsl_replay::ClockPlace::Integer(0); timed.places().len()];
+        let region =
+            super::super::super::super::super::region::Region::of(&grid.caps, &places).unwrap();
+        let (model, _) = initial.into_parts();
+        let position = Position {
+            model: Rc::new(model),
+            geometry: Geometry {
+                live: (0..timed.places().len()).collect(),
+                region,
+                corner: vec![0; timed.places().len()],
+            },
+            phase: Some(ActivationPhase::Waiting),
+            control: GeneralLongRunControl::Ready { held: false },
+            tail: DigitalTail::Running,
+            selected: None,
+            pending: None,
+        };
+        let source = Source {
+            product: ProbProduct {
+                states: Vec::new(),
+                kind: ProductKind::Mdp,
+                edges: Vec::new(),
+                initial: Vec::new(),
+                decided: Vec::new(),
+                labels: Vec::new(),
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            },
+            positions: Vec::new(),
+            enabled: Vec::new(),
+            observations: BTreeSet::new(),
+            dead: Vec::new(),
+            residual_choice: false,
+            physical_locks: Vec::new(),
+            continuation: None,
+        };
+        drop(admission);
+        let prefix = storage;
+        if cancel_first {
+            cancel.cancel(CancelCause::Deadline);
+        }
+        let admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let mut builder = Builder {
+            system: &system,
+            timed: &timed,
+            predicate,
+            claim,
+            activation: Some(&reference),
+            binding: Some(&reference),
+            instance: None,
+            caps: &grid.caps,
+            scale: grid.scale,
+            limits,
+            cancel: &cancel,
+            admission,
+            key: |position: &Position, budget: &mut ProbabilityKeyAdmission<'_>| {
+                keys.key(&timed, position, budget, &cancel)
+            },
+            source,
+            known: SourceMap::new(true),
+            pending: VecDeque::new(),
+            windows: Vec::new(),
+        };
+        let duplicate = Position {
+            model: Rc::clone(&position.model),
+            geometry: position.geometry.clone(),
+            phase: position.phase,
+            control: position.control.clone(),
+            tail: position.tail,
+            selected: None,
+            pending: None,
+        };
+        let result = builder.intern(position);
+        if cancel_first {
+            assert!(matches!(
+                result,
+                Err(Error::Document(ProbabilityDocumentError::Cancelled(
+                    CancelCause::Deadline
+                )))
+            ));
+            assert!(builder.known.is_empty());
+        } else if state_cap == 0 {
+            assert!(matches!(
+                result,
+                Err(Error::Document(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::States,
+                    bound: 0,
+                    actual: 1,
+                }))
+            ));
+            assert!(builder.known.is_empty());
+            assert!(builder.source.product.states.is_empty());
+        } else {
+            assert_eq!(result.unwrap(), 0);
+            assert_eq!(builder.intern(duplicate).unwrap(), 0);
+            assert_eq!(builder.source.product.states.len(), 1);
+            assert_eq!(builder.source.positions.len(), 1);
+            assert_eq!(builder.pending.iter().copied().collect::<Vec<_>>(), vec![0]);
+            let state = &builder.source.product.states[0];
+            let key = state.certificate_state.as_ref().unwrap();
+            assert_eq!(state.model, key.as_bytes());
+            assert_eq!(builder.known.keys().next().unwrap(), key.as_bytes());
+        }
+        let bytes = builder
+            .source
+            .product
+            .states
+            .first()
+            .map(|state| state.model.clone())
+            .unwrap_or_default();
+        drop(builder);
+        if cancel_first {
+            assert_eq!(storage, prefix);
+        }
+        (storage, bytes)
+    }
+
+    #[trace("FR-196-AC-28", "FR-204-AC-45")]
+    #[test]
+    fn general_known_map_retains_native_bytes_and_duplicate_state() {
+        assert!(exercise_known_intern(16, false).0 > 23);
+        exercise_known_intern(0, false);
+        exercise_known_intern(16, true);
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_known_key_copy_preserves_input_octets_and_original_first_stops() {
+        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+        let (_, bytes) = exercise_known_intern(16, false);
+        assert!(!bytes.is_empty());
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 23;
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 24, &cancel);
+            assert_eq!(
+                Builder::<CapacityKey>::copy_key_bytes(&mut admission, &bytes).unwrap(),
+                bytes
+            );
+        }
+        let spent = storage;
+        assert_eq!(spent, 23 + u64::try_from(bytes.len()).unwrap());
+        for case in 0..4 {
+            let work = WorkScope::new(crate::timed_world::METER);
+            let cancel = Cancel::new();
+            if case == 2 {
+                work.meter()
+                    .charge(
+                        Charge::new(ChargePoint::GraphEdge)
+                            .work(Integer::from(crate::timed_world::METER.work_units)),
+                    )
+                    .unwrap();
+            }
+            if case == 3 {
+                cancel.cancel(CancelCause::Deadline);
+                cancel.cancel(CancelCause::Requested);
+            }
+            let mut meter = work.meter();
+            let mut storage = 23;
+            let bound = if case == 0 {
+                spent
+            } else if case == 1 {
+                spent - 1
+            } else {
+                23
+            };
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+            let result = Builder::<CapacityKey>::copy_key_bytes(&mut admission, &bytes);
+            match (case, result) {
+                (0, Ok(copied)) => assert_eq!(copied, bytes),
+                (
+                    1,
+                    Err(Error::Document(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::StorageBytes,
+                        bound: actual_bound,
+                        actual,
+                    })),
+                ) => {
+                    assert_eq!(actual_bound, bound);
+                    assert_eq!(actual, spent);
+                }
+                (2, Err(Error::Document(ProbabilityDocumentError::Accounting(record)))) => {
+                    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+                }
+                (
+                    3,
+                    Err(Error::Document(ProbabilityDocumentError::Cancelled(
+                        CancelCause::Deadline,
+                    ))),
+                ) => (),
+                (_, result) => panic!("the original copy denial survives: {result:?}"),
+            }
+            drop(admission);
+            assert_eq!(storage, if case == 0 { spent } else { 23 });
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_known_map_admits_record_growth_before_insertion_and_retains_stops() {
+        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+        for case in 0..4 {
+            let work = WorkScope::new(crate::timed_world::METER);
+            let cancel = Cancel::new();
+            if case == 2 {
+                work.meter()
+                    .charge(
+                        Charge::new(ChargePoint::GraphEdge)
+                            .work(Integer::from(crate::timed_world::METER.work_units)),
+                    )
+                    .unwrap();
+            }
+            if case == 3 {
+                cancel.cancel(CancelCause::Deadline);
+            }
+            let mut meter = work.meter();
+            let mut storage = 23;
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                if case == 0 { 1 << 20 } else { 23 },
+                &cancel,
+            );
+            let mut known = SourceMap::new(true);
+            let result = known.insert_by_with(
+                7_usize,
+                11_usize,
+                &mut admission,
+                Builder::<CapacityKey>::collection_work,
+                Builder::<CapacityKey>::reserve_capacity,
+                |admission, left, right| {
+                    Builder::<CapacityKey>::collection_work(admission, Some(1))?;
+                    Ok(left.cmp(right))
+                },
+            );
+            match (case, result) {
+                (0, Ok(None)) => assert_eq!(known.get(&7), Some(&11)),
+                (
+                    1,
+                    Err(Error::Document(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::StorageBytes,
+                        bound: 23,
+                        actual,
+                    })),
+                ) => assert_eq!(
+                    actual,
+                    23 + u64::try_from(std::mem::size_of::<(usize, usize)>()).unwrap()
+                ),
+                (2, Err(Error::Document(ProbabilityDocumentError::Accounting(record)))) => {
+                    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+                }
+                (
+                    3,
+                    Err(Error::Document(ProbabilityDocumentError::Cancelled(
+                        CancelCause::Deadline,
+                    ))),
+                ) => (),
+                (_, result) => panic!("the original record-owner denial survives: {result:?}"),
+            }
+            if case != 0 {
+                assert!(known.is_empty());
+                let SourceMap::Admitted(records) = &known else {
+                    panic!("General retains the original admitted map variant");
+                };
+                assert_eq!(records.capacity(), 0);
+            }
+            drop(admission);
+            assert_eq!(
+                storage,
+                if case == 0 {
+                    23 + u64::try_from(std::mem::size_of::<(usize, usize)>()).unwrap()
+                } else {
+                    23
+                }
+            );
+        }
+    }
 
     fn exercise_window_law_use(case: u8) {
         use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
@@ -2628,7 +3008,7 @@ mod tests {
                 keys.key(&timed, position, budget, &cancel)
             },
             source,
-            known: BTreeMap::from([(root.as_bytes().to_vec(), 0)]),
+            known: SourceMap::Admitted(vec![(root.as_bytes().to_vec(), 0)]),
             pending: VecDeque::new(),
             windows: vec![None],
         };
@@ -2889,7 +3269,7 @@ mod tests {
                 admission,
                 key: |_, _| Err(ProbabilityDocumentError::MalformedMember("unused-test-key")),
                 source,
-                known: BTreeMap::new(),
+                known: SourceMap::new(true),
                 pending: VecDeque::new(),
                 windows: Vec::new(),
             };
@@ -3696,7 +4076,7 @@ mod potential_law_tests {
                 keys.key(&timed, position, budget, &cancel)
             },
             source,
-            known: BTreeMap::new(),
+            known: SourceMap::new(true),
             pending: VecDeque::new(),
             windows: Vec::new(),
         };

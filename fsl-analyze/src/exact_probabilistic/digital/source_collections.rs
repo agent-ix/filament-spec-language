@@ -47,6 +47,17 @@ impl<K: Ord, V> SourceMap<K, V> {
         key: &K,
         compare: &mut impl FnMut(&K, &K) -> Result<Ordering, E>,
     ) -> Result<Option<&V>, E> {
+        self.get_borrowed_by(key, compare)
+    }
+
+    pub(super) fn get_borrowed_by<Q: Ord + ?Sized, E>(
+        &self,
+        key: &Q,
+        compare: &mut impl FnMut(&K, &Q) -> Result<Ordering, E>,
+    ) -> Result<Option<&V>, E>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
         match self {
             Self::Legacy(values) => Ok(values.get(key)),
             Self::Admitted(values) => Ok(Self::locate(values, key, compare)?
@@ -56,10 +67,10 @@ impl<K: Ord, V> SourceMap<K, V> {
     }
 
     #[implements("FR-204-AC-45")]
-    fn locate<E>(
+    fn locate<Q: ?Sized, E>(
         values: &[(K, V)],
-        key: &K,
-        compare: &mut impl FnMut(&K, &K) -> Result<Ordering, E>,
+        key: &Q,
+        compare: &mut impl FnMut(&K, &Q) -> Result<Ordering, E>,
     ) -> Result<Result<usize, usize>, E> {
         let (mut lower, mut upper) = (0, values.len());
         while lower < upper {
@@ -81,17 +92,38 @@ impl<K: Ord, V> SourceMap<K, V> {
         admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
         compare: &mut impl FnMut(&K, &K) -> Step<Ordering>,
     ) -> Step<Option<V>> {
+        self.insert_by_with(
+            key,
+            value,
+            &mut (),
+            |_, units| Builder::source_collection_work(admission, units),
+            |_, values, additional| Builder::reserve_source_capacity(admission, values, additional),
+            |_, left, right| compare(left, right),
+        )
+    }
+
+    pub(super) fn insert_by_with<C, E>(
+        &mut self,
+        key: K,
+        value: V,
+        context: &mut C,
+        mut work: impl FnMut(&mut C, Option<usize>) -> Result<(), E>,
+        mut reserve: impl FnMut(&mut C, &mut Vec<(K, V)>, usize) -> Result<(), E>,
+        mut compare: impl FnMut(&mut C, &K, &K) -> Result<Ordering, E>,
+    ) -> Result<Option<V>, E> {
         match self {
             Self::Legacy(values) => Ok(values.insert(key, value)),
-            Self::Admitted(values) => match Self::locate(values, &key, compare)? {
+            Self::Admitted(values) => match Self::locate(values, &key, &mut |left, right| {
+                compare(context, left, right)
+            })? {
                 Ok(at) => {
-                    Builder::source_collection_work(admission, Some(1))?;
+                    work(context, Some(1))?;
                     Ok(Some(std::mem::replace(&mut values[at].1, value)))
                 }
                 Err(at) => {
-                    Builder::reserve_source_capacity(admission, values, 1)?;
-                    Builder::source_collection_work(
-                        admission,
+                    reserve(context, values, 1)?;
+                    work(
+                        context,
                         (values.len() - at).checked_mul(std::mem::size_of::<(K, V)>()),
                     )?;
                     values.insert(at, (key, value));
