@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 
 use super::{Execution, Failure, InputFile, Inputs};
 
-#[implements("FR-350-AC-27")]
+#[implements("FR-350-AC-27", "FR-567-AC-12")]
 #[ix_trace_rs::string_edge]
 pub(super) fn execute(
     inputs: &Inputs<'_>,

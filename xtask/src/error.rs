@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 use crate::refinement::report::Verdict;
 
 /// A stable cause for an FR-353 qualification refusal.
-#[implements("FR-353-AC-5")]
+#[implements("FR-353-AC-5", "FR-353-AC-6")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QualificationCause {
     /// The default qualification scope resolved to no capabilities.
@@ -17,7 +17,7 @@ pub enum QualificationCause {
 }
 
 impl fmt::Display for QualificationCause {
-    #[implements("FR-353-AC-5")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyScope => f.write_str("empty-scope"),
@@ -27,7 +27,7 @@ impl fmt::Display for QualificationCause {
 }
 
 /// The resolved input location associated with an FR-353 qualification refusal.
-#[implements("FR-353-AC-5")]
+#[implements("FR-353-AC-5", "FR-353-AC-6")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QualificationLocus {
     /// The capability set selected by the qualification scope resolver.
@@ -37,7 +37,7 @@ pub enum QualificationLocus {
 }
 
 impl fmt::Display for QualificationLocus {
-    #[implements("FR-353-AC-5")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ResolvedScope => f.write_str("resolved-scope"),
@@ -559,7 +559,7 @@ impl Error {
     }
 
     /// This error's stable failure category, independent of its message text.
-    #[implements("FR-353-AC-5")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6")]
     pub fn code(&self) -> Code {
         match self {
             Self::Usage(_) => Code::Usage,
@@ -623,6 +623,7 @@ impl Error {
     ///
     /// A failed `cargo` exits with its own status, so a failing test run is
     /// not mistaken for a finding.
+    #[implements("FR-353-AC-6")]
     pub fn exit_code(&self) -> u8 {
         if let Self::TestSuitesCargoFailed {
             status: Some(status),

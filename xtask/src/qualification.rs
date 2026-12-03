@@ -104,6 +104,7 @@ pub enum Operation {
 
 impl Operation {
     /// The original corpus spelling used by serialization and owner lookup.
+    #[implements("FR-350-AC-27")]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Compile => "compile",
@@ -227,11 +228,13 @@ pub struct Subject {
 
 impl Subject {
     /// The consumer scope retained from the corpus subject.
+    #[implements("FR-350-AC-27")]
     pub fn consumer_type(&self) -> ConsumerType {
         self.consumer_type
     }
 
     /// The operation retained from the corpus subject.
+    #[implements("FR-350-AC-27")]
     pub fn operation(&self) -> &Operation {
         &self.operation
     }
@@ -615,6 +618,7 @@ pub(crate) type ParityRunner<'a> = &'a dyn Fn(&Path) -> Result<crate::qualify::P
 
 /// Execute with an optional test-only parity runner. Production callers pass
 /// `None`; test-support substitution does not enter the command-line parser.
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
 pub(crate) fn execute_with_parts_and_parity(
     fspec: &Path,
     operands: &[OsString],
@@ -624,6 +628,7 @@ pub(crate) fn execute_with_parts_and_parity(
     execute_with_host(fspec, operands, matrix, parity_runner, None)
 }
 
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
 pub(crate) fn execute_with_host(
     fspec: &Path,
     operands: &[OsString],
@@ -972,6 +977,7 @@ fn is_fsl_subject(subject: &Subject) -> bool {
     )
 }
 
+#[implements("FR-350-AC-27", "FR-567-AC-12")]
 fn execute_vector_with_analysis(
     vector: &Vector,
     root: &Path,

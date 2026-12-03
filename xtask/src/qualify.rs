@@ -9,6 +9,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use fsl_conformance::{lifecycle_matrix, run_case, MatrixCell};
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use crate::error::Result;
@@ -36,6 +37,7 @@ pub type NativeOutcomeAssessment = (
 /// Known category observations remain available when it fails; an unknown item
 /// never hides an earlier known unsupported item. This function does not select
 /// carrier mode from user JSON and does not rewrite the oracle or operation bytes.
+#[implements("FR-350-AC-30", "FR-350-AC-31")]
 pub fn assess_native_outcome(value: &serde_json::Value) -> NativeOutcomeAssessment {
     use filament_semantic_value::catalog::Category;
 
@@ -140,6 +142,7 @@ pub trait NativeAnalysis {
     /// Classify whether the entire expected outcome is unsupported for policy
     /// preflight. Mixed or ordinary outcomes return `Some(false)`; unavailable
     /// owner classification returns `None`, never permission.
+    #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
     fn classify_expected(
         &self,
         subject: &Subject,
@@ -150,6 +153,7 @@ pub trait NativeAnalysis {
     ///
     /// # Errors
     /// Returns the operation's original typed error and admitted sources.
+    #[implements("FR-567-AC-11", "FR-567-AC-12")]
     fn analyze(
         &self,
         path: &Path,
@@ -280,6 +284,7 @@ pub fn run(inputs: &QualifyInputs<'_>) -> Result<Outcome> {
 /// # Errors
 ///
 /// As [`run`].
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
 pub fn execute(inputs: &QualifyInputs<'_>) -> Result<qualification::Execution> {
     execute_with_analysis(inputs, None)
 }
@@ -291,6 +296,7 @@ pub fn execute(inputs: &QualifyInputs<'_>) -> Result<qualification::Execution> {
 /// # Errors
 /// As [`execute`], including typed refusal when a selected analysis vector
 /// requires an absent host.
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
 pub fn execute_with_analysis(
     inputs: &QualifyInputs<'_>,
     analysis: Option<&dyn NativeAnalysis>,
