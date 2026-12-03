@@ -4,6 +4,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
@@ -308,7 +309,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
     ));
 }
 
-#[trace("TC-1381", "FR-560-AC-3")]
+#[trace("TC-1381", "FR-560-AC-1", "FR-560-AC-3")]
 #[test]
 fn population_only_query_is_listed_unsupported_during_prepare() {
     let (package, _) = orders_package_with_population_clause_source(
@@ -316,6 +317,28 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
         &["Pump", "Tank"],
     );
     let selection = EntrySelection::clause(crate::common::name("TankLevel"));
+    let graph = package.graph();
+    let clause = graph.state_clause("TankLevel").expect("the clause checks");
+    let mut pending = vec![clause.body()];
+    let only = loop {
+        let node = pending.pop().expect("the only query is in the clause");
+        if matches!(
+            node.kind(),
+            NodeKind::Query {
+                visit: Visit::Only,
+                ..
+            }
+        ) {
+            break node;
+        }
+        pending.extend(node.children());
+    };
+    let expected_key = graph
+        .node_key(only)
+        .expect("the only query has a node key")
+        .clone();
+    let expected_location = only.location().clone();
+
     let prepared = Jit
         .prepare(
             &package,
@@ -328,17 +351,18 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
     assert_eq!(prepared.unsupported().len(), 1);
     let (listed, entry) = &prepared.unsupported()[0];
     assert_eq!(*listed, selection);
-    assert!(
-        matches!(
-            &entry.cause,
-            UnsupportedCause::Untranslatable {
-                construct: UntranslatableConstruct::Operation(_),
-                ..
-            }
-        ),
-        "{:?}",
-        entry.cause
-    );
+    assert!(!fsl_jit::coverage().operations.iter().any(|operation| {
+        operation.operator == fsl_eval::execution::CoverageOperator::Other("query-only".to_owned())
+    }));
+    let UnsupportedCause::Untranslatable {
+        construct,
+        location,
+    } = &entry.cause
+    else {
+        panic!("expected Untranslatable, got {:?}", entry.cause);
+    };
+    assert_eq!(*construct, UntranslatableConstruct::Operation(expected_key));
+    assert_eq!(*location, expected_location);
 }
 
 #[trace("TC-1381")]
