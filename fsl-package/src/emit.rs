@@ -2733,6 +2733,7 @@ fn composition_term(
     };
     Ok(CheckedTerm::ComponentComposition {
         rule: composition.rule().as_str().into(),
+        composition_profile: None,
         components: composition
             .components()
             .iter()
