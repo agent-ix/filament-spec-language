@@ -41,7 +41,18 @@ relationships:
 The orchestrating driver owns `lower`, `generate` and `prove` (ADR-029 LC-1,
 OP-1), because CG depends on FSL and an FSL crate that called CG would close a
 package cycle (ADR-011 FB-11). The driver repository specifies those
-operations. This requirement states what FSL supplies at that boundary:
+operations. For `generate`, the driver owns the public operation, request
+document I/O and CLI, lowers the selected checked package, resolves every
+item's FR-290 candidate set in request order before considering target support,
+and invokes the selected backend's generator. FSL supplies a reusable
+`fsl-command` native-generate lifecycle adapter. The adapter admits the
+native-generate request, owns the ordered per-item settlement loop, request
+limits and cancellation, FR-331 artifact and outcome writing, and strict
+readback through FR-286. It accepts an executor trait defined by FSL and
+implemented by the driver. The driver's ordered selection plan reaches the
+adapter unchanged; FSL does not select or retry a different backend. No FSL
+crate depends on Codegen or the driver. This requirement also states what FSL
+supplies at the `lower` and `prove` boundaries:
 
 - the `EmittedPackage` from the same run's `package` (FR-278), which is the
   input `lower` takes and the input `prove` hands a process provider;
@@ -221,6 +232,7 @@ order, and exactly one `ItemCounterexample` for each `refuted` record, which the
 | FR-280-AC-8 | EN-5's manifest is read by the FR-331 manifest reader and converted by FR-288's conversion into a `BackendDescriptor` that `descriptor_from_manifest` accepts, advertising exactly (`probabilistic-satisfaction`, `unbounded`) with the evidence-kind set `{exact}` and the `domains` `{population, integer}`, under the `BackendId` `en-5`, which differs from `en-1` and `en-4`; `Engines::fsl()` holds an engine under `en-5`, and negotiation over a registry of `Engines::fsl()`'s descriptors settles an `exact` probabilistic item with an `unbounded` extent `Supported(en-5)`. | Test (TC-761) |
 | FR-280-AC-9 | Through `fsl_analyze::provider::run` over `Engines::fsl()`, FR-281-AC-1's EN-5 item returns a `proved` record naming `en-5`; FR-281-AC-2's EN-1 item returns a `refuted` record naming `en-1` and its `ItemCounterexample`; FR-281-AC-11's EN-1 item over the model with an `Integer` field returns `unsupported` with `unsupported_projection`/`unbounded-extent`; FR-281-AC-6 (a)'s item returns `incomplete` naming `max_states`; each equals the record `analyze` returns for the same item, and none needs a test-built replay request. | Test (TC-761) |
 | FR-280-AC-10 | Through `fsl_analyze::provider::run`, AC-2's items with a `SourceProvision` that omits the source the package names return one `declined` record per item, cause `incomplete-input`, code `missing_import`/`missing-selection`, and no engine runs; the same items with the provision complete return AC-2's records. | Test (TC-761) |
+| FR-280-AC-12 | The native-generate lifecycle adapter's executor trait and its request, selection, artifact and settlement types are FSL-owned and name no Codegen or driver type. The driver supplies one ordered selection disposition per request item before target support is considered. The adapter processes each selected item-target call in request order, charges one `generate.work_units` unit and polls cancellation immediately before dispatch, polls again after the executor returns, and checks the exact returned artifact-byte total before publishing that item's artifacts. Cancellation or a denied work/output-byte charge settles the current item without artifacts; no target-directory output is committed on a stop. For `output`, the lifecycle refuses any existing file, directory or symlink without touching it, stages exact artifact bytes under their indexed paths, and atomically publishes the complete directory only after the result is ready; refusal, incomplete, cancellation or write failure removes staging and leaves no target directory. The driver CLI passes the path and writes no artifact files. The FSL crate graph has no Codegen or driver dependency. | Test |
 
 | FR-280-AC-11 | Each FSL engine's provider manifest definition is owned and located in that engine's module. The `fsl-route` module owns only registry construction and manifest conversion, with no engine manifest definitions. | Test (TC-761) |
 ## Dependencies
@@ -242,11 +254,13 @@ order, and exactly one `ItemCounterexample` for each `refuted` record, which the
 
 ## Overlap
 
-The driver repository owns the requirements for `lower`, `generate` and
-`prove`, the `Provider` trait (ADR-029 PV-3) and its adapter over
-`fsl_analyze::provider::run`,
-including how `prove` hands this entry the checked package when `package`
-refuses to emit.
+The driver repository owns the public operation requirements for `lower`,
+`generate` and `prove`, including request/CLI behavior, FR-290 selection,
+lowering and the Codegen invocation. FSL owns the reusable native-generate
+lifecycle adapter described above; the driver implements its FSL executor
+trait. The driver repository also owns the `Provider` trait (ADR-029 PV-3)
+and its adapter over `fsl_analyze::provider::run`, including how `prove`
+hands this entry the checked package when `package` refuses to emit.
 CG owns the process-provider negotiation arm (ADR-029 PV-4).
 
 ## References
