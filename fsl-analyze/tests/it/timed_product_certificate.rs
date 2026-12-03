@@ -1841,11 +1841,19 @@ fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let least = settle(&world, "AtLeastMin");
     assert_eq!(proved_value(&least), ratio(8641, 32000));
     assert_eq!(spelling(&least), "workload-minimum");
-    assert!(accepted(&world, "AtLeastMin", &document(&least)));
+    let checked = check(&world, "AtLeastMin", &document(&least));
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
+    );
     let most = settle(&world, "AtMostMax");
     assert_eq!(proved_value(&most), ratio(7_876_923, 10_240_000));
     assert_eq!(spelling(&most), "workload-maximum");
-    assert!(accepted(&world, "AtMostMax", &document(&most)));
+    let checked = check(&world, "AtMostMax", &document(&most));
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
+    );
     for other in ["workload", "workload-maximum"] {
         assert!(
             objective_mismatch(&world, "AtLeastMin", &relabelled(&document(&least), other)),
@@ -1959,13 +1967,47 @@ fn unsupported_cause(record: &AnalyzeRecord) -> String {
         .to_owned()
 }
 
+/// The free-delay refusal names the actual digital state and complete draw identity.
+fn assert_not_stochastic(
+    world: &World,
+    record: &AnalyzeRecord,
+    operation: &str,
+    arguments: &[&str],
+    clock: &str,
+) {
+    let terminal = record.terminal().expect("unsupported is terminal");
+    let TerminalValue::Unsupported(fsl_replay::UnavailabilityCause::NotStochastic {
+        state: fsl_replay::NotStochasticState::Product(state),
+        identity,
+    }) = terminal.value()
+    else {
+        panic!("the free-delay refusal names its product state and transition: {record:#?}");
+    };
+    let key: Value = serde_json::from_slice(state.as_bytes()).expect("a canonical product key");
+    assert_eq!(key[0], "filament.probability-product-key/v1");
+    assert_eq!(key[4][1][0], "digital");
+    assert_eq!(key[4][1][4][0][1], clock);
+    let actual_operation: Value =
+        serde_json::from_str(identity.operation()).expect("a canonical operation identity");
+    assert_eq!(
+        actual_operation,
+        json!({"node": format!("ix://test/timed/Call/{operation}"), "package": "test/timed"})
+    );
+    let receiver = fsl_eval::simulation::model::reference_canonical_text(&world.reference("c"))
+        .expect("the actual receiver has a canonical identity");
+    assert_eq!(identity.receiver(), Some(receiver.as_str()));
+    assert_eq!(identity.arguments(), arguments);
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+}
+
 /// FR-204 remaining scope: free `send` and `tick` are both enabled now and
 /// `tick` disables `send`. FR-204 read literally (a unit delay and one
 /// weighted resolution) proves `<= 0.6` with maximum 1/2; ADR-026 SD-3 (the
 /// scheduler picks each free delay) refutes it with maximum 1. The engine
 /// refuses, naming the cause, and the checker does the same on a document it
 /// is given.
-#[trace("TC-2492")]
+#[trace("TC-2492", "FR-203-AC-17")]
 #[test]
 fn several_free_identities_enabled_now_are_refused_not_decided() {
     let world = |scheduler: &str| {
@@ -1982,9 +2024,15 @@ fn several_free_identities_enabled_now_are_refused_not_decided() {
             ),
         )
     };
-    let record = settle(&world("under Both"), "W");
-    assert_eq!(unsupported_cause(&record), "workload-free-delays-race");
-    assert!(record.terminal().is_none());
+    let workload_world = world("under Both");
+    let record = settle(&workload_world, "W");
+    assert_not_stochastic(
+        &workload_world,
+        &record,
+        "send",
+        &[r#"{"type":"boolean","value":false}"#],
+        "1",
+    );
     // The checker, given a document of the same claim under the workload.
     let mut doc = document(&settle(&world("under every scheduler"), "W"));
     doc["objective"]["optimization"] = json!("workload-maximum");
@@ -2008,7 +2056,7 @@ fn several_free_identities_enabled_now_are_refused_not_decided() {
 
 /// FR-204 remaining scope: the one free identity enabled now is disabled by
 /// the unit delay, which FR-204's resolution and ADR-026 SD-3 read differently.
-#[trace("TC-2492")]
+#[trace("TC-2492", "FR-203-AC-17")]
 #[test]
 fn a_free_identity_the_unit_delay_disables_is_refused_not_decided() {
     let world = retx_with(
@@ -2022,10 +2070,7 @@ fn a_free_identity_the_unit_delay_disables_is_refused_not_decided() {
          { probability <= 0.6 [ eventually[0 ms, 4 ms] holds(c.retried) ] }\n",
     );
     let record = settle(&world, "W");
-    assert_eq!(
-        unsupported_cause(&record),
-        "workload-free-delay-window-closes"
-    );
+    assert_not_stochastic(&world, &record, "tick", &[], "0");
 }
 
 /// FR-204: one free identity that stays enabled through the unit delay is
@@ -3145,6 +3190,7 @@ fn a_certificate_of_other_tie_weights_is_refused() {
 /// 3, 2, a row's best and worst value of `B` firing first are `(1,1)` 3/4 and
 /// 1/2, `(1,2)` 0 and 0, `(2,1)` 1 and 3/5, `(2,2)` 3/4 and 0, so the maximum
 /// is `5/8` and the minimum `11/40`.
+#[trace("FR-920-AC-4")]
 #[test]
 fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let claims = format!(
@@ -3162,11 +3208,19 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let most = settle(&world, "AtMostMax");
     assert_eq!(proved_value(&most), ratio(5, 8));
     assert_eq!(spelling(&most), "workload-maximum");
-    assert!(accepted(&world, "AtMostMax", &document(&most)));
+    let checked = check(&world, "AtMostMax", &document(&most));
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
+    );
     let least = settle(&world, "AtLeastMin");
     assert_eq!(proved_value(&least), ratio(11, 40));
     assert_eq!(spelling(&least), "workload-minimum");
-    assert!(accepted(&world, "AtLeastMin", &document(&least)));
+    let checked = check(&world, "AtLeastMin", &document(&least));
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
+    );
     let mut forged = document(&most);
     forged["values"] = document(&least)["values"].clone();
     assert_eq!(
