@@ -32,7 +32,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use filament_exact::{Cancel, Charge, ChargePoint, Meter};
 use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Strength, Vertex};
-use fsl_eval::simulation::{ExpansionStop, Permutation};
+use fsl_eval::simulation::model::ModelKeyExpansionError;
+use fsl_eval::simulation::Permutation;
 
 use super::graph::ProductStateId;
 
@@ -169,13 +170,13 @@ pub(crate) enum QuotientStop {
     /// The run was cancelled.
     Cancelled,
     /// A permutation could not be applied to an identity.
-    Rename(ExpansionStop),
+    Rename(ModelKeyExpansionError),
     /// An invariant of the quotient broke.
     Fault(&'static str),
 }
 
 /// How a permutation acts on a transition identity (ADR-021 SYM-1).
-pub(crate) type Rename<'r, I> = &'r dyn Fn(&I, &Permutation) -> Result<I, ExpansionStop>;
+pub(crate) type Rename<'r, I> = &'r dyn Fn(&I, &Permutation) -> Result<I, ModelKeyExpansionError>;
 
 /// One step of a loop: the source state and the position of the edge among
 /// its outgoing edges.
@@ -1077,6 +1078,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use filament_checked::key::DeclarationKey;
+    use fsl_eval::simulation::{model::ModelKeyError, EncodingRefusal};
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1099,7 +1103,7 @@ mod tests {
     }
 
     /// A toy identity `op(k)`, renamed in its receiver `k`.
-    fn rename(identity: &str, permutation: &Permutation) -> Result<String, ExpansionStop> {
+    fn rename(identity: &str, permutation: &Permutation) -> Result<String, ModelKeyExpansionError> {
         let (operation, rest) = identity.split_once('(').expect("op(k)");
         let key = rest.trim_end_matches(')');
         Ok(format!(
@@ -1260,6 +1264,41 @@ mod tests {
             cancel,
         )
         .expect("the quotient is well formed")
+    }
+
+    #[trace("FR-152-AC-2")]
+    #[test]
+    fn rename_preserves_typed_identity_encoding_refusals() {
+        let quotient = Quotient::<String> {
+            enabled: Vec::new(),
+            edges: Vec::new(),
+            acceptance: Vec::new(),
+        };
+        let constraints = [];
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 9, 21);
+        let refusal = ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Limit(
+            limit.clone(),
+        )));
+        let rename = |_: &String, _: &Permutation| Err(refusal.clone());
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(limits(10));
+        let mut analyzer = Analyzer::new(&quotient, &constraints, &rename, &mut meter, &cancel)
+            .expect("the empty quotient is well formed");
+
+        let actual = analyzer
+            .apply(&"fire".to_owned(), &Permutation::of(&population(), []))
+            .expect_err("the typed refusal stops renaming");
+
+        let QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
+            EncodingRefusal::Limit(actual),
+        ))) = actual
+        else {
+            panic!("the rename refusal remains typed");
+        };
+        assert_eq!(actual, limit);
+        assert_eq!(actual.setting(), Setting::IdentityInputBytes);
+        assert_eq!(actual.configured_bound(), 9);
+        assert_eq!(actual.actual(), 21);
     }
 
     fn id(states: &[Toy<u8>], values: (u8, u8, u8)) -> ProductStateId {
