@@ -383,26 +383,20 @@ pub(super) fn check(
     if graph.states.len() != document.values.len() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let mut formula_monitors = BTreeSet::new();
-    for key in graph.states.keys() {
-        poll(cancel)?;
-        if let Some(monitor) = formula_monitor_identity(key, limits)? {
-            reserve_storage(&mut storage, monitor.len(), limits)?;
-            formula_monitors.insert(monitor);
-        }
-    }
-    for row in &document.values {
-        poll(cancel)?;
-        if formula_monitor_identity(&row.state, limits)?
-            .is_some_and(|monitor| !formula_monitors.contains(&monitor))
-        {
-            return Ok(ExactProbabilityCertificateCheck::Rejected(
-                ProbabilityCertificateRejection {
-                    rule: ProbabilityCertificateRule::Malformed,
-                    at: ProbabilityCertificateLocus::Member("values"),
-                },
-            ));
-        }
+    if !formula_keys_admitted(
+        &graph,
+        &document.values,
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(ExactProbabilityCertificateCheck::Rejected(
+            ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: ProbabilityCertificateLocus::Member("values"),
+            },
+        ));
     }
     for row in &document.values {
         super::observe_product_key_membership_check();
@@ -433,26 +427,157 @@ pub(super) fn check(
 fn formula_monitor_identity(
     key: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
+    admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<Option<Vec<u8>>, ProbabilityDocumentError> {
-    let parsed = quire_canonical::read_bounded(key.as_bytes(), limits.bytes, limits.storage_bytes)
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let quire_canonical::Node::Array(parts) = parsed.root().node() else {
+    use fsl_eval::simulation::model::ModelKeyError;
+    let parsed = quire_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
+        .map_err(|error| match error {
+            quire_canonical::ReadError::ReservationDenied { .. } => {
+                admission.refusal(ModelKeyError::Denied)
+            }
+            quire_canonical::ReadError::Allocation { requested } => {
+                ProbabilityDocumentError::KeyEncoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                )
+            }
+            quire_canonical::ReadError::Limit(limit) => {
+                exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+            }
+            _ => ProbabilityDocumentError::MalformedMember("values"),
+        })?;
+    let quire_canonical::Node::Array(mut parts) = parsed.root().node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    let parts = parts.collect::<Vec<_>>();
-    let monitor = parts
-        .get(5)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    let quire_canonical::Node::Array(fields) = monitor.node() else {
+    let monitor = parts.nth(5).ok_or(ProbabilityDocumentError::Malformed)?;
+    let quire_canonical::Node::Array(mut fields) = monitor.node() else {
         return Ok(None);
     };
-    let fields = fields.collect::<Vec<_>>();
-    if !matches!(fields.first().map(|field| field.node()), Some(quire_canonical::Node::String("formula"))) {
+    if !matches!(
+        fields.next().map(|field| field.node()),
+        Some(quire_canonical::Node::String("formula"))
+    ) {
         return Ok(None);
     }
-    quire_canonical::to_vec(monitor, quire_canonical::Limits::new(limits.bytes))
+    writer::encode_admitted(&monitor, limits.bytes, admission)
         .map(Some)
-        .map_err(|_| ProbabilityDocumentError::Malformed)
+        .map_err(|error| match error {
+            quire_canonical::Error::ReservationDenied { .. } => {
+                admission.refusal(ModelKeyError::Denied)
+            }
+            quire_canonical::Error::Allocation { requested } => {
+                ProbabilityDocumentError::KeyEncoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                )
+            }
+            quire_canonical::Error::Limit(limit) => {
+                exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+            }
+            _ => ProbabilityDocumentError::MalformedMember("values"),
+        })
+}
+
+/// Admit structural monitor identities before looking up complete product keys.
+pub(super) fn formula_keys_admitted(
+    graph: &CheckerGraph,
+    values: &[ExactProbabilityValue],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    use filament_exact::{IntegerDecimalBudget, Reservation};
+    use fsl_eval::simulation::model::ModelKeyError;
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    let mut monitors: Vec<Vec<u8>> = Vec::new();
+    let mut plain = false;
+    for key in graph.states.keys() {
+        poll(cancel)?;
+        let Some(monitor) = formula_monitor_identity(key, limits, &mut admission)? else {
+            plain = true;
+            continue;
+        };
+        let Err(index) = monitor_index(&monitors, &monitor, &mut admission)? else {
+            continue;
+        };
+        if monitors.len() == monitors.capacity() {
+            let requested = monitors
+                .len()
+                .checked_add(1)
+                .and_then(|length| length.checked_mul(std::mem::size_of::<Vec<u8>>()))
+                .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+            Reservation::reserve(&mut admission, requested)
+                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            monitors.try_reserve_exact(1).map_err(|_| {
+                ProbabilityDocumentError::KeyEncoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                )
+            })?;
+        }
+        let moved = monitors
+            .len()
+            .saturating_sub(index)
+            .checked_mul(std::mem::size_of::<Vec<u8>>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        admission
+            .work(moved)
+            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        monitors.insert(index, monitor);
+    }
+    for row in values {
+        poll(cancel)?;
+        match formula_monitor_identity(&row.state, limits, &mut admission)? {
+            Some(monitor) => {
+                if monitor_index(&monitors, &monitor, &mut admission)?.is_err() {
+                    return Ok(false);
+                }
+            }
+            None if !plain => return Ok(false),
+            None => {}
+        }
+    }
+    Ok(true)
+}
+
+fn monitor_index(
+    monitors: &[Vec<u8>],
+    key: &[u8],
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<Result<usize, usize>, ProbabilityDocumentError> {
+    use filament_exact::IntegerDecimalBudget;
+    use fsl_eval::simulation::model::ModelKeyError;
+    use std::cmp::Ordering;
+    let mut low = 0;
+    let mut high = monitors.len();
+    while low < high {
+        admission
+            .work(1)
+            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        let middle = low + (high - low) / 2;
+        let other = &monitors[middle];
+        let mut order = Ordering::Equal;
+        for (left, right) in other.iter().zip(key) {
+            admission
+                .work(1)
+                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            order = left.cmp(right);
+            if order != Ordering::Equal {
+                break;
+            }
+        }
+        if order == Ordering::Equal {
+            admission
+                .work(1)
+                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            order = other.len().cmp(&key.len());
+        }
+        match order {
+            Ordering::Less => low = middle + 1,
+            Ordering::Greater => high = middle,
+            Ordering::Equal => return Ok(Ok(middle)),
+        }
+    }
+    Ok(Err(low))
 }
 /// Check one inner FR-921 timed-window certificate from an activation root.
 #[implements("FR-204-AC-57")]

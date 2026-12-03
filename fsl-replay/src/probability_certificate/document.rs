@@ -2908,6 +2908,27 @@ fn check_document_bytes(
             &control,
         );
     }
+    if matches!(
+        &claim.form,
+        ProbForm::Probability {
+            event: fsl_semantics::check::Event::Formula { .. },
+            ..
+        }
+    ) && !timed::formula_keys_admitted(
+        &graph,
+        &document.values,
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(ExactProbabilityCertificateCheck::Rejected(
+            ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: ProbabilityCertificateLocus::Member("values"),
+            },
+        ));
+    }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
     let certificate = ExactProbabilityCertificate {
         values: document.values,
