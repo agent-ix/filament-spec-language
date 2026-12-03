@@ -111,6 +111,7 @@ fn strong(clause: &CheckedTemporalClause, granularity: FairnessGranularity) -> F
 /// counterexample. Both bindings give length 3, so the lasso is bound to `a`
 /// and loops on `b`, and the hint names `a`'s update.
 #[trace("TC-534", "FR-133-AC-2")]
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
 #[test]
 fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     let world = config_over(false, WHOLE, FORMULA, (0, 0));
@@ -128,13 +129,25 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     let warning = fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone());
     let wire = serde_json::to_value(&warning).expect("native warning projection");
     assert_eq!(wire["code"], "fairness.strong-would-exclude");
-    assert_eq!(wire["constraint"]["operation"]["name"], "setTo");
+    assert_eq!(wire["constraint"]["operation"]["name"], "attemptUpdate");
     assert_eq!(wire["position"], 0);
-    assert_eq!(
+    let fsl_replay::RecordedWarning::StrongFairnessWouldExclude(mut decoded) =
         serde_json::from_value::<fsl_replay::RecordedWarning>(wire.clone())
-            .expect("strict warning read"),
-        warning
-    );
+            .expect("strict warning read")
+    else {
+        panic!("the actual fairness warning");
+    };
+    let subject = world.unlimited();
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation)
+        .expect("the original ConfigVersion model");
+    let operations =
+        fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
+    decoded.identity = decoded.identity.map(|identity| {
+        operations
+            .restore(identity)
+            .expect("the original model's public operation identity")
+    });
+    assert_eq!(decoded, *hint);
     let mut weak = wire.clone();
     weak["constraint"]["kind"] = serde_json::json!("weak");
     assert!(serde_json::from_value::<fsl_replay::RecordedWarning>(weak).is_err());
