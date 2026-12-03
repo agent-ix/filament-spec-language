@@ -1558,6 +1558,7 @@ impl<'a> PackageFiniteReplay<'a> {
                 fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
             )));
         }
+        let record = record.map_err(ReplayFault::Stopped)?;
         let wire = record
             .counterexample
             .as_ref()

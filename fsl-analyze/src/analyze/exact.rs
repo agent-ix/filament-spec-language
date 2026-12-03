@@ -3268,7 +3268,11 @@ fn run(
         if let Some(cause) = cancel.tripped() {
             return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
         }
-        if system.initial().len() > 1 {
+        let initial = match system.try_initial() {
+            Ok(initial) => initial,
+            Err(stop) => return settled(&ExactProbBuildIssue::Expansion(stop), subject),
+        };
+        if initial.len() > 1 {
             return not_yet();
         }
         let bindings = match claim_subject::claim_bindings(&system, claim) {
