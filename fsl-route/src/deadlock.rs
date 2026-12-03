@@ -48,6 +48,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use crate::reductions::{ObligationReductions, Reductions};
 
@@ -141,6 +142,9 @@ pub enum ObligationKind {
     ProtocolAuthored {
         /// The claim's occurrence.
         occurrence: OccurrenceKey,
+        /// The checked protocol clause node, which includes its terminal
+        /// member and other subject-defining checked clauses.
+        protocol: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -164,6 +168,8 @@ pub enum ObligationKind {
     /// resolved models, which are part of the protocol subject (FSpec
     /// FR-425) and so of its identity.
     ProtocolDeadlockFreedom {
+        /// The checked protocol clause node this derived obligation reads.
+        protocol: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -172,6 +178,8 @@ pub enum ObligationKind {
     /// `race-freedom`, over the subject's resolved models, which are part of
     /// its identity (ADR-013 O-09).
     RaceFreedom {
+        /// The checked protocol clause node this derived obligation reads.
+        protocol: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -180,6 +188,8 @@ pub enum ObligationKind {
     ProtocolLoopInvariant {
         /// The repeat node within its checked protocol.
         repeat: fsl_semantics::check::ProtocolNodeId,
+        /// The checked protocol clause that owns the repeat.
+        protocol: Option<filament_exact::NodeKey>,
         /// The subject's resolved memory models.
         models: Vec<(String, MemoryModelName)>,
     },
@@ -187,6 +197,8 @@ pub enum ObligationKind {
     ProtocolLoopTermination {
         /// The repeat node within its checked protocol.
         repeat: fsl_semantics::check::ProtocolNodeId,
+        /// The checked protocol clause that owns the repeat.
+        protocol: Option<filament_exact::NodeKey>,
         /// The subject's resolved memory models.
         models: Vec<(String, MemoryModelName)>,
     },
@@ -339,6 +351,11 @@ impl SubjectReading {
             .map(|protocol| protocol.models.as_slice())
     }
 
+    /// The checked protocol clause that determines this subject's identity.
+    pub fn protocol_node(&self) -> Option<&NodeKey> {
+        self.protocol.as_ref()?.node.as_ref()
+    }
+
     /// Whether a protocol subject gets the race-freedom item: a resolved
     /// model is weak and an access is non-atomic (FR-224, FSpec FR-438).
     pub fn races(&self) -> bool {
@@ -425,13 +442,16 @@ pub enum NoAnchor {
 /// resolved models are part of it (FSpec FR-425), so readings of one
 /// caller subject under other models, or one read as a model subject and
 /// one as a protocol subject, are other subjects.
+#[implements("FR-205-AC-1")]
 pub(crate) fn by_subject<S: Clone + Eq>(
     readings: impl IntoIterator<Item = (S, SubjectReading)>,
 ) -> Vec<(S, SubjectReading)> {
     let mut subjects: Vec<(S, SubjectReading)> = Vec::new();
     for (subject, reading) in readings {
         match subjects.iter_mut().find(|(seen, known)| {
-            *seen == subject && known.protocol_models() == reading.protocol_models()
+            *seen == subject
+                && known.protocol_node() == reading.protocol_node()
+                && known.protocol_models() == reading.protocol_models()
         }) {
             Some((_, seen)) => seen.merge(&reading),
             None => subjects.push((subject, reading)),
@@ -482,11 +502,13 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
     /// The item's obligation identity: its subject, its resolved models,
     /// which are part of the protocol subject (FSpec FR-425), and its
     /// occurrence.
+    #[implements("FR-205-AC-1")]
     pub fn obligation(&self) -> ItemObligation<S> {
         ItemObligation {
             subject: self.subject.clone(),
             kind: ObligationKind::ProtocolAuthored {
                 occurrence: self.occurrence.clone(),
+                protocol: self.protocol.node(),
                 models: self.models.to_vec(),
             },
             reductions: ObligationReductions::default(),

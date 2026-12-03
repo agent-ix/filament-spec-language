@@ -34,6 +34,7 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_semantics::check::Capability;
 use fsl_semantics::family::Requirements;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use crate::deadlock::{
     by_subject, ItemObligation, ModelRefinementItem, ModelStateGraphItem, ModelTemporalItem,
@@ -318,12 +319,20 @@ impl<S: Clone + Eq> ModelRequest<S> {
 /// resolved models included (FSpec FR-425), gets the deadlock-freedom item
 /// over those models unless its clause opts out (FSpec FR-429) and, when
 /// they race, the race-freedom item (FSpec FR-438); it is never timed.
+#[implements("FR-205-AC-1")]
 fn derived_kinds(reading: &SubjectReading) -> Vec<Derived> {
     let deadlock = !reading.opted_out();
+    let protocol = reading.protocol_node().cloned();
     let kinds = match reading.protocol_models() {
         Some(models) => [
-            deadlock.then(|| Derived::ProtocolDeadlock(models.to_vec())),
-            reading.races().then(|| Derived::Race(models.to_vec())),
+            deadlock.then(|| Derived::ProtocolDeadlock {
+                protocol: protocol.clone(),
+                models: models.to_vec(),
+            }),
+            reading.races().then(|| Derived::Race {
+                protocol: protocol.clone(),
+                models: models.to_vec(),
+            }),
         ],
         None => [
             deadlock.then_some(Derived::Deadlock),
@@ -335,11 +344,13 @@ fn derived_kinds(reading: &SubjectReading) -> Vec<Derived> {
         for repeat in reading.protocol_loop_proofs() {
             derived.push(Derived::LoopInvariant {
                 repeat: *repeat,
+                protocol: protocol.clone(),
                 models: models.to_vec(),
             });
             if reading.protocol_loop_termination_required(*repeat) {
                 derived.push(Derived::LoopTermination {
                     repeat: *repeat,
+                    protocol: protocol.clone(),
                     models: models.to_vec(),
                 });
             }
@@ -354,18 +365,26 @@ fn derived_kinds(reading: &SubjectReading) -> Vec<Derived> {
 enum Derived {
     Deadlock,
     /// A protocol subject's, over its resolved models.
-    ProtocolDeadlock(Vec<(String, MemoryModelName)>),
+    ProtocolDeadlock {
+        protocol: Option<filament_exact::NodeKey>,
+        models: Vec<(String, MemoryModelName)>,
+    },
     TimeLock,
     /// Over the protocol subject's resolved models.
-    Race(Vec<(String, MemoryModelName)>),
+    Race {
+        protocol: Option<filament_exact::NodeKey>,
+        models: Vec<(String, MemoryModelName)>,
+    },
     /// One protocol repeat's invariant obligation.
     LoopInvariant {
         repeat: fsl_semantics::check::ProtocolNodeId,
+        protocol: Option<filament_exact::NodeKey>,
         models: Vec<(String, MemoryModelName)>,
     },
     /// One protocol repeat's termination obligation.
     LoopTermination {
         repeat: fsl_semantics::check::ProtocolNodeId,
+        protocol: Option<filament_exact::NodeKey>,
         models: Vec<(String, MemoryModelName)>,
     },
 }
@@ -373,9 +392,9 @@ enum Derived {
 impl Derived {
     const fn item_kind(&self) -> ItemKind {
         match self {
-            Self::Deadlock | Self::ProtocolDeadlock(_) => ItemKind::DeadlockFreedom,
+            Self::Deadlock | Self::ProtocolDeadlock { .. } => ItemKind::DeadlockFreedom,
             Self::TimeLock => ItemKind::TimeLockFreedom,
-            Self::Race(_) => ItemKind::RaceFreedom,
+            Self::Race { .. } => ItemKind::RaceFreedom,
             Self::LoopInvariant { .. } => ItemKind::LoopInvariant,
             Self::LoopTermination { .. } => ItemKind::LoopTermination,
         }
@@ -387,15 +406,29 @@ impl Derived {
     fn obligation_kind(self) -> ObligationKind {
         match self {
             Self::Deadlock => ObligationKind::DeadlockFreedom,
-            Self::ProtocolDeadlock(models) => ObligationKind::ProtocolDeadlockFreedom { models },
+            Self::ProtocolDeadlock { protocol, models } => {
+                ObligationKind::ProtocolDeadlockFreedom { protocol, models }
+            }
             Self::TimeLock => ObligationKind::TimeLockFreedom,
-            Self::Race(models) => ObligationKind::RaceFreedom { models },
-            Self::LoopInvariant { repeat, models } => {
-                ObligationKind::ProtocolLoopInvariant { repeat, models }
-            }
-            Self::LoopTermination { repeat, models } => {
-                ObligationKind::ProtocolLoopTermination { repeat, models }
-            }
+            Self::Race { protocol, models } => ObligationKind::RaceFreedom { protocol, models },
+            Self::LoopInvariant {
+                repeat,
+                protocol,
+                models,
+            } => ObligationKind::ProtocolLoopInvariant {
+                repeat,
+                protocol,
+                models,
+            },
+            Self::LoopTermination {
+                repeat,
+                protocol,
+                models,
+            } => ObligationKind::ProtocolLoopTermination {
+                repeat,
+                protocol,
+                models,
+            },
         }
     }
 
@@ -406,8 +439,8 @@ impl Derived {
     const fn property_form(&self) -> Option<PropertyForm> {
         match self {
             Self::Deadlock
-            | Self::ProtocolDeadlock(_)
-            | Self::Race(_)
+            | Self::ProtocolDeadlock { .. }
+            | Self::Race { .. }
             | Self::LoopInvariant { .. }
             | Self::LoopTermination { .. } => Some(PropertyForm::ReachableInvariant),
             Self::TimeLock => None,
@@ -419,7 +452,9 @@ impl Derived {
             Self::LoopInvariant { repeat, .. } | Self::LoopTermination { repeat, .. } => {
                 Some(*repeat)
             }
-            Self::Deadlock | Self::ProtocolDeadlock(_) | Self::TimeLock | Self::Race(_) => None,
+            Self::Deadlock | Self::ProtocolDeadlock { .. } | Self::TimeLock | Self::Race { .. } => {
+                None
+            }
         }
     }
 }

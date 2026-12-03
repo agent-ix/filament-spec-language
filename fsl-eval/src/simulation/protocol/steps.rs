@@ -3118,6 +3118,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     /// PS-3, PS-4, PS-5 after a step of instance `ordinal`.
+    #[implements("FR-205-AC-14")]
     pub(super) fn normalize(
         &self,
         state: &mut ProtocolState<M>,
@@ -3179,12 +3180,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         instance
             .counters
             .retain(|(_, thread), _| counting.contains(thread));
-        instance
-            .message_ordinals
-            .retain(|(_, thread), _| counting.contains(thread));
-        instance
-            .effect_ordinals
-            .retain(|(_, thread), _| counting.contains(thread));
+        // A stopped thread's path remains part of protocol identity until
+        // its instance is removed. Keep message/effect ordinals for resting
+        // and completed paths so a later path reuse cannot inherit a new
+        // ordinal. Only live counters are tied to running threads.
         self.retire_scoped(instance);
         Ok(())
     }

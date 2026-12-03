@@ -64,21 +64,29 @@ fn each_obligation_kind_names_its_hand_listed_item() {
         (
             ObligationKind::ProtocolAuthored {
                 occurrence: occ.clone(),
+                protocol: None,
                 models: Vec::new(),
             },
             ItemIdentity::Other,
         ),
         (
-            ObligationKind::ProtocolDeadlockFreedom { models: Vec::new() },
+            ObligationKind::ProtocolDeadlockFreedom {
+                protocol: None,
+                models: Vec::new(),
+            },
             ItemIdentity::Other,
         ),
         (
-            ObligationKind::RaceFreedom { models: Vec::new() },
+            ObligationKind::RaceFreedom {
+                protocol: None,
+                models: Vec::new(),
+            },
             ItemIdentity::Other,
         ),
         (
             ObligationKind::ProtocolLoopInvariant {
                 repeat,
+                protocol: None,
                 models: Vec::new(),
             },
             ItemIdentity::Other,
@@ -86,6 +94,7 @@ fn each_obligation_kind_names_its_hand_listed_item() {
         (
             ObligationKind::ProtocolLoopTermination {
                 repeat,
+                protocol: None,
                 models: Vec::new(),
             },
             ItemIdentity::Other,
