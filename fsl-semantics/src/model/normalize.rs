@@ -2003,6 +2003,7 @@ fn signature_type_refusal(
 }
 
 /// FCD ClauseLanguage's closed vocabulary and namespaced-language pattern.
+#[implements("FR-366-AC-12", "FR-103-AC-14")]
 fn admitted_clause_language(language: &str) -> bool {
     matches!(language, "filament" | "ocl" | "sysml" | "fretish")
         || language.split_once(':').is_some_and(|(namespace, name)| {
@@ -2038,7 +2039,7 @@ fn admitted_clause_language(language: &str) -> bool {
 /// already failed -- a node's own dangling references do not exempt it from
 /// also being reported as a duplicate key.
 #[ix_trace_rs::string_edge]
-#[implements("FR-056-AC-1", "FSpec-FR-208-AC-7", "FSpec-FR-208-AC-8")]
+#[implements("FR-056-AC-1", "FSpec-FR-208-AC-7", "FSpec-FR-208-AC-8", "FR-366-AC-12", "FR-103-AC-14")]
 fn check_node<'a>(
     record: &'a DomainPackageRecord,
     index: &RecordIndex,
