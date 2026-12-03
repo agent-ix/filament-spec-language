@@ -1970,6 +1970,7 @@ impl AnalyzeRefusal {
     /// The typed whole-request refusal for the selected lifecycle operation.
     /// Prove shares the analyze preflight causes but writes its own operation
     /// identity and required empty aggregate/registry members.
+    #[implements("FSpec-FR-833-AC-20")]
     pub fn document_for(&self, operation: Operation) -> OutcomeDocument {
         self.refusal_document(operation)
             .with_empty_lifecycle_members()

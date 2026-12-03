@@ -5561,6 +5561,7 @@ struct SettledParts {
 /// and the exit code. The source route and the package route (FR-850)
 /// write their documents through this one function.
 #[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
+#[implements("FSpec-FR-833-AC-1")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,

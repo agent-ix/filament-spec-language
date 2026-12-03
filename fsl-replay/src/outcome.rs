@@ -3820,6 +3820,7 @@ impl OutcomeDocument {
 
     /// This `analyze` or `prove` document of a whole-request refusal, with the
     /// empty `aggregate` and `registry` required by FR-621 and FSpec FR-833.
+    #[implements("FSpec-FR-833-AC-20")]
     #[must_use]
     pub fn with_empty_lifecycle_members(mut self) -> Self {
         self.empty_lifecycle_members =

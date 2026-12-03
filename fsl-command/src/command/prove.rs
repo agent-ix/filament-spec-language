@@ -174,4 +174,52 @@ mod tests {
         document["items"][0]["result"] = serde_json::json!("invalid-request");
         assert!(OutcomeDocumentRead::prove(document).is_err());
     }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-20")]
+    fn a_prove_result_without_its_fr331_record_is_rejected() {
+        let document = serde_json::json!({
+            "format": "filament-outcome/1",
+            "operation": "prove",
+            "last_stage": "S4",
+            "category": "success",
+            "items": [{
+                "request_index": 0,
+                "category": "success",
+                "result": "proved"
+            }],
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "complete", "gaps": []}
+        });
+        assert!(OutcomeDocumentRead::prove(document).is_err());
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-20")]
+    fn a_result_settled_prove_item_keeps_its_fr331_record_and_result() {
+        let document = serde_json::json!({
+            "format": "filament-outcome/1",
+            "operation": "prove",
+            "last_stage": "S4",
+            "category": "success",
+            "items": [{
+                "request_index": 0,
+                "category": "success",
+                "result": "proved",
+                "record": {"settled_by": "result", "result": "proved"}
+            }],
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "complete", "gaps": []}
+        });
+        let read = OutcomeDocumentRead::prove(document)
+            .expect("a result-settled prove item retains its FR-331 record");
+        assert_eq!(read.items()[0]["result"], "proved");
+        assert_eq!(read.items()[0]["record"]["settled_by"], "result");
+    }
 }
