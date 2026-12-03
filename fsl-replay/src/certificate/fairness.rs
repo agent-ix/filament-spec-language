@@ -2,15 +2,34 @@
 //! Independent checker fairness over already computed native graph data.
 //!
 //! The caller owns transition numbering, whole/each membership, graph
-//! construction and resource admission. These predicates and the finite-loop
-//! judgement borrow that data without allocation or another resource scope.
+//! construction and resource admission. Constraint assembly normalizes supplied
+//! membership; the predicates and finite-loop judgement borrow that data
+//! without allocation or another resource scope.
 
+use filament_semantic_value::fairness::FairnessKind;
 use fsl_eval::fairness::{
     Constraint, Edge, EdgeLabel, FairnessError, Identity, LassoFairness, LoopStep, Obligation,
     Strength,
 };
 use ix_trace_rs::implements;
+#[cfg(test)]
+use ix_trace_rs::trace;
 use std::collections::BTreeSet;
+
+/// Select the authored enablement obligation and normalize its supplied members.
+pub(crate) fn enablement_constraint(
+    kind: FairnessKind,
+    members: impl IntoIterator<Item = Identity>,
+) -> Constraint {
+    let strength = match kind {
+        FairnessKind::Weak => Strength::Weak,
+        FairnessKind::Strong => Strength::Strong,
+    };
+    Constraint {
+        members: members.into_iter().collect(),
+        obligation: Obligation::Enablement(strength),
+    }
+}
 
 /// Membership in the constraint's actual stored transition set.
 #[implements("FR-339-AC-1", "FR-339-AC-2")]
@@ -131,3 +150,43 @@ pub(crate) fn check_loop(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+#[trace("FR-131-AC-1", "FR-131-AC-2")]
+fn authored_enablement_normalizes_members_and_preserves_strength() {
+    let identity = Identity::new;
+    let steps = [
+        LoopStep {
+            enabled: [identity(7)].into_iter().collect(),
+            label: EdgeLabel::Stutter,
+        },
+        LoopStep {
+            enabled: BTreeSet::new(),
+            label: EdgeLabel::Stutter,
+        },
+    ];
+    for (kind, strength, expected) in [
+        (FairnessKind::Weak, Strength::Weak, LassoFairness::Fair),
+        (
+            FairnessKind::Strong,
+            Strength::Strong,
+            LassoFairness::Unfair { constraint: 0 },
+        ),
+    ] {
+        let constraint = enablement_constraint(kind, [identity(7), identity(2), identity(7)]);
+        assert_eq!(
+            constraint.members.into_iter().collect::<Vec<_>>(),
+            [identity(2), identity(7)]
+        );
+        assert_eq!(constraint.obligation, Obligation::Enablement(strength));
+        assert_eq!(
+            check_loop(&steps, &[enablement_constraint(kind, [identity(7)])]),
+            Ok(expected)
+        );
+    }
+    assert_eq!(
+        check_loop(&steps, &[enablement_constraint(FairnessKind::Strong, [])]),
+        Ok(LassoFairness::Fair)
+    );
+}

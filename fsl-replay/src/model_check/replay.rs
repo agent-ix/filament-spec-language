@@ -34,7 +34,7 @@
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
-use crate::certificate::fairness::check_loop;
+use crate::certificate::fairness::{check_loop, enablement_constraint};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Meter, Rational, ScalarLimits, ValueType};
@@ -42,7 +42,7 @@ use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength};
+use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, LassoFairness, LoopStep};
 use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
@@ -3843,7 +3843,10 @@ pub(super) fn unfair_constraint(
     };
     let mut steps = Vec::new();
     if lasso.terminal_stutter {
-        steps.push(LoopStep::new([], EdgeLabel::Stutter));
+        steps.push(LoopStep {
+            enabled: Default::default(),
+            label: EdgeLabel::Stutter,
+        });
     }
     for state in states {
         let enabled: Vec<Identity> = state.enabled.iter().map(&mut number).collect();
@@ -3851,13 +3854,15 @@ pub(super) fn unfair_constraint(
             Some(taken) => EdgeLabel::Transition(number(taken)),
             None => EdgeLabel::Stutter,
         };
-        steps.push(LoopStep::new(enabled, label));
+        steps.push(LoopStep {
+            enabled: enabled.into_iter().collect(),
+            label,
+        });
     }
     // The constraints, each remembering the authored constraint it came from.
     let mut constraints = Vec::new();
     let mut authored = Vec::new();
     for constraint in fairness {
-        let strength = Strength::from(constraint.kind());
         let operation = constraint.operation();
         let text = system
             .operation_text(operation.declaring_type(), operation.name())
@@ -3869,12 +3874,12 @@ pub(super) fn unfair_constraint(
             .collect();
         match constraint.granularity() {
             FairnessGranularity::Whole => {
-                constraints.push(Constraint::new(strength, covered));
+                constraints.push(enablement_constraint(constraint.kind(), covered));
                 authored.push(constraint);
             }
             FairnessGranularity::Each => {
                 for identity in covered {
-                    constraints.push(Constraint::new(strength, [identity]));
+                    constraints.push(enablement_constraint(constraint.kind(), [identity]));
                     authored.push(constraint);
                 }
             }
