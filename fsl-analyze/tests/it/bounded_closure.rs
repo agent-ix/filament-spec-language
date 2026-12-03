@@ -110,10 +110,14 @@ fn partial(
     activation: &str,
     when: fn(i64) -> Option<bool>,
 ) -> Bounded {
+    let contract = format!(
+        "function partial_truth using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n{}",
+        crate::counter::CONTRACT,
+    );
     Bounded {
         fixture: bounded_fixture_over_with_mode(
             crate::counter::document(false),
-            crate::counter::CONTRACT,
+            &contract,
             activation,
             formula,
             CheckMode::Kernel,
@@ -468,7 +472,7 @@ fn the_positions_of_the_horizon_are_read_after_the_monitor_accepts() {
         (v != 2).then_some(v >= 1)
     }
     let unread = partial(
-        "eventually[0,1] holds(c.value >= 1 and 6 mod (2 - c.value) >= 0)",
+        "eventually[0,1] holds(c.value >= 1 and partial_truth(c.value))",
         undefined_at_two,
         "on origin",
         |_| Some(true),
@@ -480,7 +484,7 @@ fn the_positions_of_the_horizon_are_read_after_the_monitor_accepts() {
     );
 
     let read = partial(
-        "eventually[0,2] holds(c.value >= 1 and 6 mod (2 - c.value) >= 0)",
+        "eventually[0,2] holds(c.value >= 1 and partial_truth(c.value))",
         undefined_at_two,
         "on origin",
         |_| Some(true),
@@ -1086,7 +1090,7 @@ fn a_guarded_each_condition_that_reads_undefined_is_rejected() {
     let clause = partial(
         "eventually[0,1] holds(c.value = 3)",
         is_three,
-        "on each (q: M::Counter) when (6 mod (2 - q.value) < 0)",
+        "on each (q: M::Counter) when (not partial_truth(q.value))",
         undefined_at_two,
     );
     assert!(matches!(clause.run(), ModelCheckOutcome::Violated { .. }));
