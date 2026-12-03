@@ -46,6 +46,7 @@ use fsl_semantics::model::observation::{
     admit_record_sample, DocumentProvision, DocumentRef, ObservationLimits,
 };
 use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::package_authentication::PackageAuthentication;
@@ -70,6 +71,14 @@ use super::{
 
 /// The format member of [`ClauseState::to_bytes`].
 pub const CLAUSE_STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::ClauseState.as_str();
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimedCheckpoint<Stamps> {
+    stamps: Stamps,
+    #[serde(deserialize_with = "Option::deserialize")]
+    through: Option<ExactRational>,
+}
 
 /// The kind of trace a carried clause state reads (FR-641).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2085,7 +2094,11 @@ impl<'a> ClauseState<'a> {
             })),
         });
         if self.open.kind == ClauseTraceKind::Timed {
-            document["timed"] = json!({"stamps": self.timed_stamps, "through": self.through});
+            document["timed"] = serde_json::to_value(TimedCheckpoint {
+                stamps: self.timed_stamps.as_slice(),
+                through: self.through,
+            })
+            .map_err(|_| fault("timed-state-serializes"))?;
         }
         document_bytes(document, stream).ok_or_else(|| fault("state-serializes"))
     }
@@ -2138,17 +2151,10 @@ impl<'a> ClauseState<'a> {
             return Err(mismatch());
         }
         if timed {
-            let timing = object["timed"].as_object().ok_or_else(mismatch)?;
-            if timing.len() != 2
-                || !timing.contains_key("stamps")
-                || !timing.contains_key("through")
-            {
-                return Err(mismatch());
-            }
-            state.timed_stamps =
-                serde_json::from_value(timing["stamps"].clone()).map_err(|_| mismatch())?;
-            state.through =
-                serde_json::from_value(timing["through"].clone()).map_err(|_| mismatch())?;
+            let timing: TimedCheckpoint<Vec<ExactRational>> =
+                serde_json::from_value(object["timed"].clone()).map_err(|_| mismatch())?;
+            state.timed_stamps = timing.stamps;
+            state.through = timing.through;
             if state.timed_stamps.iter().any(|stamp| stamp.numerator() < 0)
                 || !state
                     .timed_stamps

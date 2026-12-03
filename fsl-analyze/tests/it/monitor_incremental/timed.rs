@@ -357,6 +357,11 @@ fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
         },
         {
             let mut v = original.clone();
+            v["timed"].as_object_mut().unwrap().remove("through");
+            v
+        },
+        {
+            let mut v = original.clone();
             v["timed"]["newest"] = serde_json::to_value(stamp(1, 1)).unwrap();
             v
         },
@@ -391,4 +396,77 @@ fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
         ));
     }
     assert_eq!(session.checkpoint().unwrap(), saved);
+}
+
+#[test]
+#[trace("FR-643-AC-11", "FR-643-AC-10")]
+fn timed_identity_limit_bounds_stamp_storage_and_preserves_a_settled_peer() {
+    let world = world_source(SOURCE);
+    let mut bound = limits(0);
+    bound.retained_identities = 2;
+    let mut session = MonitorSession::open(
+        world.unit.package(),
+        MonitorOpen {
+            clauses: clauses(&["Ack", "Fraction"]),
+            kind: MonitorTraceKind::Timed,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: None,
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        },
+        &bound,
+        &Cancel::new(),
+    )
+    .unwrap();
+    let first = feed(&mut session, false, false, stamp(0, 1)).unwrap();
+    assert!(first
+        .statuses
+        .iter()
+        .all(|(_, status)| !status.is_settled()));
+    let second = feed(&mut session, false, false, stamp(1, 1)).unwrap();
+    assert!(
+        !second.statuses[0].1.is_settled(),
+        "read letters retain no sample values"
+    );
+    assert_eq!(
+        second.statuses[1].1.record().verdict,
+        MonitorVerdict::Violated
+    );
+    assert!(second.statuses[1].1.is_settled());
+    let frozen = members(second.statuses[1].1.record().report());
+    let third = feed(&mut session, false, false, stamp(2, 1)).unwrap();
+    assert!(third.statuses[0].1.is_settled());
+    assert_eq!(
+        third.statuses[0].1.record().verdict,
+        MonitorVerdict::Incomplete
+    );
+    let fsl_replay::spine::ClauseDisposition::Temporal(
+        fsl_replay::spine::TemporalVerdict::ProgressLimitReached(limit),
+    ) = &third.statuses[0].1.record().report().disposition
+    else {
+        panic!("identity limit must be explicit")
+    };
+    assert_eq!(limit.setting, "monitor.retained_identities");
+    assert_eq!(limit.value, 2);
+    assert_eq!(members(third.statuses[1].1.record().report()), frozen);
+    let saved: serde_json::Value =
+        serde_json::from_slice(session.checkpoint().unwrap().as_bytes()).unwrap();
+    assert!(
+        saved["clauses"][0]["state"].is_null(),
+        "limited stamp storage is dropped"
+    );
+    let decided: serde_json::Value =
+        serde_json::from_str(saved["clauses"][1]["decided_state"].as_str().unwrap()).unwrap();
+    assert_eq!(decided["timed"]["stamps"].as_array().unwrap().len(), 2);
+    let fourth = feed(&mut session, false, false, stamp(3, 1)).unwrap();
+    assert_eq!(members(fourth.statuses[1].1.record().report()), frozen);
+    let later: serde_json::Value =
+        serde_json::from_slice(session.checkpoint().unwrap().as_bytes()).unwrap();
+    assert_eq!(
+        saved["clauses"], later["clauses"],
+        "settled clauses hold no growing timed history"
+    );
 }

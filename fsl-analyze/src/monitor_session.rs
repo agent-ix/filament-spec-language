@@ -37,6 +37,7 @@ use fsl_semantics::model::observation::{
     admit_record_sample, document_reference, AdmissionFailure,
 };
 use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use crate::monitor::{
@@ -46,6 +47,15 @@ use crate::monitor::{
 
 /// The format member of a checkpoint.
 pub const STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState.as_str();
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimedCheckpoint {
+    #[serde(deserialize_with = "Option::deserialize")]
+    newest: Option<ExactRational>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    through: Option<ExactRational>,
+}
 
 /// The trace kind a session's observations form (FR-641).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -445,8 +455,7 @@ impl<'a> MonitorSession<'a> {
     ///
     /// A refusal for an unknown clause, a clause whose subject does not fit
     /// the others, a kind its profile does not read (FR-645
-    /// `trace-kind-mismatch`), a missing binding or selection, or a kind
-    /// that cannot run yet.
+    /// `trace-kind-mismatch`), or a missing binding or selection.
     #[implements("FR-643-AC-10")]
     pub fn open(
         package: &'a CheckedPackage,
@@ -1026,7 +1035,7 @@ impl<'a> MonitorSession<'a> {
 
     /// [`Self::advance`]'s pass over the slots, recording each slot's prior
     /// members in `priors` before it changes the slot.
-    #[implements("FR-643-AC-10")]
+    #[implements("FR-643-AC-10", "FR-643-AC-11")]
     fn advance_slots<F>(
         &mut self,
         (seen, assertion, retain_ledger): (u64, Option<ProgressAssertion>, bool),
@@ -1572,7 +1581,11 @@ impl<'a> MonitorSession<'a> {
             "clauses": clauses,
         });
         if self.request.kind == MonitorTraceKind::Timed {
-            document["timed"] = json!({"newest": self.timed_newest, "through": self.through});
+            document["timed"] = serde_json::to_value(TimedCheckpoint {
+                newest: self.timed_newest,
+                through: self.through,
+            })
+            .map_err(|_| state_fault("timed-state-serializes"))?;
         }
         serde_json::to_vec(&document)
             .map(MonitorState)
@@ -1630,17 +1643,10 @@ impl<'a> MonitorSession<'a> {
         }
         session.seen = object["seen"].as_u64().ok_or_else(state_mismatch)?;
         if timed {
-            let timing = object["timed"].as_object().ok_or_else(state_mismatch)?;
-            if timing.len() != 2
-                || !timing.contains_key("newest")
-                || !timing.contains_key("through")
-            {
-                return Err(state_mismatch());
-            }
-            session.timed_newest =
-                serde_json::from_value(timing["newest"].clone()).map_err(|_| state_mismatch())?;
-            session.through =
-                serde_json::from_value(timing["through"].clone()).map_err(|_| state_mismatch())?;
+            let timing: TimedCheckpoint =
+                serde_json::from_value(object["timed"].clone()).map_err(|_| state_mismatch())?;
+            session.timed_newest = timing.newest;
+            session.through = timing.through;
             if (session.seen == 0) != session.timed_newest.is_none()
                 || session
                     .timed_newest

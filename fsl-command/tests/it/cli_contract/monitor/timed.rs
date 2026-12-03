@@ -123,7 +123,7 @@ fn timed_record_defects_and_order_refusals_do_not_consume_observations() {
             json!({"end": true}),
         ]),
     );
-    let (events, summary) = stream.completed(20);
+    let (events, summary) = stream.completed(0);
     assert_eq!(summary["refused"], 5);
     let refusals: Vec<_> = events
         .iter()
@@ -151,7 +151,7 @@ fn timed_record_defects_and_order_refusals_do_not_consume_observations() {
         &finite_path,
         &lines(&[json!({"through": "1"}), json!({"end": true})]),
     );
-    let (events, summary) = finite.completed(20);
+    let (events, summary) = finite.completed(0);
     assert_eq!(events[0]["disposition"]["cause"], "invalid-request");
     assert_eq!(events[0]["disposition"]["member"], "through");
     assert_eq!(summary["refused"], 1);
@@ -181,7 +181,7 @@ fn timed_records_require_canonical_nonnegative_stamps() {
     records.push(json!({"through": "500"}));
     records.push(json!({"end": true}));
     let stream = monitor(&path, &lines(&records));
-    let (events, summary) = stream.completed(20);
+    let (events, summary) = stream.completed(0);
     assert_eq!(summary["refused"], 7);
     for event in events.iter().filter(|event| event["category"] == "refusal") {
         assert_eq!(event["disposition"]["cause"], "invalid-request");
