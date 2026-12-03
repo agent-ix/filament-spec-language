@@ -995,6 +995,7 @@ impl CompileRefusal {
     /// The first check cause's imported path, source identity and coordinates.
     /// An outer `Some` identifies an imported subject even without coordinates;
     /// absence must not be replaced with the selecting program's region.
+    #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
     pub fn imported_check_origin(
         &self,
     ) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
@@ -1007,6 +1008,7 @@ impl CompileRefusal {
 
     /// Project every retained cause as an outcome diagnostic in source or
     /// intake, assembly or checker order.
+    #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
     pub fn outcome_diagnostics(&self) -> Vec<crate::outcome::OutcomeDiagnostic> {
         use crate::outcome::{OutcomeDiagnostic, OutcomeLocus};
 
@@ -1613,6 +1615,7 @@ fn check_message(refusals: &[SemanticCheckRefusal]) -> String {
         .join("\n")
 }
 
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 fn checked_imported_origin(
     refusal: &SemanticCheckRefusal,
 ) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
@@ -1649,6 +1652,7 @@ fn checked_imported_origin(
     }
 }
 
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 fn checked_diagnostic(
     refusal: &SemanticCheckRefusal,
     region: Option<&SourceRegion>,
