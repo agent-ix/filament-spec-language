@@ -1358,6 +1358,7 @@ pub(crate) fn pending_transition_bytes(
     pending_from_schedule(&scope, &schedule, random, typing)
 }
 
+#[implements("FR-196-AC-25", "FR-204-AC-45")]
 pub(crate) fn pending_drawn_transition_bytes(
     actual: &filament_semantic_value::model_transition::ModelTransition,
     positions: impl Clone + ExactSizeIterator<Item = usize>,
@@ -1404,6 +1405,7 @@ fn transition_schedule(
     transition_schedule_excluding(scope, scheduled, std::iter::empty())
 }
 
+#[implements("FR-196-AC-25", "FR-204-AC-45")]
 fn transition_schedule_excluding(
     scope: &Scope<'_>,
     scheduled: &filament_semantic_value::model_transition::ModelTransition,

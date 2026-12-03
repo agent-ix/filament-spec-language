@@ -712,6 +712,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     /// Original metadata, identity, work, storage and cancellation refusals.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
     pub fn pending_drawn_transition_key_bytes_with_budget(
         &self,
         actual: &ModelTransition,
