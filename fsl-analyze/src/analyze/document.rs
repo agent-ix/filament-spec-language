@@ -4296,6 +4296,10 @@ impl ClaimItem {
             );
         }
         if let Some(ItemForm::Hybrid(hybrid)) = &self.form {
+            item.insert("requirements".to_owned(), json!(["hybrid-dynamics"]));
+            if let Some(budget) = hybrid.limits.hybrid_member() {
+                item.insert("hybrid".to_owned(), budget);
+            }
             if !hybrid.options.is_empty() {
                 item.insert("options".to_owned(), json!(hybrid.options));
             }

@@ -102,6 +102,35 @@ fn the_reference_provider_refutes_too_slow_deterministically() {
     assert_eq!(first["counterexample"], second["counterexample"]);
 }
 
+/// The admitted RUN018 solver controls survive the real reference provider route.
+#[test]
+#[trace("FR-621-AC-39", "FR-621-AC-37", "FR-1019-AC-2")]
+fn native_hybrid_request_retains_its_admitted_budget_and_requirement() {
+    let limits = json!({"max_solver_steps": 1_000_000, "max_solver_time": 60});
+    let options = json!({"precision_bits": "64", "refine_depth": "32", "step": "1/16"});
+    let item = reference(
+        "native-hybrid-request-echo",
+        include_str!("../../../examples/hybrid-braking/braking.native"),
+        json!([{"claim": "TooSlow", "hybrid": {"limits": limits}, "options": options}]),
+    );
+    assert_eq!(item["record"]["result"], "refuted", "{item}");
+    assert_eq!(item["record"]["backend"], REFERENCE, "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    assert_eq!(item["request"]["hybrid"]["limits"], limits, "{item}");
+    assert_eq!(item["request"]["requirements"], json!(["hybrid-dynamics"]));
+    assert_eq!(item["request"]["options"], options);
+    assert_eq!(item["accounting"]["request_index"], 0);
+    assert_eq!(item["accounting"]["settled_by"], "result");
+    assert_eq!(item["accounting"]["limits"]["max_solver_steps"], 1_000_000);
+    assert_eq!(item["accounting"]["limits"]["max_solver_time"], 60);
+    let trace = find(&item["counterexample"], "trace").expect("the real hybrid trace");
+    assert_eq!(trace["start"]["mode"], "Moving");
+    assert_eq!(trace["start"]["time"], interval("0", "0"));
+    assert_eq!(trace["start"]["enclosure"]["v"]["lower"], rational("0"));
+    assert_eq!(trace["start"]["enclosure"]["a"]["lower"], rational("1"));
+    assert_eq!(trace["jumps"], json!([]));
+}
+
 /// FR-1019-AC-3: a non-polynomial flow is outside the class and settles
 /// `unsupported` with a located `expression-form` cause.
 #[test]
