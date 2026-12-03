@@ -9,7 +9,7 @@ pub(super) fn graph() -> CheckedGraph {
     let source = SourceIdentity::new("test", "direct-hybrid-source");
     let bytes = br#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-record Anchor { value: Boolean; }
+record Anchor { level: Boolean; }
 "#;
     let cancel = Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
