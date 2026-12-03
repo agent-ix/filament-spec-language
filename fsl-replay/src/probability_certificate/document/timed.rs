@@ -6243,6 +6243,10 @@ fn region_key(
 }
 
 #[implements("FR-921-AC-38", "FR-920-AC-15")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the native key borrows its source, clock bounds and original caller scope independently"
+)]
 fn digital_key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

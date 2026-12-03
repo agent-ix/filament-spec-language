@@ -869,7 +869,7 @@ pub(super) fn window_claim<'a>(
         let numerator = destination(h.numerator()).ok_or(ProbabilityDocumentError::Unsupported)?;
         let denominator =
             destination(h.denominator()).ok_or(ProbabilityDocumentError::Unsupported)?;
-        if denominator == 0 || scale % denominator != 0 {
+        if denominator == 0 || !scale.is_multiple_of(denominator) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
         numerator
