@@ -2535,6 +2535,40 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
     )
 }
 
+/// Reject a formula monitor not reconstructed from this product before the
+/// generic certificate reader performs product-key membership checks.
+#[implements("FR-196-AC-9")]
+fn formula_monitors_belong_to_graph(
+    graph: &CheckerGraph,
+    values: &[ExactProbabilityValue],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    let mut expected = BTreeSet::new();
+    for key in graph.states.keys() {
+        poll(cancel)?;
+        if let Some(monitor) = timed::formula_monitor_identity(key, limits)? {
+            timed::reserve_storage(storage, monitor.len(), limits)?;
+            expected.insert(monitor);
+        }
+    }
+    let expects_formula = !expected.is_empty();
+    for row in values {
+        poll(cancel)?;
+        let Some(monitor) = timed::formula_monitor_identity(&row.state, limits)? else {
+            if expects_formula {
+                return Ok(false);
+            }
+            continue;
+        };
+        if !expected.contains(&monitor) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-30")]
 fn check_document_with_control(
@@ -2902,6 +2936,14 @@ fn check_document_bytes(
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
     let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
+    if !formula_monitors_belong_to_graph(&graph, &document.values, limits, cancel, &mut storage)? {
+        return Ok(ExactProbabilityCertificateCheck::Rejected(
+            ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: ProbabilityCertificateLocus::Member("values"),
+            },
+        ));
+    }
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
