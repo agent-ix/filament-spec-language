@@ -13,14 +13,7 @@ use crate::analyze_cli_support::{
 };
 use crate::counter::{unit_text, CONTRACT};
 
-fn function_invocation() -> Value {
-    json!({
-        "authority": "agent-ix",
-        "identity": "ix://test/analyze-invocation",
-        "revision_namespace": "git",
-        "revision": "0123456789abcdef0123456789abcdef01234567"
-    })
-}
+use crate::analyze_cli_support::function_invocation;
 
 /// FR-620-AC-1, AC-2: the admitted item is echoed as its FR-331 request item,
 /// and that echo, written back as a document item, reads to an equal item.

@@ -132,6 +132,7 @@ fn explicit_state_items_prove_and_refute() {
         assert_eq!(accounting["limits"]["max_states"], 10_000_000);
         assert_eq!(accounting["limits"]["max_transitions"], 100_000_000);
         assert_eq!(accounting["limits"]["max_automaton_states"], 1_048_576);
+        assert_eq!(accounting["limits"]["max_candidates"], 1_000_000);
         assert_eq!(accounting["tool"]["name"], "fsl-analyze");
         assert_eq!(accounting["tool"]["version"], env!("CARGO_PKG_VERSION"));
         for absent in [
@@ -1391,6 +1392,7 @@ fn a_native_depth_stop_retains_its_actual_horizon_without_a_reached_resource_lim
     assert_eq!(accounting["settled_by"], "result");
     assert_eq!(accounting["method"], "exploration");
     assert_eq!(accounting["max_depth"], 1);
+    assert_eq!(accounting["limits"]["max_candidates"], 1_000_000);
     for (limit, value) in fsl_replay::ModelCheckLimits::default().used() {
         assert_eq!(accounting["limits"][limit.as_str()], value);
     }

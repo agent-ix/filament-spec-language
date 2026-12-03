@@ -58,6 +58,16 @@ impl Run {
     }
 }
 
+/// The admitted four-label caller invocation shared by native request fixtures.
+pub(crate) fn function_invocation() -> Value {
+    json!({
+        "authority": "agent-ix",
+        "identity": "ix://test/analyze-invocation",
+        "revision_namespace": "git",
+        "revision": "0123456789abcdef0123456789abcdef01234567"
+    })
+}
+
 /// A fresh directory holding one request's files.
 pub(crate) struct Workspace {
     dir: PathBuf,
