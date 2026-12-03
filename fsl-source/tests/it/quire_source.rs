@@ -89,6 +89,12 @@ fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
                 );
             assert_eq!(error.code(), Code::InvalidModelBinding, "{language:?}");
             let extraction = error.extraction().expect("real Quire refusal retained");
+            if language == "quire" {
+                assert!(extraction
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "semantic.clause-language-invalid"));
+            }
             assert!(matches!(
                 extraction.availability.state,
                 fsl_source::AvailabilityState::Unavailable
