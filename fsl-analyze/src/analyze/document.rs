@@ -4933,9 +4933,9 @@ fn with_settlement<'a, R>(
     let provision = &provision;
     super::request::with_analyze_bound(
         analysis,
-        &binding,
-        &provision,
-        &negotiated,
+        binding,
+        provision,
+        negotiated,
         &components,
         super::request::AnalyzeExecution {
             engines,
@@ -4998,8 +4998,7 @@ fn with_settlement<'a, R>(
                         }
                         .into());
                     };
-                    let clock_selections =
-                        super::clause_item::clock_selections(package, &provision);
+                    let clock_selections = super::clause_item::clock_selections(package, provision);
                     let encoding = temporal.smt_encoding.unwrap_or_default();
                     if evidence.item_kind() != temporal.item_kind
                         || evidence.temporal_clock_selections() != clock_selections
@@ -5008,7 +5007,7 @@ fn with_settlement<'a, R>(
                         return Err(AnalyzeDocumentError::Fault);
                     }
                     let subject = fsl_eval::model_subject::ModelSubject {
-                        simulation: super::request::simulation(&source_input, &binding, &limits),
+                        simulation: super::request::simulation(&source_input, binding, &limits),
                         proof_bounds: temporal.proof_bounds.clone(),
                     };
                     if fsl_replay::SubjectIdentity::of(&subject) != *evidence.subject() {
@@ -5218,7 +5217,7 @@ fn with_settlement<'a, R>(
                     }
                 }
                 gate_compositions(&mut outcome.records, &gates);
-                let (targets, routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
+                let (targets, routes) = negotiated_routes(negotiated, &unrouted_items, engines);
                 // FR-634: each simulation item's document at its request index; it
                 // settles no claim, so it is no aggregate gap, and its category ranks
                 // in the exit code.
@@ -5226,7 +5225,7 @@ fn with_settlement<'a, R>(
                 for item in &simulations {
                     match super::simulation_item::simulate(
                         &source_input,
-                        &binding,
+                        binding,
                         &limits,
                         item,
                         cancel,

@@ -19,8 +19,8 @@ use super::RoutedItems;
 /// Why an admitted operation could not supply bounded canonical meaning.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeMeaningError {
-    /// This operation has no complete admitted emission available.
-    #[error("the admitted operation has no complete package emission")]
+    /// This operation has no complete native package/item meaning projection.
+    #[error("the admitted operation has no complete canonical meaning projection")]
     Unavailable,
     /// The canonical encoder retained its original refusal.
     #[error(transparent)]
