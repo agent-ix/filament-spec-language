@@ -2407,9 +2407,11 @@ mod tests {
             "original callback refusal precedes its later cancellation"
         );
         drop(scope);
+        assert_eq!(cancel.cause(), Some(filament_exact::CancelCause::Requested));
         assert_eq!(
             cancel.tripped(),
-            Some(filament_exact::CancelCause::Requested)
+            None,
+            "the first denial returns without a later cancellation poll"
         );
         assert_eq!(emitted.emitted, 0);
         assert!(
