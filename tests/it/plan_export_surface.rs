@@ -147,12 +147,8 @@ fn plan_in(
 /// Real authored enum/reference invocations reach the ordinary native-run
 /// adapter, retaining canonical typed wire values and deterministic results.
 #[test]
-#[trace(
-    "FSpec-FR-800-AC-1",
-    "FSpec-FR-804-AC-3",
-    "FSpec-FR-804-AC-4",
-    "FR-1012"
-)]
+#[trace("FSpec-FR-800-AC-1", "FSpec-FR-804-AC-3", "FSpec-FR-804-AC-4")]
+
 fn finite_arguments_render_typed_reference_and_enum_values_deterministically() {
     let directory = tempfile::tempdir().unwrap();
     let model = r#"language "ix:native" edition "1-draft";
@@ -3818,7 +3814,7 @@ fn bounded_policy_deadline_reads_terminal_stutter() {
 /// One step exposes its exact argument values and adjacent states to the
 /// checked goal, then reports the same invocation and states after replay.
 #[test]
-#[trace("FSpec-FR-800", "FR-1010")]
+#[trace("FSpec-FR-800")]
 fn a_plan_goal_reads_finite_arguments_and_step_before_and_after() {
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
 domain "example/config-version";
@@ -3891,7 +3887,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 
 /// Strict member defects win over unreadable source, before the compiler runs.
 #[test]
-#[trace("FR-1010", "FSpec-FR-823-AC-4")]
+#[trace("FSpec-FR-823-AC-4")]
 fn malformed_plan_members_refuse_before_source_compilation() {
     for (member, pointer, cause) in [
         (
@@ -3921,7 +3917,6 @@ fn malformed_plan_members_refuse_before_source_compilation() {
 /// The selected model-object grammar requires its initial snapshot regardless
 /// of whether other plan-only members are present.
 #[test]
-#[trace("FR-1010", "FR-1013")]
 fn a_plan_without_initial_refuses_its_missing_snapshot() {
     let unit = plan_unit("Int[0,0]", "", "true");
     for synthesis in [
@@ -4464,7 +4459,7 @@ fn model_operations_and_invariants_share_the_request_accounting_meter() {
 /// An ambiguous multi-object inline projection is a capability refusal,
 /// never a certified no-goal verdict caused by a fabricated undefined value.
 #[test]
-#[trace("FSpec-FR-800", "FR-1013")]
+#[trace("FSpec-FR-800")]
 fn ambiguous_multi_object_plan_projections_refuse_before_search() {
     for (objective, goal) in [
         ("", "Reach.final.versionNumber = 3"),
@@ -4485,7 +4480,7 @@ fn ambiguous_multi_object_plan_projections_refuse_before_search() {
 /// Unbounded domains retain their projection refusal and authored domain
 /// locus; a negative finite domain remains a typing refusal.
 #[test]
-#[trace("FR-1013", "FSpec-FR-806-AC-1")]
+#[trace("FSpec-FR-806-AC-1")]
 fn an_unbounded_plan_domain_names_its_unbounded_extent() {
     let unit = plan_unit("Integer", "", "true");
     let (exit, value) = plan(&unit, json!({}));
@@ -4652,6 +4647,78 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         "{value}"
     );
     assert!(value.get("synthesis").is_none(), "{value}");
+}
+
+/// Native result-domain capability is checked before a search budget can
+/// produce an incomplete or infeasible verdict for a non-enumerable family.
+#[test]
+fn unsupported_native_result_domains_refuse_before_plan_search() {
+    // This is an authored SemanticIR source fixture, built from the real
+    // spine document. Native model-unit aliases currently cannot declare
+    // Rational/Decimal policies, so no compiler output is patched here.
+    for family in ["Float", "Rational", "Decimal"] {
+        let directory = tempfile::tempdir().unwrap();
+        crate::support::plan_model::write(directory.path());
+        let mut model: Value = serde_json::from_slice(include_bytes!(
+            "../../examples/config-version/model.semantic-ir.json"
+        ))
+        .unwrap();
+        let result_ref = if family == "Float" {
+            "ix://filament/native/Float32".to_owned()
+        } else {
+            let identity = "ix://example/config-version/Reply";
+            let origin = json!({"generated":{"generatorIdentity":identity,"generatorVersion":"1.0.0","inputIdentities":[identity]}});
+            let constraints = if family == "Rational" {
+                [("minNumerator",0), ("maxNumerator",1), ("minDenominator",1), ("maxDenominator",2)].into_iter().map(|(keyword, value)| json!({
+                    "identity":format!("{identity}/constraints/{keyword}"), "keyword":keyword,
+                    "operands":{"value":value}, "appliesTo":identity, "diagnosticCode":format!("bound.{keyword}"), "origin":origin.clone()
+                })).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let mut declaration = json!({"identity":identity,"displayName":"Reply", "kind":{"module":"example/config-version","name":"value_type"}, "roles":[], "origin":origin, "extensions":[], "unknownPolicy":"reject", "scalar":family.to_ascii_lowercase(), "constraints":constraints});
+            if family == "Decimal" {
+                declaration["decimal"] = json!({"precision":2,"scale":1});
+            }
+            model["types"].as_array_mut().unwrap().push(declaration);
+            identity.to_owned()
+        };
+        let owner = model["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+            .unwrap();
+        owner["operations"][0]["returns"]["typeRef"] = json!(result_ref);
+        std::fs::write(
+            directory
+                .path()
+                .join("numeric-result-model.semantic-ir.json"),
+            serde_json::to_vec(&model).unwrap(),
+        )
+        .unwrap();
+        let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+model Config = "example/config-version";
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
+"#;
+        let (exit, value) = plan_in(
+            directory.path(),
+            unit,
+            "numeric-result-model.semantic-ir.json",
+            "planning-initial.json",
+            json!({"limits":{"max_work":1}}),
+        );
+        assert_eq!(exit, 21, "{value}");
+        assert_eq!(value["code"], "unsupported_construct", "{value}");
+        assert_eq!(value["cause"], "not-yet-implemented", "{value}");
+        names(&value, "attemptUpdate");
+        names(&value, family);
+        names(&value, "result");
+        assert_eq!(value["details"]["path"], "unit.native", "{value}");
+        assert!(value.get("synthesis").is_none(), "{value}");
+    }
 }
 
 /// An equality conjunct proves a complete finite result set; the full
@@ -4911,7 +4978,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths
 /// The real host request enables a canonical bounded policy at positive
 /// lengths, reports actual replayed states and repeats its result bytes.
 #[test]
-#[trace("FR-1010", "FR-1012", "FSpec-FR-803")]
+#[trace("FSpec-FR-803")]
 fn positive_bounded_source_policy_runs_through_the_host_request() {
     let unit = plan_unit("Int[1,1]", "", "Reach.length = 1").replace(
         "eventually holds(c.versionNumber = 3)",

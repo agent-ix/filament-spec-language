@@ -2,6 +2,7 @@
 //! FR-487 "Evaluating a match conjunct": the value a conjunct's slot takes
 //! from the step label of its trace variable.
 
+use ix_trace_rs::implements;
 use std::str::FromStr;
 
 use filament_checked::model::hyper::StepRead;
@@ -10,6 +11,11 @@ use fsl_semantics::evaluator::{decodable_argument, STUTTER_TEXT};
 
 use crate::hyper::StepLabel;
 use crate::simulation::model::encode::parse_reference;
+
+#[cfg(test)]
+thread_local! {
+    static DECODE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Why a label gives its read no value: the label's text does not decode at
 /// the type the read declares.
@@ -76,6 +82,7 @@ fn operation_text(operation: &filament_checked::model::operation::OperationKey) 
 /// other type has no decoding, and `None` stands for it as for a malformed text.
 /// `#[string_edge]`: reads the canonical text the model's own encoder wrote.
 #[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-11")]
 pub(crate) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
     if !decodable_argument(value_type) {
         return None;
@@ -86,6 +93,8 @@ pub(crate) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
     let mut text = text;
     let mut value_type = value_type;
     let mut innermost = loop {
+        #[cfg(test)]
+        DECODE_VISITS.with(|visits| visits.set(visits.get() + 1));
         let ValueType::Option(payload) = value_type else {
             break decode_scalar(text, value_type)?;
         };
@@ -99,8 +108,15 @@ pub(crate) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
         text = inner;
         value_type = &**payload;
     };
-    while let Some(payload) = payloads.pop() {
+    // Admit the decoded leaf (or the innermost none) once. Each remaining
+    // payload type is the enclosing Option suffix of this same declared
+    // chain, so wrapping it preserves admission without comparing that
+    // entire suffix again at every layer.
+    if let Some(payload) = payloads.pop() {
         innermost = OptionValue::present(payload.clone(), innermost).ok()?;
+    }
+    while let Some(payload) = payloads.pop() {
+        innermost = OptionValue::from_admitted(payload.clone(), Some(innermost));
     }
     Some(innermost)
 }
@@ -166,7 +182,63 @@ fn unquote(literal: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{decodable_argument, decode, decode_scalar, OptionValue, Value, ValueType};
+    use filament_exact::{Integer, IntegerInterval, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
+
+    /// A malformed scalar is reached after peeling every wrapper.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_step_value_decode_deep() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let depth = 100_000;
+                let value_type =
+                    (0..depth).fold(ValueType::Boolean, |inner, _| ValueType::option(inner));
+                let text = format!(
+                    "{}invalid{}",
+                    r#"{"type":"option","value":"#.repeat(depth),
+                    "}".repeat(depth)
+                );
+                super::DECODE_VISITS.with(|visits| visits.set(0));
+                assert!(decode(&text, &value_type).is_none());
+                super::DECODE_VISITS.with(|visits| assert_eq!(visits.get(), depth + 1));
+            })
+            .expect("small stack thread")
+            .join()
+            .expect("full descent completes");
+    }
+
+    /// Present values rebuild every wrapper after admitting the decoded leaf.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_step_value_decode_present_deep() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let depth = 100_000;
+                let value_type =
+                    (0..depth).fold(ValueType::Boolean, |inner, _| ValueType::option(inner));
+                let text = format!(
+                    "{}{}{}",
+                    r#"{"type":"option","value":"#.repeat(depth),
+                    r#"{"type":"boolean","value":true}"#,
+                    "}".repeat(depth)
+                );
+                let decoded = decode(&text, &value_type).expect("every option is present");
+                let mut at = &decoded;
+                let mut layers = 0;
+                while let Value::Option(option) = at {
+                    layers += 1;
+                    at = option.payload().expect("present payload");
+                }
+                assert_eq!(layers, depth);
+                assert!(matches!(at, Value::Boolean(true)));
+            })
+            .expect("small stack thread")
+            .join()
+            .expect("the result rebuilds without recursion");
+    }
 
     /// The recursive body [`decode`] replaces, kept as its oracle.
     fn decode_recursive(text: &str, value_type: &ValueType) -> Option<Value> {
@@ -192,11 +264,47 @@ mod tests {
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn decoding_matches_the_recursive_body() {
+        let bounded = ValueType::Int(
+            IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
+                .expect("ordered bounds"),
+        );
+        let reference = ObjectReference::new(
+            crate::test_ids::universe_id([1]),
+            crate::test_ids::effective_id([2]),
+            ObjectId::new("object").expect("object key"),
+        );
+        let reference_text = crate::simulation::model::encode::reference_canonical_text(&reference)
+            .expect("canonical reference");
         let leaves = [
-            (ValueType::Boolean, r#"{"type":"boolean","value":true}"#),
-            (ValueType::Integer, r#"{"type":"integer","value":"-12"}"#),
-            (ValueType::String, r#"{"type":"text","value":"a\"b"}"#),
-            (ValueType::Boolean, r#"{"type":"integer","value":"1"}"#),
+            (
+                ValueType::Boolean,
+                r#"{"type":"boolean","value":true}"#.to_owned(),
+            ),
+            (
+                ValueType::Integer,
+                r#"{"type":"integer","value":"-12"}"#.to_owned(),
+            ),
+            (
+                ValueType::String,
+                r#"{"type":"text","value":"a\"b"}"#.to_owned(),
+            ),
+            (
+                ValueType::Boolean,
+                r#"{"type":"integer","value":"1"}"#.to_owned(),
+            ),
+            (
+                bounded.clone(),
+                r#"{"type":"integer","value":"2"}"#.to_owned(),
+            ),
+            (bounded, r#"{"type":"integer","value":"3"}"#.to_owned()),
+            (
+                ValueType::Reference(reference.object_type().clone()),
+                reference_text.clone(),
+            ),
+            (
+                ValueType::Reference(crate::test_ids::effective_id([3])),
+                reference_text,
+            ),
         ];
         let mut decoded = 0;
         for depth in 0..40 {

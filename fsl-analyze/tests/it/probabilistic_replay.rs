@@ -949,9 +949,9 @@ probabilistic TooLittleFair using inf on M over (m: M::Msg) under every schedule
 { probability >= 0.99 [ eventually holds(m.delivered) ] }
 ";
 
-/// FR-200 / FR-413-AC-5: the fair refutation of both bound directions carries
+/// FR-413-AC-5: the fair refutation of both bound directions carries
 /// evidence whose fairness replay accepts.
-#[trace("TC-364", "FR-200", "FR-200-AC-4", "FR-413-AC-5")]
+#[trace("FR-200-AC-4")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
 #[test]
 fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
@@ -972,7 +972,6 @@ fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
 /// FR-413-AC-5: a fair maximum's zero-valued state uses a uniform randomized
 /// policy, and every randomized wire entry spells its transition identities
 /// in scheduler-row order with exact probabilities totaling one.
-#[trace("TC-364", "FR-413-AC-5")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
 #[trace("TC-471", "FR-120-AC-41")]
 #[test]
@@ -1158,7 +1157,7 @@ fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
 /// FR-413-AC-5: a witness the fairness walk cannot cover (no entry at a
 /// reached state) is not a fair witness and settles `inconclusive`,
 /// `replay-parity`, not a refusal.
-#[trace("TC-364", "FR-413-AC-5", "FR-202-AC-3")]
+#[trace("FR-202-AC-3")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
 #[test]
 fn an_unfair_witness_settles_inconclusive_replay_parity() {

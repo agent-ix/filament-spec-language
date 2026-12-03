@@ -421,7 +421,6 @@ fn a_passing_run_records_tested_and_never_proved() {
 /// `{"type": "integer", "value": "1"}`; plan lengths `Int[0, 0]` make the goal `infeasible`
 /// with a closure certificate and every no-plan member present and `null`.
 #[test]
-#[trace("FR-1010")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
 fn the_planner_returns_optimal_and_infeasible_with_certificates() {
     let unit = |lengths: &str| {
@@ -2356,7 +2355,7 @@ fn a_lasso_cross_evaluation_over_a_handoff_directory_returns_the_source_record()
     }
 }
 
-/// FR-1039 Outputs (TC-3019): a `clause` run of a temporal clause over record
+/// Outputs (TC-3019): a `clause` run of a temporal clause over record
 /// samples, over the unit's handoff `{"directory": D}` with the source
 /// removed, returns the source route's result document, byte-equal, and the
 /// verdict the lasso's slots give (`Settles` and `Recurs` over lassos whose
@@ -2364,7 +2363,7 @@ fn a_lasso_cross_evaluation_over_a_handoff_directory_returns_the_source_record()
 /// and `{file, equality}` it refuses `invalid-request` with
 /// `requires: directory`.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
     let unit = lasso_unit();
     let directory = tempfile::tempdir().unwrap();
@@ -2415,10 +2414,10 @@ fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
     }
 }
 
-/// FR-1039 (TC-3019): an evaluated refusal on a lasso retains its complete
+/// (TC-3019): an evaluated refusal on a lasso retains its complete
 /// source disposition, including its caller-rendered region, on both routes.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-1039-AC-11")]
+#[trace("TC-3019", "FR-1039-AC-11")]
 fn a_refused_condition_in_a_clause_run_has_the_same_code_and_cause_on_both_routes() {
     let unit = package_refusal_unit("filament.temporal.infinite-trace/v1");
     let clause = json!({"selection":{"temporal":{"name":"C","trace":
@@ -2535,7 +2534,7 @@ fn assert_names_handoff_run(document: &Value) {
 /// answered with the same report, byte-equal and with the same exit code,
 /// over the handoff `{"directory": D}`.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
     let unit = lasso_unit();
     let directory = tempfile::tempdir().unwrap();
@@ -2560,7 +2559,7 @@ fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
 /// source route, so a clause the package does not declare gives the same
 /// refusal on both.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn an_incomplete_snapshot_refuses_before_a_missing_clause_on_both_routes() {
     let unit = bump_low();
     let directory = bump_directory(&unit, &["a"], false);
@@ -3833,10 +3832,10 @@ fn package_clause_selection_outcomes(
     }
 }
 
-/// FR-1039 Outputs: finite observations and distinct lasso slots have the
+/// Outputs: finite observations and distinct lasso slots have the
 /// source outcome, including undefined conditions, with no source file available.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_snapshot_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -3862,10 +3861,10 @@ fn package_clause_selections_snapshot_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: model behaviours are re-executed over the package world;
+/// Outputs: model behaviours are re-executed over the package world;
 /// a terminal state's true and undefined conditions retain the source outcomes.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_model_results_match_source() {
     for (body, objects, expected) in [
         ("holds(c.versionNumber <= 2)", SelectionObjects::Present, 0),
@@ -3888,10 +3887,10 @@ fn package_clause_selections_model_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: timed snapshots use exact intervals, finite completeness
+/// Outputs: timed snapshots use exact intervals, finite completeness
 /// and the lasso period, authenticating the same selected clock occurrence.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_timed_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -3917,10 +3916,10 @@ fn package_clause_selections_timed_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: violated snapshot clauses follow the same traced
+/// Outputs: violated snapshot clauses follow the same traced
 /// decisive decision walk and return the source route's complete record.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn package_clause_snapshot_violations_match_source_decisive_locations() {
     let unit = bump_low().replace(LOW_BODY, "holds(c.versionNumber > 2)");
     package_clause_selection_outcomes(
@@ -4396,10 +4395,10 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     prepare_run(&path, RunLimits::default()).expect("the next invocation has fresh budgets");
 }
 
-/// FR-1039 Outputs: timed record samples share the snapshot timed evaluator,
+/// Outputs: timed record samples share the snapshot timed evaluator,
 /// with a selected role clock and exact endpoint inclusion.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn package_clause_selections_timed_samples_match_source() {
     let unit = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",

@@ -18,7 +18,6 @@ use crate::protocol_composition::{order_steps, trace_document};
 /// provisioned, then the package run of the same request once the authored
 /// unit and the handoff's `sources/` directory are deleted.
 fn both_routes(name: &str, items: Value, documents: &[(&str, Value)]) -> (Run, Run) {
-    let ws = Workspace::new(name);
     let has_recording = documents
         .iter()
         .any(|(_, document)| document["format"] == "filament.protocol-recording/1");
@@ -35,7 +34,18 @@ fn both_routes(name: &str, items: Value, documents: &[(&str, Value)]) -> (Run, R
     } else {
         order_protocol(true)
     };
-    let path = litmus_request(&ws, &protocol, json!({"items": items}));
+    both_routes_with_protocol(name, &protocol, items, documents)
+}
+
+/// [`both_routes`] with an explicitly supplied protocol unit.
+fn both_routes_with_protocol(
+    name: &str,
+    protocol: &str,
+    items: Value,
+    documents: &[(&str, Value)],
+) -> (Run, Run) {
+    let ws = Workspace::new(name);
+    let path = litmus_request(&ws, protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
     for (file, document) in documents {
@@ -301,6 +311,28 @@ fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     assert_equal(&source, &package);
 }
 
+/// FR-205-AC-1: source and checked-package finite replay derive whole-model
+/// role bindings instead of sending them as caller bindings.
+#[trace("FR-205-AC-1")]
+#[test]
+fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
+    let protocol = order_protocol(true)
+        .replace("role Buyer on M::Cell;", "role Buyer on M;")
+        .replace("role Seller on M::Cell;", "role Seller on M;");
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let mut trace = trace_document("whole-model-replay", &steps);
+    trace["initial_state"] = json!(0);
+    let (source, package) = both_routes_with_protocol(
+        "package-whole-model-finite-replay",
+        &protocol,
+        json!([{"claim": "Flow", "kind": "finite-replay",
+            "trace": {"authority": "test", "identity": "whole-model-replay"}}]),
+        &[("trace.json", trace)],
+    );
+    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+    assert_equal(&source, &package);
+}
+
 /// FR-895, FR-896, FR-850-AC-2: a supplied non-empty recording is checked in
 /// replay mode against its closure premises, and the package settles it
 /// exactly as the source does.
@@ -316,6 +348,24 @@ fn a_conformance_recording_settles_as_the_source_route() {
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_eq!(source.item(0)["global"]["complete"], true);
+    assert_equal(&source, &package);
+}
+
+/// FR-205-AC-1: source and checked-package global conformance derive
+/// whole-model role bindings instead of sending them as caller bindings.
+#[trace("FR-205-AC-1")]
+#[test]
+fn whole_model_roles_in_global_conformance_settle_as_the_source_route() {
+    let protocol = order_protocol(true)
+        .replace("role Buyer on M::Cell;", "role Buyer on M;")
+        .replace("role Seller on M::Cell;", "role Seller on M;");
+    let (source, package) = both_routes_with_protocol(
+        "package-whole-model-global-conformance",
+        &protocol,
+        json!([{"claim": "Flow", "kind": "global-conformance"}]),
+        &[],
+    );
+    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_equal(&source, &package);
 }
 
@@ -757,9 +807,9 @@ fn recording_document(protocol: &str) -> Value {
     })
 }
 
-/// FR-895 Admission: an admitted recording of another declared protocol
+/// Admission: an admitted recording of another declared protocol
 /// cannot settle the selected claim, even when its own closed execution holds.
-#[trace("FR-895", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
     let flow = order_protocol(true);
@@ -860,7 +910,7 @@ fn refused_routes(name: &str, item: Value, file: &str, document: &Value) -> (Run
 }
 
 /// An authentic transition identity does not authenticate a forged post-state.
-#[trace("FR-941", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_package_finite_replay_rejects_a_foreign_post_state_as_the_source_route() {
     let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
@@ -878,7 +928,7 @@ fn a_package_finite_replay_rejects_a_foreign_post_state_as_the_source_route() {
 }
 
 /// Recording identity never substitutes for membership in the admitted package.
-#[trace("FR-895", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_package_recording_rejects_a_foreign_protocol_as_the_source_route() {
     let recording = json!({"format": "filament.protocol-recording/1", "protocol": "Foreign",

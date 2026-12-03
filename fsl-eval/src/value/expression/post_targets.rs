@@ -18,6 +18,7 @@ use filament_checked::node::{Connective, NodeKind};
 use filament_eval::FamilyOutcome;
 use filament_exact::{OrderingOperator, Outcome, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
+use ix_trace_rs::implements;
 
 use super::evaluate::node_source::NodeSource;
 use super::CallFailure;
@@ -163,8 +164,16 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
 /// defined on every candidate: a comparison whose operands are each a
 /// literal, an operation argument, or `self.g` or `pre(self.g)` of a
 /// required Boolean, enumeration or integer field, or `not` of one.
+#[implements("FR-356-AC-11")]
 fn always_defined<'a, N: NodeSource<'a>>(mut conjunct: N) -> bool {
+    #[cfg(feature = "test-support")]
+    if super::chain_oracle::is_recursive() {
+        super::chain_oracle::note("always_defined");
+        return always_defined_recursive(conjunct);
+    }
     loop {
+        #[cfg(feature = "test-support")]
+        super::chain_oracle::note("always_defined");
         match conjunct.kind() {
             NodeKind::Not(operand) => conjunct = conjunct.at(*operand),
             NodeKind::Equality(_, _, left, right) | NodeKind::Order(_, _, left, right) => {
@@ -280,4 +289,19 @@ fn reads_slot<'a, N: NodeSource<'a>>(node: N, slot: usize) -> bool {
         pending.extend(next.children());
     }
     false
+}
+
+/// FR-356 Behavior 11 (TC-902), E16: the recursive body [`always_defined`]
+/// replaced (#4539), kept verbatim (adapted only to compile) as the oracle
+/// the loop is compared with while
+/// [`chain_oracle::recursive`](super::chain_oracle::recursive) is in force.
+#[cfg(feature = "test-support")]
+fn always_defined_recursive<'a, N: NodeSource<'a>>(conjunct: N) -> bool {
+    match conjunct.kind() {
+        NodeKind::Not(operand) => always_defined_recursive(conjunct.at(*operand)),
+        NodeKind::Equality(_, _, left, right) | NodeKind::Order(_, _, left, right) => {
+            plain_operand(conjunct.at(*left)) && plain_operand(conjunct.at(*right))
+        }
+        _ => false,
+    }
 }

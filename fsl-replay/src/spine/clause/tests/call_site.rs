@@ -591,6 +591,8 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
             Some(crate::target::test_key()),
         ),
     );
+    wire.invocation = Some(crate::test_invocation_ref());
+    wire.source_invocation = Some(crate::test_invocation_ref());
     wire.documents.clear();
     let replayed = crate::replay(wire, crate::ReplayLimits::default())
         .expect_err("no domain package is provided");

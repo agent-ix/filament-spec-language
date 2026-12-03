@@ -748,7 +748,7 @@ fn replay_rejects_a_plan_through_a_violated_invariant() {
 /// FSpec FR-801-AC-2/AC-3: a stop by the evaluation meter or a cancellation
 /// is `incomplete` carrying the best plan found, never a method failure.
 #[test]
-#[trace("TC-1951", "FR-801-AC-3")]
+#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-3")]
 fn a_stopped_search_still_reports_its_best_plan() {
     let world = counter_world();
     let system = world_system(&world);
@@ -924,7 +924,7 @@ fn a_substituted_worse_plan_is_rejected() {
 /// disabled; the run charges the initial admission and goal, `inc` applied,
 /// its node admitted and its goal and objective, then the disabled `double`.
 #[test]
-#[trace("TC-1951", "FR-801-AC-8")]
+#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-8")]
 fn a_disabled_step_is_charged() {
     let world = counter_world_with(11, "");
     let system = world_system(&world);
@@ -1929,7 +1929,7 @@ fn finite_payload_cancel_at(
 /// Applied retention is seven result units; the separate retained invocation
 /// payload is four. A ten-unit request admits Completed but denies the payload.
 #[test]
-#[trace("FR-1012", "FSpec-FR-801", "FSpec-FR-804")]
+#[trace("FSpec-FR-801", "FSpec-FR-804")]
 fn finite_payload_retention_stops_after_a_real_completed_invocation() {
     use filament_exact::LimitKind;
     use fsl_eval::simulation::model::{
@@ -1980,7 +1980,7 @@ fn finite_payload_retention_stops_after_a_real_completed_invocation() {
 /// Native replay and the independent checker rederive the real payload and
 /// preserve its shared-meter accounting and cancellation causes.
 #[test]
-#[trace("FR-1012", "FSpec-FR-650", "FSpec-FR-801")]
+#[trace("FSpec-FR-650", "FSpec-FR-801")]
 fn finite_payload_replay_and_checker_preserve_retention_stops() {
     use filament_exact::LimitKind;
     use fsl_eval::simulation::model::{
@@ -2167,7 +2167,7 @@ fn native_order(
 /// The callback gates an invocation before any precondition or frame trial
 /// consumes its request evaluation budget.
 #[test]
-#[trace("FSpec-FR-801", "FR-1011")]
+#[trace("FSpec-FR-801")]
 fn native_invocation_gate_precedes_contract_evaluation() {
     use filament_exact::LimitKind;
     use fsl_eval::simulation::model::{
@@ -2206,7 +2206,7 @@ fn native_invocation_gate_precedes_contract_evaluation() {
 /// Raw rejected frame trials spend evaluation accounting, while remaining
 /// one logical invocation with the same two distinct Boolean results.
 #[test]
-#[trace("FSpec-FR-801", "FR-1011")]
+#[trace("FSpec-FR-801")]
 fn rejected_native_frame_trials_do_not_become_extra_invocations() {
     use filament_exact::LimitKind;
     use fsl_eval::simulation::model::{
@@ -2257,7 +2257,7 @@ fn rejected_native_frame_trials_do_not_become_extra_invocations() {
 /// The receiver is ordered before parameters. Typed Int order puts 2 before
 /// 10 even though canonical JSON text would do the reverse.
 #[test]
-#[trace("FSpec-FR-804", "FR-1012")]
+#[trace("FSpec-FR-804")]
 fn native_invocations_follow_operation_receiver_and_typed_argument_order() {
     use fsl_eval::simulation::model::{
         NativeCandidateControl, NativeCandidateEvent, NativeCandidateVisit,
@@ -2312,7 +2312,7 @@ fn native_invocations_follow_operation_receiver_and_typed_argument_order() {
 /// Result ordering precedes canonical state ordering and keeps every native
 /// result/post-state pair, including different results sharing one post-state.
 #[test]
-#[trace("FSpec-FR-804", "FR-1012")]
+#[trace("FSpec-FR-804")]
 fn native_outcomes_keep_all_results_in_result_then_state_order() {
     use fsl_eval::simulation::model::{
         NativeCandidateControl, NativeCandidateEvent, NativeCandidateVisit,
@@ -2407,7 +2407,7 @@ fn inline_integer_initial_values_refuse_outside_the_declared_interval() {
 /// Native replay binds the exact ordinal, even when two results share one
 /// post-state. The certificate also retains every ordinal's successor row.
 #[test]
-#[trace("FSpec-FR-650", "FSpec-FR-804", "FR-1012")]
+#[trace("FSpec-FR-650", "FSpec-FR-804")]
 fn native_replay_and_certificate_bind_each_multiple_outcome_ordinal() {
     use fsl_analyze::plan_search::replay;
     let world = native_plan_world(
@@ -2493,7 +2493,7 @@ fn native_replay_and_certificate_bind_each_multiple_outcome_ordinal() {
 /// An ordinal on a single-outcome invocation, or a receiver of another
 /// admitted model member, cannot replay as the recorded native invocation.
 #[test]
-#[trace("FSpec-FR-650", "FSpec-FR-804", "FR-1012")]
+#[trace("FSpec-FR-650", "FSpec-FR-804")]
 fn native_replay_refuses_single_outcome_ordinals_and_wrong_receivers() {
     use fsl_analyze::plan_search::replay;
     let world = native_plan_world(
@@ -3094,7 +3094,6 @@ fn policy_diamond_world(formula: &str, unit_contracts: bool) -> World {
 /// Inline requires disable operations before their states, and inline ensures
 /// admit only their exact post-states, independently of the synthesis goal.
 #[test]
-#[trace("FR-103", "FR-1011")]
 fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
@@ -3197,7 +3196,7 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
 /// An inherited operation uses its actual declaring owner and typed receiver,
 /// reference/integer arguments and result, alongside ordinary unit contracts.
 #[test]
-#[trace("FR-103", "FR-1011", "FSpec-FR-800")]
+#[trace("FSpec-FR-800")]
 fn imported_operation_contracts_bind_inherited_arguments_and_result() {
     use filament_exact::Value;
     use fsl_eval::simulation::model::{
@@ -3302,14 +3301,14 @@ population counters: Counter;
 /// Different past witnesses survive a native diamond; equal obligations merge
 /// and retain the earlier declared branch. Replay/checking reconstruct both.
 #[test]
-#[trace("FR-1012", "FR-1011", "FSpec-FR-803-AC-3")]
+#[trace("FSpec-FR-803-AC-3")]
 fn positive_source_policies_preserve_witnesses_and_canonical_native_order() {
     assert_policy_diamond(true);
 }
 
 /// Inline contracts alone preserve exact branches, states and independent proof.
 #[test]
-#[trace("FR-103", "FR-1012", "FR-1011", "FSpec-FR-803-AC-3")]
+#[trace("FSpec-FR-803-AC-3")]
 fn imported_operation_contracts_preserve_diamond_witnesses_and_proof() {
     assert_policy_diamond(false);
 }
@@ -3424,14 +3423,14 @@ fn assert_policy_diamond(unit_contracts: bool) {
 /// Safety rejects before goal evaluation and gives a checked infeasibility
 /// certificate; state substitution and missing successors cannot certify.
 #[test]
-#[trace("FR-1012", "FSpec-FR-803-AC-5")]
+#[trace("FSpec-FR-803-AC-5")]
 fn positive_source_policies_refuse_broken_safety_and_forged_certificates() {
     assert_policy_diamond_forgery(true);
 }
 
 /// Inline-only contracts reject missing successors and substituted proof states.
 #[test]
-#[trace("FR-103", "FR-1012", "FSpec-FR-803-AC-5")]
+#[trace("FSpec-FR-803-AC-5")]
 fn imported_operation_contracts_reject_safety_and_forged_certificates() {
     assert_policy_diamond_forgery(false);
 }
@@ -3510,7 +3509,7 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
 /// A valid but incorrect recorded monitor cannot pass independent initial
 /// reconstruction, even when its own canonical context and framing are valid.
 #[test]
-#[trace("FR-1012", "FSpec-FR-803")]
+#[trace("FSpec-FR-803")]
 fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
     use fsl_analyze::plan_source::SourcePlan;
     let world = positive_policy_world("eventually[0,3] holds(c.number = 2)");
@@ -3551,7 +3550,7 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
 /// Positive source policies retain their original cumulative work/storage
 /// denial and request/deadline cancellation, without another per-policy meter.
 #[test]
-#[trace("FR-1011-AC-2", "FR-1012")]
+#[trace("FR-1011-AC-2")]
 fn positive_source_policy_accounting_and_cancellation_keep_the_original_session() {
     use filament_exact::{CancelCause, ScalarLimits};
     use fsl_analyze::plan_source::SourcePlan;
@@ -3617,7 +3616,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
 /// The budgeted model-owned instance collector preserves ordinary ordering,
 /// two-instance source bindings and the empty listing.
 #[test]
-#[trace("FR-1011", "FR-1012", "FSpec-FR-803")]
+#[trace("FSpec-FR-803")]
 fn positive_source_policy_instances_preserve_order_and_original_denials() {
     use filament_exact::{CancelCause, LimitKind, Meter, ScalarLimits};
     use fsl_analyze::plan_source::SourcePlan;
@@ -3716,7 +3715,6 @@ fn source_policy_instances_exclude_unadmitted_universe_keys() {
 /// Positive unsupported forms remain explicit; staged monitor support does
 /// not silently discard captures or general liveness.
 #[test]
-#[trace("FR-1012")]
 fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() {
     use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
     for formula in [

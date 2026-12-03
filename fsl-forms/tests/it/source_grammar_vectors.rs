@@ -25,7 +25,7 @@ fn parse(text: &str) -> ParsedSource {
 /// `digest` after the identity recovers with `invalid_syntax` at that token,
 /// records no profile selection, and `build_unit` refuses the source with the
 /// `invalid_syntax` cause.
-#[trace("TC-1026", "FR-362")]
+#[trace("TC-1026")]
 #[test]
 fn a_profile_line_names_only_its_identity() {
     let hex = "d".repeat(64);

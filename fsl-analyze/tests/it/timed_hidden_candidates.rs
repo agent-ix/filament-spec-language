@@ -128,7 +128,7 @@ fn single_positions(certificate: &Certificate) -> Vec<usize> {
 /// passes, and the sends, which need `x >= 1`, are only the surviving
 /// candidate's: the refinement holds and FR-245's checker accepts the
 /// certificate, which carries the death edge.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_candidates_die_by_time_and_the_certificate_is_accepted() {
     let world = world("self.y >= 1 ms", TRAP, "-> A::Call::send(self)");
@@ -150,7 +150,7 @@ fn timed_hidden_candidates_die_by_time_and_the_certificate_is_accepted() {
 
 /// A certificate that lists the dead candidate as alive at a later node
 /// states an alive set the checker does not compute: it is rejected.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_tampered_alive_set_is_rejected() {
     let world = world("self.y >= 1 ms", TRAP, "-> A::Call::send(self)");
@@ -178,7 +178,7 @@ fn timed_hidden_a_tampered_alive_set_is_rejected() {
 
 /// A death edge the checker's recomputation does not derive is rejected,
 /// whatever it leads to.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_an_unjustified_death_edge_is_rejected() {
     let world = world("self.y >= 1 ms", TRAP, "-> A::Call::send(self)");
@@ -221,7 +221,7 @@ fn timed_hidden_an_unjustified_death_edge_is_rejected() {
 /// The surviving candidate's guard `y >= 5` fails for a send at `x` in
 /// `[1, 5)`: refuted, the counterexample concretised through the death of
 /// the other candidate.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_failing_survivor_guard_is_refuted_with_a_counterexample() {
     let world = world("self.y >= 5 ms", TRAP, "-> A::Call::send(self)");
@@ -246,7 +246,7 @@ fn timed_hidden_a_failing_survivor_guard_is_refuted_with_a_counterexample() {
 /// send at `x` in `[1, 5)` is covered; but it dies the moment time passes,
 /// which every send needs, so the truth is a refutation. Without the time
 /// invariant the same world holds.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_dead_candidate_cannot_cover_a_guard_failure() {
     let guard = "self.h or self.y >= 5 ms";
@@ -271,7 +271,7 @@ fn timed_hidden_a_dead_candidate_cannot_cover_a_guard_failure() {
 /// `send`; the step row's guard `y >= 5` splits the zone: for `x` in
 /// `[1, 5)` only the stutters survive, from `x >= 5` both. The refinement
 /// holds, and FR-245's checker recomputes the split.
-#[trace("TC-2538", "FR-899", "FSpec-FR-740-AC-4", "FR-245-AC-12")]
+#[trace("TC-2538", "FSpec-FR-740-AC-4", "FR-245-AC-12")]
 #[test]
 fn timed_hidden_a_stutter_and_a_guarded_step_split_the_zone() {
     let abstract_document = abstract_document(&[("send", &["inflight"])]);
@@ -468,7 +468,7 @@ fn pair_dies(abstract_guard: &str) -> Refining {
 /// survivor's guard `y < 1` fails at the send, which needs `x >= 2`. A death
 /// edge that removed one candidate at a time never left the node, and the
 /// violation was missed.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_simultaneous_deaths_expose_the_survivors_guard_failure() {
     let world = pair_dies("self.h or self.late or self.y < 1 ms");
@@ -484,7 +484,7 @@ fn timed_hidden_simultaneous_deaths_expose_the_survivors_guard_failure() {
 /// The same world where the survivor's guard holds: the refinement holds, the
 /// certificate carries one death edge naming both dying candidates, and
 /// FR-245's checker accepts it.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_simultaneous_deaths_are_one_edge_the_checker_accepts() {
     let world = pair_dies("self.h or self.late or self.y >= 0 ms");
@@ -547,7 +547,7 @@ fn unwitnessed_edge(certificate: &Certificate, wanted: impl Fn(&CertEdge) -> boo
 
 /// A death edge the checker derives cannot be dropped from a certificate:
 /// its successor then has no edge that covers it.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_removed_death_edge_is_rejected() {
     let world = pair_dies("self.h or self.late or self.y >= 0 ms");
@@ -580,10 +580,10 @@ fn assert_time_invariant(outcome: TimedSafetyOutcome<&'static str>) -> TemporalC
     *counterexample
 }
 
-/// FR-900 "Delay": a delay that would leave the abstract invariant fails
+/// "Delay": a delay that would leave the abstract invariant fails
 /// with `AbstractTimeInvariant`, here after a step that resets `y`, when
 /// every alive candidate dies at once.
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_all_candidates_dying_is_an_abstract_time_invariant_failure() {
     let world = custom(
@@ -604,7 +604,7 @@ fn timed_hidden_all_candidates_dying_is_an_abstract_time_invariant_failure() {
 
 /// The same for one candidate whose invariant runs out during a delay, and
 /// FR-145 reproduces the counterexample.
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_single_candidate_running_out_of_invariant_is_refuted() {
     let world = custom(
@@ -648,7 +648,7 @@ fn locked_dead_region() -> Refining {
     )
 }
 
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_time_locked_dead_region_is_a_required_locked_node() {
     let world = locked_dead_region();
@@ -671,7 +671,7 @@ fn timed_hidden_a_time_locked_dead_region_is_a_required_locked_node() {
 
 /// An initial state whose abstract candidate is dead at the zero valuation
 /// (`y < 0`) beside a healthy one refutes: it is not cut away.
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_an_initial_state_with_no_candidate_alive_at_zero_is_refuted() {
     let abstract_document = abstract_document(&[("send", &["inflight"])]);
@@ -729,14 +729,14 @@ fn mixed_rows(rows: &str) -> Refining {
 }
 
 /// Candidates whose rows disagree (a stutter beside a guarded step) have their
-/// liveness half decided, beside the safety half. FR-899 "Hidden fields": "The
+/// liveness half decided, beside the safety half. "Hidden fields": "The
 /// half holds exactly when, for every concrete behaviour fair under `F_C`, some
 /// candidate run along it satisfies `F_A`." With `F_C` empty the concrete
 /// model may idle for ever, never taking `send`, which the abstract `send`
 /// enables from `y >= 5`: violated. Assuming the concrete `send` weakly fair
 /// leaves only behaviours that send, and the candidate that takes the abstract
 /// `send` at `y >= 5` satisfies the claim: holds.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_stutter_and_a_guarded_step_decide_the_liveness_half() {
     let idle = liveness_violation(&mixed_rows("ensure fair weak A::Call::send;"));
@@ -753,7 +753,7 @@ fn timed_hidden_a_stutter_and_a_guarded_step_decide_the_liveness_half() {
 /// abstract state. Their relation rows share one authoritative post ordinal;
 /// liveness must retain that ordinal instead of ranking transitions as
 /// separate target candidates.
-#[trace("TC-2538", "FR-899", "FSpec-FR-740-AC-4")]
+#[trace("TC-2538", "FSpec-FR-740-AC-4")]
 #[test]
 fn timed_hidden_liveness_keeps_shared_post_ordinal_for_same_source_transitions() {
     let abstract_document = abstract_document(&[("send", &["inflight"]), ("send2", &["inflight"])]);
@@ -838,7 +838,7 @@ fn looping(candidates: &[([bool; 3], Option<bool>)], invariants: &str) -> Refini
 /// their negation, a lower-bound comparison: coverage must keep every
 /// abstract invariant constant on both sides, or a zone with a smaller `y`
 /// covers one closer to dying and the loop looks harmless.
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_looping_delay_past_a_single_invariant_is_refuted() {
     let world = looping(
@@ -848,7 +848,7 @@ fn timed_hidden_a_looping_delay_past_a_single_invariant_is_refuted() {
     assert_time_invariant(safety_with_limits(&world));
 }
 
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_looping_delay_past_two_invariants_is_refuted() {
     let world = looping(
@@ -960,7 +960,7 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
 /// The guard failure is judged on the delayed landing zone, so it refutes;
 /// a certificate that locks the landing node on an undelayed zone is
 /// rejected: the successor's delayed zone is not covered.
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_landing_lock_is_judged_after_the_delay() {
     let failing = landing("self.y < 0 ms");
@@ -1006,7 +1006,7 @@ fn timed_hidden_a_landing_lock_is_judged_after_the_delay() {
 
 /// A world whose only concrete step is never enabled and whose abstract
 /// candidate is dead at zero: time diverges by delay alone.
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_dead_initial_state_with_pure_delay_is_refuted() {
     let abstract_document = abstract_document(&[("send", &["inflight"])]);
@@ -1060,7 +1060,7 @@ fn dead_locked_initial() -> Refining {
     )
 }
 
-#[trace("TC-2538", "FR-900")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_dead_initial_entry_is_required_and_locked() {
     let world = dead_locked_initial();
@@ -1170,12 +1170,12 @@ const DIES_TRUE: &str = "time invariant IT when { self.h } { self.y <= 2 ms }";
 const DIES_FALSE: &str = "time invariant IF when { not self.h } { self.y <= 2 ms }";
 const FAIR_IDLE: &str = "ensure fair weak A::Call::idle;";
 
-/// FR-899 "Hidden fields": the half holds when some candidate run along every
+/// "Hidden fields": the half holds when some candidate run along every
 /// fair concrete behaviour satisfies `F_A`. The `h` candidate dies two units
 /// in, and the surviving `not h` candidate never enables `idle`, so its run is
 /// fair: both halves hold, the safety certificate carries the death edge and
 /// FR-245's checker accepts it.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
     let world = polling(DIES_TRUE, FAIR_IDLE);
@@ -1220,7 +1220,7 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
 /// The surviving candidate is the only run once the other is dead: it keeps
 /// `send` enabled and the polling loop never takes it. The refuting lasso
 /// passes the death edge, so its first delay runs past `y = 2`.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_survivor_that_violates_the_claim_is_a_lasso_through_the_death() {
     let world = polling(DIES_TRUE, "ensure fair weak A::Call::send;");
@@ -1298,7 +1298,7 @@ fn free_polling(invariants: &str, ensures: &str) -> Refining {
 /// enables `idle`), but it dies at `y > 2`, and the `h` candidate that
 /// survives enables `idle` for ever. With nobody dying the half holds; with
 /// the death it is violated.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_dead_candidate_cannot_satisfy_the_liveness_claim() {
     assert_liveness_holds(&polling("", FAIR_IDLE));
@@ -1365,7 +1365,7 @@ fn ticking(invariant: &str) -> Refining {
 /// tick at `y = 3`, so every infinite run is the `h` run, which enables `idle`
 /// for ever; with `y <= 3` the `not h` run is reborn at each tick and never
 /// enables `idle`. Both are replayed.
-#[trace("TC-2538", "FR-899")]
+#[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_candidate_born_at_each_tick_and_dead_before_the_next_is_no_run() {
     let dying = ticking("time invariant IF when { not self.h } { self.y <= 2 ms }");

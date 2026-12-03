@@ -3,7 +3,7 @@
 
 use super::*;
 
-#[trace("FR-406", "FR-366-AC-4")]
+#[trace("FR-366-AC-4")]
 #[test]
 fn value_invariants_change_with_the_actual_money_value_and_charge_each_comparison() {
     for (amount, expected) in [(-1, false), (1, true)] {

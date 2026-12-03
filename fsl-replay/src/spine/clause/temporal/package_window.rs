@@ -513,6 +513,7 @@ impl<'a, 'p> Context<'a, 'p> {
                 positions,
                 trace,
                 fsl_eval::temporal::WindowValuations {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     absent,
                     classes,
                     silent_from,
@@ -529,6 +530,7 @@ impl<'a, 'p> Context<'a, 'p> {
                 positions,
                 trace,
                 fsl_eval::temporal::WindowValuations {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     absent,
                     classes,
                     silent_from,

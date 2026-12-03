@@ -59,6 +59,7 @@ pub mod kernel;
 pub mod mc;
 pub mod model;
 pub mod package;
+pub mod package_read;
 pub mod parse;
 pub mod parse_bytes;
 #[cfg(feature = "property-generators")]

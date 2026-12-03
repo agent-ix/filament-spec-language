@@ -202,7 +202,7 @@ fn fixture_h_base() -> Vec<DomainPackageRecord> {
     ]
 }
 
-#[trace("FR-151-AC-4", "FR-151-AC-11", "FSpec-TC-196")]
+#[trace("FR-151-AC-4", "FSpec-FR-151-AC-11", "FSpec-TC-196")]
 #[test]
 fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons() {
     use fsl_semantics::model::accounting::NormalizationLimitKind;

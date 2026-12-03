@@ -136,6 +136,8 @@ use crate::timed::{clock_constraints, follow_carries};
 
 #[cfg(test)]
 mod obligation_tests;
+#[cfg(test)]
+mod owned_operation_tests;
 
 type CandidateRow = (
     usize,
@@ -1294,7 +1296,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     };
     let letters = own_clause
         .as_ref()
-        .map(|clause| clause.letters(concrete))
+        .map(|clause| clause.letters(concrete, concrete.identity_limits()))
         .transpose()
         .map_err(|_| ZoneCertificateRefusal::Undecided)?;
     let mut live = None;

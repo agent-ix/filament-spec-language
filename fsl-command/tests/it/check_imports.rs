@@ -193,11 +193,11 @@ fn check_dependent_bytes_excludes_source_and_counts_selected_library() {
     assert!(message.contains("--dependent-bytes"), "{below}");
 }
 
-/// FR-866 / FR-869 / QSL-2657: a check source over `s1.input_bytes` refuses at
+/// FR-869 / QSL-2657: a check source over `s1.input_bytes` refuses at
 /// S1 with `stage_limit_exceeded` (the shape compile gives the same source),
 /// independent of `dependent_bytes`; at the ceiling it succeeds.
 #[test]
-#[trace("TC-2457", "FR-866")]
+#[trace("TC-2457")]
 fn check_source_over_s1_input_bytes_refuses_at_s1_like_compile() {
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\

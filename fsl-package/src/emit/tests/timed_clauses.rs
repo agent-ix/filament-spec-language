@@ -1273,12 +1273,12 @@ fn a_postcondition_presence_requirement_is_a_presence_read_with_no_clause_node()
     assert_declared_order(&graph);
 }
 
-/// FSpec FR-062 "Packaging is all-or-nothing", FR-825 "Emission": a
+/// FSpec FR-062 "Packaging is all-or-nothing" "Emission": a
 /// presence requirement has no clause node, so the operation-contract record
 /// naming its claim goes with it, and every omission names a node that is
 /// itself omitted: the unwritten claim is an omitted node (once) and the record
 /// names it.
-#[trace("FR-062-AC-9", "FR-825")]
+#[trace("FR-062-AC-9")]
 #[test]
 fn an_unwritten_presence_claim_is_an_omitted_node_its_record_names() {
     let (unit, checked) = checked(
@@ -1507,10 +1507,19 @@ fn a_reset_below_two_collections_holds_a_slot_per_level() {
         let span = cause.span();
         assert_eq!(&unit[span.start..span.end], at, "refused at the slot {at}");
     }
-    let (_, wire) = emitted(
-        &nested_timer_document(),
-        &pre("size(self.ts) >= 1 and size(self.ts[0].ys) >= 2"),
-    );
+    let document = nested_timer_document();
+    let body = pre("size(self.ts) >= 1 and size(self.ts[0].ys) >= 2");
+    let (_, checked) = checked(&document, &body);
+    let checked = checked.expect("both selector presences are proved");
+    let model = checked.timed_model("Config").expect("the timed model");
+    let [resets] = model.resets() else {
+        panic!("one reset clause")
+    };
+    let [reset] = resets.resets() else {
+        panic!("one clock reset")
+    };
+    assert_eq!(reset.slots(), [0, 1], "outer then inner literal slot");
+    let (_, wire) = emitted(&document, &body);
     let [reset] = timed(&wire, "clock_reset")[..] else {
         panic!("one reset");
     };

@@ -2160,6 +2160,7 @@ pub fn lookup(
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    mod owned_operation_tests;
     use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;
 
@@ -2173,7 +2174,7 @@ mod tests {
     /// charges it admits, and its admission count counts every one. Built only
     /// without `test-support`, as `accounting`'s identical test.
     #[cfg(not(feature = "test-support"))]
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_production_admission_meter_owns_no_heap_memory_and_counts_every_charge() {
         assert!(!std::mem::needs_drop::<AdmissionMeter>());
@@ -2194,8 +2195,8 @@ mod tests {
         }
     }
 
-    /// The default admission limits are NFR-012's finite ceilings.
-    #[trace("TC-434", "NFR-012")]
+ /// The default admission limits are the requirement's finite ceilings.
+    #[trace("TC-434")]
     #[test]
     fn the_default_admission_limits_are_finite() {
         assert_eq!(
@@ -2205,6 +2206,79 @@ mod tests {
                 work_units: 16_777_216,
                 ancestor_steps: 16_777_216,
             }
+        );
+    }
+
+    /// This checks the admission primitive only. It does not exercise the
+    /// `spine::run` population-call route, whose `call.rs` integration is
+    /// tracked by QSL-4096 and remains separate from this test.
+    #[trace("FR-255-AC-1")]
+    #[test]
+    fn population_admission_limit_keeps_required_membership_unknown() {
+        let domain_package = domain_package();
+        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+            NormalizeOutcome::Completed(view) => view,
+            other => panic!("expected a completed view, got {other:?}"),
+        };
+        let population = DeclarationKey::fixture("model.pop");
+
+        let limited = admit_binding(
+            &view,
+            &document(),
+            &population,
+            GeneralizationClosure::Closed,
+            None,
+            &mut AdmissionMeter::new(
+                PopulationAdmissionLimits::default().with_population_members(0),
+            ),
+        );
+        let AdmissionOutcome::Incomplete(incomplete) = &limited else {
+            panic!("a denied member charge must leave membership unknown, got {limited:?}");
+        };
+        assert_eq!(incomplete.limit_kind, AdmissionLimitKind::PopulationMembers);
+        assert_eq!(incomplete.limit, 0);
+        assert_eq!(incomplete.consumed, 0);
+        assert_eq!(incomplete.next_charge, 1);
+        assert_eq!(incomplete.charge_point, AdmissionChargePoint::BindingMember);
+        assert_eq!(
+            incomplete.denial().setting(),
+            fsl_foundation::Setting::AdmissionPopulationMembers
+        );
+
+        let mut empty_document = document();
+        empty_document.members.clear();
+        let empty = admit_binding(
+            &view,
+            &empty_document,
+            &population,
+            GeneralizationClosure::Closed,
+            None,
+            &mut AdmissionMeter::new(
+                PopulationAdmissionLimits::default().with_population_members(0),
+            ),
+        );
+        let AdmissionOutcome::Admitted(empty_binding) = &empty else {
+            panic!("an empty population fits a zero member limit, got {empty:?}");
+        };
+        assert!(empty_binding.members().is_empty());
+
+        let complete = admit_binding(
+            &view,
+            &document(),
+            &population,
+            GeneralizationClosure::Closed,
+            None,
+            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        );
+        let AdmissionOutcome::Admitted(complete_binding) = &complete else {
+            panic!("the same population admits when its bound fits, got {complete:?}");
+        };
+        assert_eq!(complete_binding.members().len(), document().members.len());
+
+        assert_ne!(limited, empty, "unknown membership is not an empty population");
+        assert_ne!(
+            limited, complete,
+            "unknown membership is not a complete population"
         );
     }
 

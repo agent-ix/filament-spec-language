@@ -377,7 +377,7 @@ fn slots(wire: &Value) -> BTreeMap<String, &Value> {
 /// `temporal_clause_names` row; the clause has one `claim_names` row, on its
 /// `hyperproperty` node, at the clause's assembled `claim` occurrence and
 /// carrying the declared name.
-#[trace("TC-233", "FR-322-AC-466")]
+#[trace("TC-233", "FSpec-FR-322-AC-466")]
 #[test]
 fn a_hyper_clause_has_one_name_row_on_its_hyperproperty_node() {
     let compiled = compile(&unit(INFINITE, &non_interference()));
@@ -1028,11 +1028,11 @@ fn a_package_hyper_form_preserves_copy_groups_through_function_calls() {
     });
 }
 
-/// FR-174 gives swaps to the universal variables of a form with no
+/// gives swaps to the universal variables of a form with no
 /// existential one. A symmetric `forall exists` body therefore rebuilds with
 /// no copy group, as the source route classifies it, although the package
 /// normal form is symmetric under the swap.
-#[trace("FR-940-AC-17", "FR-940-AC-16", "FR-174")]
+#[trace("FR-940-AC-17", "FR-940-AC-16")]
 #[test]
 fn a_forall_exists_package_hyper_form_rebuilds_the_source_copy_group() {
     let declaration = "hyper Matched using t over behaviours (c: V::ConfigVersion) \
@@ -1327,7 +1327,6 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
 
 /// A model read in a separate function context has no admitted atom-slot
 /// owner and cannot silently observe the first trace component.
-#[trace("FR-940")]
 #[test]
 fn a_package_hyper_atom_refuses_unowned_function_body_reads() {
     let declarations = "function read_ref using v(x: Reference<V::ConfigVersion>): Integer \
@@ -1956,7 +1955,7 @@ fn a_read_must_stay_in_the_component_its_slot_root_names() {
 
 /// A symmetric initializer still lies inside an opaque let. Normalizing its
 /// arithmetic through the let would incorrectly grant a copy swap.
-#[trace("FR-940-AC-16", "FR-174")]
+#[trace("FR-940-AC-16")]
 #[test]
 fn a_package_hyper_let_with_symmetric_slot_reads_stays_opaque() {
     let declaration = "hyper Opaque using t over behaviours (c: V::ConfigVersion) \
@@ -2402,7 +2401,7 @@ fn a_postcondition_beside_a_fair_temporal_claim_is_admitted() {
 /// row names the clause's own source unit, the one its `declaration_region`
 /// is under; every other row names none, and the hyper clause's
 /// `temporal_bindings` rows carry none. The I2 read then locks the unit.
-#[trace("TC-1266", "FR-322-AC-511", "TC-1327", "FR-488-AC-31")]
+#[trace("TC-1266", "FSpec-FR-322-AC-511", "TC-1327", "FR-488-AC-31")]
 #[test]
 fn only_a_hyper_name_row_carries_the_clauses_source_unit() {
     let declarations = format!(
@@ -2482,7 +2481,7 @@ fn a_finite_hyper_clause_resolves_its_timestamp_unit_in_its_source_unit() {
 /// FR-402-AC-14, AC-15: the body wrapper's slots are one node per name at
 /// levels `0..n` in ascending byte order of the name, and its `over` is the
 /// first, wherever the formula first reads them.
-#[trace("TC-1266", "FR-402-AC-14", "FR-402-AC-15")]
+#[trace("TC-1266", "FSpec-FR-402-AC-14", "FSpec-FR-402-AC-15")]
 #[test]
 fn wrapper_slots_take_levels_in_byte_name_order_with_over_first() {
     let declarations = "hyper SavesPower using t over behaviours \

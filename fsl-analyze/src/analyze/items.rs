@@ -205,6 +205,7 @@ pub(super) fn settle_model_item(item: ModelItem<'_>, cancel: &Cancel) -> EngineR
 }
 
 #[implements("FR-940-AC-61")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn settle_model_item_inner(
     item: ModelItem<'_>,
     cancel: &Cancel,
@@ -249,6 +250,9 @@ fn settle_model_item_inner(
             } else {
                 fsl_replay::settle_model_check(&outcome, &limits, &certificate, cancel, replay)
             };
+            if let Some(error) = record.canonical_refusal.take() {
+                return EngineReport::Refused(Refusal::Identity(error));
+            }
             record.method = method;
             if let Some(report) = allocation.report() {
                 return report;
@@ -345,12 +349,7 @@ pub(super) fn run_protocol_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel| {
-            settle_protocol_item(
-                item,
-                None,
-                &fsl_route::reductions::Reductions::default(),
-                cancel,
-            )
+            settle_protocol_item(item, &fsl_route::reductions::Reductions::default(), cancel)
         },
     )
 }
@@ -359,9 +358,9 @@ pub(super) fn run_protocol_item(
 /// FR-217).
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
+#[implements("FR-259-AC-7")]
 pub(super) fn settle_protocol_item(
     item: ProtocolItem<'_>,
-    constraint: Option<&str>,
     reductions: &fsl_route::reductions::Reductions,
     cancel: &Cancel,
 ) -> EngineReport {
@@ -394,10 +393,10 @@ pub(super) fn settle_protocol_item(
         .collect();
     let over = request.subject.over.clone();
     let simulation = request.subject.model.simulation.clone();
-    match check_protocol_retaining(request, constraint, reductions, cancel, &retained) {
+    match check_protocol_retaining(request, reductions, cancel, &retained) {
         Ok(outcome) => {
             let allocation = super::document::effect_decision::ReplayAllocation::default();
-            let record = fsl_replay::settle_protocol_check(
+            let mut record = fsl_replay::settle_protocol_check(
                 &outcome,
                 &limits,
                 &certificate,
@@ -406,6 +405,9 @@ pub(super) fn settle_protocol_item(
             );
             if let Some(report) = allocation.report() {
                 return report;
+            }
+            if let Some(error) = record.canonical_refusal.take() {
+                return EngineReport::Refused(Refusal::Identity(error));
             }
             // The model system is rebuilt only for a counterexample.
             let subject = record
@@ -1373,8 +1375,29 @@ fn symmetry() -> Refusal {
 /// The FR-281 "Engine refusals" row of an EN-1 refusal: `unsupported` only
 /// for a refusal whose own FR-272 code is `unsupported_construct` or
 /// `unsupported_projection`, `failed` for every other one.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
+        ModelCheckRefusal::KeyConstruction(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(error),
+        )
+        | ModelCheckRefusal::Encoding(error)
+        | ModelCheckRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error))
+        | ModelCheckRefusal::Item(ItemRefusal::Translation(
+            fsl_eval::automaton::TranslationRefusal::Key(
+                fsl_eval::automaton::KeyRefusal::Canonical(error),
+            ),
+        )) => Refusal::Identity(error.clone()),
+        ModelCheckRefusal::KeyConstruction(
+            fsl_eval::simulation::model::ModelKeyError::Cancelled(source),
+        ) => Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source }),
+        ModelCheckRefusal::KeyConstruction(
+            fsl_eval::simulation::model::ModelKeyError::Denied
+            | fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+        ) => Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted),
+        ModelCheckRefusal::KeyConstruction(
+            fsl_eval::simulation::model::ModelKeyError::Unsupported(_),
+        ) => Refusal::Failed(INVALID_VALUE),
         ModelCheckRefusal::Admission(failure) => {
             if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
                 failure.as_ref()
@@ -1531,7 +1554,6 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         | ModelCheckRefusal::Hyper(HyperRefusal::Automaton(_) | HyperRefusal::NoPartnerPath)
         | ModelCheckRefusal::Extent(_)
         | ModelCheckRefusal::Protocol(_)
-        | ModelCheckRefusal::Encoding(_)
         | ModelCheckRefusal::Key(_)
         | ModelCheckRefusal::Item(_) => Refusal::Failed(BROKEN),
     }
@@ -1635,7 +1657,8 @@ mod tests {
             | Refusal::UnsupportedConstruct(_)
             | Refusal::Incomplete(_)
             | Refusal::SpillStorage(_)
-            | Refusal::Allocation(_) => None,
+            | Refusal::Allocation(_)
+            | Refusal::Identity(_) => None,
         }
     }
 
@@ -1935,5 +1958,32 @@ mod tests {
             ))),
             Some("invalid_runtime_input/wrong-role-mapping".to_owned())
         );
+    }
+    #[trace("FR-259-AC-7", "FR-259-AC-8")]
+    #[test]
+    fn identity_resource_refusals_survive_every_translation_wrapper() {
+        use fsl_eval::automaton::{KeyRefusal, TranslationRefusal};
+        use fsl_eval::simulation::EncodingRefusal;
+        for error in [
+            EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                1000,
+                1001,
+            )),
+            EncodingRefusal::Allocation { requested: 4096 },
+        ] {
+            for refusal in [
+                ModelCheckRefusal::Encoding(error.clone()),
+                ModelCheckRefusal::Key(KeyRefusal::Canonical(error.clone())),
+                ModelCheckRefusal::Item(ItemRefusal::Translation(TranslationRefusal::Key(
+                    KeyRefusal::Canonical(error.clone()),
+                ))),
+            ] {
+                let Refusal::Identity(actual) = model_refusal(&refusal) else {
+                    panic!("typed identity resource refusal")
+                };
+                assert_eq!(actual, error);
+            }
+        }
     }
 }

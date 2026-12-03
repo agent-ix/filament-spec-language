@@ -669,3 +669,290 @@ fn coexisting_defects_select_the_declared_priority_and_unknown_spellings_name_no
         assert_eq!(Reason::from_spelling(text), None, "{text:?}");
     }
 }
+
+mod admitted_real_cg {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use filament_contract_codegen as cg;
+    use fsl_analyze::analyze::document::Negotiate;
+    use fsl_analyze::provider::ProviderTarget;
+    use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits, RunLimits};
+
+    const BACKEND: &str = "fsl.cg-counted-native";
+
+    struct ValueCg {
+        manifest: Vec<cg::BackendDescriptor>,
+        calls: AtomicUsize,
+    }
+
+    impl Negotiate for ValueCg {
+        fn negotiate(
+            &self,
+            item: &fsl_analyze::analyze::ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::Disposition,
+            Option<fsl_analyze::analyze::Diagnostic>,
+        ) {
+            assert_eq!(item.kind, fsl_semantics::check::Capability::ValueValidity);
+            assert!(
+                item.form.is_none(),
+                "this bridge covers the fixture's ordinary value form"
+            );
+            let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+                panic!("the declared fixture backend is registered")
+            };
+            let (extent, finite_bound_available) = match item.extent {
+                fsl_route::request::ExtentClassification::Bounded => (cg::Mode::Bounded, false),
+                fsl_route::request::ExtentClassification::Unbounded {
+                    finite_bound_available,
+                } => (cg::Mode::Unbounded, finite_bound_available),
+            };
+            let request = cg::RequestItem {
+                kind: cg::RequestedKind::Known(cg::CapabilityKind::ValueValidity),
+                extent: Some(cg::ExtentClassification {
+                    extent,
+                    finite_bound_available,
+                    domains: Vec::new(),
+                    bounds: Vec::new(),
+                }),
+                named_backend: set.requested_backend().map(|id| id.as_str().to_owned()),
+                candidates: cg::Candidates::Set(
+                    set.candidates()
+                        .iter()
+                        .map(|candidate| cg::Candidate {
+                            identity: candidate.id().as_str().to_owned(),
+                        })
+                        .collect(),
+                ),
+                kani_form: None,
+                requirements: cg::ItemRequirements::default(),
+            };
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let chosen =
+                cg::negotiate_item(&self.manifest, &request).expect("actual CG negotiation");
+            let cg::Disposition::Supported { backend } = chosen else {
+                panic!("CG must support this admitted native value fixture: {chosen:?}")
+            };
+            let candidate = set
+                .candidates()
+                .iter()
+                .find(|candidate| candidate.id().as_str() == backend)
+                .expect("CG's chosen backend belongs to the actual native candidate set");
+            (
+                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                None,
+            )
+        }
+    }
+
+    #[derive(Debug)]
+    struct CountNative(Arc<AtomicUsize>);
+
+    impl ExternalProvider for CountNative {
+        fn settle(
+            &self,
+            request: &ProviderRequest<'_>,
+            cancel: &filament_exact::Cancel,
+        ) -> Vec<ProviderVerdict> {
+            use fsl_analyze::value_check::{check_value_target, ValueOutcome};
+            self.0.fetch_add(1, Ordering::SeqCst);
+            request
+                .targets()
+                .iter()
+                .map(|target| {
+                    let ProviderTarget::Value(target) = target else {
+                        panic!("native value target")
+                    };
+                    match check_value_target(
+                        target,
+                        std::num::NonZeroU64::new(1000).unwrap(),
+                        cancel,
+                    )
+                    .expect("the fixture has finite native parameter domains")
+                    {
+                        ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
+                        ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
+                            counterexample: found.assignment().to_vec(),
+                        },
+                        other => panic!(
+                            "the real native checker must decide the bounded fixture: {other:?}"
+                        ),
+                    }
+                })
+                .collect()
+        }
+    }
+
+    fn descriptor() -> fsl_route::BackendDescriptor {
+        fsl_route::descriptor_from_manifest(
+            fsl_route::Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
+            fsl_route::ProviderOrigin::Linked,
+            [
+                (Some("value-validity"), Some("bounded")),
+                (Some("value-validity"), Some("unbounded")),
+            ],
+            fsl_route::ManifestMembers {
+                domains: Some(&["integer"]),
+                fairness_kinds: None,
+                evidence_kinds: None,
+                memory_models: None,
+                reductions: None,
+            },
+        )
+        .expect("native linked value descriptor")
+    }
+
+    fn engine(descriptor: &fsl_route::BackendDescriptor, calls: &Arc<AtomicUsize>) -> Engine {
+        Engine::external(
+            descriptor.clone(),
+            BackendTool::new("native-value-check", "1").unwrap(),
+            Box::new(CountNative(Arc::clone(calls))),
+        )
+        .expect("actual linked provider registration")
+    }
+
+    fn cg_manifest(descriptor: &fsl_route::BackendDescriptor) -> cg::BackendDescriptor {
+        assert_eq!(descriptor.origin(), fsl_route::ProviderOrigin::Linked);
+        cg::BackendDescriptor {
+            identity: descriptor.id().as_str().to_owned(),
+            advertised: descriptor
+                .advertises()
+                .map(|(kind, mode)| {
+                    assert_eq!(kind, fsl_semantics::check::Capability::ValueValidity);
+                    (
+                        cg::CapabilityKind::ValueValidity,
+                        match mode {
+                            Mode::Bounded => cg::Mode::Bounded,
+                            Mode::Unbounded => cg::Mode::Unbounded,
+                        },
+                    )
+                })
+                .collect(),
+            origin: cg::ProviderOrigin::Linked,
+            domains: descriptor.domains().cloned(),
+            bounds: descriptor.max_cases().map(|bound| {
+                std::collections::BTreeMap::from([("max_cases".to_owned(), bound.get())])
+            }),
+            profile: cg::BackendProfile::default(),
+        }
+    }
+
+    #[test]
+    #[trace(
+        "FR-620-AC-18",
+        "FR-620-AC-19",
+        "FR-620-AC-20",
+        "FR-621-AC-33",
+        "FR-621-AC-34",
+        "FR-621-AC-36"
+    )]
+    fn actual_cg_negotiation_and_native_provider_preserve_source_and_package_typed_hits() {
+        let ws = Workspace::new("admitted-real-cg");
+        let items = json!([{"claim":"CgRefuted", "kind":"value-validity", "backend":BACKEND}]);
+        let source = counter_request(
+            &ws,
+            "function CgRefuted using v(n: Int[0,3]): Boolean pure { n = 3 }\n",
+            items.clone(),
+        );
+        let (packaged, _) = package_selection(&ws, &request_members(Some(items)));
+        let package = ws.write(
+            "cg-package.json",
+            json!({"format":"native-analyze/1","request":packaged})
+                .to_string()
+                .as_bytes(),
+        );
+        let limits = AnalyzeReadLimits {
+            bytes: 16_777_216,
+            items: 4,
+            replay_cases: 1000,
+        };
+        for path in [source, package] {
+            let descriptor = descriptor();
+            let negotiate = ValueCg {
+                manifest: vec![cg_manifest(&descriptor)],
+                calls: AtomicUsize::new(0),
+            };
+            let calls = Arc::new(AtomicUsize::new(0));
+            let (fresh, bytes) = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &negotiate,
+                vec![engine(&descriptor, &calls)],
+                &fsl_analyze::provider::ProviderOptions::default(),
+                &filament_exact::Cancel::new(),
+                |execution| {
+                    let selected = execution
+                        .selection()
+                        .providers()
+                        .next()
+                        .expect("one actual admitted provider");
+                    assert!(std::ptr::eq(
+                        selected,
+                        execution
+                            .selection()
+                            .registry()
+                            .descriptor(selected.id())
+                            .unwrap()
+                    ));
+                    assert_eq!(selected.id().as_str(), BACKEND);
+                    assert!(!execution
+                        .canonical_request(limits.bytes)
+                        .expect("actual admitted content")
+                        .is_empty());
+                    let (reader, compute) = execution.into_parts();
+                    let (fresh, facts) =
+                        compute.execute_with_facts().expect("real native dispatch");
+                    assert_eq!(facts.origins, [Some(fsl_route::ProviderOrigin::Linked)]);
+                    assert!(matches!(
+                        facts.records[0].value(),
+                        fsl_replay::TerminalValue::Refuted
+                    ));
+                    let bytes = reader
+                        .encode(&fresh, limits)
+                        .expect("authoritative persisted writer");
+                    (fresh, bytes)
+                },
+            )
+            .expect("ordinary source/package admission");
+            assert_eq!(negotiate.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let stored = ws.write("cg-saved-result.json", &bytes);
+            let bytes = std::fs::read(stored).expect("persisted bytes");
+            let hit = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &negotiate,
+                vec![engine(&descriptor, &calls)],
+                &fsl_analyze::provider::ProviderOptions::default(),
+                &filament_exact::Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    let value = reader
+                        .read(&bytes, limits)
+                        .expect("same native fresh-result authority");
+                    compute
+                        .finish(&reader, value)
+                        .expect("original owner completes typed hit")
+                },
+            )
+            .expect("hit repeats actual admission and CG selection");
+            assert_eq!(
+                negotiate.calls.load(Ordering::SeqCst),
+                2,
+                "one real negotiation per admitted invocation"
+            );
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "typed hit never invokes the provider"
+            );
+            assert_eq!(hit.value.as_value(), fresh.value.as_value());
+            assert_eq!(hit.exit_code, fresh.exit_code);
+            assert_eq!(hit.sources().len(), fresh.sources().len());
+        }
+    }
+}

@@ -631,6 +631,31 @@ fn request(
     assert!(text.contains(header), "{text}");
     let mut text = text.replacen(header, &format!("{header}{}", unit.profile()), 1);
     text.push_str(unit.clauses());
+    let documents: Vec<(DocumentRef, Vec<u8>)> = values
+        .iter()
+        .enumerate()
+        .map(|(position, value)| {
+            document_ref_and_bytes(&format!("counter-{position}"), |label| {
+                snapshot(label, "current", &[counter("c1", *value)])
+            })
+        })
+        .collect();
+    let labels: Vec<DocumentRef> = documents.iter().map(|(label, _)| label.clone()).collect();
+    let selection = selection(&labels);
+    if matches!(unit, Unit::DifferentialEvent | Unit::DifferentialWindow) {
+        let ClauseRunSelection::Temporal { name, .. } = &selection else {
+            panic!("a differential case selects one temporal clause");
+        };
+        text = text
+            .lines()
+            .filter(|line| {
+                let mut words = line.split_whitespace();
+                words.next() != Some("temporal") || words.next() == Some(name.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        text.push('\n');
+    }
     if text.contains("refusingCount(") {
         text.push_str("function refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }\n");
     }
@@ -643,26 +668,86 @@ fn request(
     if text.contains("temporal_mod_undefined(") {
         text.push_str(TEMPORAL_MOD_UNDEFINED);
     }
-    let documents: Vec<(DocumentRef, Vec<u8>)> = values
-        .iter()
-        .enumerate()
-        .map(|(position, value)| {
-            document_ref_and_bytes(&format!("counter-{position}"), |label| {
-                snapshot(label, "current", &[counter("c1", *value)])
-            })
-        })
-        .collect();
-    let labels: Vec<DocumentRef> = documents.iter().map(|(label, _)| label.clone()).collect();
-    let mut request = config_version_request_for(
-        text,
-        packages,
-        "counter-temporal.native",
-        selection(&labels),
-    );
+    let mut request =
+        config_version_request_for(text, packages, "counter-temporal.native", selection);
     for (label, bytes) in documents {
         request.snapshots.insert(label.clone(), bytes);
     }
     request
+}
+
+#[trace("FR-255-AC-16", "FR-096-AC-10")]
+#[test]
+fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
+    use crate::spine::{run_clause_batch, ClauseRunBatchOutcome, CompileRefusal};
+    use fsl_foundation::setting::Setting;
+
+    for batch in [false, true] {
+        for setting in [
+            Setting::I2WorkUnits,
+            Setting::I2ReadStorageBytes,
+            Setting::I2Nodes,
+        ] {
+            let mut request = finite(Unit::Bounded, "Bounded", &[0, 2]);
+            match setting {
+                Setting::I2WorkUnits => request.limits.imports.work = 0,
+                Setting::I2ReadStorageBytes => request.limits.imports.read_storage_bytes = 0,
+                Setting::I2Nodes => request.limits.imports.nodes = 0,
+                _ => unreachable!("the test names only three I2 settings"),
+            }
+            let report = if batch {
+                match run_clause_batch(vec![request]).expect("the batch has one compile input") {
+                    ClauseRunBatchOutcome::CompileRefusal(report) => *report,
+                    ClauseRunBatchOutcome::Reports(_) => {
+                        panic!("the zero {setting:?} must refuse admission")
+                    }
+                }
+            } else {
+                crate::spine::run_clause(request).expect("the source is nonempty")
+            };
+            let ClauseDisposition::Compile(refusal) = report.disposition.semantic() else {
+                panic!(
+                    "the zero {setting:?} must retain its limit: {:?}",
+                    report.disposition
+                );
+            };
+            let CompileRefusal::Limit(limit) = refusal.as_ref() else {
+                panic!("the read must retain a typed I2 limit: {refusal:?}");
+            };
+            assert_eq!(limit.setting(), setting);
+            assert_eq!(limit.configured_bound(), 0);
+            assert!(limit.actual() > 0);
+            if setting == Setting::I2Nodes {
+                let Some(fsl_foundation::diagnostic::Locus::Artifact { identity, pointer }) =
+                    limit.locus()
+                else {
+                    panic!("the semantic-node limit must retain its artifact locus: {limit:?}");
+                };
+                assert_eq!(identity.authority(), "agent-ix");
+                assert_eq!(identity.identity(), "clause-run-fixture");
+                assert_eq!(pointer.as_str(), "/semantic_graph/nodes/0");
+            }
+        }
+        let request = finite(Unit::Bounded, "Bounded", &[0, 2]);
+        let report = if batch {
+            match run_clause_batch(vec![request]).expect("the batch has one compile input") {
+                ClauseRunBatchOutcome::Reports(mut reports) => reports.remove(0),
+                ClauseRunBatchOutcome::CompileRefusal(report) => {
+                    panic!("the bounded request must admit: {:?}", report.disposition)
+                }
+            }
+        } else {
+            crate::spine::run_clause(request).expect("the source is nonempty")
+        };
+        assert!(
+            matches!(
+                report.disposition.semantic(),
+                ClauseDisposition::Temporal(TemporalVerdict::Holds)
+            ),
+            "the bounded read must reach temporal evaluation: {:?}",
+            report.disposition
+        );
+    }
 }
 
 fn over(key: &str) -> OverObject {
@@ -1293,6 +1378,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     wrong_target.replay_target.members.state_clause = None;
     wrong_target.replay_target.members.function =
         Some(crate::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap());
+    wrong_target.invocation = Some(crate::test_invocation_ref());
     let crate::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source else {
         unreachable!("the helper constructs an observed source");
     };
@@ -3127,12 +3213,16 @@ fn timestamped_mixed_authorities_have_one_canonical_order() {
 #[test]
 fn timestamped_binding_is_required_and_authenticated() {
     let refusal = |request: ClauseRunRequest| {
-        let refused = report(request);
+        let mut refused = report(request);
         assert_eq!(refused.disposition.stage(), ClauseRunStage::Admit);
         assert!(refused.authenticated_temporal_selection.is_none());
         assert_eq!(refused.usage.temporal_visits, 0);
         assert_eq!(refused.usage.admission_consumed.objects, 0);
-        let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = refused.disposition
+        assert!(matches!(&refused.disposition, ClauseDisposition::Admit(_)));
+        let AdmissionFailure::Refused(record) = refused
+            .disposition
+            .take_admission()
+            .expect("matched admission disposition")
         else {
             panic!("expected an admission refusal");
         };
@@ -3289,11 +3379,15 @@ fn progressed_binding_dimensions_are_each_authenticated_and_retained() {
         decimal: decimal.into(),
     };
     let refused_fields = |request: ClauseRunRequest| {
-        let refused = report(request);
+        let mut refused = report(request);
         assert_eq!(refused.disposition.stage(), ClauseRunStage::Admit);
         assert!(refused.authenticated_temporal_selection.is_none());
         assert_eq!(refused.usage.temporal_visits, 0);
-        let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = refused.disposition
+        assert!(matches!(&refused.disposition, ClauseDisposition::Admit(_)));
+        let AdmissionFailure::Refused(record) = refused
+            .disposition
+            .take_admission()
+            .expect("matched admission disposition")
         else {
             panic!("expected an admission refusal");
         };
@@ -3938,9 +4032,9 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
     let refused =
         crate::spine::admit_progress(&held, &binding, complete(), &[observed("p2", 80)], 1_000)
             .expect_err("another identity at a stamp the retained assertion covered");
-    let ClauseDisposition::ProgressContradiction(contradiction) = *refused else {
-        panic!("expected a progress contradiction");
-    };
+    let contradiction = (*refused)
+        .into_progress_refusal()
+        .expect("expected a progress contradiction");
     assert_eq!(
         contradiction
             .record
@@ -5150,6 +5244,15 @@ fn mixed_unit_clock(checked_with_selections: bool) -> MixedUnitClock {
 /// than the model package that owns the time units (FSpec FR-370-AC-20: the
 /// clock unit node is the unit's own node in its owning package).
 fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUnitClock {
+    mixed_unit_clock_with_declarations(library, checked_with_selections, "", "")
+}
+
+fn mixed_unit_clock_with_declarations(
+    library: &str,
+    checked_with_selections: bool,
+    profiles: &str,
+    declarations: &str,
+) -> MixedUnitClock {
     use crate::spine::{
         check_with_temporal_selections_and_execution_points, parse, select, DependencyInput,
         ParseRequest, SpineLimits,
@@ -5176,10 +5279,12 @@ fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUni
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
+         {profiles}\
          model Counters = {package:?};\n\
          record Sample {{ v: Int[0, 9]; }}\n\
          temporal Window using t over (e: Sample) clock \"plant-ms\" on origin \
-         {{ always[0,3] (count over past[0 Counters::s, 300000 Counters::ms] >= 1) }}\n"
+         {{ always[0,3] (count over past[0 Counters::s, 300000 Counters::ms] >= 1) }}\n\
+         {declarations}"
     );
     let identity = fsl_foundation::SourceIdentity::new("test", "window");
     let cancel = filament_exact::Cancel::new();
@@ -5606,9 +5711,9 @@ fn the_item_path_places_the_clock_unit_in_the_owning_package() {
 }
 
 /// QSL-1662, the certificate closure path (`check_closure`, `closure.rs`): the
-/// request's selections reach the clause-identity re-emit, so the check goes
-/// on to the item's instances with them and is refused as
-/// `clause-root-unresolved` without them.
+/// request's selections reach the clause-identity re-emit for a model clause
+/// beside a trace aggregate. Valid selections and an omitted unrelated clock
+/// reach the empty subject; an invalid selection refuses the package.
 fn closure_path_reemits_in(library: &str) {
     use crate::certificate::closure::{
         check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal,
@@ -5624,13 +5729,29 @@ fn closure_path_reemits_in(library: &str) {
         packages,
         selections,
         ..
-    } = mixed_unit_clock_in(library, true);
+    } = mixed_unit_clock_with_declarations(
+        library,
+        true,
+        "profile m = \"filament.temporal.infinite-trace/v1\";\n",
+        "temporal Model using m over (c: Counters::Counter) clock \"model-steps\" \
+         on origin { always holds(c.value >= 0) }\n",
+    );
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
-        panic!("one clause");
-    };
+    let node = package
+        .graph()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.clause().name() == "Model")
+        .expect("the model clause accompanies the trace aggregate");
     let snapshots = std::collections::BTreeMap::new();
-    let simulation = reemit_subject(package, &packages, &snapshots).simulation;
+    let mut simulation = reemit_subject(package, &packages, &snapshots).simulation;
+    simulation.universes = vec![fsl_eval::simulation::model::PopulationUniverse {
+        population: filament_checked::key::DeclarationKey {
+            package: super::receiver_frames::fixture::PACKAGE.to_owned(),
+            node: super::receiver_frames::fixture::id("counters"),
+        },
+        keys: Vec::new(),
+    }];
     let claim = crate::model_check::identity::node_occurrence(node);
     let request = |selections| CertificateRequest {
         subject: CheckedSubject {
@@ -5662,24 +5783,31 @@ fn closure_path_reemits_in(library: &str) {
     let cancel = filament_exact::Cancel::new();
     let with = check_closure(&request(&selections), &certificate, &limits, &cancel);
     assert!(
-        !matches!(with, Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(_)))),
-        "the selections reach the re-emit: {:?}",
-        with.err()
+        matches!(&with, Err(ClosureRefusal::NoInitialState)),
+        "the selections resolve before the empty subject is refused: {with:?}"
     );
     let without = check_closure(&request(&[]), &certificate, &limits, &cancel);
     assert!(
-        matches!(
-            without,
-            Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(
-                ClauseRootRefusal::Package(_)
-            )))
-        ),
-        "a re-emit without the selections is refused: {:?}",
-        without.err()
+        matches!(&without, Err(ClosureRefusal::NoInitialState)),
+        "an unrelated missing clock preserves the model identity: {without:?}"
+    );
+    let mut invalid = selections.clone();
+    invalid[0].clock = fsl_package::ClockConfiguration::TimestampedEvent {
+        timestamp_unit: super::receiver_frames::fixture::id("unit/s").into(),
+    };
+    let refused = check_closure(&request(&invalid), &certificate, &limits, &cancel);
+    let Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Package(message)))) =
+        refused
+    else {
+        panic!("a different duration unit reaches the re-emit and refuses it: {refused:?}");
+    };
+    assert!(
+        message.ends_with("has an invalid timestamp_unit"),
+        "{message}"
     );
 }
 
-#[trace("TC-1267", "FR-337-AC-15")]
+#[trace("TC-1267", "FR-337-AC-15", "FR-125-AC-13", "FR-621-AC-31")]
 #[test]
 fn the_closure_path_passes_the_clock_selections_to_the_reemit() {
     closure_path_reemits_in(super::receiver_frames::fixture::PACKAGE);
@@ -5688,7 +5816,7 @@ fn the_closure_path_passes_the_clock_selections_to_the_reemit() {
 /// QSL-1662: the same path with the unit compiled in a library other than the
 /// model package that owns the time units. The owning package itself is
 /// asserted by the identity-path test (FSpec FR-370-AC-20).
-#[trace("TC-1267", "FR-337-AC-15")]
+#[trace("TC-1267", "FR-337-AC-15", "FR-125-AC-13", "FR-621-AC-31")]
 #[test]
 fn the_closure_path_places_the_clock_unit_in_the_owning_package() {
     closure_path_reemits_in(OTHER_LIBRARY);
@@ -5701,7 +5829,7 @@ const OTHER_LIBRARY: &str = "acme/orders";
 /// `past[0 M::s, 300000 M::ms]` under a clock in `M::ms`, in a library other
 /// than the model package that owns the time units, re-emits with both bounds
 /// typed by the model's own `ms` node and reads back.
-#[trace("TC-1267", "FR-370-AC-20")]
+#[trace("TC-1267", "FSpec-FR-370-AC-20")]
 #[test]
 fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
     use crate::model_check::identity::ClauseIdentity;

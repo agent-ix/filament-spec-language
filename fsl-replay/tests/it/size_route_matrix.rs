@@ -206,12 +206,15 @@ fn model_select_source(identity: &str) -> String {
     )
 }
 
-/// FR-277-AC-10: 1,000 enum declarations charge 3,000 declaration records;
+/// FR-277-AC-10: 1,000 enum types charge 1,000 declaration records while
+/// retaining all 2,000 nested variants without extra declaration charges;
 /// the one-under selection refuses at I1, while an independent exact/one-under
 /// S3 node pair retains its own `LimitExceeded` result.
 #[trace("TC-3242", "FR-277-AC-10")]
 #[test]
 fn check_lower_keeps_enum_intake_and_s3_nodes_independent() {
+    use fsl_semantics::model::domain_package::DomainPackageRecord;
+
     let model_source = enum_model();
     let labeled_source = labeled_model_source(&model_source);
     let packages = fsl_semantics::model::intake::package_input_from_sources([(
@@ -221,8 +224,34 @@ fn check_lower_keeps_enum_intake_and_s3_nodes_independent() {
     .expect("the enum model source compiles");
     let source = model_select_source("test/qsl-3570-enums");
     let model_limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default()
-        .with_declaration_records(3_000);
+        .with_declaration_records(1_000);
     let (parsed, models) = parse_and_select(&source, &packages, model_limits);
+    let [selected] = models.models() else {
+        panic!("the fixture selects exactly one model");
+    };
+    let mut enum_count = 0;
+    let mut variant_count = 0;
+    for record in &selected.view.domain_package().records {
+        match record {
+            DomainPackageRecord::Enum(enumeration) => {
+                enum_count += 1;
+                assert!(
+                    enumeration
+                        .members
+                        .iter()
+                        .map(String::as_str)
+                        .eq(["A", "B"]),
+                    "{} retains both declared variants: {:?}",
+                    enumeration.name,
+                    enumeration.members
+                );
+            }
+            DomainPackageRecord::Variant(_) => variant_count += 1,
+            _ => {}
+        }
+    }
+    assert_eq!(enum_count, 1_000);
+    assert_eq!(variant_count, 2_000);
     assert_s3_boundary(&parsed, &models);
 
     let identity = SourceIdentity::new("agent-ix", "test:qsl-3570-check-matrix");
@@ -241,14 +270,22 @@ fn check_lower_keeps_enum_intake_and_s3_nodes_independent() {
         &parsed,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default()
-            .with_declaration_records(2_999),
+            .with_declaration_records(999),
         &Cancel::new(),
     )
-    .expect_err("2,999 records refuse the 3,000th declaration record");
-    let detail = format!("{refusal:?}");
-    assert!(detail.contains("DeclarationRecords"), "{detail}");
-    assert!(detail.contains("2999"), "{detail}");
-    assert!(detail.contains("3000"), "{detail}");
+    .expect_err("999 records refuse the 1,000th declaration record");
+    let refusal = spine::refusal_or_fault(refusal).expect("a typed model intake refusal");
+    let spine::CompileRefusal::Intake { refusal, .. } = refusal.as_ref() else {
+        panic!("expected model intake to refuse before S3: {refusal:?}");
+    };
+    let fsl_semantics::model::intake::UnitIntakeCause::Limit(limit) = &refusal.cause else {
+        panic!("expected the model declaration limit: {:?}", refusal.cause);
+    };
+    assert_eq!(limit.limit_kind.setting(), Setting::ModelDeclarationRecords);
+    assert_eq!(limit.limit, 999);
+    assert_eq!(limit.consumed, 999);
+    assert_eq!(limit.next_charge, 1_000);
+    assert_eq!(refusal.cause.cause(), Some("insufficient-next-charge"));
 }
 
 /// FR-277-AC-11: both 1,000-edge link shapes retain their exact intake

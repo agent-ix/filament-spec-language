@@ -325,6 +325,7 @@ pub(super) fn prepare(
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
             observation,
             limits,
+            admission_limits: overrides.population_admission_limits(),
             relationship_selection: call.relationships.clone(),
             relationship_extents,
             relationship_navigation: admitted.relationship_navigation.clone(),

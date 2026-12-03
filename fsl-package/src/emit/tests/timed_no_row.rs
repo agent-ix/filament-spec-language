@@ -104,7 +104,7 @@ fn emitted(unit: &str) -> (Emission, Value) {
 /// selection emits, and the emission writes no `temporal_bindings` row for
 /// it, neither in the bytes nor in the rows the emission returns, while its
 /// name row is written.
-#[trace("TC-1326", "FR-337-AC-25", "FR-322-AC-386")]
+#[trace("TC-1326", "FR-337-AC-25", "FSpec-FR-322-AC-386")]
 #[test]
 fn a_timed_clause_emits_without_a_temporal_binding_row() {
     let (emission, wire) = emitted(&unit(TIMED, SOURCE));
@@ -132,7 +132,7 @@ fn a_timed_clause_emits_without_a_temporal_binding_row() {
 /// and its model subject joins the written `timed_model` root and
 /// `time_source`, whose unit is the declared `ms`; FSL's I2 read admits the
 /// package with the Timed clause and no row.
-#[trace("TC-1326", "FR-337-AC-25", "FR-322-AC-386")]
+#[trace("TC-1326", "FR-337-AC-25", "FSpec-FR-322-AC-386")]
 #[test]
 fn a_timed_clause_over_a_model_joins_the_timed_model_root_and_time_source() {
     let (emission, wire) = emitted(&unit(TIMED, SOURCE));
@@ -183,7 +183,7 @@ fn a_timed_clause_over_a_model_joins_the_timed_model_root_and_time_source() {
 /// FR-337-AC-26 (FSpec FR-322-AC-386): a Timed clause over a model with no
 /// `time` declaration has no time source to join, so the check refuses it
 /// and no package is written.
-#[trace("TC-1326", "FR-337-AC-26", "FR-322-AC-386")]
+#[trace("TC-1326", "FR-337-AC-26", "FSpec-FR-322-AC-386")]
 #[test]
 fn a_timed_clause_over_a_model_without_a_time_source_refuses() {
     let source = unit(TIMED, "");
@@ -205,7 +205,7 @@ fn a_timed_clause_over_a_model_without_a_time_source_refuses() {
 /// FR-337-AC-27 (FSpec FR-322-AC-386): a clock selection supplied for a
 /// Timed clause is a surplus selection: the emitter refuses it at the
 /// clause's span and writes no package, whatever configuration is supplied.
-#[trace("TC-1326", "FR-337-AC-27", "FR-322-AC-386")]
+#[trace("TC-1326", "FR-337-AC-27", "FSpec-FR-322-AC-386")]
 #[test]
 fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
     use filament_contract_model::ClockConfiguration as Clock;
@@ -251,7 +251,7 @@ fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
 /// row supplied for a Timed clause `invalid_package`/`timed-node-reference`
 /// at that row, whichever configuration it carries; it admits the same
 /// package without the row.
-#[trace("TC-1326", "FR-337-AC-28", "FR-322-AC-386")]
+#[trace("TC-1326", "FR-337-AC-28", "FSpec-FR-322-AC-386")]
 #[test]
 fn the_reader_refuses_a_supplied_row_for_a_timed_clause_at_the_row() {
     let (emission, wire) = emitted(&unit(TIMED, SOURCE));

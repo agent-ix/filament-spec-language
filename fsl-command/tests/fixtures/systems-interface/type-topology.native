@@ -1,0 +1,10 @@
+language "ix:native" edition "1-draft";
+domain "conformance/topology";
+object Sys { level: Integer; }
+interface Flow { rate: Integer; }
+part pump: Sys [1,1] in Sys;
+port outlet: Flow [1,1] out on pump;
+port inlet: Flow [1,1] in on pump;
+connection Pipe pump.outlet -> pump.inlet;
+allocate Allocation from pump to pump;
+population systems: Sys;

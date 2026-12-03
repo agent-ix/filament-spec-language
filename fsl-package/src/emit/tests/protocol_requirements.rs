@@ -430,8 +430,8 @@ fn a_protocol_requirement_changes_the_clause_key_and_empty_set_has_no_row() {
 /// FR-464-AC-13: the activation relation binds a required temporal clause to
 /// the clause's exact `each` trigger node.
 #[trace(
-    "FR-464-AC-13",
-    "TC-946",
+    "FSpec-FR-464-AC-13",
+    "FSpec-TC-946",
     "TC-1194",
     "FR-449-AC-1",
     "FR-054-AC-4",

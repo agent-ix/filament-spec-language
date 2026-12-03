@@ -885,13 +885,13 @@ fn fair_reachability_takes_the_row_factored_exit() {
     );
 }
 
-/// FR-204: with `A` drawing 1 or 2 ms, `Loop`'s initial state has two rows.
+/// with `A` drawing 1 or 2 ms, `Loop`'s initial state has two rows.
 /// FR-200's fair reachability and fair expected reward decide it through the
 /// row-factored operator: maximum reachability `1`; minimum expected `B`
 /// steps `1/4` (row `[1]` takes `B` delay 2, where `A` wins alone; row `[2]`
 /// takes the tie, `1/2`, over returning at cost 1); maximum `3/2` (both rows
 /// take `B` delay 1).
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn fair_decisions_read_two_rows_through_the_row_factored_operator() {
     let world = loop_world("1 ms: 1, 2 ms: 1");
@@ -2006,11 +2006,11 @@ fn detour_max_claim() -> World {
     ))
 }
 
-/// FR-204 "Evidence" (TC-642): the witness scheduler has an entry at every
+/// "Evidence" (TC-642): the witness scheduler has an entry at every
 /// digital evidence and continuation state, not only at the states the
 /// emitted paths leave. Under the workload `All` `Detour`'s maximum scheduler
 /// also names a continuation state beside the paths.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn witness_entries_cover_continuation_states_beside_the_paths() {
     use std::collections::{BTreeSet, VecDeque};
@@ -2122,11 +2122,11 @@ fn race_entry(entries: &[(ProbStateId, EntryChoice)]) -> Vec<(&ProductAction, Ra
         .collect()
 }
 
-/// FR-202 (TC-642, FR-204): the policy randomizes row `[1]` between `B`
+/// FR-202 (TC-642): the policy randomizes row `[1]` between `B`
 /// delay 1 and 2 with `1/2` each and takes `B` delay 1 on row `[3]`; the
 /// witness scheduler's entry at the race state is the exact randomization
 /// over the two whole actions, and the continuation state has its own entry.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn randomized_rows_give_an_exact_randomized_entry() {
     let world = detour_max_claim();
@@ -2163,11 +2163,11 @@ fn randomized_rows_give_an_exact_randomized_entry() {
     );
 }
 
-/// FR-202 (TC-642, FR-204): with two randomized rows the entry is the product
+/// FR-202 (TC-642): with two randomized rows the entry is the product
 /// measure, `1/2 * 1/4`, `1/2 * 3/4`, ...: a sum of the row masses, or a
 /// dropped row, changes a value; alternatives are in row-major canonical
 /// order.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn two_randomized_rows_give_the_product_measure() {
     let world = detour_max_claim();
@@ -2196,9 +2196,9 @@ fn two_randomized_rows_give_the_product_measure() {
     );
 }
 
-/// FR-202 (TC-642, FR-204): alternatives are in canonical choice order, not
+/// FR-202 (TC-642): alternatives are in canonical choice order, not
 /// the policy's order.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn alternatives_are_in_canonical_choice_order() {
     let world = detour_max_claim();
@@ -2220,9 +2220,9 @@ fn alternatives_are_in_canonical_choice_order() {
     assert_eq!(delays[1][0], row(&[("A", 1)], &[("B", 2)]));
 }
 
-/// FR-202 (TC-642, FR-204): zero or negative mass, a repeated choice, a total
+/// FR-202 (TC-642): zero or negative mass, a repeated choice, a total
 /// other than 1 (below or above) and a choice the row lacks give no entry.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn malformed_distributions_give_no_entry() {
     let world = detour_max_claim();
@@ -2256,9 +2256,9 @@ fn malformed_distributions_give_no_entry() {
     }
 }
 
-/// FR-202 (TC-642, FR-204): alternatives respect the transition limit, while
+/// FR-202 (TC-642): alternatives respect the transition limit, while
 /// an independent safe bound refuses large whole-action materializations.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn randomized_entries_respect_alternative_and_expansion_bounds() {
     let world = detour_max_claim();

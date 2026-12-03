@@ -581,7 +581,6 @@ mod tests {
 
     /// Diamond 0 -> {1, 2} -> 3: two distinct paths from 0 to 3, one from
     /// either middle node.
-    #[trace("FR-1051")]
     #[test]
     fn a_diamond_has_two_paths_and_each_branch_one() {
         let edges = graph(&[&[1, 2], &[3], &[3], &[]]);
@@ -594,7 +593,6 @@ mod tests {
 
     /// 0 -> 1 -> 2 with a self-loop on 1: infinitely many paths from 0.
     /// Without the loop exactly one.
-    #[trace("FR-1051")]
     #[test]
     fn a_cycle_on_the_path_gives_unboundedly_many_paths() {
         let to = [false, false, true];
@@ -604,7 +602,6 @@ mod tests {
 
     /// A path ends at its first target node, so a target beyond another
     /// target is not a second path; a node with no path has zero, not one.
-    #[trace("FR-1051")]
     #[test]
     fn a_path_stops_at_the_first_target_and_zero_paths_is_not_one() {
         let edges = graph(&[&[1], &[2], &[]]);
@@ -617,7 +614,6 @@ mod tests {
     }
 
     /// 0 -> 1 -> 2 and 3 alone: `E(P)` for `P = {2}` is {0, 1, 2}.
-    #[trace("FR-1051")]
     #[test]
     fn backward_fixpoint_reaches_exactly_the_predecessors_of_the_target() {
         let successors = vec![vec![1], vec![2], vec![], vec![3]];

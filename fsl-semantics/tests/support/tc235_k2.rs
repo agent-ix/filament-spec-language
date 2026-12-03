@@ -83,7 +83,7 @@ pub(crate) fn operation(owner: &str, name: &str) -> Value {
 pub(crate) fn clause(owner: &str, name: &str, text: &str) -> Value {
     let node = format!("{owner}/{name}");
     json!({
-        "identity": id(&node), "language": "quire", "clauseId": name,
+        "identity": id(&node), "language": "filament", "clauseId": name,
         "text": text, "origin": origin(&node),
     })
 }

@@ -312,9 +312,8 @@ fn a_finite_trace_domain_clause_builds_its_domain_and_quantifiers() {
     assert_eq!(aliases, [None, Some("V")]);
 }
 
-/// FR-325: S2 preserves an indexed read in a temporal clause as syntax;
+/// S2 preserves an indexed read in a temporal clause as syntax;
 /// S3 judges whether the clause binds a trace variable.
-#[trace("FR-325")]
 #[test]
 fn an_indexed_read_in_a_temporal_clause_is_preserved_at_s2() {
     let (_, unit) = build(

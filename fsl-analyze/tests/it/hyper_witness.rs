@@ -316,9 +316,8 @@ fn a_witness_set_over_its_budget_stops_the_run() {
     );
 }
 
-/// FR-495: the declared hyper existential-match divisor is unproved and is
+/// the declared hyper existential-match divisor is unproved and is
 /// refused at S3 at the divisor expression.
-#[trace("FR-495")]
 #[test]
 fn an_unproved_existential_match_divisor_is_refused_at_s3() {
     let divided = " and (if present(b.step.Vault::step.i) then 1 mod value(b.step.Vault::step.i) \
@@ -382,9 +381,8 @@ fn an_incomplete_existential_match_leaves_the_item_undecided() {
     assert_eq!(cause, UndecidedCause::MatchUndetermined);
 }
 
-/// FR-495: an unproved universal-match divisor is refused at its divisor
+/// an unproved universal-match divisor is refused at its divisor
 /// expression during S3.
-#[trace("FR-495")]
 #[test]
 fn an_undefined_universal_match_with_a_witness_ends_the_item_with_the_partners_path() {
     let divided = " and (if present(a.step.Vault::step.i) then 1 mod value(a.step.Vault::step.i) \
@@ -897,9 +895,9 @@ fn two_instances(vault: Vault, limits: &[(i64, i64)], conjuncts: &str) -> World 
     )
 }
 
-/// FR-495: a divisor over a `match` conjunct of a two-instance clause is
+/// a divisor over a `match` conjunct of a two-instance clause is
 /// refused at S3.
-#[trace("TC-602", "FR-495")]
+#[trace("TC-602")]
 #[test]
 fn a_two_instance_match_divisor_is_refused_at_s3() {
     let divided = " and (if present(b.step.Vault::step.i) then 1 mod value(b.step.Vault::step.i) \
@@ -1110,9 +1108,8 @@ fn an_undefined_contract_at_position_one_comes_before_a_refused_match_at_positio
     assert_a_refused_match_does_not_hide_the_undefined_contract();
 }
 
-/// FR-495: the same divisor refusal is reported for a clause with two
+/// the same divisor refusal is reported for a clause with two
 /// universal variables.
-#[trace("FR-495")]
 #[test]
 fn a_two_universal_clause_with_an_unproved_divisor_is_refused_at_s3() {
     let clause = "hyper Opaque using inf over behaviours (v: V::Vault) \
@@ -1450,9 +1447,8 @@ fn the_lasso_rotates_to_entry_zero_and_goes_on_by_a_connecting_step_when_the_loo
     assert_eq!(reached[2].1, 1, "the connecting step reaches l = 1");
 }
 
-/// FR-495: the declared hyper universal-match divisor is refused at S3 at the
+/// the declared hyper universal-match divisor is refused at S3 at the
 /// divisor expression.
-#[trace("FR-495")]
 #[test]
 fn an_unproved_universal_match_divisor_is_refused_at_s3() {
     let modded = " and (if present(a.step.Vault::step.i) then 1 mod value(a.step.Vault::step.i) \

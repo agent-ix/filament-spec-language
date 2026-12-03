@@ -8,6 +8,7 @@
 //! `trigger` names under the finite-window evaluator (FR-501) and chains the
 //! result to its predecessor (FR-526).
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
@@ -2303,6 +2304,7 @@ fn conclude(facts: &Facts<'_>, outcome: Outcome, _meter: &Meter) -> EvidenceResu
 
 /// The stable kebab-case kind of an evaluation refusal and its fields as
 /// ordered name/value pairs (FR-516). `Fault` is not a refusal result.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String)>) {
     use crate::temporal::position::PositionRefusal;
     let pair = |name: &str, value: String| vec![(name.to_owned(), value)];
@@ -2311,6 +2313,27 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
         pair("profile", profile.identity().to_string())
     };
     match refused {
+        TemporalRefusal::Encoding(error) => match error {
+            crate::simulation::EncodingRefusal::Limit(limit) => {
+                use filament_semantic_value::catalog::CatalogCoded;
+                (
+                    "identity-limit",
+                    limit
+                        .catalog_fields()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(key, value)| (key.to_owned(), value))
+                        .collect(),
+                )
+            }
+            crate::simulation::EncodingRefusal::Allocation { requested } => (
+                "allocation-failed",
+                pair("requested", requested.to_string()),
+            ),
+            crate::simulation::EncodingRefusal::NoEncoding(reason) => {
+                ("no-encoding", pair("reason", reason.clone()))
+            }
+        },
         TemporalRefusal::EmptyTrace => ("empty-trace", Vec::new()),
         TemporalRefusal::TupleArity { expected, found } => (
             "tuple-arity",

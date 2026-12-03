@@ -313,6 +313,7 @@ enum Ended {
     FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
+    Encoding(crate::simulation::EncodingRefusal),
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 
@@ -493,6 +494,7 @@ impl ClauseStream {
     ///
     /// [`StreamStop::Incomplete`] when `meter` runs out; the stream is then
     /// unchanged.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn push<L: TemporalLetters>(
         &mut self,
         clause: &CheckedTemporalClause,
@@ -517,6 +519,7 @@ impl ClauseStream {
                     Stop::FamilyIncomplete(cause) => Ended::FamilyIncomplete(cause),
                     Stop::WindowLimit(limit) => Ended::WindowLimit(limit),
                     Stop::Window(refusal) => Ended::Window(refusal),
+                    Stop::Encoding(error) => Ended::Encoding(error),
                     Stop::Fault(internal) => Ended::Fault(internal),
                     Stop::Incomplete(_) | Stop::ConditionRefused(_) => {
                         Ended::Fault(fault("stream-read-stops-at-a-reading"))
@@ -885,6 +888,7 @@ impl ClauseStream {
         }
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reading_outcome(
         &self,
         meter: &mut Meter,
@@ -906,6 +910,9 @@ impl ClauseStream {
                 return Ok(Ok(TemporalOutcome::WindowLimitReached(*limit)))
             }
             Some(Ended::Window(window)) => return Ok(Err(TemporalRefusal::Window(*window))),
+            Some(Ended::Encoding(error)) => {
+                return Ok(Err(TemporalRefusal::Encoding(error.clone())))
+            }
             Some(Ended::Fault(internal)) => {
                 return Ok(Err(TemporalRefusal::Fault(internal.clone())))
             }
@@ -1252,10 +1259,12 @@ fn slot_res(cells: &[Res], index: usize) -> Result<Res, Stop> {
         .ok_or_else(|| fault("plan-index-in-arena").into())
 }
 
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn refusal(stop: Stop) -> TemporalRefusal {
     match stop {
         Stop::ConditionRefused(at) => TemporalRefusal::ConditionRefused { at },
         Stop::Window(refusal) => TemporalRefusal::Window(refusal),
+        Stop::Encoding(error) => TemporalRefusal::Encoding(error),
         Stop::Fault(internal) => TemporalRefusal::Fault(internal),
         Stop::Incomplete(_) | Stop::FamilyIncomplete(_) | Stop::WindowLimit(_) => {
             TemporalRefusal::Fault(fault("stream-stop-is-a-refusal"))
@@ -1734,6 +1743,7 @@ mod walk_tests {
     /// A stop as text: the fault it names, or its kind.
     fn stop_text(stop: Stop) -> String {
         match stop {
+            Stop::Encoding(error) => format!("{error:?}"),
             Stop::Fault(fault) => format!("{fault:?}"),
             Stop::Incomplete(_) => "incomplete".to_owned(),
             Stop::FamilyIncomplete(_) => "family-semantic-incomplete".to_owned(),

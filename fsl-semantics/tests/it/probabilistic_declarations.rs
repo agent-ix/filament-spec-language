@@ -244,7 +244,7 @@ fn service_document_with_parameter_type(
             let node = format!("Server/{clause_id}");
             json!({
                 "identity": id(&node),
-                "language": "quire",
+                "language": "filament",
                 "clauseId": clause_id,
                 "text": text,
                 "origin": generated(&node),

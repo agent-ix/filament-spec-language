@@ -52,8 +52,8 @@ pub use cross_check::{
 pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
 pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
-    read_first_party_solver_basis, read_plugin_assignments, read_plugin_basis,
-    read_plugin_certification, read_plugin_hybrid_counterexample,
+    read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
+    read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
 };
@@ -3402,11 +3402,11 @@ mod tests {
             None
         );
     }
-    /// FR-235 V-8, cause only: an item the request writer disposed
+ /// V-8, cause only: an item the request writer disposed
     /// `PunctualInterval` maps to the `punctual-interval` cause with basis
     /// `unavailable` and category `unsupported`. No settlement path exists
     /// yet, so this backs no acceptance criterion.
-    #[trace("TC-690", "FR-235")]
+    #[trace("TC-690")]
     #[test]
     fn a_punctual_item_settles_unsupported_naming_the_interval() {
         let span = fsl_foundation::Span { start: 4, end: 16 };

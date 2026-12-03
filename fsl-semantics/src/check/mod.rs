@@ -658,11 +658,11 @@ pub use protocol_slots::{
     CheckedSlots, CheckedTerminalMember,
 };
 pub use refusal::{
-    AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd, CheckCause,
-    CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole, DispatchLinkCause,
-    DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal, Hollow, IdentityForm,
-    IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault,
-    MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
+    imported_source_location, AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd,
+    CheckCause, CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole,
+    DispatchLinkCause, DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal,
+    Hollow, IdentityForm, IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault,
+    KeyFault, MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
     OperandText, PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
     ProtocolConstruct, ProtocolReferenceCause, ProvedInterval, QualifiedCandidate,
     RefusedProtocolDependency, RelatedEnd, ReservedSlotName, SemanticCheckRefusal,

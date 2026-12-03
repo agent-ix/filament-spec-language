@@ -1835,6 +1835,7 @@ fn protocol_run<'c>(
             temporal_clock_selections: case.temporal_clock_selections(),
             subject: case.subject(selection),
             item,
+            constraint: None,
             max_depth: Some(1),
             max_store_buffer: None,
             max_messages: None,

@@ -828,7 +828,7 @@ fn a_state_budget_of_one_settles_incomplete() {
     assert!(record.exact_probabilistic.is_none());
 }
 
-#[trace("TC-763", "FR-201", "FR-203-AC-2", "FR-282")]
+#[trace("TC-763", "FR-203-AC-2")]
 #[test]
 fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_evidence() {
     let world = World::new(&prob_world::link(CLAIMS));
@@ -884,7 +884,7 @@ fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_ev
     }
 }
 
-#[trace("TC-763", "FR-201", "FR-203-AC-2", "FR-282")]
+#[trace("TC-763", "FR-203-AC-2")]
 #[test]
 fn cancelling_after_the_solver_finishes_is_observed_by_the_independent_checker() {
     use std::cell::Cell;
@@ -1935,7 +1935,6 @@ fn undefined_replay_stops_at_decisions_with_matching_claim_keys() {
     );
 }
 
-#[trace("FR-201", "FR-202")]
 #[test]
 fn defined_always_items_keep_their_prior_unsupported_disposition() {
     let claims = "probabilistic True using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 0) ] }\n\
@@ -2090,7 +2089,6 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     .unwrap()
 }
 
-#[trace("FR-201")]
 #[test]
 fn external_always_probability_certificate_remains_unsupported() {
     let world = external_always_world(">= 0.5");
@@ -2155,7 +2153,6 @@ fn external_always_probability_certificate_remains_unsupported() {
     ));
 }
 
-#[trace("FR-202")]
 #[test]
 fn external_always_path_set_remains_unsupported() {
     let world = external_always_world("<= 0.5");

@@ -4778,10 +4778,10 @@ fn a_cycle_lists_path_order_and_refuses_in_declaration_key_order() {
 }
 
 /// Every normalization fixture in this file has the same
-/// outcome at NFR-012's default limits as with no limit at all -- the same
+/// outcome at the requirement's default limits as with no limit at all -- the same
 /// view identity and declarations, or the same refusals -- and a completed
 /// view records the defaults it ran under.
-#[trace("TC-434", "NFR-012")]
+#[trace("TC-434")]
 #[test]
 fn every_fixture_normalizes_identically_at_the_default_limits() {
     let fixtures = [

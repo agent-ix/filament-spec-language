@@ -61,7 +61,7 @@ fn read(
 }
 
 /// FR-487-AC-3: an atom is evaluated over the slots of its traces' components.
-#[trace("TC-1264", "FR-487-AC-3", "FR-495")]
+#[trace("TC-1264", "FR-487-AC-3")]
 #[test]
 fn an_atom_is_evaluated_over_its_components_and_is_deterministic() {
     let world = World::new(
@@ -178,8 +178,7 @@ fn an_atom_dividing_by_zero_in_one_component_is_undefined() {
     );
 }
 
-/// FR-495: a possibly-zero divisor in a declared hyper atom is refused by S3.
-#[trace("FR-495")]
+/// a possibly-zero divisor in a declared hyper atom is refused by S3.
 #[test]
 fn an_unproved_hyper_atom_divisor_is_refused_at_s3() {
     assert_hyper_division_refused(
@@ -190,9 +189,8 @@ fn an_unproved_hyper_atom_divisor_is_refused_at_s3() {
     );
 }
 
-/// FR-495/QSL-2331: when an expression has two divisors, the refusal names
+/// QSL-2331: when an expression has two divisors, the refusal names
 /// the later divisor whose nonzero proof failed, not the earlier proven one.
-#[trace("FR-495")]
 #[test]
 fn a_later_unproved_divisor_gets_its_own_source_span() {
     assert_hyper_division_refused(
@@ -371,9 +369,9 @@ fn a_conjunct_without_a_value_or_a_budget_ends_the_reading_there() {
     assert_eq!(stop.conjunct, 2);
 }
 
-/// FR-495: a possibly-zero divisor in a declared match conjunct is refused by
+/// a possibly-zero divisor in a declared match conjunct is refused by
 /// S3 at the divisor expression.
-#[trace("TC-1264", "FR-495")]
+#[trace("TC-1264")]
 #[test]
 fn an_unproved_match_divisor_is_refused_at_s3() {
     let divided = "match { a.step.op = b.step.op and \

@@ -16,7 +16,7 @@ use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
 use fsl_package::verification_plan::{
-    emit_verification_plans, VerificationPlan, VerificationPlanRefusal,
+    emit_verification_plans, write_verification_plan, VerificationPlan, VerificationPlanRefusal,
 };
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -400,7 +400,15 @@ pub(super) fn run_bytes(
                 package: package.graph().package_name().to_owned(),
                 plan: plan.plan.name.clone(),
                 document: if plan_request.emit {
-                    Some(serde_json::to_value(plan)?)
+                    Some(
+                        crate::unique_json::read(&write_verification_plan(plan)?)
+                            .map_err(|message| {
+                                RunCause::Output(serde_json::Error::io(std::io::Error::other(
+                                    message,
+                                )))
+                            })?
+                            .into_inner(),
+                    )
                 } else {
                     None
                 },

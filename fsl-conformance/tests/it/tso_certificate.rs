@@ -399,10 +399,13 @@ fn protocol_request<'a>(
     ignore_memory_constraints: bool,
 ) -> ProtocolCheckRequest<'a> {
     ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         workers: 1,
         temporal_clock_selections: &[],
         subject: documents.subject(package, selection),
         item: item(package),
+        constraint: None,
         max_depth: None,
         max_store_buffer: None,
         max_messages: None,

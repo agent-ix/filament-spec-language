@@ -769,7 +769,7 @@ fn q05_set_and_bag_steps_must_be_in_the_syntactic_catalog() {
     check(&package, &sequence, &difference).unwrap();
 }
 
-#[trace("FSpec-FR-335-AC-6", "QSL-2174")]
+#[trace("FSpec-FR-335-AC-6")]
 #[test]
 fn fold_over_a_set_of_non_integer_elements_follows_the_ruling() {
     let package = plain();
@@ -1407,7 +1407,7 @@ fn forall_over_a_bounded_collection_still_enumerates() {
     assert_eq!(result.work, 6);
 }
 
-#[trace("FSpec-FR-145-AC-10", "QSL-2174")]
+#[trace("FSpec-FR-145-AC-10")]
 #[test]
 fn drop_first_of_a_non_collection_refuses() {
     let package = plain();
@@ -1417,7 +1417,7 @@ fn drop_first_of_a_non_collection_refuses() {
     );
 }
 
-#[trace("FSpec-FR-145-AC-11", "QSL-2174")]
+#[trace("FSpec-FR-145-AC-11")]
 #[test]
 fn remove_one_with_a_mismatched_element_type_refuses() {
     let package = plain();
@@ -1432,7 +1432,7 @@ fn remove_one_with_a_mismatched_element_type_refuses() {
     );
 }
 
-#[trace("FSpec-FR-145-AC-10", "QSL-2174")]
+#[trace("FSpec-FR-145-AC-10")]
 #[test]
 fn drop_first_result_bound_is_size_minus_one_only_under_a_nonempty_guard() {
     let package = plain();
@@ -1460,7 +1460,7 @@ fn drop_first_result_bound_is_size_minus_one_only_under_a_nonempty_guard() {
     );
 }
 
-#[trace("FSpec-FR-145-AC-11", "QSL-2174")]
+#[trace("FSpec-FR-145-AC-11")]
 #[test]
 fn remove_one_result_bound_needs_contains() {
     let package = plain();

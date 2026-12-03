@@ -171,7 +171,7 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
     }
 }
 
-#[trace("TC-704", "FR-419-AC-6")]
+#[trace("TC-704", "FSpec-FR-419-AC-6")]
 #[test]
 fn fixed_work_requires_bcet_to_equal_the_applicable_budget() {
     let graph = checked(

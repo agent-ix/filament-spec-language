@@ -546,6 +546,7 @@ pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
+pub use probability_certificate::digital_probability_product_key_with_delay;
 pub use probability_certificate::FairnessRecord;
 pub use probability_certificate::MonitorMember;
 #[cfg(feature = "test-support")]
@@ -596,8 +597,8 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
     product_key_membership_checks, reset_product_key_membership_checks,
+    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
@@ -610,8 +611,8 @@ pub use product_action::{
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
 pub use proof_result::{
-    read_backend_provider_envelope, read_first_party_solver_basis, read_plugin_assignments,
-    read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
+    read_assignment_counterexample, read_backend_provider_envelope, read_first_party_solver_basis,
+    read_plugin_assignments, read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
     read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
