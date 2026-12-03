@@ -93,6 +93,7 @@ impl<'a> AnalyzeInputs<'a> {
             .unwrap_or(true)
     }
 
+    #[ix_trace_rs::string_edge]
     pub(super) fn validate_reached_limit(
         &self,
         request: &serde_json::Value,

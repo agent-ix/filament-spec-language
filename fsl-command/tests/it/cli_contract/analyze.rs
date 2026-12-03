@@ -540,6 +540,11 @@ mod persisted_analyze {
                         fresh.value.as_value()["items"][0]["record"]["result"],
                         expected
                     );
+                    let typed = reader
+                        .validate_fresh(&fresh, LIMITS)
+                        .expect("fresh native facts");
+                    assert_eq!(typed.facts().origins, [fsl_route::ProviderOrigin::Linked]);
+                    assert!(!typed.facts().contains_wall_time);
                     let bytes = reader
                         .encode(&fresh, LIMITS)
                         .unwrap_or_else(|error| panic!("{error:?}: {}", fresh.value.as_value()));
@@ -567,6 +572,35 @@ mod persisted_analyze {
                         .expect("authoritative context-bound read");
                     assert!(!value.facts().contains_wall_time);
                     assert_eq!(value.facts().records.len(), 1);
+                    assert_eq!(value.facts().origins, [fsl_route::ProviderOrigin::Linked]);
+                    match expected {
+                        "proved" => assert!(matches!(
+                            value.facts().records[0].value(),
+                            fsl_replay::TerminalValue::Proved {
+                                certification: fsl_replay::Certification::Uncertified,
+                                ..
+                            }
+                        )),
+                        "refuted" => assert!(matches!(
+                            value.facts().records[0].value(),
+                            fsl_replay::TerminalValue::Refuted
+                        )),
+                        "inconclusive" => assert!(matches!(
+                            value.facts().records[0].value(),
+                            fsl_replay::TerminalValue::Inconclusive(_)
+                        )),
+                        "incomplete" => assert!(matches!(
+                            value.facts().records[0].value(),
+                            fsl_replay::TerminalValue::Incomplete(
+                                fsl_replay::IncompleteCause::LimitReached {
+                                    limit: fsl_replay::ModelCheckLimit::ValueCheckMaxCases,
+                                    value: 1,
+                                    ..
+                                }
+                            )
+                        )),
+                        _ => panic!("unexercised terminal form"),
+                    }
                     compute
                         .finish(&reader, value)
                         .expect("original owner finishes typed hit")

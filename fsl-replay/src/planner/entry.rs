@@ -433,6 +433,7 @@ pub fn read_result_entry(
 ///
 /// # Errors
 /// Returns the original native record refusal, including unsupported native forms.
+#[ix_trace_rs::string_edge]
 pub fn read_analyze_record(
     record: &Value,
     request_index: u64,

@@ -924,6 +924,7 @@ pub fn read_plugin_assignments(
 ///
 /// # Errors
 /// Preserves the same typed member/value refusal as [`read_plugin_assignments`].
+#[ix_trace_rs::string_edge]
 pub fn read_assignment_counterexample(
     counterexample: &Value,
 ) -> Result<Vec<CanonicalAssignment>, PluginResultRefusal> {

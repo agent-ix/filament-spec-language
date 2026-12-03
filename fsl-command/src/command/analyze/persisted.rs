@@ -313,6 +313,26 @@ impl<'a> AnalyzeReadContext<'a> {
         Ok(value)
     }
 
+    /// Admit a fresh result and expose its typed facts before downstream policy runs.
+    /// This applies exactly the persisted reader's native/context validation.
+    ///
+    /// # Errors
+    /// Unsupported evidence and original native refusals leave `result` unchanged.
+    pub fn validate_fresh(
+        &self,
+        result: &RunResult,
+        limits: AnalyzeReadLimits,
+    ) -> Result<AnalyzeValue, AnalyzeReadError> {
+        self.check_cancel()?;
+        let meaning =
+            self.inputs
+                .canonical_request(&self.selection, &self.sources, limits.bytes)?;
+        let bytes = result.value.to_bytes()?;
+        let value = self.validate(&bytes, meaning, limits)?;
+        self.check_cancel()?;
+        Ok(value)
+    }
+
     /// Encode a fresh result using the same native validation as persisted reads.
     /// Unsupported forms leave the caller's original fresh result unchanged.
     ///
@@ -350,6 +370,7 @@ impl<'a> AnalyzeReadContext<'a> {
         Ok(bytes)
     }
 
+    #[ix_trace_rs::string_edge]
     fn validate(
         &self,
         bytes: &[u8],
@@ -553,6 +574,7 @@ impl<'a> AnalyzeReadContext<'a> {
         })
     }
 
+    #[ix_trace_rs::string_edge]
     fn replay_assignment(
         &self,
         item: &ReadItem,
