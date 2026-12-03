@@ -10006,37 +10006,7 @@ mod potential_enabled_tests {
     use ix_trace_rs::trace;
 
     fn mixed_world(reset: bool) -> crate::timed_world::World {
-        let modifies: &[&str] = if reset { &["phase", "x"] } else { &["phase"] };
-        let mut document: JsonValue = serde_json::from_slice(&crate::timed_world::document(
-            &["x"],
-            &[("a", &["phase"]), ("b", modifies), ("c", &["late"])],
-        ))
-        .unwrap();
-        document["types"][1]["operations"][1]["params"] =
-            json!([crate::timed_world::boolean_parameter("b", "hit")]);
-        let clock_post = if reset { " and self.x = 0 ms" } else { "" };
-        let body = format!("{}\n\
-            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-            post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-            pre B using v on M::Call::b {{ true }}\n\
-            post BPost using v on M::Call::b {{ (if pre(self.late) then self.phase = 3 else (if pre(self.phase) = 0 or hit then self.phase = 2 else self.phase = 3)){clock_post} }}\n\
-            pre C using v on M::Call::c {{ true }}\n\
-            post CPost using v on M::Call::c {{ self.late = true }}\n\
-            time invariant Good when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
-            time invariant Blocked when {{ self.phase = 3 }} {{ self.x <= 0 ms }}\n\
-            delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-            delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
-            delay M::Call::c ~ discrete {{ 1 ms: 1 }};\n\
-            random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
-            workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
-            workload Quiet on M {{ weight Call::a = 1; weight Call::b = 0; weight Call::c = 1; }}\n\
-            probabilistic Q using inf on M under W on origin {{\
-            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n", crate::timed_world::DENSE);
-        crate::timed_world::world(
-            &serde_json::to_vec(&document).unwrap(),
-            crate::timed_hand_models::PROFILES,
-            &body,
-        )
+        crate::timed_world::mixed_due_draw_world(crate::timed_hand_models::PROFILES, reset)
     }
 
     fn choice<'a, 'local>(choices: &'a [Enabled<'local>], operation: &str) -> &'a Enabled<'local> {
@@ -10064,7 +10034,8 @@ mod potential_enabled_tests {
                 .package
                 .graph()
                 .probabilistic_model()
-                .claim("Q")
+                .claims()
+                .first()
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
             let initial = timed.initial().remove(0);
@@ -10174,7 +10145,8 @@ mod potential_enabled_tests {
             .package
             .graph()
             .probabilistic_model()
-            .claim("Q")
+            .claims()
+            .first()
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
         let initial = timed.initial().remove(0);
@@ -10272,7 +10244,8 @@ mod potential_enabled_tests {
             .package
             .graph()
             .probabilistic_model()
-            .claim("Q")
+            .claims()
+            .first()
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
         let initial = timed.initial().remove(0);
@@ -10333,7 +10306,8 @@ mod potential_enabled_tests {
                     .package
                     .graph()
                     .probabilistic_model()
-                    .claim("Q")
+                    .claims()
+                    .first()
                     .unwrap();
                 let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
                 let initial = timed.initial().remove(0);
