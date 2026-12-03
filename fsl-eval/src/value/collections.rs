@@ -296,12 +296,12 @@ pub enum Shape {
 #[derive(Clone, Copy, Debug)]
 pub struct Spec<'t> {
     /// The query or fold.
-    shape: Shape,
+    pub shape: Shape,
     /// The node's value type.
-    value_type: &'t ValueType,
+    pub value_type: &'t ValueType,
     /// An `only` over a `where` filter: the one object that passed the filter
     /// was already visited (FR-139), so no visit is charged.
-    only_over_filter: bool,
+    pub only_over_filter: bool,
 }
 
 impl<'t> Spec<'t> {
@@ -335,19 +335,19 @@ impl<'t> Spec<'t> {
 #[derive(Debug)]
 pub struct Iteration {
     /// The collection iterated.
-    pub(crate) source: Arc<CollectionValue>,
+    pub source: Arc<CollectionValue>,
     /// The position of the next element.
-    pub(crate) next: usize,
+    pub next: usize,
     /// Whether an element's body result is awaited.
-    pub(crate) awaiting: bool,
+    pub awaiting: bool,
     /// The kept results (`map`, `filter`, `only`).
-    pub(crate) results: Vec<Value>,
+    pub results: Vec<Value>,
     /// For a `map` or `filter`, the source position of each of `results`.
-    pub(crate) sources: Vec<usize>,
+    pub sources: Vec<usize>,
     /// The running total or accumulator.
-    pub(crate) accumulator: Option<Value>,
+    pub accumulator: Option<Value>,
     /// The count of admitted occurrences.
-    pub(crate) count: Integer,
+    pub count: Integer,
 }
 
 /// What an absorbed body result leaves to do.
@@ -597,15 +597,15 @@ impl Iteration {
 
 /// A `seq(i in low .. high: e)` in progress (FR-139).
 #[derive(Debug)]
-pub(crate) struct Sequence {
+pub struct Sequence {
     /// The integer the next element binds.
-    pub(crate) next: Integer,
+    pub next: Integer,
     /// The last integer.
-    pub(crate) high: Integer,
+    pub high: Integer,
     /// Whether an element's body result is awaited.
-    pub(crate) awaiting: bool,
+    pub awaiting: bool,
     /// The results so far.
-    pub(crate) results: Vec<Value>,
+    pub results: Vec<Value>,
 }
 
 impl Sequence {

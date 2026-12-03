@@ -24,6 +24,11 @@ pub(crate) use bare::{
     evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_relation_tuple,
 };
 mod causes;
+pub use causes::{
+    ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
+    NavigationRefusal, NonintegralNarrowing, ObjectFieldIllTyped, OnlyNotOneCause,
+    UnsupportedConstruct,
+};
 mod clause_set;
 mod closure;
 pub mod collection_write;

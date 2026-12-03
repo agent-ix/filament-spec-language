@@ -330,6 +330,63 @@ fn a_native_query_function_cannot_be_declared_as_type_data() {
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
+fn native_value_state_does_not_admit_evaluation_or_collection_transitions() {
+    const VALUE_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::value::collections::Spec",
+            "fsl_eval::value::collections::Iteration",
+            "fsl_eval::value::expression::causes::ModelQueryRefusal",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod value {
+    pub mod collections {
+        pub struct Spec; impl Spec { pub fn new() {} }
+        pub struct Iteration; impl Iteration { pub fn start() {} }
+    }
+    pub mod expression {
+        pub fn evaluate_expression() {}
+        pub mod causes {
+            pub struct ModelQueryRefusal;
+            impl ModelQueryRefusal { pub fn from() {} }
+        }
+    }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::value::collections::Spec;
+use fsl_eval::value::collections::Iteration;
+use fsl_eval::value::expression::causes::ModelQueryRefusal;
+pub fn probe() {
+    Spec::new();
+    Iteration::start();
+    ModelQueryRefusal::from();
+    fsl_eval::value::expression::evaluate_expression();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        base: VALUE_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::value::collections::Iteration::start outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::value::collections::Spec::new outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::value::expression::causes::ModelQueryRefusal::from outside the trusted base: fsl-replay/src/certificate.rs:7",
+        "checker code names fsl_eval::value::expression::evaluate_expression outside the trusted base: fsl-replay/src/certificate.rs:8",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
 fn native_task_records_do_not_admit_plan_or_rank_derivation() {
     const TASK_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",
@@ -1522,6 +1579,20 @@ fn a_changed_native_measure_type_extent_is_named() {
         "B-12 native interface type items: FR-1051 has fsl_eval::probabilistic::UndeclaredMeasure, the data does not"));
     assert!(has(&differences,
         "B-12 native interface type items: the data has fsl_eval::probabilistic::MeasurePlan, FR-1051 does not"));
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_changed_native_value_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_eval::value::collections::Spec`",
+        "- `fsl_eval::value::collections::UndeclaredState`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences,
+        "B-12 native interface type items: FR-1051 has fsl_eval::value::collections::UndeclaredState, the data does not"));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_eval::value::collections::Spec, FR-1051 does not"));
 }
 
 #[trace("FR-1051-AC-9")]
