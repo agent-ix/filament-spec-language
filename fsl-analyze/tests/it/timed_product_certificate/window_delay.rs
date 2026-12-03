@@ -4,6 +4,17 @@
 use super::*;
 
 fn source(send: &str, reply: &str, horizon: &str, predicate: &str, bound: &str) -> World {
+    source_at(send, reply, horizon, predicate, bound, "on origin")
+}
+
+fn source_at(
+    send: &str,
+    reply: &str,
+    horizon: &str,
+    predicate: &str,
+    bound: &str,
+    activation: &str,
+) -> World {
     timed_world::world(
         &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
         PROFILES,
@@ -16,11 +27,93 @@ fn source(send: &str, reply: &str, horizon: &str, predicate: &str, bound: &str) 
              delay M::Call::send ~ discrete {{ {send}: 1 }};\n\
              delay M::Call::reply ~ discrete {{ {reply}: 1 }};\n\
              workload All on M {{ weight Call::send = 1; weight Call::reply = 1; }}\n\
-             probabilistic Claim using ev on M over (c: M::Call) under All on origin \
+             probabilistic Claim using ev on M over (c: M::Call) under All {activation} \
              {{ mean of (fraction holds({predicate}) over [0 ms, {horizon}] weighted by delay) <= {bound} }}\n",
             timed_world::DENSE,
         ),
     )
+}
+
+#[trace("FR-204-AC-57", "FR-204-AC-59", "FR-921-AC-38", "FR-875-AC-11")]
+#[test]
+fn delay_window_later_activation_has_its_own_hand_value_and_authenticated_root() {
+    // Origin includes two false milliseconds (3/5). Activation at Send
+    // starts a fresh five-millisecond window, all spent in phase1 (1).
+    let origin = source("2 ms", "10 ms", "5 ms", "c.phase = 1", "0.6");
+    assert_eq!(proved_value(&settle(&origin, "Claim")), ratio(3, 5));
+    let later = source_at(
+        "2 ms",
+        "10 ms",
+        "5 ms",
+        "c.phase = 1",
+        "1",
+        "on each (q: M::Call) when (q.phase = 1)",
+    );
+    let record = settle(&later, "Claim");
+    assert_eq!(proved_value(&record), ratio(1, 1));
+    let proof: Value = serde_json::from_slice(
+        record
+            .terminal()
+            .expect("proved")
+            .exact_certificate_document()
+            .expect("conditional certificate"),
+    )
+    .expect("JSON");
+    assert!(accepted(&later, "Claim", &proof));
+    let root = &proof["roots"][0];
+    assert_ne!(
+        root["activations"][0]["key"], root["initial"],
+        "Send is not the initial activation"
+    );
+    let mut altered = proof.clone();
+    altered["roots"][0]["activations"][0]["key"] = root["initial"].clone();
+    assert!(
+        !accepted(&later, "Claim", &altered),
+        "the original guard does not activate at phase0"
+    );
+}
+
+#[trace("FR-204-AC-59")]
+#[test]
+fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
+    let world = source("2 ms", "10 ms", "5 ms", "c.phase = 1", "0.6");
+    let engines = Engines::fsl().expect("engines");
+    let mut limited = request(&world, "Claim");
+    limited.limits.document.storage_bytes = 1;
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(RequestIndex::new(0), limited)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert!(
+        matches!(record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value: 1, required: Some(required),
+        })) if required > &Integer::from(1)),
+        "{record:#?}"
+    );
+    assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            request(&world, "Claim"),
+        )],
+        &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().expect("a cancellation record").value(),
+        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Deadline
+        })
+    );
+    assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
 
 #[trace(
