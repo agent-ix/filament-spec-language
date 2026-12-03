@@ -209,7 +209,7 @@ mod tests {
         );
         let edge = PublicationKey::new(
             Subject::CompiledEdge {
-                source: node,
+                source: node.clone(),
                 source_port: Port::Exit,
                 target: subject("b"),
                 target_port: Port::Enter,
