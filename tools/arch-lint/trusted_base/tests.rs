@@ -1685,6 +1685,7 @@ pub fn probe() {
     assert_eq!(outcome.findings, [
         "checker code names fsl_eval::hyper::product::HyperKey::encode_into outside the trusted base: fsl-replay/src/certificate.rs:5",
         "checker code names fsl_eval::hyper::product::HyperKey::of outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::hyper::product::HyperProduct outside the trusted base: fsl-replay/src/certificate.rs:6",
         "checker code names fsl_eval::hyper::product::HyperProduct::new outside the trusted base: fsl-replay/src/certificate.rs:6",
         "checker code names fsl_eval::hyper::product::HyperState::new outside the trusted base: fsl-replay/src/certificate.rs:3",
     ]);
