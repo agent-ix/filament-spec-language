@@ -1311,11 +1311,17 @@ pub(crate) fn finite_replay_item<'a>(
 
 /// Admitted package facts and replay supply retained by a finite-replay item.
 pub(crate) struct PackageFiniteReplay<'a> {
+    /// The retained admitted facts and original native-join ledger.
     pub(crate) package: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+    /// The caller's model, initial-state and document provisions.
     pub(crate) binding: SubjectBinding<'a>,
+    /// The caller's unchanged execution and replay allowances.
     pub(crate) limits: AnalyzeLimits,
+    /// The selected package's exact bytes, read again by the independent replay.
     pub(crate) bytes: &'a [u8],
+    /// Admitted dependency, identity and equality artifacts for byte-only replay.
     pub(crate) supply: fsl_replay::HandoffSupply<'a>,
+    /// Explicit caller identity copied to a derived function-target replay.
     pub(crate) invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
@@ -1442,16 +1448,6 @@ impl<'a> PackageFiniteReplay<'a> {
             Some(clause) => ModelCheckItem::Clause { clause, letters },
             None => ModelCheckItem::DeadlockFreedom,
         };
-        let certificate = crate::model_check::protocol_certificate_request(
-            subject.clone(),
-            &[],
-            item,
-            None,
-            None,
-            None,
-            claim.as_ref(),
-        )
-        .ok_or(ReplayFault::Broken)?;
         let trace = ProtocolTraceSubject {
             model: ModelTraceSubject {
                 timed: None,
@@ -1469,6 +1465,16 @@ impl<'a> PackageFiniteReplay<'a> {
             max_messages: None,
             max_live_instances: None,
         };
+        let certificate = crate::model_check::protocol_certificate_request(
+            subject,
+            &[],
+            item,
+            None,
+            None,
+            None,
+            claim.as_ref(),
+        )
+        .ok_or(ReplayFault::Broken)?;
         let outcome = ModelCheckOutcome::Violated {
             counterexample: Box::new(payload),
             stats: Default::default(),
@@ -1513,11 +1519,11 @@ impl<'a> PackageFiniteReplay<'a> {
         let wire = record
             .counterexample
             .as_ref()
-            .and_then(|_| over_reference(self.simulation(), &subject.protocol, &subject.over))
+            .and_then(|_| over_reference(self.simulation(), &trace.protocol, &trace.over))
             .map(|over| ProtocolWire {
-                protocol: subject.protocol,
+                protocol: trace.protocol,
                 over,
-                roles: subject
+                roles: trace
                     .roles
                     .into_iter()
                     .map(|role| (role.role, role.model))
@@ -1718,7 +1724,7 @@ pub(crate) fn package_finite_replay_item<'a>(
                             None => None,
                         };
                         return finite_report(FiniteReplayReport::Claim(Box::new(ClaimReport {
-                            steps: claimed.steps,
+                            steps: u64::try_from(claimed.steps).unwrap_or(u64::MAX),
                             evaluation: claimed.evaluation,
                             refuted,
                         })));
