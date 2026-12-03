@@ -825,6 +825,19 @@ mod work_tests {
             })
             .expect("the native late virtual prefix exists before qualification removes it");
         let geometry = builder.cloned_geometry(later_at).unwrap();
+        let early_at = builder
+            .source
+            .positions
+            .iter()
+            .position(|position| {
+                matches!(&position.control, GeneralLongRunControl::Free { ready, .. }
+                    if ready == &ready_key)
+                    && position.tail == DigitalTail::Running
+                    && position.geometry.region.places().first()
+                        == Some(&fsl_replay::ClockPlace::Integer(1))
+            })
+            .expect("the original earlier feasible prefix remains available");
+        let early_geometry = builder.cloned_geometry(early_at).unwrap();
         let windows = builder.current_windows(root).unwrap();
         assert_eq!(windows.len(), 2);
         let views = windows.iter().collect::<Vec<_>>();
@@ -837,6 +850,7 @@ mod work_tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(tied.iter().filter(|due| **due).count(), 1);
+        let early_tied = tied.iter().map(|due| !due).collect::<Vec<_>>();
         let before_copy = work.consumed_work();
         let copied = Builder::<NativeKey>::copy_schedule(
             &windows[0].schedule,
@@ -856,6 +870,11 @@ mod work_tests {
             .expect("a semantic impossible plan does not copy discarded control payloads")
             .is_none());
         assert_eq!(builder.source.positions.len(), original_positions);
+        assert!(matches!(
+            builder.complete_assignment(root, &early_geometry, &views, &early_tied, &[]),
+            Err(Error::Document(ProbabilityDocumentError::Accounting(error)))
+                if error.limit_kind == LimitKind::WorkUnits
+        ), "a feasible original plan's remaining resource stop is an error, never an empty candidate");
         assert!(
             matches!(
                 Builder::<NativeKey>::copy_schedule(
