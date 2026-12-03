@@ -1052,6 +1052,7 @@ mod emission_attribution {
         }
     }
 
+    #[implements("NFR-141-AC-1")]
     fn phase_parent(phase: S4Phase) -> Option<S4Phase> {
         match phase {
             S4Phase::PreLockSelection
