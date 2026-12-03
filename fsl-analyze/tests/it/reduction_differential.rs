@@ -9,10 +9,10 @@
 //!
 //! The corpus is ADR-021 §7.1, §7.2, §7.5 and §7.6, FR-156-AC-3's ring and
 //! §7.1's counters refuted only at a later binding in a later orbit.
-//! The protocol corpus retains real unreduced subjects and typed refusals for
-//! unavailable protocol reductions. Refusals do not establish ADR-021 §7.4's
-//! reduced/unreduced agreement or concretisation, which remain open until the
-//! production protocol reducer exists. ADR-018's and ADR-019's worked examples
+//! The protocol corpus compares successful partial-order runs with each real
+//! subject's unreduced verdict, replays refutations, and retains typed symmetry
+//! refusals. Package runs that exhaust checked-term work remain incomplete.
+//! ADR-018's and ADR-019's worked examples
 //! have their own unreduced tests. A liveness `Holds` that the
 //! unreduced engine reaches carries FR-339's component certificate. A pair in which either run ends at its
 //! horizon or at a limit is not compared; none of these runs sets either.

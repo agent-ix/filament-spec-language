@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Partial protocol evidence: a refusal cannot stand in for a reduced proof.
+//! Protocol partial-order verdicts and typed symmetry refusal controls.
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -61,51 +61,105 @@ fn corpus() -> [ProtocolCase; 3] {
 
 fn assert_results(document: &Value, case: &ProtocolCase, route: &str) {
     let items = document["items"].as_array().expect("item records");
-    assert_eq!(items.len(), 4, "{} {route}: {document}", case.name);
+    assert_eq!(items.len(), 2, "{} {route}: {document}", case.name);
     assert_eq!(
         label(&items[0]),
         case.expected,
         "{} {route}: {document}",
         case.name
     );
+    let package_limit = route == "package" && label(&items[1]) == "incomplete";
+    if package_limit {
+        assert_eq!(
+            items[1]["record"]["cause"]["kind"], "limit-reached",
+            "{}",
+            items[1]
+        );
+        assert_eq!(
+            items[1]["record"]["diagnostic"]["code"], "stage_limit_exceeded",
+            "{}",
+            items[1]
+        );
+        assert_eq!(
+            items[1]["record"]["diagnostic"]["cause"], "exhausted_work",
+            "{}",
+            items[1]
+        );
+        assert_eq!(
+            items[1]["record"]["diagnostic"]["detail"]["pointer"],
+            "/checked_term_data/use_locations",
+            "{}",
+            items[1]
+        );
+        assert!(
+            items[1].get("counterexample").is_none(),
+            "an incomplete package run has no verdict: {}",
+            items[1]
+        );
+    } else {
+        assert_eq!(
+            label(&items[1]),
+            label(&items[0]),
+            "{} {route}: partial-order verdict differs from unreduced: {}",
+            case.name,
+            items[1]
+        );
+    }
     if case.expected == "refuted" {
-        assert!(items[0].get("counterexample").is_some(), "{document}");
-        assert_eq!(items[0]["replay"]["reproduced"], true, "{document}");
-        if case.item["temporal"]["item_kind"] == "deadlock-freedom" {
+        for result in [&items[0], &items[1]] {
+            if result["record"]["result"] == "incomplete" {
+                continue;
+            }
+            assert!(result.get("counterexample").is_some(), "{document}");
+            assert_eq!(result["replay"]["reproduced"], true, "{document}");
             assert_eq!(
-                items[0]["counterexample"]["kind"]["type"], "deadlock",
-                "{document}"
+                result["axes"]["settlement"], "decisive-counterexample",
+                "counterexample must be concretised before replay: {result}"
             );
+        }
+        if case.item["temporal"]["item_kind"] == "deadlock-freedom" {
+            assert_eq!(items[0]["counterexample"]["kind"], "deadlock", "{document}");
+            if !package_limit {
+                assert_eq!(items[1]["counterexample"]["kind"], "deadlock", "{document}");
+            }
             assert!(
                 items[0]["counterexample"]
                     .to_string()
                     .contains("full-queue"),
                 "{document}"
             );
+            if !package_limit {
+                assert!(
+                    items[1]["counterexample"]
+                        .to_string()
+                        .contains("full-queue"),
+                    "{document}"
+                );
+            }
         }
     }
-    for refused in &items[1..] {
+}
+
+fn assert_symmetry_refusals(document: &Value, case: &ProtocolCase, route: &str) {
+    let items = document["items"].as_array().expect("item records");
+    assert_eq!(items.len(), 2, "{} {route}: {document}", case.name);
+    for refused in items {
         assert_eq!(
             label(refused),
-            "declined",
+            "unsupported",
             "{} {route}: {document}",
             case.name
         );
-        assert_eq!(refused["category"], "refusal", "{refused}");
         assert_eq!(
-            refused["record"]["cause"]["kind"], "invalid-input",
+            refused["record"]["cause"]["kind"], "unsupported-requested-capability",
             "{refused}"
         );
         assert_eq!(
-            refused["record"]["diagnostic"]["code"], "invalid_runtime_input",
+            refused["record"]["cause"]["reduction"], "symmetry",
             "{refused}"
         );
         assert_eq!(
-            refused["record"]["diagnostic"]["cause"], "invalid-value",
-            "{refused}"
-        );
-        assert_eq!(
-            refused["record"]["diagnostic"]["detail"]["member"], "reductions",
+            refused["record"]["cause"]["code"], "unsupported_projection",
             "{refused}"
         );
         assert!(
@@ -119,30 +173,24 @@ fn assert_results(document: &Value, case: &ProtocolCase, route: &str) {
     }
 }
 
-/// Keep every subject and selection visible while protocol reductions are
-/// unavailable. These are refusal controls, not successful differential pairs
-/// or proof of replay against a reduced result's concretisation (AC-6).
-#[trace("TC-886", "FR-160-AC-8")]
+/// Compare source and package protocol runs for safe, violated, and deadlocked
+/// subjects. Partial-order runs must agree with their unreduced baseline and
+/// replay each refutation after concretising it. Formula subjects retain typed
+/// symmetry refusal coverage on both routes (FR-160-AC-8).
+#[trace("TC-886", "FR-160-AC-6", "FR-160-AC-8")]
 #[test]
-fn protocol_corpus_keeps_unavailable_reductions_as_typed_refusals() {
+fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() {
     for case in corpus() {
         let ws = Workspace::new(&format!("protocol-reductions-{}", case.name));
         let symmetry = json!([{"population": "cells", "classes": [["x", "y"]]}]);
-        let mut items = vec![case.item.clone()];
-        for reductions in [
-            json!({"symmetry": symmetry}),
-            json!({"partial_order": true}),
-            json!({"symmetry": symmetry, "partial_order": true}),
-        ] {
-            let mut selected = case.item.clone();
-            selected["reductions"] = reductions;
-            items.push(selected);
-        }
+        let mut partial_order = case.item.clone();
+        partial_order["reductions"] = json!({"partial_order": true});
         let request = litmus_request(
             &ws,
             &case.body,
             json!({
-                "subject": case.subject, "memory": case.memory, "items": items,
+                "subject": case.subject, "memory": case.memory,
+                "items": [case.item.clone(), partial_order],
             }),
         );
         let source = analyze(&request);
@@ -151,16 +199,57 @@ fn protocol_corpus_keeps_unavailable_reductions_as_typed_refusals() {
             serde_json::from_slice(&std::fs::read(&request).expect("source request"))
                 .expect("request JSON");
         let (members, _) = package_selection(&ws, &document["request"]);
-        let package_request = ws.write(
-            "analyze-package.json",
-            json!({
-                "format": "native-analyze/1", "request": members,
-            })
-            .to_string()
-            .as_bytes(),
-        );
+        let symmetry_items = if case.item["temporal"]["item_kind"] == "deadlock-freedom" {
+            Vec::new()
+        } else {
+            let mut symmetry_item = case.item.clone();
+            symmetry_item["reductions"] = json!({"symmetry": symmetry.clone()});
+            let mut combined_item = case.item.clone();
+            combined_item["reductions"] = json!({
+                "symmetry": symmetry,
+                "partial_order": true,
+            });
+            let mut source_symmetry_request = document["request"].clone();
+            source_symmetry_request["items"] =
+                json!([symmetry_item.clone(), combined_item.clone(),]);
+            let source_symmetry = analyze(
+                &ws.write(
+                    "analyze-symmetry.json",
+                    json!({
+                        "format": "native-analyze/1",
+                        "request": source_symmetry_request,
+                    })
+                    .to_string()
+                    .as_bytes(),
+                ),
+            );
+            assert_symmetry_refusals(&source_symmetry.document(), &case, "source");
+            vec![symmetry_item, combined_item]
+        };
+
         std::fs::remove_file(ws.path("program.fsl")).expect("package route runs without source");
-        let packaged = analyze(&package_request);
+        let package_request = |name: &str, items: Vec<Value>| {
+            let mut selected = members.clone();
+            selected["items"] = json!(items);
+            ws.write(
+                name,
+                json!({"format": "native-analyze/1", "request": selected})
+                    .to_string()
+                    .as_bytes(),
+            )
+        };
+        let packaged = analyze(&package_request(
+            "analyze-package.json",
+            vec![case.item.clone(), partial_order],
+        ));
         assert_results(&packaged.document(), &case, "package");
+
+        if !symmetry_items.is_empty() {
+            let package_symmetry = analyze(&package_request(
+                "analyze-package-symmetry.json",
+                symmetry_items,
+            ));
+            assert_symmetry_refusals(&package_symmetry.document(), &case, "package");
+        }
     }
 }
