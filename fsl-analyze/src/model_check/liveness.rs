@@ -311,6 +311,7 @@ pub(super) fn check<'a>(
                 max_depth: request.max_depth,
                 workers: request.workers,
                 fingerprint: request.fingerprint,
+                spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
                 partial_order: request.reductions.partial_order,
                 stutter_closure,
                 limits: request.limits,
@@ -346,6 +347,7 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     pub(super) workers: usize,
     pub(super) limits: fsl_replay::ModelCheckLimits,
     pub(super) fingerprint: Option<super::FingerprintOptions>,
+    pub(super) spill_memory_ceiling_bytes: Option<u64>,
     pub(super) ignore_memory_constraints: bool,
     pub(super) instance_bound: Option<InstanceBound>,
     /// The request's state constraint (FR-158).
@@ -466,6 +468,7 @@ where
             max_depth,
             workers: options.workers,
             fingerprint: options.fingerprint,
+            spill_memory_ceiling_bytes: options.spill_memory_ceiling_bytes,
             partial_order: options.partial_order,
             stutter_closure: false,
             limits: options.limits,
@@ -760,6 +763,7 @@ fn retained<'l, S: LiveSubject>(
             identity,
             max_depth: None,
             fingerprint: run.request.fingerprint,
+            spill_memory_ceiling_bytes: run.request.spill_memory_ceiling_bytes,
         },
         run.request.workers,
         hooks,
@@ -1341,6 +1345,7 @@ struct RunRequest<'p> {
     max_depth: Option<usize>,
     workers: usize,
     fingerprint: Option<super::FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
     /// Whether partial-order reduction is selected (FR-156).
     partial_order: bool,
     /// Add an unfair self-loop at every model state (FR-380).

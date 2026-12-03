@@ -767,6 +767,7 @@ impl<'a> Run<'_, 'a> {
             IdentityLimits::default(),
             self.request.max_depth,
             self.request.fingerprint,
+            self.request.spill_memory_ceiling_bytes,
             || self.cancel.poll() && self.cancel.cause().is_some(),
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
