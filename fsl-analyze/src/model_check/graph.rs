@@ -22,7 +22,7 @@ use ix_trace_rs::implements;
 use quire_canonical::Encode;
 
 use super::fingerprint::{fingerprint, FingerprintOptions};
-use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
+use super::spill::{Frontier, SeenSet, SpillStorageError};
 use super::ModelCheckRefusal;
 
 /// The successors a state is expanded through under partial-order reduction.
@@ -707,7 +707,7 @@ where
         initial.push((state_key, identity, state));
     }
     initial.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
-    let mut scratch = None;
+    let mut initial_scratch = None;
     let mut initial_seen = SeenSet::new();
     let mut deduplicated = Vec::with_capacity(initial.len());
     for item in initial {
@@ -716,13 +716,18 @@ where
                 &item.1,
                 deduplicated.len(),
                 spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
-                &mut scratch,
+                &mut initial_scratch,
             )?;
             deduplicated.push(item);
         }
     }
     initial_seen.close()?;
     drop(initial_seen);
+    if let Some(scratch) = &mut initial_scratch {
+        scratch.remove()?;
+    }
+    drop(initial_scratch);
+    let mut scratch = None;
     initial = deduplicated;
     let initial_frontier = initial
         .iter()
@@ -946,6 +951,11 @@ where
         graph.states[source.0].findings = expansion.findings;
         graph.states[source.0].expanded = true;
     };
+    known.close()?;
+    queue.close()?;
+    if let Some(scratch) = &mut scratch {
+        scratch.remove()?;
+    }
     Ok(GraphExploration {
         graph,
         outcome,

@@ -81,7 +81,7 @@ use super::fair_summary::{
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::fingerprint::fingerprint;
 use super::initial::{admit_initial, Refused};
-use super::spill::{Frontier, Scratch, SeenSet};
+use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::FingerprintOptions;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
@@ -405,7 +405,9 @@ fn check_with(
             stats: run.stats(),
         }
     } else {
-        match run.explore(initial) {
+        let explored = run.explore(initial);
+        run.close_spill().map_err(ModelCheckRefusal::SpillStorage)?;
+        match explored {
             Ok(()) if run.horizon_cut => SafetyOutcome::BoundReached {
                 depth: widen(run.max_depth.unwrap_or(0)),
                 stats: run.stats(),
@@ -590,6 +592,15 @@ struct Run<'r, 'a> {
 }
 
 impl Run<'_, '_> {
+    fn close_spill(&mut self) -> Result<(), SpillStorageError> {
+        self.known.close()?;
+        self.queue.close()?;
+        if let Some(scratch) = &mut self.scratch {
+            scratch.remove()?;
+        }
+        Ok(())
+    }
+
     /// Reconstruct the candidate-specific graph retained by the set-valued
     /// refinement product. `Taken::Protocol` is intentionally a union at the
     /// step API; pairing each transition with its admitted pre/post candidate

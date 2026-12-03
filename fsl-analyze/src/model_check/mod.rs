@@ -40,6 +40,7 @@ pub(crate) mod scripted;
 pub mod smt;
 mod spill;
 mod state_graph;
+#[cfg(test)]
 mod state_key_index;
 
 pub use ample::{Atoms, Por};
