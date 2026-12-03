@@ -130,16 +130,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     shared(
         "S-8",
-        "fsl_eval::simulation::model::task_product::TaskProductReplayRefusal",
-        4,
-    ),
-    shared(
-        "S-8",
-        "fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal",
-        1,
-    ),
-    shared(
-        "S-8",
         "fsl_eval::simulation::model::task_product::TaskProductSystem",
         1,
     ),
@@ -150,18 +140,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     shared(
         "S-8",
-        "fsl_eval::simulation::model::task_product::TaskProductTrace",
-        1,
-    ),
-    shared(
-        "S-8",
         "fsl_eval::simulation::model::task_product::TaskProductTraceStep",
         2,
-    ),
-    shared(
-        "S-8",
-        "fsl_eval::simulation::model::task_product::TaskProductTransition",
-        1,
     ),
     shared(
         "S-9",

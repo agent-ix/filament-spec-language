@@ -486,6 +486,10 @@ fn native_task_records_do_not_admit_plan_or_rank_derivation() {
             "fsl_eval::simulation::model::task_product::TaskProductPlan",
             "fsl_eval::simulation::model::task_product::TaskProductJob",
             "fsl_eval::simulation::model::task_product::TaskTransitionIdentity",
+            "fsl_eval::simulation::model::task_product::TaskProductReplayRefusal",
+            "fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal",
+            "fsl_eval::simulation::model::task_product::TaskProductTrace",
+            "fsl_eval::simulation::model::task_product::TaskProductTransition",
         ],
     }];
     let fixture = Fixture::new();
@@ -497,13 +501,21 @@ fn native_task_records_do_not_admit_plan_or_rank_derivation() {
         pub struct TaskProductPlan; impl TaskProductPlan { pub fn new() {} }
         pub struct TaskProductJob;
         pub struct TaskTransitionIdentity;
+        pub enum TaskProductReplayRefusal { Transition }
+        pub enum TaskProductStateKeyRefusal { Source }
+        pub struct TaskProductTrace;
+        pub enum TaskProductTransition { TerminalStutter }
+        pub struct TaskProductSystem;
+        impl TaskProductSystem { pub fn replay_trace_observed() {} }
     }
 } }",
     );
     fixture.checker(
         "use fsl_eval::simulation::model::task_automaton::TaskControl;
 use fsl_eval::simulation::model::task_product::{TaskProductPlan, TaskProductJob, TaskTransitionIdentity};
-pub fn probe() { TaskControl::rank(); TaskProductPlan::new(); }",
+use fsl_eval::simulation::model::task_product::{TaskProductReplayRefusal, TaskProductStateKeyRefusal, TaskProductTrace, TaskProductTransition};
+pub fn probe() { TaskControl::rank(); TaskProductPlan::new(); }
+pub fn replay() { fsl_eval::simulation::model::task_product::TaskProductSystem::replay_trace_observed(); }",
     );
     let outcome = fixture.run(&Policy {
         base: TASK_DATA,
@@ -511,8 +523,10 @@ pub fn probe() { TaskControl::rank(); TaskProductPlan::new(); }",
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(outcome.findings, [
-        "checker code names fsl_eval::simulation::model::task_automaton::TaskControl::rank outside the trusted base: fsl-replay/src/certificate.rs:3",
-        "checker code names fsl_eval::simulation::model::task_product::TaskProductPlan::new outside the trusted base: fsl-replay/src/certificate.rs:3",
+        "checker code names fsl_eval::simulation::model::task_automaton::TaskControl::rank outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductPlan::new outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductSystem outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductSystem::replay_trace_observed outside the trusted base: fsl-replay/src/certificate.rs:5",
     ]);
 }
 
@@ -603,6 +617,33 @@ pub fn check_probability_certificate_document() {}
 pub fn write_probability_certificate() {}
 pub fn derive_rank() {}
 ";
+
+#[trace("FR-1051-AC-3", "FR-1051-AC-8")]
+#[test]
+fn supplied_contract_locus_does_not_admit_contract_derivation() {
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod contract_check;\n");
+    fixture.write(
+        "fsl-replay/src/contract_check.rs",
+        "pub struct DocumentLocus(usize);
+impl DocumentLocus { pub fn new(node: usize) -> Self { Self(node) } }
+pub fn derive_counterexample() {}",
+    );
+    fixture.analyze(
+        "pub fn probe() {
+    fsl_replay::contract_check::DocumentLocus::new(0);
+    fsl_replay::contract_check::derive_counterexample();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        codec: &[("fsl_replay::contract_check::DocumentLocus::new", "C-2")],
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "producer code names checker item fsl_replay::contract_check::derive_counterexample, neither a check entry nor a codec function: fsl-analyze/src/lib.rs:3",
+    ]);
+}
 
 const DOCUMENT_POLICY: Policy = Policy {
     routes: &["R-1"],
