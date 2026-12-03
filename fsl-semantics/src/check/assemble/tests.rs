@@ -4423,10 +4423,11 @@ fn a_child_of_a_refused_composite_parent_is_a_consequence() {
     assert_eq!(invalid.declaration, "Parent");
 }
 
-/// Relaxing a widened redefinition leaves unrelated fields alone and batches
-/// identical redefinitions in other types.
+/// Relaxing a widened redefinition batches equivalent descendant fields and
+/// leaves fields on unrelated redefinition chains unchanged.
+#[trace("NFR-141-AC-16")]
 #[test]
-fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
+fn relaxing_a_widening_batches_equivalent_descendants() {
     use filament_semantic_value::declaration::{FieldDeclaration, FieldRef, ObjectTypeDeclaration};
     let id = |byte: u8| {
         EffectiveId::new(
@@ -4463,14 +4464,14 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
         ],
     )
     .with_supertypes(vec![a.clone()]);
-    let sibling = ObjectTypeDeclaration::new(
+    let second_child = ObjectTypeDeclaration::new(
         c,
         "M::C",
         vec![FieldDeclaration::new("x", int(7), Presence::Required)
             .with_redefines(FieldRef::new(a.clone(), "x"))],
     )
     .with_supertypes(vec![a.clone()]);
-    let mut types = vec![parent, child, sibling];
+    let mut types = vec![parent, child, second_child];
     assert!(super::relax_widening(
         &mut types,
         "M::B",
@@ -4490,7 +4491,7 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
     assert_eq!(
         types[2].attributes()[0].value_type(),
         &int(5),
-        "an identical redefinition in another type is batched"
+        "an equivalent widening of the same field is relaxed in the same pass"
     );
 }
 
@@ -6102,10 +6103,11 @@ fn compound_quantity_type_factors_reuse_the_quantity_cores_affine_refusal() {
 }
 
 /// FR-056-AC-43, FR-505-AC-6 (TC-897 step 3, TC-1300): a bare native `Text`,
-/// `Rational` or `Decimal` has no checked type -- the member is declared with
-/// no kernel type and refused where used. Read below the semantic-IR
+/// `Rational` or `Decimal`, directly or through a target-bound value type,
+/// has no checked type -- the member is declared with no kernel type and
+/// refused where used. Read below the semantic-IR
 /// validator, whose pinned native set names no `Rational`.
-#[trace("TC-897")]
+#[trace("TC-897", "FR-056-AC-43", "FR-056-AC-63")]
 #[test]
 fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
     let single = Multiplicity {
@@ -6114,25 +6116,38 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
         ordered: false,
         unique: true,
     };
-    let none = BTreeMap::new();
     for native in [
         NativeValueType::Text,
         NativeValueType::Rational,
         NativeValueType::Decimal,
     ] {
-        let mapped = model_value_type(
-            &ValueTypeRef::Native(native),
-            single,
-            &none,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        );
-        assert!(
-            matches!(mapped, Err(super::Unmapped::Untyped(_))),
-            "{native:?}"
-        );
+        let scalar =
+            DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+                key: DeclarationKey {
+                    package: "p".to_owned(),
+                    node: "ix://p/Bound".to_owned(),
+                },
+                domain: ScalarValueDomain::Native(native),
+            });
+        let records = BTreeMap::from([(scalar.key(), &scalar)]);
+        for value_type in [
+            ValueTypeRef::Native(native),
+            ValueTypeRef::Package(scalar.key().clone()),
+        ] {
+            let mapped = model_value_type(
+                &value_type,
+                single,
+                &records,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            );
+            assert!(
+                matches!(mapped, Err(super::Unmapped::Untyped(_))),
+                "{value_type:?}"
+            );
+        }
     }
 }
 
@@ -6140,7 +6155,7 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
 /// with its declared key type and bound. A native `Text` key, bare or through
 /// an alias, is keyed as a `String` is; a `Float32` or `Float64` key draws the
 /// floating-type refusal a floating member does; a map with a bound carries it.
-#[trace("FSpec-FR-154-AC-48", "FR-230-AC-19")]
+#[trace("FSpec-FR-154-AC-48", "FR-230-AC-19", "FR-056-AC-63")]
 #[test]
 fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
     let map = |name: &str, keys: ValueTypeRef, upper: Option<u64>| {
@@ -6153,6 +6168,9 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
         })
     };
     let text_alias = DeclarationKey::fixture("model.Name");
+    let text_target = DeclarationKey::fixture("model.BoundText");
+    let float32_target = DeclarationKey::fixture("model.BoundFloat32");
+    let float64_target = DeclarationKey::fixture("model.BoundFloat64");
     let records = [
         map(
             "model.ByText",
@@ -6178,6 +6196,40 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
             ValueTypeRef::Native(NativeValueType::Float32),
             None,
         ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: text_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Text),
+        }),
+        map(
+            "model.ByTargetText",
+            ValueTypeRef::Package(text_target),
+            None,
+        ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: float32_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Float32),
+        }),
+        map(
+            "model.ByTargetFloat32",
+            ValueTypeRef::Package(float32_target.clone()),
+            None,
+        ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: float64_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Float64),
+        }),
+        map(
+            "model.ByTargetFloat64",
+            ValueTypeRef::Package(float64_target),
+            None,
+        ),
+        DomainPackageRecord::MapType(MapTypeRecord {
+            key: DeclarationKey::fixture("model.FloatBeforeBadValue"),
+            keys: ValueTypeRef::Package(float32_target),
+            values: ValueTypeRef::Package(DeclarationKey::fixture("model.Missing")),
+            lower: 0,
+            upper: None,
+        }),
     ];
     let by_key: BTreeMap<_, _> = records
         .iter()
@@ -6220,8 +6272,19 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
         project("model.ByInt").expect("an Integer key assembles"),
         expected(ValueType::Integer, None)
     );
-    assert!(matches!(
-        project("model.ByFloat"),
-        Err(Unmapped::Unsupported)
-    ));
+    assert_eq!(
+        project("model.ByTargetText").expect("a Text-bound value type key assembles"),
+        expected(ValueType::String, None)
+    );
+    for name in [
+        "model.ByFloat",
+        "model.ByTargetFloat32",
+        "model.ByTargetFloat64",
+        "model.FloatBeforeBadValue",
+    ] {
+        assert!(
+            matches!(project(name), Err(Unmapped::Unsupported)),
+            "{name}"
+        );
+    }
 }

@@ -85,6 +85,7 @@ pub(crate) use expression::evaluate_activation_guard_at_absent_key_with_referenc
 pub(crate) use expression::evaluate_activation_guard_with_reference_bindings;
 pub(crate) use expression::evaluate_capture_with_reference_bindings;
 pub(crate) use expression::evaluate_generated_package_protocol_proof;
+pub use expression::evaluate_holds_traced_at_claim;
 pub(crate) use expression::evaluate_over_admitted_environment;
 pub(crate) use expression::evaluate_state_clause_with_types as evaluate_bare_state_clause_with_types;
 pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference_bindings;
@@ -122,6 +123,7 @@ pub(crate) use expression::{
     package_node_reads, package_operation_footprint, package_slot_reads, package_term_reads,
     source_post_targets, ProjectedClause, StateGraphOver,
 };
+pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
 pub use expression::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
     ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
@@ -177,7 +179,3 @@ mod map_order_tests {
         assert!(map_entry(&held, &integer(11)).is_none());
     }
 }
-
-pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
-
-pub use expression::evaluate_holds_traced_at_claim;

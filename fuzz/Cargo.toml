@@ -12,7 +12,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 # The generator and the S1-to-S4 driver, built and tested by `make ci`.
-fsl-bench = { path = "../fsl-bench" }
+fsl-bench = { path = "../fsl-bench", features = ["grammar-generator"] }
+fsl-cst = { path = "../fsl-cst" }
+fsl-foundation = { path = "../fsl-foundation" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 
 # Its own workspace (`exclude = ["fuzz"]` in the root): the target is a
 # `no_main` libFuzzer binary, which cannot build or link under the main
@@ -27,9 +30,79 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "grammar_generated"
+path = "fuzz_targets/grammar_generated.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_bytes"
+path = "fuzz_targets/parse_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "typed_expression"
+path = "fuzz_targets/typed_expression.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "format_idempotent"
+path = "fuzz_targets/format_idempotent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "eval_checked"
+path = "fuzz_targets/eval_checked.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request_intake"
+path = "fuzz_targets/request_intake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshot_json"
+path = "fuzz_targets/snapshot_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "certificate_check"
+path = "fuzz_targets/certificate_check.rs"
+test = false
+doc = false
+bench = false
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
 
 [lints.clippy]
 all = "deny"
+
+[[bin]]
+name = "temporal_trace"
+path = "fuzz_targets/temporal_trace.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol_source"
+path = "fuzz_targets/protocol_source.rs"
+test = false
+doc = false
+bench = false

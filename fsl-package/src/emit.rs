@@ -2368,6 +2368,7 @@ impl<'g> Candidate<'g> {
     /// `value`/`enum_value` node; on eligible nodes it is present exactly
     /// when the node has a `declaration` occurrence.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-569-AC-11", "FSpec-FR-322-AC-51")]
     fn declaration_matches_occurrences(&self) -> bool {
         // The `EnumValue` arm is not distinguished by any fixture today:
         // occurrence-recording never attaches a `Declaration`-role
@@ -2380,7 +2381,10 @@ impl<'g> Candidate<'g> {
         // `Declaration` occurrence to an enum-value node (for example while
         // building out a future enum-value declaration form), this arm is
         // what keeps that node refused instead of silently accepted.
-        let forced_absent = matches!(
+        let source_population = self.tag == CheckedNodeTag::Relation
+            && self.node.semantic_form() == "population"
+            && matches!(self.node.owner(), Some(Owner::Source(_)));
+        let forced_absent = (matches!(
             self.tag,
             CheckedNodeTag::Expression
                 | CheckedNodeTag::Relation
@@ -2391,7 +2395,8 @@ impl<'g> Candidate<'g> {
             || matches!(
                 CheckedNodeKind::decode(self.tag, self.node.semantic_form()),
                 Some(CheckedNodeKind::Value(ValueForm::EnumValue))
-            );
+            ))
+            && !source_population;
         let declared = !forced_absent
             && self
                 .occurrences
@@ -4113,7 +4118,7 @@ fn equality_producer_emission_rows(
     )
 }
 
-#[implements("FR-940-AC-29")]
+#[implements("FR-940-AC-29", "NFR-141-AC-29")]
 fn equality_producer_emission_rows_excluding(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -4133,6 +4138,9 @@ fn equality_producer_emission_rows_excluding(
             .map(|(application, _)| application.clone())
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         return Err(EmitRefusal::MissingEqualityIdentityContext { application });
+    }
+    if producer_identities.is_empty() {
+        return Ok(Vec::new());
     }
     let expression_role = Role::new("expression");
     let mut occurrences_by_location: BTreeMap<(NodeKey, Location), Vec<(NodeKey, Origin)>> =
@@ -5583,6 +5591,7 @@ fn project_clock_union_resets(
 /// Emit exact dispatch decisions retained while lowering each typed dispatch
 /// application. The only joins here are producer keys to their emitted ids
 /// and occurrence records.
+#[implements("FR-494-AC-1", "FR-569-AC-11")]
 fn checked_dispatch_tables(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -5616,12 +5625,16 @@ fn checked_dispatch_tables(
         let Some(source_row) = source_rows.next() else {
             return Err(refusal());
         };
+        let expected_source = graph
+            .region(location)
+            .map(|region| source_artifact(region.source()))
+            .ok_or_else(refusal)?;
         if source_rows.next().is_some()
             || source_row.regions.is_empty()
             || source_row
                 .regions
                 .iter()
-                .any(|region| region.source != source_artifact(graph.source()))
+                .any(|region| region.source != expected_source)
         {
             return Err(refusal());
         }
@@ -5677,6 +5690,50 @@ fn checked_dispatch_tables(
     Ok(rows)
 }
 
+/// Borrow only the final producer's explicitly dropped candidate identities.
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
+fn original_omitted_use_keys<'a>(
+    candidates: &'a Candidates<'_>,
+    dropped: &HashSet<usize>,
+    budget: &mut UseEmissionBudget<'_>,
+) -> Result<Vec<&'a NodeKey>, EmitRefusal> {
+    use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
+    let locus = SourceUseLocus::Root(0);
+    budget.charge(
+        filament_contract_model::NativeJoinChargeKind::Work,
+        1,
+        locus,
+    )?;
+    let count = dropped.len();
+    count
+        .checked_mul(std::mem::size_of::<&NodeKey>())
+        .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
+    budget.metadata_items(count, locus)?;
+    let mut keys = Vec::new();
+    keys.try_reserve_exact(count)
+        .map_err(|source| EmitRefusal::UseLocationEntryAllocation {
+            additional: count as u128,
+            source,
+            locus,
+        })?;
+    for (position, candidate) in candidates.values().enumerate() {
+        budget.charge(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        if dropped.contains(&position) {
+            budget.charge(
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                locus,
+            )?;
+            keys.push(&candidate.key);
+        }
+    }
+    Ok(keys)
+}
+
 /// Combine the independently retained producer decision families into the
 /// one FR-322 checked-term carrier.
 #[allow(
@@ -5699,6 +5756,9 @@ fn checked_term_data(
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
     canonical_keys: &[NodeKey],
+    use_source_keys: &[NodeKey],
+    timed_substitutions: &[(NodeKey, NodeKey)],
+    omitted_use_keys: &[&NodeKey],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputMeter,
     use_budget: &mut impl use_locations::UseProducerBudget,
@@ -5731,10 +5791,12 @@ fn checked_term_data(
     )?;
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
-        producer_node_ids,
         use_locations::UseGraph {
             nodes,
             canonical_keys,
+            source_keys: use_source_keys,
+            substitutions: timed_substitutions,
+            omitted_keys: omitted_use_keys,
             source_map,
             excluded_regions: excluded_use_regions,
         },
@@ -6124,18 +6186,44 @@ fn source_map(
 }
 
 /// The exact typed source map represented by the just-built v2 entries.
+#[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
 fn inspection_source_map(
     ids: &StructuralIds,
     entries: &[CheckedSourceMapEntry],
+    mut use_source_keys: Option<&mut Vec<NodeKey>>,
+    original_roots: Option<&original_roots::OriginalRoots<'_>>,
+    use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<PackageSourceMap, EmitRefusal> {
     let mut mapped = Vec::with_capacity(entries.len());
-    // One memo for every entry: a nested operand is converted once, so the
-    // map is linear in the package, not in the sum of each id's depth.
+    // Known candidate roots retain their original native allocations. One
+    // fallback memo shares every other entry's nested operands.
     let mut keys = ids.key_reader();
-    for entry in entries {
-        let node = keys
-            .key(&entry.node_id)
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+    for (index, entry) in entries.iter().enumerate() {
+        let original = match original_roots {
+            Some(roots) => roots.key(
+                &entry.node_id,
+                use_budget,
+                fsl_semantics::check::SourceUseLocus::SourceMap(index),
+            )?,
+            None => None,
+        };
+        let node = match original {
+            Some(key) => key,
+            None => keys
+                .key(&entry.node_id)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+        };
+        if let Some(retained) = use_source_keys.as_deref_mut() {
+            let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
+            use fsl_semantics::check::SourceUseBudget;
+            use_budget.charge(
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                locus,
+            )?;
+            reserve_metadata_slot(retained, use_budget, locus)?;
+            retained.push(node.clone());
+        }
         let key = OccurrenceKey::new(
             node,
             Origin::new(
@@ -7558,9 +7646,9 @@ fn push_scalar_type_unchecked(
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-    mut use_budget: Option<&mut UseEmissionBudget<'_>>,
+    use_budget: Option<&mut UseEmissionBudget<'_>>,
 ) -> Result<(), EmitRefusal> {
-    if let Some(budget) = use_budget.as_deref_mut() {
+    if let Some(budget) = use_budget {
         use fsl_semantics::check::SourceUseBudget;
         use use_locations::UseProducerBudget;
         for (index, row) in data.use_locations.iter().flatten().enumerate() {
@@ -7748,7 +7836,7 @@ fn apply_renames(
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
     substitutions: &mut Vec<(NodeKey, NodeKey)>,
-    mut use_budget: Option<&mut UseEmissionBudget<'_>>,
+    use_budget: Option<&mut UseEmissionBudget<'_>>,
 ) -> Result<(), EmitRefusal> {
     // Several changed operands may meet at one node (for example, a slot
     // domain and its presence predicate). Rebuild each target from its
@@ -7809,7 +7897,7 @@ fn apply_renames(
         }
     }
     if let Some(data) = term_data.as_mut() {
-        if let Some(budget) = use_budget.as_deref_mut() {
+        if let Some(budget) = use_budget {
             replace_term_data_node(data, &changes, Some(budget))?;
         } else {
             replace_term_data_nodes_by_key(data, &keyed_changes);
@@ -8391,7 +8479,8 @@ pub fn emit_timed_models(
         &mut checked_term_data,
         &mut use_budget,
     )?;
-    let inspection_source_map = inspection_source_map(ids, &source_map)?;
+    let inspection_source_map =
+        inspection_source_map(ids, &source_map, None, None, &mut use_budget)?;
     write_index_segments(
         IndexSegmentInput {
             ids,
@@ -8403,6 +8492,7 @@ pub fn emit_timed_models(
             foreign: &ForeignNodes::default(),
         },
         &mut probe,
+        None,
     )?;
     order_dependencies(&mut nodes, EmitRefusal::TimedModelWriterInvariant)?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
@@ -9076,7 +9166,14 @@ pub(crate) fn emitted_document_nodes(
     "FR-277-AC-16"
 )]
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-940-AC-58", "FR-940-AC-29")]
+#[implements(
+    "FR-940-AC-58",
+    "FR-940-AC-29",
+    "FR-531-AC-65",
+    "FR-531-AC-67",
+    "FR-531-AC-68",
+    "NFR-141-AC-29"
+)]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -9820,7 +9917,26 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Lock));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Inspection));
-    let inspection_source_map = inspection_source_map(ids, &source_map)?;
+    // Retain the exact native correspondence while the IDs are still structural.
+    // Packages without consuming roots need no additional producer index.
+    let has_consuming_roots = graph
+        .use_location_roots()
+        .next_root(&mut use_budget)
+        .map_err(source_use_refusal)?
+        .is_some();
+    let original_roots = if has_consuming_roots {
+        Some(original_roots::OriginalRoots::new(&order, &mut use_budget)?)
+    } else {
+        None
+    };
+    let mut use_source_keys = Vec::new();
+    let inspection_source_map = inspection_source_map(
+        ids,
+        &source_map,
+        has_consuming_roots.then_some(&mut use_source_keys),
+        original_roots.as_ref(),
+        &mut use_budget,
+    )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Inspection));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Index));
@@ -9839,7 +9955,11 @@ fn emit_package_nodes(
             foreign: &foreign,
         },
         probe,
+        original_roots
+            .as_ref()
+            .map(|roots| (roots, &mut use_budget)),
     )?;
+    drop(original_roots);
     let correspondence_views_by_id = correspondence_nodes
         .into_iter()
         .map(|(key, view)| {
@@ -9903,6 +10023,11 @@ fn emit_package_nodes(
         &nodes,
         &equality_producer_identity_rows,
     )?;
+    let omitted_use_keys = if has_consuming_roots && !dropped.is_empty() {
+        original_omitted_use_keys(&candidates, &dropped, &mut use_budget)?
+    } else {
+        Vec::new()
+    };
     let mut checked_term_data = checked_term_data(
         graph,
         &emitted_node_ids,
@@ -9914,10 +10039,14 @@ fn emit_package_nodes(
         &source_map,
         &source_keys,
         &canonical_keys,
+        &use_source_keys,
+        &timed_substitutions,
+        &omitted_use_keys,
         &regions,
         &mut meter,
         &mut use_budget,
     )?;
+    drop(omitted_use_keys);
     if value_validity.renumbering.renumbers() {
         let mut row_ids = emitted_node_ids.clone();
         row_ids.extend(
@@ -13489,14 +13618,25 @@ fn component_target_packages(
 /// Linear in the package: each node's key is rebuilt once, sharing the key
 /// of every operand allocation ([`StructuralKeys`]), and each id a node
 /// reaches ([`reachable_ids`]) is rewritten in place. Other node-held IDs are
-/// substituted by one pass over the typed node. No two ids are compared:
-/// comparing two ids that share a deep operand chain costs the chain's depth.
+/// substituted by one pass over the typed node. Original-root guards inspect
+/// direct fields only; no comparison walks two shared operand chains.
 ///
 /// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
-#[implements("FSpec-FR-322-AC-278", "FR-869-AC-11")]
+#[implements(
+    "FSpec-FR-322-AC-278",
+    "FR-869-AC-11",
+    "FR-531-AC-65",
+    "FR-531-AC-67",
+    "FR-531-AC-68",
+    "NFR-141-AC-29"
+)]
 fn write_index_segments(
     input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
+    mut original_roots: Option<(
+        &original_roots::OriginalRoots<'_>,
+        &mut UseEmissionBudget<'_>,
+    )>,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
     let IndexSegmentInput {
         ids,
@@ -13507,6 +13647,7 @@ fn write_index_segments(
         interned_aliases,
         foreign,
     } = input;
+    let has_foreign_positions = !foreign.positions.is_empty();
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_operand = |segment: &Segment| matches!(segment, Segment::Node(_));
     // `write_external_keys` has already converted foreign dependency
@@ -13525,9 +13666,25 @@ fn write_index_segments(
     // key table makes every later source-key equality walk its full depth.
     let mut keys = ids.key_reader();
     let invariant = |_| EmitRefusal::SourceMapInvariant;
+    // The graph-key vector keeps its existing ordinary collect policy. Only
+    // the new guarded root-index operations use the producer allowance here.
     let graph_keys = nodes
         .iter()
-        .map(|node| keys.key(&node.node_id).map_err(invariant))
+        .enumerate()
+        .map(|(index, node)| {
+            let original = match original_roots.as_mut() {
+                Some((roots, budget)) => roots.key(
+                    &node.node_id,
+                    budget,
+                    fsl_semantics::check::SourceUseLocus::CanonicalNode(index),
+                )?,
+                None => None,
+            };
+            match original {
+                Some(key) => Ok(key),
+                None => keys.key(&node.node_id).map_err(invariant),
+            }
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let index: HashMap<&NodeKey, u64> = graph_keys
         .iter()
@@ -13616,7 +13773,7 @@ fn write_index_segments(
                             &holder,
                             id,
                             target_packages.get(&id_key).map(|package| package.as_ref()),
-                            key != &id_key,
+                            has_foreign_positions && key != &id_key,
                         )?;
                         if seen.insert(keys.key(id).map_err(invariant)?) {
                             changes.push((id.clone(), new.clone()));
@@ -13690,7 +13847,7 @@ fn write_index_segments(
                     &holder,
                     id,
                     target_packages.get(&id_key).map(|package| package.as_ref()),
-                    key != &id_key,
+                    has_foreign_positions && key != &id_key,
                 ) {
                     Ok(replacement) => {
                         #[cfg(feature = "test-support")]
@@ -13902,6 +14059,7 @@ pub(crate) mod body_locations;
 mod id_map;
 mod identity_rows;
 mod location_paths;
+mod original_roots;
 mod use_budget;
 mod use_locations;
 use use_budget::{source_use_refusal, UseEmissionBudget};

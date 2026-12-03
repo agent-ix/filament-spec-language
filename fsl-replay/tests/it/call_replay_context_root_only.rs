@@ -24,9 +24,9 @@ use fsl_replay::CanonicalAssignment;
 use fsl_replay::ScalarLimits;
 use fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, Cancel, DependencyInput,
-    DomainKey, DomainKind, FiniteBound, Integer, NodeKey, ObjectEnvironment, PluginReplayRefusal,
-    ProofBound, ReplayRequestWire, RequestIndex, SourceIdentity, TerminalValue, Value,
-    WitnessValue,
+    DomainKey, DomainKind, FiniteBound, Integer, InvocationDocumentRef, NodeKey, ObjectEnvironment,
+    PluginReplayRefusal, ProofBound, ReplayRequestWire, RequestIndex, SourceIdentity,
+    TerminalValue, Value, WitnessValue,
 };
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -69,6 +69,8 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
+        invocation_ref("source"),
+        invocation_ref("product"),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
@@ -126,4 +128,13 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
     let record = refusal.record(index, plugin.clone());
     assert_eq!(record.value(), &TerminalValue::Failed);
     assert_eq!(record.backend(), Some(&plugin));
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }

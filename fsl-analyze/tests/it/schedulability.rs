@@ -86,6 +86,20 @@ fn b_set(third: i64, periods: [i64; 3]) -> TaskSet {
     .expect("an admitted set")
 }
 
+/// ADR-026 §12's Ctl in microseconds, with every millisecond-valued input
+/// converted exactly by 1000.
+fn ctl_microseconds() -> TaskSet {
+    TaskSet::new(
+        set_name("Ctl"),
+        vec![
+            task("a", 1000, 4000, 1),
+            task("b", 2000, 6000, 2),
+            task("c", 5000, 12_000, 3),
+        ],
+    )
+    .expect("an admitted microsecond set")
+}
+
 fn b_response_time_results(
     periods: [i64; 3],
     third_fixpoint: i64,
@@ -458,21 +472,34 @@ fn a_response_claim_holds_at_twelve_and_misses_at_eleven() {
     assert_eq!(settled(&misses, &outcome), TerminalValue::Refuted);
 }
 
-#[trace("TC-702", "FR-247-AC-2", "FSpec-TC-372", "FSpec-FR-419-AC-2")]
+#[trace(
+    "TC-702",
+    "FR-247-AC-2",
+    "FR-248-AC-1",
+    "FSpec-TC-372",
+    "FSpec-FR-419-AC-2"
+)]
 #[test]
 fn a_third_wcet_of_six_misses_under_fixed_priority_and_edf() {
+    let fixed = schedulable(ctl(6), SchedulingPolicy::FixedPriority);
+    let fixed_outcome = run(&fixed);
     assert_eq!(
-        run(&schedulable(ctl(6), SchedulingPolicy::FixedPriority)),
+        fixed_outcome,
         ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
             task: id("c"),
             job: 0,
             iterates: iterates(&[6, 10, 13]),
         })
     );
+    assert_eq!(settled(&fixed, &fixed_outcome), TerminalValue::Refuted);
+
+    let edf = schedulable(ctl(6), SchedulingPolicy::Edf);
+    let edf_outcome = run(&edf);
     assert_eq!(
-        run(&schedulable(ctl(6), SchedulingPolicy::Edf)),
+        edf_outcome,
         ClosedFormOutcome::Miss(MissEvidence::Utilization(r(13, 12)))
     );
+    assert_eq!(settled(&edf, &edf_outcome), TerminalValue::Refuted);
 }
 
 #[trace("TC-702", "FR-247-AC-2", "FSpec-TC-372", "FSpec-FR-419-AC-7")]
@@ -605,9 +632,15 @@ fn proved(analysis: ClosedFormAnalysis) -> TerminalValue {
 }
 
 /// FSpec FR-419-AC-1: `Ctl` at utilization exactly 1 settles `Proved` under
-/// fixed priority, with the fixpoints, and under EDF. FR-248-AC-1's evidence
-/// half is not asserted, so it is not bound.
-#[trace("TC-703", "FSpec-FR-419-AC-1", "FSpec-FR-419-AC-2")]
+/// fixed priority, with the fixpoints, and under EDF. The paired WCET-6 test
+/// asserts FR-248-AC-1's refutation evidence and settlements.
+#[trace(
+    "TC-703",
+    "FR-246-AC-3",
+    "FR-248-AC-1",
+    "FSpec-FR-419-AC-1",
+    "FSpec-FR-419-AC-2"
+)]
 #[test]
 fn ctl_settles_proved_with_its_fixpoints_and_a_third_wcet_of_six_settles_refuted() {
     let fixed = schedulable(ctl(5), SchedulingPolicy::FixedPriority);
@@ -641,6 +674,23 @@ fn ctl_settles_proved_with_its_fixpoints_and_a_third_wcet_of_six_settles_refuted
         assert_eq!(settled(&missing, &outcome), TerminalValue::Refuted);
         assert_eq!(settled(&missing, &outcome).category(), Category::Violation);
     }
+}
+
+/// FR-246-AC-3: converting Ctl's exact time values from milliseconds to
+/// microseconds scales its fixed-priority fixpoints by exactly 1000.
+#[trace("TC-703", "FR-246-AC-3")]
+#[test]
+fn ctl_microseconds_settle_with_exactly_scaled_fixpoints() {
+    let fixed = schedulable(ctl_microseconds(), SchedulingPolicy::FixedPriority);
+    let outcome = run(&fixed);
+    assert_eq!(
+        fixpoints(fixed_points(&outcome)),
+        vec![n(1000), n(3000), n(12_000)]
+    );
+    assert_eq!(
+        settled(&fixed, &outcome),
+        proved(ClosedFormAnalysis::FixedPriorityRta)
+    );
 }
 
 fn parity() -> TerminalValue {

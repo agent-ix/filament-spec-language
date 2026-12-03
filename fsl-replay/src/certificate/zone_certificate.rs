@@ -106,12 +106,13 @@ use fsl_eval::automaton::{
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Identity};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
-    claim_start, GuardedStep, ModelSimState, ModelSimulationRequest, ModelSystem, PlaceConstraint,
-    TerminalClass, TimedSubjectRefusal, TimedSystem, TimedVacuity,
+    claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
+    TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
+use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::check::{
     CheckedRefinement, CheckedStateGraphClaim, ClockOp, FormulaNodeId, StateGraphForm,
     TemporalProfile, TimedPropertyForm,
@@ -122,9 +123,9 @@ use ix_trace_rs::implements;
 
 use super::closure::CertificateRejection;
 use super::simulation::{position_matches, CertifiedPosition, EvaluationOutcome, FailedStep};
+use super::subject::{own_clause, CheckedSubject};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
-use crate::model_check::identity::node_occurrence;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
 use crate::refinement::{
@@ -132,6 +133,11 @@ use crate::refinement::{
     RefinementRead, StepVerdict, SubjectRefusal, Taken,
 };
 use crate::timed::{clock_constraints, follow_carries};
+
+#[cfg(test)]
+mod obligation_tests;
+#[cfg(test)]
+mod owned_operation_tests;
 
 type CandidateRow = (
     usize,
@@ -584,8 +590,8 @@ impl Default for CertificateCheckLimits {
 /// by the checker itself, the model whose timed reading the proof is over,
 /// and the item.
 pub struct ZoneCertificateRequest<'a> {
-    /// FR-120's request of the subject.
-    pub simulation: ModelSimulationRequest<'a>,
+    /// The package, binding and limits from which the checker reads its subject.
+    pub subject: CheckedSubject<'a>,
     /// The alias of the model whose time source and timed model the
     /// subject is read under (FR-230).
     pub model: &'a str,
@@ -597,14 +603,12 @@ pub struct ZoneCertificateRequest<'a> {
 }
 
 /// The item a zone certificate proves, as the checker recompiles it.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum CertifiedItem<'a> {
-    /// An authored clause, its atoms read through `letters`.
+    /// An authored clause whose form and letters the checker reads itself.
     Clause {
-        /// The checked clause.
-        clause: &'a fsl_semantics::check::CheckedTemporalClause,
-        /// The seam to the one clause evaluator for its `holds` atoms.
-        letters: &'a dyn ModelLetters,
+        /// The clause's claim occurrence in the checked package.
+        claim: OccurrenceKey,
     },
     /// FR-124's derived deadlock-freedom item, read over time (FR-232).
     DeadlockFreedom,
@@ -634,32 +638,6 @@ pub enum CertifiedItem<'a> {
     },
 }
 
-/// The item an obligation names, as the checker compares it with the
-/// recompiled item (FR-245): an authored clause by its `claim` occurrence,
-/// or a derived item by its kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CertificateItem<'o> {
-    /// An authored clause.
-    Clause(&'o OccurrenceKey),
-    /// The derived deadlock-freedom item.
-    DeadlockFreedom,
-    /// The derived time-lock-freedom item.
-    TimeLockFreedom,
-    /// A refinement's record, against the abstract initial states.
-    Refinement {
-        /// The refinement's requirement occurrence (FR-144).
-        occurrence: &'o OccurrenceKey,
-        /// The abstract initial states.
-        abstract_initial: &'o BTreeSet<DocumentRef>,
-    },
-    /// A state-graph claim by its checked occurrence.
-    StateGraph(&'o OccurrenceKey),
-    /// A schedulability claim by its checked occurrence.
-    Schedulability(&'o OccurrenceKey),
-    /// Any other item, which no zone certificate proves.
-    Other,
-}
-
 /// An item's identity, as FR-245's identity refusal names it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ItemIdentity {
@@ -686,25 +664,57 @@ pub enum ItemIdentity {
     Other,
 }
 
-impl From<CertificateItem<'_>> for ItemIdentity {
-    fn from(item: CertificateItem<'_>) -> Self {
-        match item {
-            CertificateItem::Clause(occurrence) => Self::Clause(occurrence.clone()),
-            CertificateItem::DeadlockFreedom => Self::DeadlockFreedom,
-            CertificateItem::TimeLockFreedom => Self::TimeLockFreedom,
-            CertificateItem::Refinement {
-                occurrence,
-                abstract_initial,
-            } => Self::Refinement {
-                occurrence: occurrence.clone(),
-                abstract_initial: abstract_initial.clone(),
-            },
-            CertificateItem::StateGraph(occurrence) => Self::StateGraph(occurrence.clone()),
-            CertificateItem::Schedulability(occurrence) => Self::Schedulability(occurrence.clone()),
-            CertificateItem::Other => Self::Other,
+mod obligation_identity {
+    use super::{ItemIdentity, ItemObligation, ObligationKind, OccurrenceKey};
+    use ix_trace_rs::implements;
+
+    /// The supported native obligation encodings, sealed to this module.
+    pub trait Read {
+        /// The item named by this obligation's stored members.
+        fn identity(&self) -> ItemIdentity;
+    }
+
+    impl<S> Read for ItemObligation<S> {
+        #[implements("FR-245-AC-1", "FR-1051-AC-4")]
+        fn identity(&self) -> ItemIdentity {
+            match &self.kind {
+                ObligationKind::Authored(claim) => ItemIdentity::Clause(claim.clone()),
+                ObligationKind::StateGraphAuthored(claim) => {
+                    ItemIdentity::StateGraph(claim.clone())
+                }
+                ObligationKind::DeadlockFreedom => ItemIdentity::DeadlockFreedom,
+                ObligationKind::TimeLockFreedom => ItemIdentity::TimeLockFreedom,
+                ObligationKind::Refinement {
+                    occurrence,
+                    abstract_initial,
+                } => ItemIdentity::Refinement {
+                    occurrence: occurrence.clone(),
+                    abstract_initial: abstract_initial.clone(),
+                },
+                ObligationKind::ProtocolAuthored { .. }
+                | ObligationKind::ProtocolDeadlockFreedom { .. }
+                | ObligationKind::RaceFreedom { .. }
+                | ObligationKind::ProtocolLoopInvariant { .. }
+                | ObligationKind::ProtocolLoopTermination { .. } => ItemIdentity::Other,
+            }
+        }
+    }
+
+    impl Read for OccurrenceKey {
+        #[implements("FR-245-AC-1", "FR-1051-AC-4")]
+        fn identity(&self) -> ItemIdentity {
+            ItemIdentity::Schedulability(self.clone())
         }
     }
 }
+
+/// A supported zone-certificate obligation: the shared request obligation,
+/// or a schedulability claim occurrence. Its identity is read by the checker;
+/// callers cannot supply an interpretation of the obligation.
+pub trait ZoneObligation: obligation_identity::Read {}
+
+impl<S> ZoneObligation for ItemObligation<S> {}
+impl ZoneObligation for OccurrenceKey {}
 
 /// What [`check_zone_certificate`] returns.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -901,7 +911,7 @@ struct Refined<'c, 'a> {
 }
 
 /// FR-245: check `certificate` for `request`'s item, whose obligation is
-/// `item` and names the item `item_of` reads from it, under `limits`,
+/// `item`; the checker reads the item's identity from its obligation under `limits`,
 /// polling `cancel` throughout.
 ///
 /// # Errors
@@ -911,10 +921,10 @@ struct Refined<'c, 'a> {
 /// reading does not build, the item is not supported, or a reading has no
 /// value.
 #[implements("FR-245-AC-1")]
-pub fn check_zone_certificate<O: Clone + Eq>(
+#[implements("FR-1051-AC-4")]
+pub fn check_zone_certificate<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
-    item_of: impl Fn(&O) -> CertificateItem<'_>,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
@@ -922,7 +932,6 @@ pub fn check_zone_certificate<O: Clone + Eq>(
     check_zone_certificate_with_time_source(
         request,
         item,
-        item_of,
         certificate,
         limits,
         cancel,
@@ -990,10 +999,10 @@ fn package_state_graph_identity(
 /// FR-245: check a refinement certificate whose concrete subject admits
 /// arbitrary free delays and has no concrete clock placements (FR-900-AC-5).
 #[implements("FR-900-AC-5")]
-pub fn check_free_delay_zone_certificate<O: Clone + Eq>(
+#[implements("FR-1051-AC-4")]
+pub fn check_free_delay_zone_certificate<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
-    item_of: impl Fn(&O) -> CertificateItem<'_>,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
@@ -1001,7 +1010,6 @@ pub fn check_free_delay_zone_certificate<O: Clone + Eq>(
     check_zone_certificate_with_time_source(
         request,
         item,
-        item_of,
         certificate,
         limits,
         cancel,
@@ -1024,10 +1032,10 @@ pub enum StateGraphCertificateDecision {
 /// since the graph-coverage checks share those rules: an invalid or unfinished
 /// certificate has no decision.
 #[implements("FSpec-FR-712-AC-1", "FSpec-FR-712-AC-2", "FSpec-FR-712-AC-3")]
-pub fn check_state_graph_certificate<O: Clone + Eq>(
+#[implements("FR-1051-AC-4")]
+pub fn check_state_graph_certificate<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
-    item_of: impl Fn(&O) -> CertificateItem<'_>,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
@@ -1042,7 +1050,6 @@ pub fn check_state_graph_certificate<O: Clone + Eq>(
     let verdict = check_zone_certificate_with_time_source(
         request,
         item,
-        item_of,
         certificate,
         limits,
         cancel,
@@ -1052,15 +1059,16 @@ pub fn check_state_graph_certificate<O: Clone + Eq>(
 }
 
 #[implements("FR-125-AC-7")]
-fn check_zone_certificate_with_time_source<O: Clone + Eq>(
+#[implements("FR-245-AC-1", "FR-1051-AC-4")]
+fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
-    item_of: impl Fn(&O) -> CertificateItem<'_>,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
     (free_delay, decision): (bool, &mut Option<StateGraphCertificateDecision>),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    let simulation = request.subject.simulation();
     if certificate.task_product.is_some()
         && !matches!(request.item, CertifiedItem::Schedulability { .. })
     {
@@ -1074,19 +1082,67 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
     if certificate.obligation != *item {
         return Err(mismatch());
     }
-    let source = request.simulation.source_package();
+    let absent = || ZoneCertificateRefusal::IdentityMismatch {
+        certificate: Box::new(obligation_identity::Read::identity(&certificate.obligation)),
+        recompiled: Box::new(ItemIdentity::Other),
+    };
+    let item = match request.subject.package {
+        super::subject::SubjectPackage::Source { package, .. } => match request.item.clone() {
+            CertifiedItem::Refinement {
+                refinement,
+                abstract_package,
+                abstract_initial,
+            } => {
+                let occurrence = refinement.requirement_occurrence().ok_or_else(absent)?;
+                let refinement = package
+                    .graph()
+                    .refinements()
+                    .iter()
+                    .find(|own| own.requirement_occurrence() == Some(occurrence))
+                    .ok_or_else(absent)?;
+                CertifiedItem::Refinement {
+                    refinement,
+                    abstract_package,
+                    abstract_initial,
+                }
+            }
+            CertifiedItem::StateGraph { claim, over } => {
+                let claim = package
+                    .graph()
+                    .state_graph_claim(claim.name())
+                    .filter(|own| own.occurrence() == claim.occurrence())
+                    .ok_or_else(absent)?;
+                CertifiedItem::StateGraph { claim, over }
+            }
+            CertifiedItem::Schedulability { claim } => {
+                let claim = package
+                    .graph()
+                    .task_sets()
+                    .claims()
+                    .iter()
+                    .find(|own| own.name == claim.name && own.occurrence() == claim.occurrence())
+                    .ok_or_else(absent)?;
+                CertifiedItem::Schedulability { claim }
+            }
+            item => item,
+        },
+        super::subject::SubjectPackage::Package(_) => request.item.clone(),
+    };
+    let request = ZoneCertificateRequest { item, ..request };
+    let own_clause = match &request.item {
+        CertifiedItem::Clause { claim } => own_clause(&request.subject.package, claim).ok(),
+        _ => None,
+    };
+    let source = simulation.source_package();
     // The recompiled item's identity (FR-245): a clause's `claim`
     // occurrence in the package, or the derived item's kind.
-    let named = ItemIdentity::from(item_of(&certificate.obligation));
+    let named = obligation_identity::Read::identity(&certificate.obligation);
     let recompiled = if let Some(source) = source {
-        match request.item {
-            CertifiedItem::Clause { clause, .. } => source
-                .graph()
-                .temporal_clauses()
-                .iter()
-                .find(|node| node.clause() == clause)
-                .map_or(ItemIdentity::UnlistedClause, |node| {
-                    ItemIdentity::Clause(node_occurrence(node))
+        match request.item.clone() {
+            CertifiedItem::Clause { claim } => own_clause
+                .as_ref()
+                .map_or(ItemIdentity::UnlistedClause, |_| {
+                    ItemIdentity::Clause(claim)
                 }),
             CertifiedItem::DeadlockFreedom => ItemIdentity::DeadlockFreedom,
             CertifiedItem::TimeLockFreedom => ItemIdentity::TimeLockFreedom,
@@ -1118,7 +1174,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
                 .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
         }
     } else if let CertifiedItem::StateGraph { claim, .. } = request.item {
-        package_state_graph_identity(&request.simulation.input, claim)
+        package_state_graph_identity(&simulation.input, claim)
     } else {
         return Err(ZoneCertificateRefusal::Fault(CheckerFault::SourceForms));
     };
@@ -1132,7 +1188,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
     // identity compared before any system is opened.
     let opened;
     let system;
-    let (concrete, refined) = match request.item {
+    let (concrete, refined) = match request.item.clone() {
         CertifiedItem::Refinement {
             refinement,
             abstract_package,
@@ -1151,7 +1207,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
                 });
             };
             let emitted = |package: &CheckedPackage| {
-                fsl_package::emit_checked(package, request.simulation.emit)
+                fsl_package::emit_checked(package, simulation.emit)
                     .map(|emission| emission.package().clone())
                     .map_err(|refusal| ZoneCertificateRefusal::Package(Box::new(refusal)))
             };
@@ -1184,7 +1240,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
             }
             opened = open_systems(
                 refinement,
-                &request.simulation,
+                &simulation,
                 abstract_package,
                 abstract_initial.to_vec(),
             )
@@ -1199,7 +1255,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
             )
         }
         _ => {
-            system = ModelSystem::new(request.simulation)
+            system = ModelSystem::new(simulation)
                 .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?;
             (&system, None)
         }
@@ -1214,7 +1270,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
     }
     .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
     let mut release_ops = None;
-    if let CertifiedItem::Schedulability { claim } = request.item {
+    if let CertifiedItem::Schedulability { claim } = request.item.clone() {
         match task_check::route(&timed, claim, certificate)? {
             task_check::Route::FiniteProduct => {
                 return task_check::schedulability(timed, claim, certificate, limits, cancel);
@@ -1238,9 +1294,22 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
             .transpose()?,
         None => None,
     };
+    let letters = own_clause
+        .as_ref()
+        .map(|clause| clause.letters(concrete))
+        .transpose()
+        .map_err(|_| ZoneCertificateRefusal::Undecided)?;
     let mut live = None;
-    let (claim, window) = match request.item {
-        CertifiedItem::Clause { clause, letters } => {
+    let (claim, window) = match request.item.clone() {
+        CertifiedItem::Clause { .. } => {
+            let clause = own_clause
+                .as_ref()
+                .ok_or(ZoneCertificateRefusal::UnsupportedItem)?
+                .clause();
+            let letters = letters
+                .as_ref()
+                .ok_or(ZoneCertificateRefusal::UnsupportedItem)?
+                as &dyn ModelLetters;
             let evaluator_clause = clause.evaluator_view();
             if !matches!(
                 clause.profile(),

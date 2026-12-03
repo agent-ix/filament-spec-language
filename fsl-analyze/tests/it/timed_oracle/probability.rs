@@ -5,21 +5,27 @@
 //! which every route gives exactly the outcome the row names for it: the hand
 //! verdict and value, or one named decline. Where EN-5 and EN-4 are tracked
 //! apart, `_routes` reads EN-5 and `_sampled` reads EN-4. A `_hand` test runs the falsifier
-//! and the readers only, so it carries no criterion tag.
+//! and the concrete readers only.
 //!
 //! The positions a claim reads are FSpec FR-416's: the initial state, the
 //! post-state of each discrete step and the idle tail's stutter positions. A
 //! delay adds none.
 
-use filament_exact::Rational;
+use filament_exact::{Rational, Value};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::temporal::{timed_elapsed, timed_fraction, timed_steps, TemporalPosition};
+use fsl_eval::temporal::{
+    timed_accumulate, timed_delay_fraction, timed_elapsed, timed_fraction, timed_steps,
+    timed_weighted_fraction, TemporalPosition,
+};
 use ix_trace_rs::trace;
 
 use super::falsifier::{self, ratio, whole, Behaviour, Extrema, Lock, Space};
 use super::models::{self, every, formula, sampled, under};
 use super::routes::{self, Verdict};
 use crate::timed_world::World;
+
+mod measures;
+mod mixed;
 
 /// The bound of a claim.
 #[derive(Clone)]
@@ -44,6 +50,12 @@ enum Payoff {
     ElapsedAtMost(&'static str, &'static str, i64, i64),
     /// `fraction holds(P) over [0, h ms]`, the value itself.
     Fraction(&'static str, i64),
+    /// A bounded accumulated reward, compared inside a probability claim.
+    AccumulateAtMost(&'static str, &'static str, &'static str, i64, i64),
+    /// A fraction weighted by the reward of the step leaving each position.
+    RewardFraction(&'static str, &'static str, i64),
+    /// A fraction weighted by the time spent at each position.
+    DelayFraction(&'static str, i64),
 }
 
 fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) -> Rational {
@@ -51,6 +63,21 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
     let meter = || filament_exact::Meter::new(system.meter_limits());
     let origin = TemporalPosition::new(0);
     let indicator = |value: bool| whole(i64::from(value));
+    let rewards = |reward: &str| {
+        b.rewards
+            .iter()
+            .map(|step| {
+                let (_, value) = step
+                    .iter()
+                    .find(|(name, _)| name.as_str() == reward)
+                    .expect("each concrete step retains the declared reward");
+                let Value::Integer(value) = value else {
+                    panic!("the hand model declares an integer reward")
+                };
+                Rational::from_integer(value.clone())
+            })
+            .collect::<Vec<_>>()
+    };
     match payoff {
         Payoff::Holds(name) => falsifier::holds(world, system, name, b),
         Payoff::StepsAtLeast(from, until, within, least) => {
@@ -98,6 +125,63 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 .flatten()
                 .expect("a fraction has a value")
         }
+        Payoff::AccumulateAtMost(from, until, reward, within, bound) => {
+            // Accumulate reads the incoming step at each post-position;
+            // the initial position has no incoming reward.
+            let incoming: Vec<_> = std::iter::once(whole(0)).chain(rewards(reward)).collect();
+            let reading = timed_accumulate(
+                &b.trace(),
+                origin,
+                &truths(from),
+                &truths(until),
+                &incoming,
+                &whole(*within),
+                &mut meter(),
+            )
+            .expect("the concrete positions and incoming rewards");
+            indicator(
+                falsifier::amount(reading)
+                    .expect("the measure activates")
+                    .is_some_and(|value| value <= whole(*bound)),
+            )
+        }
+        Payoff::RewardFraction(name, reward, within) => {
+            // A weight belongs to the step leaving a position, even if it
+            // lands beyond the window. No step leaves the ended position.
+            assert!(
+                b.stamps.last().expect("a position") > &whole(*within),
+                "this weighted vector closes before any idle repetition"
+            );
+            let outgoing: Vec<_> = rewards(reward)
+                .into_iter()
+                .chain(std::iter::once(whole(0)))
+                .collect();
+            let reading = timed_weighted_fraction(
+                &b.trace(),
+                origin,
+                &truths(name),
+                &outgoing,
+                &whole(*within),
+                &mut meter(),
+            )
+            .expect("the concrete outgoing rewards");
+            falsifier::amount(reading)
+                .flatten()
+                .expect("positive total reward")
+        }
+        Payoff::DelayFraction(name, within) => {
+            let reading = timed_delay_fraction(
+                &b.trace(),
+                origin,
+                &truths(name),
+                &whole(*within),
+                &mut meter(),
+            )
+            .expect("the concrete stamps");
+            falsifier::amount(reading)
+                .flatten()
+                .expect("a positive duration window")
+        }
     }
 }
 
@@ -108,8 +192,8 @@ enum Expect {
     Hand,
     /// Exactly this named decline.
     Declines(&'static str),
-    /// Exactly one typed `incomplete` outcome from an unbuilt region route.
-    Incomplete,
+    /// The region construction is unfinished; a resource stop is not equivalent.
+    RegionUnavailable,
 }
 
 /// One claim of a model with its hand extrema.
@@ -192,8 +276,8 @@ impl Claim {
             Expect::Declines(named) => {
                 matches!(verdict, Verdict::Declined(found) if found == named)
             }
-            Expect::Incomplete => {
-                matches!(verdict, Verdict::Declined(found) if found.starts_with("incomplete:"))
+            Expect::RegionUnavailable => {
+                matches!(verdict, Verdict::Declined(found) if found == "incomplete:RouteUnavailableRegionMdp")
             }
         }
     }
@@ -470,24 +554,21 @@ fn workload_windows(drawn: bool) -> Row {
                 AtMost(half()),
                 zero(),
                 one(),
-            )
-            .exact_expects(Expect::Incomplete),
+            ),
             claim(
                 "Eventually",
                 Payoff::Holds("FEventually"),
                 AtLeast(half()),
                 zero(),
                 one(),
-            )
-            .exact_expects(Expect::Incomplete),
+            ),
             claim(
                 "Until",
                 Payoff::Holds("FUntil"),
                 AtLeast(half()),
                 zero(),
                 one(),
-            )
-            .exact_expects(Expect::Incomplete),
+            ),
         ],
     }
 }
@@ -758,8 +839,7 @@ fn skew_nested() -> Row {
             AtLeast(ratio(2, 5)),
             zero(),
             half(),
-        )
-        .exact_expects(Expect::Incomplete)],
+        )],
     }
 }
 
@@ -793,7 +873,7 @@ fn skew_each() -> Row {
         space,
         // A free subject read from a later position waits on the region
         // process (FSpec FR-421 "Closed and strict conditions").
-        claims: vec![claim_each().exact_expects(Expect::Incomplete)],
+        claims: vec![claim_each().exact_expects(Expect::RegionUnavailable)],
     }
 }
 
@@ -863,7 +943,7 @@ fn mean_fraction() -> Row {
             half(),
         )
         .also_sampled("MeanS")
-        .exact_expects(Expect::Incomplete),
+        .exact_expects(Expect::RegionUnavailable),
     )
 }
 
@@ -1051,7 +1131,7 @@ fn at_least_four(name: &'static str, send: u32, comparison: &str, bound: Bound) 
     // `M >= c` is not a digital elapsed form (FSpec FR-421): it waits on the
     // region process.
     for claim in &mut row.claims {
-        claim.exact_expect = Expect::Incomplete;
+        claim.exact_expect = Expect::RegionUnavailable;
     }
     row
 }
@@ -1323,7 +1403,7 @@ fn burst() -> Row {
             ratio(101, 102),
         )
         .also_sampled("BurstS")
-        .exact_expects(Expect::Incomplete)
+        .exact_expects(Expect::RegionUnavailable)
         .sampled_expects(Expect::Declines("unsupported:NotStochasticIdleTail"))],
     }
 }

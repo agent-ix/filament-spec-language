@@ -38,9 +38,9 @@ use fsl_replay::{
     node_occurrence, replay_protocol_trace, settle_protocol_check, CounterexampleKind, Execution,
     IncompleteCause, InconclusiveCause, InstanceBound, ModelCheckItem, ModelCheckLimit,
     ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult,
-    ModelTraceSubject, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits,
-    ReplayRefusal, ResultLabel, StatedInstanceBound, TemporalCounterexample, TerminalValue, Truth,
-    UndecidedCause, UndefinedLocus,
+    ModelTraceSubject, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
+    StatedInstanceBound, TemporalCounterexample, TerminalValue, Truth, UndecidedCause,
+    UndefinedLocus,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::model_request::ModelRequest;
@@ -227,14 +227,16 @@ impl World {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(),
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(),
+                &[],
                 item,
-                max_store_buffer: None,
-                max_messages: None,
+                None,
+                None,
                 max_live_instances,
-            },
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(payload.clone(), letters, max_live_instances),
         )
@@ -273,14 +275,16 @@ impl World {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
+            &fsl_analyze::model_check::protocol_certificate_request(
                 subject,
-                item: ModelCheckItem::DeadlockFreedom,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+                &[],
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| {
                 let (node, occurrence) = protocol_anchor(&self.checked, "R");
@@ -1969,14 +1973,16 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: ProtocolCertificateRequest {
-                temporal_clock_selections: &temporal_clock_selections,
-                subject: world.subject(),
-                item: ModelCheckItem::DeadlockFreedom,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            certificate: fsl_analyze::model_check::protocol_certificate_request(
+                world.subject(),
+                &temporal_clock_selections,
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             engines: Default::default(),
             replay: Box::new(|_| panic!("the run reports no counterexample")),
         };

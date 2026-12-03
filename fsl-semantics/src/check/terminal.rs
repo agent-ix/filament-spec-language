@@ -162,7 +162,6 @@ impl CheckedTerminal {
 
 /// A refusal of a `terminal when` predicate's checking: the declaration it is
 /// about and the refusal itself.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct TerminalRefusal {
     /// The declaration's index among the package's `terminal` declarations.
     pub declaration: usize,

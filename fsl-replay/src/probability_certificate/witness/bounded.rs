@@ -84,13 +84,16 @@ pub(super) fn replay(
             value: limits.max_witness_paths,
         });
     }
-    let initial = system.initial();
-    let [initial] = initial.as_slice() else {
+    let initials = system.initial();
+    if initials.is_empty() {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
-    };
-    let root = monitor
-        .start(observes(system, predicate, reference, initial, cancel)?)
-        .map_err(monitor_error)?;
+    }
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(system.meter_limits()),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
     let key_of = |state: &ModelSimState, control: Handle, monitor: &BoundedMonitor| {
         let (bytes, _) = system
             .state_key(
@@ -108,24 +111,39 @@ pub(super) fn replay(
         )
         .map_err(document_error)
     };
-    let root_key = key_of(initial, root, &monitor)?;
-    if root_key != witness.initial_key
-        || key_of(&witness.initial, root, &monitor)? != root_key
-        || initial.anchor() != witness.initial.anchor()
-        || initial.reached_by() != witness.initial.reached_by()
-    {
-        return Err(ProbabilityWitnessError::Refused);
+    // The witness identifies one start by its canonical product key and
+    // content. A refutation of one start is sufficient for FR-203's
+    // min/max aggregate across initial states.
+    let mut selected = None;
+    for (index, initial) in initials.iter().enumerate() {
+        if index > 0 {
+            visit(&mut meter, cancel)?;
+        } else {
+            poll_cancel(cancel)?;
+        }
+        if initial.anchor() != witness.initial.anchor()
+            || initial.reached_by() != witness.initial.reached_by()
+        {
+            continue;
+        }
+        let root = monitor
+            .start(observes(system, predicate, reference, initial, cancel)?)
+            .map_err(monitor_error)?;
+        let root_key = key_of(initial, root, &monitor)?;
+        if root_key == witness.initial_key
+            && key_of(&witness.initial, root, &monitor)? == root_key
+        {
+            selected = Some((initial, root, root_key));
+            break;
+        }
     }
+    let Some((initial, root, root_key)) = selected else {
+        return Err(ProbabilityWitnessError::Refused);
+    };
     let mut seen = BTreeSet::new();
     let mut visited_choices = BTreeSet::new();
     let mut transition_count = 0usize;
     let mut storage = 0u64;
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
     let mut mass = rational(0);
     // A cylinder includes its semantic choice and draw, even when several
     // disjoint draws produce exactly the same model and monitor state.

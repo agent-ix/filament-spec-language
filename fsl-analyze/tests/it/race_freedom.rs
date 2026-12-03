@@ -765,14 +765,16 @@ fn a_closure_certificate_over_a_racy_edge_is_rejected_bad_state() {
         state.automaton_state = key.clone();
     }
     let checked = check_protocol_closure(
-        &ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: relaxed.subject(&ra()),
-            item: ModelCheckItem::RaceFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        &fsl_analyze::model_check::protocol_certificate_request(
+            relaxed.subject(&ra()),
+            &[],
+            ModelCheckItem::RaceFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         &forged,
         &ModelCheckLimits::default(),
         &Cancel::new(),
@@ -1840,14 +1842,16 @@ fn protocol_run<'c>(
             max_live_instances: None,
             limits: ModelCheckLimits::default(),
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: case.temporal_clock_selections(),
-            subject: case.subject(selection),
-            item: certified,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject(selection),
+            case.temporal_clock_selections(),
+            certified,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Box::new(move |payload| {
             if race {
@@ -2234,7 +2238,7 @@ fn a_protocol_derived_item_refuses_a_run_over_other_resolved_models() {
         );
         // The run over ra, its certificate check over tso.
         let mut mixed = protocol_run(&case, &ra_selection, item, item);
-        mixed.certificate.subject = case.subject(&tso_selection);
+        mixed.certificate.subject.memory = case.subject(&tso_selection).memory;
         assert_eq!(
             derived_protocol_item(&derived, &obligation, mixed).err(),
             mismatch,

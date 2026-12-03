@@ -19,8 +19,8 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    EncodingRefusal, ExpansionStop, InitialStateRefusal, Permutation, SubjectSystem, SymmetryClass,
-    SymmetryGroup, TransitionSystem,
+    EncodingRefusal, ExpansionStop, InitialStateRefusal, OfferedReductions, Permutation,
+    SubjectSystem, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::ReductionKind;
 use fsl_replay::{ModelCheckItem, ReductionCause, SymmetryBrokenCause, SymmetryRefusal};
@@ -54,8 +54,22 @@ pub enum TableForm {
 }
 
 impl TableForm {
+    /// The original property form of this preservation-table row.
+    #[implements("FR-159-AC-2")]
+    pub(super) fn property_form(self) -> PropertyForm {
+        match self {
+            Self::ReachableInvariant | Self::DeadlockFreedom => PropertyForm::ReachableInvariant,
+            Self::BoundedMltl => PropertyForm::BoundedMltl,
+            Self::Safety { .. } => PropertyForm::Safety,
+            Self::Liveness { .. } => PropertyForm::Liveness,
+            Self::RefinementSafety => PropertyForm::Refinement { liveness: false },
+            Self::RefinementLiveness => PropertyForm::Refinement { liveness: true },
+        }
+    }
+
     /// The row of a model-check item; `None` for a clause with no property
     /// form.
+    #[implements("FR-159-AC-2")]
     pub fn of(item: &ModelCheckItem<'_>) -> Option<Self> {
         let clause = match item {
             ModelCheckItem::Clause { clause, .. } => clause,
@@ -89,6 +103,7 @@ impl TableForm {
 /// interval operator under any fairness set, and for the deadlock-freedom
 /// item, and "no" for TP-2, any formula with an interval operator, and both
 /// refinement halves.
+#[implements("FR-159-AC-2")]
 pub fn preserves(reduction: ReductionKind, form: TableForm) -> bool {
     match reduction {
         ReductionKind::Symmetry | ReductionKind::StateConstraint => match form {
@@ -116,6 +131,7 @@ pub fn preserves(reduction: ReductionKind, form: TableForm) -> bool {
 
 /// FR-159 (a): the first selected reduction, in the order symmetry,
 /// partial-order, constraint, whose row reads "no" for `form`.
+#[implements("FR-159-AC-2")]
 pub fn not_preserving(reductions: &Reductions, form: TableForm) -> Option<ReductionKind> {
     reductions
         .selected()
@@ -125,8 +141,18 @@ pub fn not_preserving(reductions: &Reductions, form: TableForm) -> Option<Reduct
 
 /// FR-159 (c): the first selected reduction, in the order symmetry,
 /// partial-order, constraint, that `system` does not offer.
+#[implements("FR-159-AC-3", "FR-162-AC-1")]
 pub fn unoffered(reductions: &Reductions, system: &impl TransitionSystem) -> Option<ReductionKind> {
-    let offered = system.offered_reductions();
+    unoffered_for(reductions, system.offered_reductions())
+}
+
+/// FR-159 (c): the first selected reduction the offered capability set does
+/// not contain, in symmetry, partial-order, constraint order.
+#[implements("FR-159-AC-3", "FR-162-AC-1")]
+pub(super) fn unoffered_for(
+    reductions: &Reductions,
+    offered: OfferedReductions,
+) -> Option<ReductionKind> {
     reductions
         .selected()
         .into_iter()

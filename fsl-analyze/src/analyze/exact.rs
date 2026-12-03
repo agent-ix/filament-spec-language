@@ -56,7 +56,9 @@ use fsl_replay::{
     TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_replay::{CertificateLocus, CertificateRule};
-use fsl_replay::{InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule};
+use fsl_replay::{
+    IncompleteCause, InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule,
+};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilityWitnessError, ProbabilityWitnessPath,
     ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
@@ -676,7 +678,7 @@ fn try_early_bounded_always_refutation(
 ) -> Option<EngineReport> {
     use crate::exact_probabilistic::{
         decide_measure_exact, produce_partial_rejecting_witness, FhObjective, FhResult,
-        MonitorVerdict, ProductKind, WitnessError, WitnessScope,
+        MonitorVerdict, PartialRejectingWitnessInput, ProductKind, WitnessError, WitnessScope,
     };
 
     let EarlyBoundedRefutation {
@@ -891,18 +893,20 @@ fn try_early_bounded_always_refutation(
                 })
             };
             produce_partial_rejecting_witness(
-                product,
-                lower_product,
-                &policy,
-                match &claim.scheduler {
-                    ProbScheduler::Every => WitnessScope::EveryScheduler,
-                    ProbScheduler::Workload(_) => WitnessScope::Workload,
+                PartialRejectingWitnessInput {
+                    product,
+                    policy_product: lower_product,
+                    policy: &policy,
+                    scope: match &claim.scheduler {
+                        ProbScheduler::Every => WitnessScope::EveryScheduler,
+                        ProbScheduler::Workload(_) => WitnessScope::Workload,
+                    },
+                    initial: *initial,
+                    rejecting: &rejecting,
+                    stopped: &stopped,
+                    past: &past,
+                    limits,
                 },
-                *initial,
-                &rejecting,
-                &stopped,
-                &past,
-                limits,
                 &mut control,
             )
         };
@@ -1815,6 +1819,7 @@ fn run_timed(
 /// admitted model, the root's timed state, and its instance binding; this
 /// helper does not re-admit the source or choose activation mass.
 #[implements("FR-204-AC-57")]
+#[implements("FR-204-AC-59")]
 #[allow(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
@@ -1830,9 +1835,13 @@ pub(super) fn on_each_window_document(
     start: fsl_eval::simulation::model::TimedState,
     binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
 ) -> Result<(Vec<u8>, ProbabilityProductKey, Rational), ProbabilityDocumentError> {
+    let build_failure = |refusal: ProductRefusal| match refusal {
+        ProductRefusal::Document(error) => *error,
+        _ => ProbabilityDocumentError::Unsupported,
+    };
     let unit = timed.source().unit_node.clone();
     let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        .map_err(build_failure)?;
     let built = crate::exact_probabilistic::build_digital_from_timed_roots(
         system,
         timed,
@@ -1845,7 +1854,7 @@ pub(super) fn on_each_window_document(
             binding,
         },
     )
-    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    .map_err(build_failure)?;
     let ProbBuild::Built(product) = built else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
@@ -2335,6 +2344,35 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
     Some(included)
 }
 
+fn same_mean_time_choice(
+    left: &crate::exact_probabilistic::ProductAction,
+    right: &crate::exact_probabilistic::ProductAction,
+) -> bool {
+    use crate::exact_probabilistic::ProductAction;
+    match (left, right) {
+        (ProductAction::Reset, ProductAction::Reset) => true,
+        (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
+        (ProductAction::PostState(_), ProductAction::PostState(_))
+        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        | (ProductAction::UnitDelay, ProductAction::UnitDelay)
+        | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
+        | (ProductAction::IdleDelay, ProductAction::IdleDelay)
+        | (ProductAction::IdleObserve, ProductAction::IdleObserve) => true,
+        (
+            ProductAction::WorkloadResolve {
+                identity: left_identity,
+                delay: left_delay,
+            },
+            ProductAction::WorkloadResolve {
+                identity: right_identity,
+                delay: right_delay,
+            },
+        ) => left_identity == right_identity && left_delay == right_delay,
+        (ProductAction::FreeDelays(left), ProductAction::FreeDelays(right)) => left == right,
+        _ => false,
+    }
+}
+
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
@@ -2814,7 +2852,7 @@ fn run_timed_mean(
     "FR-877-AC-6",
     "FR-940-AC-39"
 )]
-#[implements("FR-204-AC-45")]
+#[implements("FR-204-AC-45", "FR-204-AC-60")]
 fn region_not_built(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
@@ -2847,6 +2885,32 @@ fn region_not_built(
     };
     let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
         None => return Ok(None),
+        Some(TimedRoute::Product { region: true })
+            if (matches!(
+                &request.claim.form,
+                ProbForm::Reach {
+                    target: ReachTarget::Eventually(_),
+                    ..
+                }
+            ) || matches!(
+                &request.claim.form,
+                ProbForm::Probability {
+                    event: Event::Formula { formula, timed_horizon: None, .. },
+                    ..
+                } if is_unbounded_eventually_formula(formula)
+            )) && !crate::exact_probabilistic::every_delay_given(&system, request.claim)
+                && !crate::exact_probabilistic::every_delay_free(&system, request.claim) =>
+        {
+            // The bounded mixed construction does not build this unbounded
+            // objective. It must not enter the untimed candidate builder.
+            if let Some(cause) = cancel.tripped() {
+                ExactProbBuildIssue::Cancelled(cause)
+            } else {
+                ExactProbBuildIssue::RegionNotBuilt(
+                    fsl_eval::simulation::model::RegionCause::MixedDelays,
+                )
+            }
+        }
         Some(TimedRoute::Product { region }) => return Ok(Some(region)),
         Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
         Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
@@ -2922,6 +2986,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 )]
 #[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+#[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn run(
     mut request: ProductRequest<'_>,
@@ -4328,11 +4393,12 @@ fn run(
                 cancel,
                 Some(&work),
             )?,
-            None => proof_document::probability_proof_document(
+            None => proof_document::probability_proof_document_with_infinite_values(
                 &system,
                 claim,
                 &item,
                 &certificate,
+                &positive_infinity_values,
                 document_limits,
                 cancel,
                 Some(&work),
@@ -5199,17 +5265,30 @@ fn bounded_monitor_key(
     Ok(key)
 }
 
+#[implements("FR-204-AC-59")]
 fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineReport {
     match settle_product_refusal(refusal, subject) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
         Err(ProductRefusal::ReferenceOutput(cause)) => {
             EngineReport::Refused(Refusal::ReferenceOutput(cause))
         }
+        Err(ProductRefusal::Document(error)) => match *error {
+            ProbabilityDocumentError::Limit {
+                limit,
+                bound,
+                actual,
+            } => EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
+                limit: limit.model_limit(),
+                value: bound,
+                required: Some(actual.into()),
+            })),
+            other => document_failure(other, subject),
+        },
         Err(ProductRefusal::Admission(failure)) => EngineReport::Refused(admission(&failure)),
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => not_yet(),
+        Err(ProductRefusal::NotStochastic { .. }) => not_yet(),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }
@@ -6430,6 +6509,7 @@ fn canonical_action(
     let unscheduled = schedule_failure;
     use crate::exact_probabilistic::ProductAction as AnalyzerAction;
     Ok(match choice {
+        AnalyzerAction::Reset => fsl_replay::ProductAction::Reset,
         AnalyzerAction::Identity(identity) => fsl_replay::ProductAction::Identity(
             fsl_replay::Schedule::of(system, identity).map_err(unscheduled)?,
         ),
@@ -6441,7 +6521,6 @@ fn canonical_action(
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             fsl_replay::ProductAction::PostState(key_of(target)?)
         }
-        AnalyzerAction::Reset => fsl_replay::ProductAction::Reset,
         AnalyzerAction::TerminalStutter => fsl_replay::ProductAction::TerminalStutter,
         AnalyzerAction::UnitDelay => fsl_replay::ProductAction::UnitDelay,
         AnalyzerAction::EnterIdleDelay => fsl_replay::ProductAction::EnterIdleDelay,
@@ -6592,6 +6671,8 @@ fn replay_timed_refutation(
     "FR-204-AC-5"
 )]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
+#[implements("FR-202-AC-2", "FR-204-AC-38")]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6628,7 +6709,7 @@ fn replay_timed_paths(
         Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let region = region_walk::is_region_key(&initial_key);
-    let mut paths = Vec::with_capacity(produced.paths.len());
+    let mut paths: Vec<ProbabilityWitnessPath> = Vec::with_capacity(produced.paths.len());
     // The search for the operations of a tied instant is charged to the item's
     // work and polls its cancellation.
     let mut search_meter = work.meter().with_cancel(cancel.clone());
@@ -6648,7 +6729,7 @@ fn replay_timed_paths(
         let mut previous_key = initial_key.clone();
         let mut state = initial_model.clone();
         let mut walk = if region {
-            match initial_walk(system, claim, &initial_key) {
+            match initial_walk(system, claim, &initial_key, &initial_model) {
                 Some(walk) => Some(walk),
                 None => return not_yet(),
             }
@@ -6660,6 +6741,11 @@ fn replay_timed_paths(
         for mut step in path.steps {
             // Read before the realiser replaces the product's stated delay.
             let runs = step_runs(product, from, &step);
+            let realised_action = product
+                .outgoing(from)
+                .get(step.edge)
+                .map(|edge| &edge.choice)
+                .unwrap_or(&step.action);
             from = step.to;
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
@@ -6676,7 +6762,14 @@ fn replay_timed_paths(
             // A region delay edge has no fixed delay: the realiser gives it the
             // exact delay that puts the threaded valuation in the target region.
             if let Some(walk) = walk.as_ref() {
-                match walk.elapsed_of(system, claim, &step.action, &post_key, &step.elapsed) {
+                match walk.elapsed_of(
+                    system,
+                    claim,
+                    (&state, cancel),
+                    realised_action,
+                    &post_key,
+                    &step.elapsed,
+                ) {
                     Some(elapsed) => step.elapsed = elapsed,
                     None => return not_yet(),
                 }
@@ -6807,6 +6900,38 @@ fn replay_timed_paths(
             });
             state = resume;
             previous_key = next_key;
+        }
+        // Different given delays can reach the same saturated terminal key.
+        // Extraction has already counted their full kernel mass; replay prices
+        // that kernel independently and needs one concrete run per key walk.
+        // Workload orders can remain distinct runs with the same keys.
+        if !matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+            let mut duplicate = false;
+            for previous in &paths {
+                if let Err(failure) = charge(0) {
+                    return timed_step_failure(failure, cancel, subject);
+                }
+                if previous.steps.len() != steps.len() {
+                    continue;
+                }
+                let mut same = true;
+                for (left, right) in previous.steps.iter().zip(&steps) {
+                    if let Err(failure) = charge(0) {
+                        return timed_step_failure(failure, cancel, subject);
+                    }
+                    if left.post_key != right.post_key {
+                        same = false;
+                        break;
+                    }
+                }
+                if same {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if duplicate {
+                continue;
+            }
         }
         paths.push(ProbabilityWitnessPath { steps });
     }
@@ -7146,6 +7271,59 @@ mod threshold_tests {
     use super::*;
     use fsl_replay::{ProbabilityCertificateRejection, TerminalValue};
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-59")]
+    #[test]
+    fn delay_key_document_failures_preserve_original_denial_cancel_and_allocator() {
+        let meter = fsl_replay::AccountingLimits::default().0;
+        let subject = SubjectLimits {
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: &meter,
+        };
+        let denied = build_refusal(
+            ProductRefusal::Document(Box::new(ProbabilityDocumentError::Limit {
+                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                bound: 37,
+                actual: 41,
+            })),
+            subject,
+        );
+        assert!(matches!(
+            denied,
+            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: 37,
+                required: Some(ref required),
+            })) if required == &filament_exact::Integer::from(41_u64)
+        ));
+        let cancelled = build_refusal(
+            ProductRefusal::Document(Box::new(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Deadline,
+            ))),
+            subject,
+        );
+        let EngineReport::Exact(cancelled) = cancelled else {
+            panic!("a settled cancel");
+        };
+        let ExactReport::Settled(cancelled) = *cancelled else {
+            panic!("a settled cancel");
+        };
+        assert_eq!(
+            cancelled.value(),
+            &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Deadline,
+            })
+        );
+        let allocation = build_refusal(
+            ProductRefusal::Document(Box::new(ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested: 19 },
+            ))),
+            subject,
+        );
+        assert!(
+            matches!(allocation, EngineReport::Exact(report) if matches!(*report, ExactReport::ResourceExhausted))
+        );
+    }
 
     /// New timed metadata members retain their native malformed-member locus
     /// through engine settlement, with no exact value or refutation token.

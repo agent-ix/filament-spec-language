@@ -18,6 +18,8 @@ use fsl_foundation::Setting;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
+mod native_operations;
+
 /// FR-113: why a protocol's `ProtocolClause` checker refused one scoped
 /// anchor, or a name it declares. Each variant's `span` is the refusal's
 /// own site: the anchor's whole reference for a resolution refusal, or the
@@ -25,7 +27,6 @@ use ix_trace_rs::implements;
 /// §12.2 Check row). `region::DeclarationRegions::refusal_region` reads
 /// this span directly rather than through a `Location`'s path: a protocol
 /// has no expression tree for a path to walk.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ProtocolAnchorCause {
     /// FR-218 observe-only boundaries: this action changes shared state,
     /// queues, or compensation registrations behind an observe-only mark.
@@ -1456,7 +1457,6 @@ impl UnwrittenTimedMember {
 /// clause. Each variant carries its own span, which
 /// `region::DeclarationRegions::refusal_region` reads directly: a clause has
 /// no expression tree for a `Location` path to walk.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum TemporalCause {
     /// Several temporal faults retained in source order (FR-194-AC-8).
     Multiple {
@@ -2585,7 +2585,6 @@ impl TemporalCause {
 /// cause carries the span it is located at, read directly, since a claim's
 /// predicates are not the expression tree of a declaration a `Location`
 /// path resolves in.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum StateGraphCause {
     /// FR-165-AC-7: the claim's `using` alias selects an identity outside
     /// the state-bearing header layers (a temporal clause profile, the
@@ -3156,7 +3155,6 @@ impl std::hash::Hash for PlanParameterOrigin {
 }
 
 /// The typed cause of a checking refusal.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum CheckCause {
     /// The owner's declared-type traversal could not allocate its native request.
     TypeCheckAllocation(filament_semantic_value::declaration::StorageRequest),
@@ -4157,6 +4155,17 @@ impl Hollow for TemporalCause {
         while let Some(mut member) = pending.pop() {
             take(&mut member, &mut pending);
         }
+    }
+}
+
+impl Drop for TemporalCause {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        self.hollow(&mut pending);
+        fsl_foundation::walk::drop_owned(pending, |mut cause, pending| {
+            cause.hollow_edges(pending);
+        });
     }
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg(verus_keep_ghost)]
 //! Mathematical Euclid-step preservation lemma for the real GCD helper.
 
 use vstd::arithmetic::div_mod::{

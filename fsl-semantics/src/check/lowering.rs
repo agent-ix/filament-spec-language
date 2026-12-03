@@ -2634,6 +2634,18 @@ impl<'a> Lowering<'a> {
         parts: Vec<(use_capture::FormulaPart, Option<usize>)>,
         location: &Location,
     ) -> Result<usize, SemanticCheckRefusal> {
+        self.captured_edge_with_walk(record, children, parts, true, location)
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn captured_edge_with_walk(
+        &mut self,
+        record: Option<usize>,
+        children: Vec<usize>,
+        parts: Vec<(use_capture::FormulaPart, Option<usize>)>,
+        follow_children: bool,
+        location: &Location,
+    ) -> Result<usize, SemanticCheckRefusal> {
         self.charge(
             u64::try_from(children.len().saturating_add(parts.len()).saturating_add(1))
                 .unwrap_or(u64::MAX),
@@ -2644,6 +2656,7 @@ impl<'a> Lowering<'a> {
             record,
             children,
             parts,
+            follow_children,
         });
         Ok(at)
     }
@@ -5013,7 +5026,17 @@ impl<'a> Lowering<'a> {
         children: Vec<usize>,
     ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
         let term = self.value_node(node, form, semantic_type, body)?;
-        let edge = self.captured_edge(None, children, Vec::new(), node.location())?;
+        let follow_children = matches!(
+            form,
+            "record_value" | "tuple_value" | "option_value" | "map_value"
+        );
+        let edge = self.captured_edge_with_walk(
+            None,
+            children,
+            Vec::new(),
+            follow_children,
+            node.location(),
+        )?;
         Ok(CapturedLeaf {
             term,
             edge: Some(edge),

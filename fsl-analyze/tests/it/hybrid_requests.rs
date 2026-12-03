@@ -463,6 +463,8 @@ fn hybrid_replay_request_for(
             .expect("the claim name is qualified"),
         ),
         source: fsl_replay::ReplaySource::Hybrid(Box::new(counterexample)),
+        invocation: None,
+        source_invocation: None,
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "hybrid-fixture".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),

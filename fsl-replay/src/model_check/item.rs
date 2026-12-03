@@ -28,6 +28,7 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::NotSimulated;
 use fsl_semantics::check::{Activation, CheckedStateClause, CheckedTemporalClause, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use crate::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 
@@ -64,6 +65,90 @@ pub enum ModelCheckItem<'a> {
         /// The checked repeat node.
         repeat: ProtocolNodeId,
     },
+}
+
+/// The item a check entry checks (FR-338 Inputs, FR-1051 "No producer
+/// objects"): [`ModelCheckItem`] without letters or names. A clause or an
+/// invariant is named by its claim occurrence alone; the checker reads the
+/// clause, builds its letters and reads the invariant's name from the
+/// checked package with its own code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[implements("FR-1051-AC-4")]
+pub enum CheckItemData<C, N, O> {
+    /// An authored temporal clause, by its `claim` occurrence.
+    Clause {
+        /// The clause node's `claim` occurrence.
+        claim: C,
+    },
+    /// FR-124's derived deadlock-freedom item.
+    DeadlockFreedom,
+    /// FR-224's derived race-freedom item.
+    RaceFreedom,
+    /// FR-951's invariant item, by the invariant's node and `claim`
+    /// occurrence.
+    Invariant {
+        /// The `invariant` state clause's `state_clause` node.
+        node: N,
+        /// The declaration's `claim` occurrence of the node.
+        claim: O,
+    },
+    /// FR-730's invariant obligation for one checked protocol repeat.
+    LoopInvariant {
+        /// The checked repeat node.
+        repeat: ProtocolNodeId,
+    },
+    /// FR-730's termination obligation for one checked protocol repeat.
+    LoopTermination {
+        /// The checked repeat node.
+        repeat: ProtocolNodeId,
+    },
+}
+
+/// A model certificate request's borrowed item identity.
+pub type CheckItem<'a> = CheckItemData<
+    &'a filament_semantic_value::provenance::OccurrenceKey,
+    &'a filament_exact::NodeKey,
+    &'a filament_exact::Origin,
+>;
+
+/// A protocol certificate request's owned item identity.
+pub type OwnedCheckItem = CheckItemData<
+    filament_semantic_value::provenance::OccurrenceKey,
+    filament_exact::NodeKey,
+    filament_exact::Origin,
+>;
+
+impl CheckItem<'_> {
+    /// Retain the same identity without borrowing its caller's claim storage.
+    pub fn into_owned(self) -> OwnedCheckItem {
+        match self {
+            Self::Clause { claim } => OwnedCheckItem::Clause {
+                claim: claim.clone(),
+            },
+            Self::Invariant { node, claim } => OwnedCheckItem::Invariant {
+                node: node.clone(),
+                claim: claim.clone(),
+            },
+            Self::DeadlockFreedom => OwnedCheckItem::DeadlockFreedom,
+            Self::RaceFreedom => OwnedCheckItem::RaceFreedom,
+            Self::LoopInvariant { repeat } => OwnedCheckItem::LoopInvariant { repeat },
+            Self::LoopTermination { repeat } => OwnedCheckItem::LoopTermination { repeat },
+        }
+    }
+}
+
+impl OwnedCheckItem {
+    /// Borrow the identity's stored members.
+    pub fn as_ref(&self) -> CheckItem<'_> {
+        match self {
+            Self::Clause { claim } => CheckItem::Clause { claim },
+            Self::Invariant { node, claim } => CheckItem::Invariant { node, claim },
+            Self::DeadlockFreedom => CheckItem::DeadlockFreedom,
+            Self::RaceFreedom => CheckItem::RaceFreedom,
+            Self::LoopInvariant { repeat } => CheckItem::LoopInvariant { repeat: *repeat },
+            Self::LoopTermination { repeat } => CheckItem::LoopTermination { repeat: *repeat },
+        }
+    }
 }
 
 /// The `invariant` state clause an invariant item decides (FR-951): its

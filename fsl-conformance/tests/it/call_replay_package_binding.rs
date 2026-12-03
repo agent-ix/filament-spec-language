@@ -3,9 +3,9 @@
 
 use fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, Cancel,
-    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer, NodeKey,
-    ObjectEnvironment, PluginReplayRefusal, ProofBound, ScalarLimits, SourceIdentity,
-    TerminalValue, Value, WitnessValue,
+    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
+    InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayRefusal, ProofBound,
+    ScalarLimits, SourceIdentity, TerminalValue, Value, WitnessValue,
 };
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
@@ -61,11 +61,22 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         &BTreeMap::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
+        invocation_ref("source"),
+        invocation_ref("product"),
         &call(),
         &ObjectEnvironment::default(),
         &Cancel::new(),
     )
     .expect("fixture call compiles and runs")
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }
 
 fn bound_and_assignment() -> (Vec<ProofBound>, Vec<CanonicalAssignment>) {

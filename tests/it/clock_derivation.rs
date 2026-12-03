@@ -650,7 +650,10 @@ fn a_repeated_quantifier_variable_is_refused_at_the_hyperproperty_shape() {
             fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap()
         {
             evidence
-                .insert_domain_package_document(identity.as_str(), document)
+                .insert_domain_package_document(
+                    identity.as_str(),
+                    document.as_ref().clone().into_boxed_slice(),
+                )
                 .expect("a fresh evidence key");
         }
         CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence)

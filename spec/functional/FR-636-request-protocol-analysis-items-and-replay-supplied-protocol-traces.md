@@ -7,6 +7,8 @@ relationships:
     type: implements
   - target: ix://agent-ix/filament-spec-language/FR-620
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-331
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-205
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-209
@@ -97,6 +99,15 @@ be accepted while changing nothing.
 - `temporal.max_history`: required for `realizability` and refused on
   `local-projection`; the length of a role's local history (FR-571), a JSON
   integer from 1 to 2^53 - 1.
+- `options.role_knowledge` and `options.environment`: required for
+  `realizability`. Each value is a JSON **string** containing exactly one
+  JSON value, either `null` or an array of distinct strings. JSON whitespace
+  around that encoded value is admitted. Thus `"null"` states an unstated
+  premise and `"[]"` declares an empty set. An outer JSON `null` or array is
+  not a string option. These are kind-specific options in
+  [FSpec FR-331](ix://agent-ix/filament-specification/FR-331)'s string map,
+  as `options.role` selects a projection role; neither introduces an item
+  member. V1 admits no nonempty premise set ([FR-571](./FR-571-decide-whether-local-strategies-realize-a-global-protocol.md)).
 - `temporal.limits`: FR-625's limits plus `max_live_instances`,
   `max_messages` (FR-225: the live messages per RA location after garbage
   collection, and each channel's occupancy, counted per channel) and
@@ -125,6 +136,62 @@ be accepted while changing nothing.
 
 - **Budgets.** A run that reaches a limit settles `incomplete` naming it
   (FR-572 keys the result).
+- **Realizability premise presence.** When both premise options have valid
+  encodings, the native adapter SHALL preserve each option's presence:
+  decoded `null` becomes the present optional-valued member `Some(None)`;
+  decoded `[]` becomes `Some(Some(empty set))`. In the result key these are
+  respectively `None` and `Some(empty set)` under
+  [FR-572](./FR-572-key-protocol-analysis-results-structurally.md).
+  For an otherwise supported item, an unstated premise settles
+  `inconclusive` with the typed `premise-not-stated` cause identifying
+  `role_knowledge` or `environment`, as FR-571 and FR-573 require; it is neither a missing
+  member nor an empty set. If both are unstated, `role_knowledge` is named
+  first. Declared-empty premises permit analysis under FR-571; they do not
+  by themselves guarantee a verdict.
+- **Realizability premise refusals.** When a required option is omitted,
+  the item SHALL settle `invalid-request` with
+  `invalid_runtime_input`/`missing-member`. When a string option contains
+  malformed JSON, trailing non-whitespace, a value other than `null` or an
+  array of strings, or a repeated string, the item SHALL
+  settle `invalid-request` with `invalid_runtime_input`/`invalid-value`.
+  The refusal names `options.role_knowledge` or `options.environment` and
+  the request locus `/items/N/options/role_knowledge` or
+  `/items/N/options/environment`, with `N` the zero-based item
+  index. When both options are invalid, `role_knowledge` is checked first.
+  These refusals run no analysis for that item, retain other items'
+  settlements and exit 20. A non-string outer option value instead refuses
+  the whole request with FR-620's `invalid-request`, exit 20, naming the
+  same locus before any item runs. A premise option supplied on a
+  `local-projection` item settles `invalid-request` with
+  `invalid_runtime_input`/`unknown-member` naming that option and locus.
+  A well-formed nonempty string set instead retains FR-571's semantic
+  refusal and FR-573's settlement: `declined` with cause `invalid-input`,
+  diagnostic `invalid_runtime_input`/`invalid-value`, naming the option and
+  its locus, no analysis result and exit 20. No string fact acquires new semantics.
+- **Refusal observations.** The item-level `invalid-request` settlements
+  above use FR-621's disposition record: category `refusal`,
+  `record.diagnostic.code` `invalid_runtime_input`,
+  `record.diagnostic.cause` the stated cause, and
+  `record.diagnostic.detail.member` the dotted option name. They carry no
+  `record.result` or `record.cause`. The request locus is relative to the
+  `request` object: the item index and dotted member identify the pointer
+  given above; no new record pointer member is introduced. A semantic
+  nonempty-set refusal instead carries `record.result` `declined` and
+  `record.cause.kind` `invalid-input`, with code `invalid_runtime_input`
+  and the diagnostic cause `invalid-value`. Whole-request refusals use
+  FR-624's empty `items` document and document diagnostic code
+  `invalid-request`, identifying the affected request member. The
+  inconclusive protocol wire cause remains the bare
+  `{"type":"premise-not-stated"}` of FR-573 and FSpec FR-331; its typed
+  cause identifies the unstated member, and its structural key preserves
+  that member's `None` value. No member payload is added to the wire cause.
+- **Composition premise ownership.** A realizability item SHALL carry
+  neither a `premises` member nor an `assumptions` member. FSpec FR-331
+  reserves those members for composition arrays, so either member on a
+  realizability item refuses the whole request `invalid-request`, exit 20,
+  naming `/items/N/premises` or `/items/N/assumptions`
+  before any item runs. Composition premise arrays and their assumption
+  bindings retain FSpec FR-331's form and meaning.
 - **Cancellation** is FR-625's.
 - **Profile and bounds.** A `local-projection` or `realizability` item
   SHALL be analysed only when every member it requires above is present and
@@ -164,8 +231,129 @@ then a choice by `Seller` between `Ship` and `Cancel`.
 | FR-636-AC-5 | Over the order fixture, a `realizability` item with `temporal.profile` `bounded-static`, `temporal.max_depth` 16 and `temporal.max_history` 16, and a `local-projection` item onto `Seller` with the same profile and `max_depth` and no `max_history`, each settle `proved`; the same items with profile `bounded` settle `proved`; the request exits 0. | Test (TC-2988) |
 | FR-636-AC-6 | Over the order fixture, a `realizability` item lacking `temporal.max_history`, one lacking `temporal.profile`, one lacking `temporal.max_depth`, and a `local-projection` item lacking `temporal.profile` each settle `invalid-request` with `invalid_runtime_input`/`missing-member` naming that member, with no verdict and no derived default; a complete `realizability` item in the same request still settles `proved`, and the request exits 20. | Test (TC-2988) |
 | FR-636-AC-7 | Over the order fixture, a `realizability` item with `temporal.profile` `static`, one with `temporal.max_history` 0 and one with `temporal.max_depth` 0 each settle `invalid-request` with `invalid_runtime_input`/`invalid-value` naming that member, and a `local-projection` item carrying `temporal.max_history` 16 settles `invalid-request` with `invalid_runtime_input`/`unknown-member` naming it; the request exits 20. | Test (TC-2988) |
+| FR-636-AC-8 | The admitted request below preserves the two `"[]"` options as present empty sets and settles item 0 `proved`. Items 1 and 2 preserve their `"null"` options as present unstated premises, settle `inconclusive` with typed `premise-not-stated` causes identifying `role_knowledge` and `environment` respectively, and carry keys unequal to item 0's key. Their wire causes are bare `{"type":"premise-not-stated"}`. The request exits 22. | Test |
+| FR-636-AC-9 | The adverse request below settles its invalid items `invalid-request`, runs no analysis for those items and exits 20. An omitted option names `missing-member`; malformed encoded JSON, encoded booleans, numbers, objects, strings, arrays with non-string elements, duplicate strings and trailing non-whitespace name `invalid-value`. A well-formed nonempty string set instead settles `declined`/`invalid-input` with `invalid_runtime_input`/`invalid-value` and no result, as FR-571 and FR-573 require. Each diagnostic names the affected option and its item locus; replacing one option leaves the other option's presence unchanged. A valid item still runs. | Test |
+| FR-636-AC-10 | Supplying an outer JSON null, array, boolean, number or object for either premise option refuses the whole request `invalid-request`, exit 20, at that option's locus before any item runs. Supplying either option on a local-projection item settles that item `invalid-request`/`unknown-member`. | Test |
+| FR-636-AC-11 | The admitted request's items use only FSpec FR-331's existing members and string-valued `options`. A realizability item with an item-level `premises` object, array or null, or any `assumptions` member, refuses the whole request at that member before any item runs. An otherwise valid composition item retains its array-valued `premises` and `assumptions` and round-trips without conversion to either realizability option. | Test |
+
+### FR-636-AC-8
+
+These are normative input examples and expected observations, not captured
+execution output. Save the following unit as `flow.native` at the repository
+root. The domain package and snapshot references below select existing files;
+the snapshot holds Counter `counter` at value 0. Both protocol roles bind to
+that domain package. The assessed root uses a structural node key and effective
+type identity, not a display name or a caller-selected protocol definition key.
+
+```fsl
+language "ix:native" edition "1-draft";
+profile P = "filament.protocol.finite-global/v1";
+model M = "test/counter";
+record Ack { ok: Boolean; }
+protocol Flow using P over (view: M::Counter) on origin {
+  role Buyer on M::Counter;
+  role Seller on M::Counter;
+  channel Order from Buyer to Seller carries Ack
+    ordering unordered delivery exactly-once-premise capacity 4 overflow reject;
+  run sequence Main {
+    send Placed via Order as (placed: Ack) { true };
+    receive Got via Order of Placed as (got: Ack) { true };
+  }
+  finish Done as (done: Boolean) { true };
+}
+```
+
+Save this complete request beside `flow.native`. The outer strings `"null"`
+and `"[]"` are decoded only as the two premise options specify above.
+Item 0's closed, finite send/receive protocol is realizable under empty
+premises. Items 1 and 2 have no verdict because one premise is unstated.
+
+```json
+{
+  "format": "native-analyze/1",
+  "request": {
+    "program": {"source": {"file": "flow.native", "authority": "example", "identity": "flow", "document": "Flow", "formal_revision": 1}},
+    "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json", "authority": "example", "identity": "counter-model", "document": "Counter", "formal_revision": 1}}],
+    "documents": [{"file": "examples/protocol-recommendation/start.json"}],
+    "subject": {
+      "initial_states": [{"authority": "example", "identity": "recommendation-start"}],
+      "universes": [{"authority": "example", "identity": "recommendation-start"}],
+      "protocol": {"protocol": "Flow", "over": {"reference": {"population": "ix://test/counter/counters", "key": "counter"}}, "roles": {"Buyer": {"type": "model-binding", "selection": "test/counter"}, "Seller": {"type": "model-binding", "selection": "test/counter"}}}
+    },
+    "items": [
+      {
+        "claim": "Flow", "kind": "realizability",
+        "assessed_root": {"observation": {"authority": "example", "identity": "recommendation-start"}, "subject": {"tag": "object", "universe": "{\"package\":\"test/counter\",\"path\":[\"Counter\"],\"ordinal\":0}", "type": "[{\"package\":\"test/counter\",\"node\":\"ix://test/counter/Counter\"}]", "object_identity": "counter"}},
+        "options": {"role_knowledge": "[]", "environment": "[]"},
+        "temporal": {"profile": "bounded", "max_depth": 16, "max_history": 16}
+      },
+      {
+        "claim": "Flow", "kind": "realizability",
+        "assessed_root": {"observation": {"authority": "example", "identity": "recommendation-start"}, "subject": {"tag": "object", "universe": "{\"package\":\"test/counter\",\"path\":[\"Counter\"],\"ordinal\":0}", "type": "[{\"package\":\"test/counter\",\"node\":\"ix://test/counter/Counter\"}]", "object_identity": "counter"}},
+        "options": {"role_knowledge": "null", "environment": "[]"},
+        "temporal": {"profile": "bounded", "max_depth": 16, "max_history": 16}
+      },
+      {
+        "claim": "Flow", "kind": "realizability",
+        "assessed_root": {"observation": {"authority": "example", "identity": "recommendation-start"}, "subject": {"tag": "object", "universe": "{\"package\":\"test/counter\",\"path\":[\"Counter\"],\"ordinal\":0}", "type": "[{\"package\":\"test/counter\",\"node\":\"ix://test/counter/Counter\"}]", "object_identity": "counter"}},
+        "options": {"role_knowledge": "[]", "environment": "null"},
+        "temporal": {"profile": "bounded", "max_depth": 16, "max_history": 16}
+      }
+    ]
+  }
+}
+```
+
+### FR-636-AC-9
+
+This complete adverse request uses the same `flow.native` and existing domain
+and snapshot files. Item 0 omits `role_knowledge`: it settles
+`invalid-request`, `invalid_runtime_input`/`missing-member`, at
+`/items/0/options/role_knowledge`. Item 1 supplies malformed encoded
+JSON: it settles `invalid-request`, `invalid_runtime_input`/`invalid-value`,
+at `/items/1/options/environment`. Item 2 still settles `proved`.
+The request exits 20. These expected observations derive from premise
+presence and encoding independently of the analyzer's output.
+
+```json
+{
+  "format": "native-analyze/1",
+  "request": {
+    "program": {"source": {"file": "flow.native", "authority": "example", "identity": "flow", "document": "Flow", "formal_revision": 1}},
+    "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json", "authority": "example", "identity": "counter-model", "document": "Counter", "formal_revision": 1}}],
+    "documents": [{"file": "examples/protocol-recommendation/start.json"}],
+    "subject": {
+      "initial_states": [{"authority": "example", "identity": "recommendation-start"}],
+      "universes": [{"authority": "example", "identity": "recommendation-start"}],
+      "protocol": {"protocol": "Flow", "over": {"reference": {"population": "ix://test/counter/counters", "key": "counter"}}, "roles": {"Buyer": {"type": "model-binding", "selection": "test/counter"}, "Seller": {"type": "model-binding", "selection": "test/counter"}}}
+    },
+    "items": [
+      {
+        "claim": "Flow", "kind": "realizability",
+        "assessed_root": {"observation": {"authority": "example", "identity": "recommendation-start"}, "subject": {"tag": "object", "universe": "{\"package\":\"test/counter\",\"path\":[\"Counter\"],\"ordinal\":0}", "type": "[{\"package\":\"test/counter\",\"node\":\"ix://test/counter/Counter\"}]", "object_identity": "counter"}},
+        "options": {"environment": "[]"},
+        "temporal": {"profile": "bounded", "max_depth": 16, "max_history": 16}
+      },
+      {
+        "claim": "Flow", "kind": "realizability",
+        "assessed_root": {"observation": {"authority": "example", "identity": "recommendation-start"}, "subject": {"tag": "object", "universe": "{\"package\":\"test/counter\",\"path\":[\"Counter\"],\"ordinal\":0}", "type": "[{\"package\":\"test/counter\",\"node\":\"ix://test/counter/Counter\"}]", "object_identity": "counter"}},
+        "options": {"role_knowledge": "[]", "environment": "["},
+        "temporal": {"profile": "bounded", "max_depth": 16, "max_history": 16}
+      },
+      {
+        "claim": "Flow", "kind": "realizability",
+        "assessed_root": {"observation": {"authority": "example", "identity": "recommendation-start"}, "subject": {"tag": "object", "universe": "{\"package\":\"test/counter\",\"path\":[\"Counter\"],\"ordinal\":0}", "type": "[{\"package\":\"test/counter\",\"node\":\"ix://test/counter/Counter\"}]", "object_identity": "counter"}},
+        "options": {"role_knowledge": "[]", "environment": "[]"},
+        "temporal": {"profile": "bounded", "max_depth": 16, "max_history": 16}
+      }
+    ]
+  }
+}
+```
 
 ## Dependencies
 
 - FR-205 to FR-217 and FR-570 to FR-574 own the protocol system, its
   analysis, replay and result keys.
+- [FSpec FR-331](ix://agent-ix/filament-specification/FR-331) owns the
+  shared string-valued options and composition premise arrays.

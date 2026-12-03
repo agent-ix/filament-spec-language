@@ -486,6 +486,10 @@ pub enum RunRefusal {
         /// The snapshot relationship JSON Pointer.
         member: String,
     },
+    /// A bytes-only package projection needs an identity or equality witness
+    /// that the selected package did not supply.
+    #[error("the package cannot project this call: {}", .0.reason().name())]
+    PackageProjection(fsl_package::UnsupportedView),
     /// The caller's [`Cancel`] stopped the run at one of its stages or at
     /// S6a (ADR-029 LC-3): category incomplete, exit 22, no call outcome.
     #[error("the run was cancelled: {0:?}")]
@@ -574,6 +578,7 @@ impl RunRefusal {
             | Self::ObjectEnvironment(_)
             | Self::Unsupported(_)
             | Self::PrepareLimit(_)
+            | Self::PackageProjection(_)
             | Self::SourceNotSupplied { .. }
             | Self::Fault(_) => "call",
             Self::RelationshipRequest { .. } => "request",
@@ -617,6 +622,7 @@ impl RunRefusal {
             | Self::PrepareLimit(_)
             | Self::SourceNotSupplied { .. }
             | Self::RelationshipRequest { .. }
+            | Self::PackageProjection(_)
             | Self::Fault(_) => None,
         }
     }
@@ -666,6 +672,7 @@ impl RunRefusal {
             Self::Supplied(stop) => fsl_eval::value::supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
             Self::Unsupported(_) => Code::UnimplementedCapability,
+            Self::PackageProjection(_) => Code::UnknownRequiredFeature,
             Self::PrepareLimit(_) => Code::StageLimitExceeded,
             Self::ObjectEnvironment(record) => {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
@@ -726,6 +733,16 @@ impl RunRefusal {
                 object(fields)
             }
             Self::RelationshipRequest { member } => object(json!({"path": member})),
+            Self::PackageProjection(view) => {
+                let mut details = json!({
+                    "package": view.package(),
+                    "reason": view.reason().name(),
+                });
+                if let Some(key) = view.locus().key() {
+                    details["node"] = json!(key.to_string());
+                }
+                object(details)
+            }
             Self::MissingDeclaration { function } | Self::UnsupportedResult { function } => {
                 object(json!({"function": function}))
             }
@@ -2126,8 +2143,10 @@ pub(crate) fn admit_wire_arguments(
             parameter: name.clone(),
         }));
     }
-    let mut supplied = call.arguments.clone();
-    let mut canonical = BTreeMap::new();
+    let mut read_arguments = ReadArguments {
+        arguments: call.arguments.clone(),
+        canonical: BTreeMap::new(),
+    };
     for (position, (name, value_type)) in parameters.iter().enumerate() {
         let Some(wire) = call
             .wire_arguments
@@ -2146,7 +2165,7 @@ pub(crate) fn admit_wire_arguments(
             forms
                 .read_canonical_with_form(&wire.value, value_type, position, run)
                 .map(|(value, form)| {
-                    canonical.insert(name.clone(), form);
+                    read_arguments.canonical.insert(name.clone(), form);
                     value
                 })
         } else {
@@ -2182,15 +2201,12 @@ pub(crate) fn admit_wire_arguments(
                 )
                 .map_err(|failure| convert_call_failure(failure.into()))?;
         }
-        supplied.push(CallArgument {
+        read_arguments.arguments.push(CallArgument {
             parameter: name.clone(),
             value,
         });
     }
-    Ok(ReadArguments {
-        arguments: supplied,
-        canonical,
-    })
+    Ok(read_arguments)
 }
 
 /// Join each argument to the parameter of the same declared name (refusing
@@ -2348,6 +2364,16 @@ pub(crate) fn argument_value(
 pub(crate) struct ReadArguments {
     pub(crate) arguments: Vec<CallArgument>,
     pub(crate) canonical: BTreeMap<String, serde_json::Value>,
+}
+
+impl Drop for ReadArguments {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        drop(std::mem::take(&mut self.arguments));
+        for form in std::mem::take(&mut self.canonical).into_values() {
+            fsl_foundation::node_wire::discard_node_json(form);
+        }
+    }
 }
 
 /// What a call supplied as wire arguments, and how it was read.
@@ -2784,3 +2810,6 @@ pub(in crate::spine) mod tests;
 
 #[cfg(test)]
 mod execution_tests;
+
+#[cfg(test)]
+mod argument_owner_tests;

@@ -219,6 +219,19 @@ a hand-written stack in each walk.
     `ExprNode::children()` order. The traversal SHALL complete for a
     100,000-deep expression on a 512 KiB stack. Callback code and dropping
     callback results remain the caller's stack-safety responsibility.
+14. **Native owned operations.** When a native compiler, evaluator or
+    certificate route traverses a recursive FSL-owned value, FSL SHALL run
+    its owned-operation traversal from an explicit heap stack or a loop.
+    This covers the existing `Clone`, equality, `Hash`, `Debug`, destruction,
+    refusal delegation and native identity/certificate byte projections of
+    recursive identities, terms, formulas, model/domain values, component
+    refinements and refusal wrappers. The operation SHALL preserve its
+    existing result, field and child order, short circuit, hash event order,
+    formatting contract, errors and native bytes. A generic payload's own
+    operations remain the payload owner's responsibility. This item does
+    not require arbitrary-depth generic `Serialize` or `Deserialize`, change
+    ADR-030's fixed-depth Serde boundary, extend the replay contract, or
+    enable the recursion gate.
 
 ## Acceptance Criteria
 
@@ -234,6 +247,7 @@ a hand-written stack in each walk.
 | FR-356-AC-11 | Each walk of FR-356 Behavior 11 has a test that compares it on generated inputs with the recursive body it replaced, kept as a test oracle: the same result, the same refusal and the same order of the side effects the walk makes. Each also has a test that runs it on a thread with a 512 KiB stack over an input 100,000 deep, or at a lower depth that the test states together with the super-linear cost that sets it, and returns its result. | Test (TC-902) |
 | FR-356-AC-12 | The scanner reports direct functions, statically resolved call cycles and recursive owning types, including cycles through non-generic aliases and explicit in-crate use renames. Call resolution covers same-module bare free calls, `self`/`Self` method calls, and explicit `crate`, `self`, `super` and module-relative paths to local functions; lexical value bindings suppress bare calls. Dynamic dispatch, generic alias expansion, glob imports, cfg-dependent resolution and macro bodies are out of scope. Test-only modules and functions, test/fuzz/fixture/generated/vendor paths and the test-only workspace members listed in TC-3301 are excluded. Each finding has a stable kind, item path and workspace-relative source path, plus a one-based line. Unknown candidates, duplicate identities, stale or duplicate allowances, unparseable Rust or JSON, unknown allowance fields, invalid reason codes and mismatched or empty typed evidence fail. The allowed reason codes are `depth_guard`, `structurally_bounded_input`, `tail_or_iterative_equivalent` and `test_only`, with evidence prefixed `guard:`, `bound:`, `iterative:` and `test_only:` respectively and naming the concrete guard, bound, helper or policy. | Test |
 | FR-356-AC-13 | An expression fold visits IDs in exact ascending order, preserves branching and variadic child-result order, and returns the root result. A non-recursive callback folds a 100,000-deep expression on a thread with a 512 KiB stack to its expected node count. The existing expression builder refuses shared child IDs, so every node occurs once in its parent's child positions. | Test |
+| FR-356-AC-14 | Each converted native owned-operation family of Behavior 14 compares generated shallow values with the prior operation or derived form: the same result, child and payload-operation order, equality short circuit, hash event sequence, supported plain/alternate/debug-hex formatting and error propagation, and native byte projection. Its actual owning type traverses and normally releases a 100,000-deep value on a 512 KiB stack; a lower depth is permitted only with the test's stated super-linear cost and scoped-parent failure evidence. A deep formatting test may use the compact form when indentation has quadratic output size; shallow controls still compare every supported formatting mode. Shared owners that survive the traversal remain valid and are released normally by their final owner. Generic payload callbacks are bounded by the test fixture; the test makes no arbitrary-depth generic Serde claim. | Test |
 
 Until ADR-030 slice 1 deletes the S2 forms and S3 checker depth caps, a
 fuzz input nested deeper than either cap ends in that cap's limit outcome,

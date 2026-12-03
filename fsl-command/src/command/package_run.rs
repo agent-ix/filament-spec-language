@@ -900,12 +900,8 @@ pub(super) fn admit_files(
             )
         }
         Selected::File(_) => {
-            let package_documents = supplied
-                .iter()
-                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
-                .collect::<std::collections::BTreeMap<_, _>>();
             let evidence = fsl_package::checked_package_evidence(
-                &package_documents,
+                &supplied,
                 &std::collections::BTreeMap::new(),
             )
             .map_err(package_refusal)?;
@@ -1123,18 +1119,35 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    // A `{file}` selection carries no handoff rows: its call reads only the
-    // declarations the package's own nodes give (FR-1039 "a `call` runs from
-    // either form").
-    let identities = identities.unwrap_or_else(|| {
-        fsl_package::ReadIdentityRows::of_rows(
-            &package,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
-    });
+    // A `{file}` selection has no handoff rows. Reuse the selected-model
+    // admission producer for the package's declared models so bare function
+    // projection sees the same authenticated declaration identities as the
+    // source call route. Propagate its original typed refusal before any
+    // projection rows are constructed.
+    let identities = match identities {
+        Some(identities) => identities,
+        None => {
+            let selections: Vec<_> = package
+                .selected_model_packages()
+                .map(|identity| fsl_foundation::selection::ModelSelection {
+                    alias: identity.to_owned(),
+                    identity: identity.to_owned(),
+                    span: fsl_foundation::Span { start: 0, end: 0 },
+                    identity_span: fsl_foundation::Span { start: 0, end: 0 },
+                })
+                .collect();
+            let selected =
+                fsl_semantics::model::intake::admit_unit(&selections, &packages, model_limits)
+                    .map_err(|refusal| RunCause::UnitIntake(Box::new(refusal)))?;
+            fsl_package::ReadIdentityRows::of_rows(
+                &package,
+                selected.exact_declaration_rows().to_vec(),
+                selected.exact_field_rows().to_vec(),
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+    };
     let bare = fsl_package::BarePackage::new(&package)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
@@ -1510,6 +1523,7 @@ fn settle_value_call(
             limits,
             budget,
             certification,
+            invocation: None,
         },
         function,
         &items,

@@ -148,6 +148,200 @@ fn whole(value: u64) -> Rational {
     ratio(value, 1)
 }
 
+/// Check one named model clause through the real S2 declarations and S3 family.
+fn model_clause(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+    sources: Vec<ModelTimeSource>,
+) -> (String, Outcome) {
+    let mut package = admit_and_assemble_with_profiles(document, profiles, body)
+        .expect("the model clock fixture assembles");
+    package.time_sources = sources;
+    let (text, _) = config_unit_with_profiles(document, profiles, body);
+    let mut clauses = check_clauses(&package);
+    let clause = clauses.pop().expect("one temporal clause");
+    assert!(clauses.is_empty());
+    (text, clause)
+}
+
+/// ADR-026's actual Call model, selected under the Rpc model alias.
+fn rpc_time(source: TimeSourceKind) -> ModelTimeSource {
+    ModelTimeSource {
+        model: "Rpc".to_owned(),
+        model_node: fsl_semantics::model::key::object_type_node_key(
+            &filament_checked::key::DeclarationKey {
+                package: PACKAGE_IDENTITY.to_owned(),
+                node: crate::timed_model::call("")
+                    .trim_end_matches('/')
+                    .to_owned(),
+            },
+        )
+        .expect("the Call model node"),
+        source,
+        ..dense_ms()
+    }
+}
+
+/// FR-233-AC-1: actual Rpc clauses default to model time under the timed
+/// profile, while NoLateReply and the untimed Counter count model steps.
+#[trace("TC-688", "FR-233-AC-1")]
+#[test]
+fn model_clock_defaults_equal_explicit_bindings_and_refuse_untimed_time() {
+    let rpc_document = crate::timed_model::rpc_document(&["x"]);
+    let profiles = format!(
+        "profile t = \"{TIMED}\";\n\
+         profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         model Rpc = \"{PACKAGE_IDENTITY}\";\n"
+    );
+    let settles = |clock: &str| {
+        let (_, result) = model_clause(
+            &rpc_document,
+            &profiles,
+            &format!(
+                "{UNITS}temporal Settles using t over (c: Rpc::Call) {clock}on origin {{ \
+                always (holds(c.waiting) implies eventually[0 ms, 3 ms] holds(not c.waiting)) }}"
+            ),
+            vec![rpc_time(TimeSourceKind::Dense)],
+        );
+        result.expect("Rpc Settles checks under model time")
+    };
+    let defaulted = settles("");
+    let explicit = settles("clock \"model-time\" ");
+    let binding = ModelTimeBinding {
+        model: "Rpc".to_owned(),
+        source: TimeSourceKind::Dense,
+        unit: "ms".to_owned(),
+    };
+    assert_eq!(defaulted.clock(), "model-time");
+    assert_eq!(defaulted.time_binding(), Some(&binding));
+    assert_eq!(defaulted.time_binding(), explicit.time_binding());
+    assert_eq!(
+        defaulted.evaluator_view().clock_binding(),
+        explicit.evaluator_view().clock_binding()
+    );
+    let (_, no_late_reply) = model_clause(
+        &rpc_document,
+        &profiles,
+        &format!(
+            "{UNITS}temporal NoLateReply using inf over (c: Rpc::Call) \
+            clock \"model-steps\" on origin {{ always holds(not c.late) }}"
+        ),
+        vec![rpc_time(TimeSourceKind::Dense)],
+    );
+    let no_late_reply = no_late_reply.expect("NoLateReply checks under model steps");
+    assert_eq!(no_late_reply.clock(), "model-steps");
+    assert_eq!(no_late_reply.time_binding(), None);
+
+    let counter_profiles = format!(
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         profile t = \"{TIMED}\";\n\
+         model Counter = \"{PACKAGE_IDENTITY}\";\n"
+    );
+    let counter = |profile: &str, clock: &str| {
+        model_clause(
+            &document(),
+            &counter_profiles,
+            &format!(
+                "temporal Counts using {profile} over (c: Counter::ConfigVersion) {clock}\
+                on origin {{ always holds(c.versionNumber >= 0) }}"
+            ),
+            Vec::new(),
+        )
+    };
+    let (_, defaulted) = counter("inf", "");
+    let defaulted = defaulted.expect("the untimed Counter defaults to model steps");
+    assert_eq!(defaulted.clock(), "model-steps");
+    assert_eq!(defaulted.time_binding(), None);
+    let (_, explicit) = counter("inf", "clock \"model-steps\" ");
+    assert_eq!(
+        defaulted.evaluator_view().clock_binding(),
+        explicit
+            .expect("explicit Counter steps check")
+            .evaluator_view()
+            .clock_binding()
+    );
+    let (text, refusal) = counter("t", "clock \"model-time\" ");
+    let cause = cause_of(refusal);
+    assert_eq!(
+        cause,
+        TemporalCause::ModelTimeOnUntimedModel {
+            model: "Counter".to_owned(),
+            span: first(&text, "\"model-time\""),
+        }
+    );
+    assert_eq!(
+        (cause.code(), cause.tag()),
+        (Code::InvalidTimedModel, "model-time-on-untimed-model")
+    );
+}
+
+/// FR-233-AC-3: actual binding keys distinguish dense from tick and tick
+/// periods; public interval keys distinguish equal numeric step/time bounds.
+#[trace("TC-688", "FR-233-AC-3")]
+#[test]
+fn model_time_source_and_period_change_binding_keys_and_time_differs_from_steps() {
+    let document = crate::timed_model::rpc_document(&["x"]);
+    let profiles = format!(
+        "profile t = \"{TIMED}\";\n\
+         profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
+         model Rpc = \"{PACKAGE_IDENTITY}\";\n"
+    );
+    let clause = |source, profile: &str, clock: &str, interval: &str| {
+        model_clause(
+            &document,
+            &profiles,
+            &format!(
+                "{UNITS}temporal Settles using {profile} over (c: Rpc::Call) \
+                clock \"{clock}\" on origin {{ eventually{interval} holds(not c.waiting) }}"
+            ),
+            vec![rpc_time(source)],
+        )
+        .1
+        .expect("the Rpc interval checks")
+    };
+    let dense = clause(TimeSourceKind::Dense, "t", "model-time", "[0 ms, 3 ms]");
+    let tick = |period| TimeSourceKind::Tick {
+        operation: "send".to_owned(),
+        period: whole(period),
+    };
+    let tick_one = clause(tick(1), "t", "model-time", "[0 ms, 3 ms]");
+    let tick_two = clause(tick(2), "t", "model-time", "[0 ms, 3 ms]");
+    let expected = |source| ModelTimeBinding {
+        model: "Rpc".to_owned(),
+        source,
+        unit: "ms".to_owned(),
+    };
+    assert_eq!(dense.profile(), TemporalProfile::Timed);
+    assert_eq!(tick_one.profile(), dense.profile());
+    assert_eq!(tick_two.profile(), dense.profile());
+    assert_eq!(dense.time_binding(), Some(&expected(TimeSourceKind::Dense)));
+    assert_eq!(tick_one.time_binding(), Some(&expected(tick(1))));
+    assert_eq!(tick_two.time_binding(), Some(&expected(tick(2))));
+    assert_ne!(dense.time_binding(), tick_one.time_binding());
+    assert_ne!(tick_one.time_binding(), tick_two.time_binding());
+    let steps = clause(TimeSourceKind::Dense, "ev", "model-steps", "[0,3]");
+    let step_node = steps.operators()[0].node;
+    let time_node = dense.operators()[0].node;
+    assert_eq!(steps.timed_interval_key(step_node), None);
+    assert_eq!(dense.interval_key(time_node), None);
+    let step_key = steps
+        .interval_key(step_node)
+        .expect("a typed step interval key");
+    let time_key = dense
+        .timed_interval_key(time_node)
+        .expect("a typed timed interval key");
+    assert_eq!((step_key.lower(), step_key.upper()), (0, 3));
+    assert_eq!(
+        (time_key.interval().lower(), time_key.interval().upper()),
+        (&whole(0), Some(&whole(3)))
+    );
+    assert_ne!(
+        (step_key.profile(), step_key.clock_binding()),
+        (time_key.profile(), time_key.clock_binding())
+    );
+}
+
 /// The timed interval of the clause's only interval operator.
 fn only_interval(clause: &CheckedTemporalClause) -> &TimedInterval {
     let timed: Vec<&TimedInterval> = clause

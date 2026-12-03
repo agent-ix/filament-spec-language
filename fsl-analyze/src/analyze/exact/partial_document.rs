@@ -64,7 +64,7 @@ pub fn partial_lower_proof_document(
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     // Both attempts share one meter and storage ledger.
     let mut cx = Cx::new(limits, cancel, work);
-    let exhausted = match proof_base(system, claim, item, certificate, &mut cx) {
+    let exhausted = match proof_base(system, claim, item, certificate, &[], &mut cx) {
         Err(
             error @ ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::States,

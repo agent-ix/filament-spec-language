@@ -9,7 +9,6 @@
 //! Protocol-form generators exercise the cases that were previously outside the typed-value
 //! generator. Their shared spine uses the config-version model fixture, so the checked source,
 //! emitted bytes and strict reader all see the same selected model.
-use std::collections::BTreeMap;
 //! Exclusions (generator forms the suite leaves out until the ticket fixing each lands):
 //! QSL-1142 (a FIFO channel with a value-type key, reader rule `equality_stable`) and
 //! QSL-1903 (a protocol capture initializer with a divisor that may be zero, FR-381).
@@ -19,6 +18,8 @@ use std::collections::BTreeMap;
 //! `value_key_fifo_agrees`, `unproved_divisor_in_capture_is_refused_by_both`,
 //! `whole_model_role_agrees`) need protocol and model unit generators that QSL-2054 does not
 //! provide and are not written here.
+
+use std::collections::BTreeMap;
 
 #[path = "../../../tests/support/catalog_bound_mutations.rs"]
 #[allow(dead_code)]
@@ -115,8 +116,11 @@ fn admit_with_catalog(
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_package::V2ReadLimits,
 ) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
-    let evidence = fsl_package::checked_package_evidence(&BTreeMap::new(), &BTreeMap::new())
-        .expect("empty evidence admits");
+    let evidence = fsl_package::checked_package_evidence(
+        &fsl_semantics::model::intake::PackageInput::new(),
+        &BTreeMap::new(),
+    )
+    .expect("empty evidence admits");
     let mut budget = limits
         .native_join_limits()
         .budget()

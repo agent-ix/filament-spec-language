@@ -32,8 +32,10 @@ use fsl_eval::temporal::TemporalOutcome;
 use ix_trace_rs::implements;
 
 mod model_read;
+mod native_owned;
 use crate::shared_wire::StateLocus;
 pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
+pub(super) use native_owned::decode_native;
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
@@ -1340,7 +1342,7 @@ pub struct FairnessOperationRead {
 }
 
 /// FR-201's recursive effective identity as read.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(
     dead_code,

@@ -10,8 +10,9 @@ use std::path::Path;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::{
-    resolve_items, settle_package_run, settle_run, AnalyzeDocumentError, AnalyzeRun, ItemSelection,
-    Negotiate, PackageRun, PackageRunError, SettledRun, SubjectSelection,
+    resolve_items, settle_package_run, settle_prove_package_run, settle_prove_run, settle_run,
+    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, PackageRun, PackageRunError,
+    ResolvedItem, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::ProviderOptions;
@@ -23,8 +24,8 @@ use ix_trace_rs::implements;
 use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
-    check_sources, intake_with_bytes, request, request_integer_division, require_native_header,
-    wire, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
+    check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
+    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
 };
 
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
@@ -313,6 +314,9 @@ pub struct PreparedAnalyze {
 pub struct AnalyzeInput {
     /// The program source.
     pub source: FormalSource,
+    /// The caller-selected identity for function-target replay, when the
+    /// selected items can produce one (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     /// The caller's domain-package selections, compile request members and
     /// libraries, compiled as FR-027 compiles them.
     compile: wire::CompileRequest,
@@ -360,7 +364,13 @@ pub fn prepare_analyze(
 }
 
 fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<PreparedAnalyze> {
-    match read(directory, bytes, limits, &CommandLimits::analyze())? {
+    match read(
+        directory,
+        bytes,
+        limits,
+        &CommandLimits::analyze(),
+        super::request_shape::Family::Analyze,
+    )? {
         Readout::Source(input, _) => Ok(PreparedAnalyze { input }),
         // A prepared run holds the source it compiles; a package request
         // has none to prepare (FR-850).
@@ -456,6 +466,7 @@ fn run_package(
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
+    operation: fsl_replay::Operation,
 ) -> Result<RunResult> {
     let engines = engines_with(providers, options)?;
     let PackageSelection {
@@ -497,6 +508,7 @@ fn run_package(
         documents,
         mut subject,
         limits,
+        invocation,
     } = *members;
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
@@ -527,9 +539,14 @@ fn run_package(
             certification_override,
             &admitted.lock().profile_selections,
         ),
+        invocation,
     };
     let mut settled = with_deadline(cancel, deadline_ms, || {
-        settle_package_run(run, negotiate, cancel).map_err(Box::new)
+        if operation == fsl_replay::Operation::Prove {
+            settle_prove_package_run(run, negotiate, cancel).map_err(Box::new)
+        } else {
+            settle_package_run(run, negotiate, cancel).map_err(Box::new)
+        }
     })
     .map_err(|failure| match *failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package.package().name()),
@@ -948,13 +965,21 @@ fn read<'d>(
     bytes: &[u8],
     limits: RunLimits,
     caller: &CommandLimits,
+    family: super::request_shape::Family,
 ) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
-    super::request_shape::admit(super::request_shape::Family::Analyze, bytes)?;
-    let mut request: wire::AnalyzeRequest = request(bytes).map_err(|cause| match cause {
-        RunCause::Json(error) => invalid("request", error.to_string()),
-        cause => cause,
-    })?;
+    let format = match family {
+        super::request_shape::Family::Prove => {
+            fsl_foundation::wire_format::WireFormat::ProveRequest
+        }
+        _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
+    };
+    super::request_shape::admit(family, bytes)?;
+    let mut request: wire::AnalyzeRequest =
+        super::request_with_format(bytes, format).map_err(|cause| match cause {
+            RunCause::Json(error) => invalid("request", error.to_string()),
+            cause => cause,
+        })?;
     validate_items(request.items.as_deref())?;
     let certification = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
@@ -992,6 +1017,7 @@ fn read<'d>(
         documents,
         mut subject,
         limits,
+        invocation,
     } = read_run_members(&request, &mut intake, caller)?;
     subject.memory.clone_from(&memory);
     let compile = wire::CompileRequest {
@@ -1022,6 +1048,7 @@ fn read<'d>(
             deadline_ms: request.deadline_ms,
             certification_override: certification,
             integer_division,
+            invocation,
         }),
         intake,
     ))
@@ -1234,19 +1261,62 @@ pub fn analyze_with_providers_and_limits(
     options: &ProviderOptions,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
-    caller
-        .require(super::limits::LimitedOperation::Analyze)
-        .map_err(|mismatch| {
-            Box::new(RunError {
-                cause: invalid("limits", mismatch.to_string()),
-                sources: crate::Sources::default(),
-            })
-        })?;
+    run_with_operation(
+        path,
+        limits,
+        caller,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        fsl_replay::Operation::Analyze,
+        None,
+    )
+}
+
+pub(super) fn run_with_operation(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    operation: fsl_replay::Operation,
+    certification_override: Option<fsl_replay::CertificationPolicy>,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    let (entry, family) = if operation == fsl_replay::Operation::Prove {
+        (
+            super::limits::LimitedOperation::Prove,
+            super::request_shape::Family::Prove,
+        )
+    } else {
+        (
+            super::limits::LimitedOperation::Analyze,
+            super::request_shape::Family::Analyze,
+        )
+    };
+    caller.require(entry).map_err(|mismatch| {
+        Box::new(RunError {
+            cause: invalid("limits", mismatch.to_string()),
+            sources: crate::Sources::default(),
+        })
+    })?;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
-        let (input, mut intake) = match read(directory, bytes, limits, caller)? {
-            Readout::Source(input, intake) => (*input, intake),
-            Readout::Package(selection) => {
-                return run_package(*selection, negotiate, providers, options, cancel);
+        let (input, mut intake) = match read(directory, bytes, limits, caller, family)? {
+            Readout::Source(mut input, intake) => {
+                input.certification_override = apply_certification_override(
+                    certification_override,
+                    input.certification_override,
+                );
+                (*input, intake)
+            }
+            Readout::Package(mut selection) => {
+                selection.certification_override = apply_certification_override(
+                    certification_override,
+                    selection.certification_override,
+                );
+                return run_package(*selection, negotiate, providers, options, cancel, operation);
             }
         };
         let mut result = run_input(
@@ -1257,10 +1327,21 @@ pub fn analyze_with_providers_and_limits(
             providers,
             options,
             cancel,
+            operation,
         )?;
         result.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         Ok(result)
     })
+}
+
+/// The caller's explicit prove override precedes the request's already
+/// validated `require_certified` member; an absent caller value preserves it.
+#[implements("FSpec-FR-833-AC-14")]
+pub(super) fn apply_certification_override(
+    caller: Option<fsl_replay::CertificationPolicy>,
+    request: Option<fsl_replay::CertificationPolicy>,
+) -> Option<fsl_replay::CertificationPolicy> {
+    caller.or(request)
 }
 
 /// FSL's engines with the caller's process providers registered beside them,
@@ -1292,6 +1373,7 @@ fn run_input(
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
+    operation: fsl_replay::Operation,
 ) -> Result<RunResult> {
     // The registry is fixed before the program is read, so a provider that
     // cannot register refuses the request before any stage runs.
@@ -1307,6 +1389,7 @@ fn run_input(
         deadline_ms,
         certification_override,
         integer_division,
+        invocation,
     } = input;
     let routed = RoutedItems {
         documents,
@@ -1316,6 +1399,7 @@ fn run_input(
         limits,
         deadline_ms,
         certification: certification_override,
+        invocation,
     };
     let sources = std::slice::from_ref(&source);
     check_sources(
@@ -1341,6 +1425,7 @@ fn run_input(
                     engines: &engines,
                     cancel,
                 },
+                operation,
             )?;
             Ok(RunResult {
                 exit_code: settled.exit_code,
@@ -1371,6 +1456,8 @@ pub(super) struct RoutedItems {
     pub deadline_ms: Option<u64>,
     /// Which proofs settle `proved` (FR-1052).
     pub certification: Option<CertificationPolicy>,
+    /// The caller-selected function invocation identity, when required.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -1385,6 +1472,7 @@ pub(super) struct RoutedItems {
 /// A whole-request refusal (FR-624) of the subject binding or source
 /// provision, or an internal fault.
 #[implements("FR-480-AC-2")]
+#[implements("FR-620-AC-17")]
 pub(super) fn settle_items<'u>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1392,6 +1480,7 @@ pub(super) fn settle_items<'u>(
     selections: &[fsl_package::TemporalClockSelection],
     routed: &RoutedItems,
     settle: &Settle<'_>,
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun> {
     let mut provision = SourceProvision::default().with_temporal_selections(selections.to_vec());
     let mut labels = Vec::new();
@@ -1431,6 +1520,20 @@ pub(super) fn settle_items<'u>(
         &binding,
         &routed.limits,
     );
+    if resolved.iter().any(|resolved| match resolved {
+        ResolvedItem::Claim(claim) => {
+            fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
+        }
+        ResolvedItem::Simulation(_)
+        | ResolvedItem::Composition(_)
+        | ResolvedItem::Settled { .. } => false,
+    }) && routed.invocation.is_none()
+    {
+        return Err(invalid(
+            "invocation",
+            "a selected function-target replay requires the caller-selected invocation DocumentRef",
+        ));
+    }
     routed
         .limits
         .engines
@@ -1453,9 +1556,14 @@ pub(super) fn settle_items<'u>(
             routed.certification,
             package.graph().assurance_profile_selected(),
         ),
+        invocation: routed.invocation.clone(),
     };
     let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
-        settle_run(run, settle.negotiate, settle.cancel)
+        if operation == fsl_replay::Operation::Prove {
+            settle_prove_run(run, settle.negotiate, settle.cancel)
+        } else {
+            settle_run(run, settle.negotiate, settle.cancel)
+        }
     })
     .map_err(|error| match error {
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
@@ -1795,6 +1903,7 @@ struct RunMembers {
     documents: DocumentProvision,
     subject: SubjectSelection,
     limits: AnalyzeLimits,
+    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// Read `request`'s [`RunMembers`] through `intake`, refusing a malformed
@@ -1802,6 +1911,7 @@ struct RunMembers {
 /// universe as FR-620 states.
 #[implements("FR-1050-AC-9")]
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FR-620-AC-17")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
@@ -1824,6 +1934,7 @@ fn read_run_members(
         documents,
         subject,
         limits,
+        invocation: request.invocation_document_ref()?,
     })
 }
 
@@ -2281,6 +2392,7 @@ mod diagnostic_grant_intake_tests {
                     &bytes,
                     RunLimits::default(),
                     &CommandLimits::analyze(),
+                    super::super::request_shape::Family::Analyze,
                 ) else {
                     panic!("a malformed diagnostic cap cannot reach acquisition");
                 };

@@ -33,8 +33,8 @@ use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, settle_protocol_check, CounterexampleKind,
     InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
     ModelStep, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
-    ProofBasis, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
-    ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
+    ProofBasis, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
+    TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::ItemKind;
@@ -268,14 +268,16 @@ impl Case {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(protocol),
-                item: ModelCheckItem::DeadlockFreedom,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(protocol),
+                &[],
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(protocol, payload.clone()),
         )
@@ -1422,7 +1424,6 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     use crate::derived_request_support::items_of_kind;
     use fsl_analyze::analyze::ProtocolItem;
     use fsl_analyze::analyze::{analyze_items, derived_protocol_item, split_records, Engines};
-    use fsl_replay::ProtocolCertificateRequest;
 
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let protocol = case.checked.graph().protocol("Fill").expect("Fill");
@@ -1461,14 +1462,16 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("Fill"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Box::new(|payload| case.replay("Fill", payload.clone())),
     };
@@ -1522,7 +1525,6 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     use fsl_analyze::analyze::{
         analyze_items, derived_protocol_item, split_records, Engines, ProtocolItem,
     };
-    use fsl_replay::ProtocolCertificateRequest;
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let protocol = case.checked.graph().protocol("Fill").unwrap();
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
@@ -1561,14 +1563,16 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("Fill"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Box::new(|payload| {
             assert!(!payload.prefix.is_empty(), "actual native counterexample");
@@ -2275,14 +2279,16 @@ fn analyzed(
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("P"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("P"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Box::new(|payload| case.replay("P", payload.clone())),
     };

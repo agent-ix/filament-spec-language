@@ -32,7 +32,6 @@ mod task_product;
 mod task_symbolic;
 mod time_lock;
 
-pub use certificate::certificate_item;
 pub(crate) use refine::check_timed_refinement_retaining_systems;
 pub use refine::{
     check_free_delay_refinement, check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome,

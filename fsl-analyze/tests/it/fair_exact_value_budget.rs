@@ -199,7 +199,7 @@ fn fair_bounds_containing_the_threshold_settle_the_precision_budget() {
         );
         let ulp = ratio(1, 1 << 16);
         assert!(
-            &upper.sub(lower) <= &ulp,
+            upper.sub(lower) <= ulp,
             "{claim}: the bounds are one 16-bit step apart: {lower:?} {upper:?}"
         );
         assert!(terminal.exact_certificate_document().is_none());

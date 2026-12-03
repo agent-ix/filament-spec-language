@@ -168,6 +168,8 @@ fn request(
     function: QualifiedName,
     source: ReplaySource,
 ) -> ReplayRequestWire {
+    let source_invocation = matches!(&source, ReplaySource::Witness(_) | ReplaySource::Input(_))
+        .then(crate::test_invocation_ref);
     ReplayRequestWire {
         certificate: None,
         profile_selections: vec![],
@@ -179,6 +181,8 @@ fn request(
             declaration_key(compiled, &function),
         ),
         source,
+        invocation: Some(crate::test_invocation_ref()),
+        source_invocation,
         obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -487,6 +491,33 @@ fn small(x: i64) -> ReplayRequestWire {
         name(&["small"]),
         input(parameter(&compiled, "small", 0), x),
     )
+}
+
+/// FR-207-AC-13: the executor's parameter path uses the product-selected
+/// invocation reference, not a function or object-environment identity.
+#[trace("FSpec-TC-429", "FSpec-FR-207-AC-13", "FR-071-AC-33")]
+#[test]
+fn function_replay_parameter_path_uses_the_selected_invocation_document() {
+    let wire = small(7);
+    let expected = wire.invocation.clone().expect("function invocation ref");
+    let result = replay(wire, ReplayLimits::default()).expect("function replay succeeds");
+    let paths = result.function_parameter_paths();
+    assert_eq!(paths.len(), 1);
+    assert_eq!(
+        paths[0].observation,
+        fsl_eval::value::ObservationIdentity {
+            authority: expected.authority.clone(),
+            identity: expected.identity.clone(),
+        }
+    );
+    assert_eq!(
+        paths[0].subject,
+        ValuePathSubject::FunctionInvocation {
+            invocation: expected,
+            binding: InvocationBinding::Parameter("x".to_owned()),
+        }
+    );
+    assert!(paths[0].steps.is_empty());
 }
 
 fn assert_public_replay_uses_noop_counter(

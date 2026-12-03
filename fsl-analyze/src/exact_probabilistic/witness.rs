@@ -36,7 +36,8 @@ use ix_trace_rs::implements;
 
 use super::finite_horizon::rational_fits;
 use super::rows::{
-    free_delays_choice, free_delays_distribution, scheduler_distribution, DistributionFault,
+    free_delays_choice, free_delays_distribution, has_rows, ordinary_choices,
+    scheduler_distribution, DistributionFault,
 };
 use super::unbounded::same_action;
 use super::{
@@ -144,6 +145,7 @@ pub enum WitnessError {
 /// `FreeDelays` state, otherwise the `policy[state]`-th distinct choice in
 /// edge order; the one choice of a DTMC state. `None` when the state has no
 /// edges or the policy selects none.
+#[implements("FR-877-AC-21", "FR-202-AC-3")]
 pub fn policy_action(
     product: &ProbProduct,
     state: ProbStateId,
@@ -151,7 +153,15 @@ pub fn policy_action(
 ) -> Option<ProductAction> {
     let edges = product.outgoing(state);
     let first = edges.first()?;
-    if matches!(first.choice, ProductAction::FreeDelays(_)) {
+    if has_rows(product, state) {
+        if let Some(action) = policy
+            .get(state.index())
+            .copied()
+            .flatten()
+            .and_then(|index| ordinary_choices(product, state).get(index).copied())
+        {
+            return Some(action.clone());
+        }
         return free_delays_choice(product, state, policy);
     }
     if product.kind == ProductKind::Dtmc {
@@ -242,6 +252,7 @@ impl EntryChoice {
 /// none, or a distribution repeats a choice, gives a choice no positive
 /// probability, names a choice the state lacks, or does not sum to 1;
 /// [`WitnessError::TooManyAlternatives`] past either resource limit.
+#[implements("FR-202-AC-3", "FR-877-AC-21")]
 pub fn entry_choice(
     product: &ProbProduct,
     state: ProbStateId,
@@ -252,38 +263,37 @@ pub fn entry_choice(
     let no_choice = WitnessError::NoChoice { state: index };
     let max_alternatives = limits.model.limits.max_transitions;
     let first = product.outgoing(state).first().ok_or(no_choice)?;
-    let alternatives: Vec<(ProductAction, Rational)> =
-        if matches!(first.choice, ProductAction::FreeDelays(_)) {
-            free_delays_distribution(
-                product,
-                state,
-                policy,
-                max_alternatives.min(MAX_WITNESS_ENTRY_ALTERNATIVES),
-                MAX_WITNESS_ENTRY_ROW_COPIES,
-            )
-            .map_err(|fault| match fault {
-                DistributionFault::NoChoice => no_choice,
-                DistributionFault::TooMany => WitnessError::TooManyAlternatives { state: index },
-            })?
-        } else if product.kind == ProductKind::Dtmc {
-            vec![(first.choice.clone(), rational(1))]
-        } else {
-            let choices = choices_at(product, state);
-            let selected = policy
-                .get(index)
-                .and_then(Option::as_ref)
-                .and_then(scheduler_distribution)
-                .ok_or(no_choice)?;
-            if selected.len() > max_alternatives {
-                return Err(WitnessError::TooManyAlternatives { state: index });
-            }
-            let mut alternatives = Vec::with_capacity(selected.len());
-            for (choice, probability) in selected {
-                let action = choices.get(choice).ok_or(no_choice)?;
-                alternatives.push(((*action).clone(), probability));
-            }
-            alternatives
-        };
+    let alternatives: Vec<(ProductAction, Rational)> = if has_rows(product, state) {
+        free_delays_distribution(
+            product,
+            state,
+            policy,
+            max_alternatives.min(MAX_WITNESS_ENTRY_ALTERNATIVES),
+            MAX_WITNESS_ENTRY_ROW_COPIES,
+        )
+        .map_err(|fault| match fault {
+            DistributionFault::NoChoice => no_choice,
+            DistributionFault::TooMany => WitnessError::TooManyAlternatives { state: index },
+        })?
+    } else if product.kind == ProductKind::Dtmc {
+        vec![(first.choice.clone(), rational(1))]
+    } else {
+        let choices = choices_at(product, state);
+        let selected = policy
+            .get(index)
+            .and_then(Option::as_ref)
+            .and_then(scheduler_distribution)
+            .ok_or(no_choice)?;
+        if selected.len() > max_alternatives {
+            return Err(WitnessError::TooManyAlternatives { state: index });
+        }
+        let mut alternatives = Vec::with_capacity(selected.len());
+        for (choice, probability) in selected {
+            let action = choices.get(choice).ok_or(no_choice)?;
+            alternatives.push(((*action).clone(), probability));
+        }
+        alternatives
+    };
     Ok(match alternatives.as_slice() {
         [(action, _)] => EntryChoice::Action(action.clone()),
         _ => EntryChoice::Randomized(alternatives),
@@ -788,6 +798,20 @@ pub(crate) fn produce_witness_stopping(
     )
 }
 
+/// The product, policy and limits needed to search represented rejecting
+/// cylinders of a bounded partial product.
+pub(crate) struct PartialRejectingWitnessInput<'a> {
+    pub(crate) product: &'a ProbProduct,
+    pub(crate) policy_product: &'a ProbProduct,
+    pub(crate) policy: &'a [Option<usize>],
+    pub(crate) scope: WitnessScope,
+    pub(crate) initial: ProbStateId,
+    pub(crate) rejecting: &'a [bool],
+    pub(crate) stopped: &'a [bool],
+    pub(crate) past: &'a Rational,
+    pub(crate) limits: &'a ExactProbLimits,
+}
+
 /// Search the represented rejecting cylinders of a bounded partial product.
 ///
 /// Unlike [`produce_witness_stopping`], this candidate search deliberately
@@ -798,17 +822,20 @@ pub(crate) fn produce_witness_stopping(
 /// before settling a refutation.
 #[implements("FR-203-AC-40")]
 pub(crate) fn produce_partial_rejecting_witness(
-    product: &ProbProduct,
-    policy_product: &ProbProduct,
-    policy: &[Option<usize>],
-    scope: WitnessScope,
-    initial: ProbStateId,
-    rejecting: &[bool],
-    stopped: &[bool],
-    past: &Rational,
-    limits: &ExactProbLimits,
+    input: PartialRejectingWitnessInput<'_>,
     control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
 ) -> Result<Option<ProducedWitness>, WitnessError> {
+    let PartialRejectingWitnessInput {
+        product,
+        policy_product,
+        policy,
+        scope,
+        initial,
+        rejecting,
+        stopped,
+        past,
+        limits,
+    } = input;
     if rejecting.len() != product.states.len()
         || stopped.len() != product.states.len()
         || policy_product.states.len() < product.states.len()
@@ -1297,9 +1324,9 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
             | ProductAction::IdleObserve
             | ProductAction::WorkloadResolve { .. }
             | ProductAction::FreeDelays(_) => true,
+            ProductAction::Reset => false,
             ProductAction::Identity(_)
             | ProductAction::PostState(_)
-            | ProductAction::Reset
             | ProductAction::TerminalStutter => false,
         },
     }

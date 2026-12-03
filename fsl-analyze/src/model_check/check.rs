@@ -89,6 +89,7 @@ use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     closure_shape, invariant_atom, is_safety_translated, translate, translate_counted, Atom,
     AutomatonError, AutomatonKind, BoundedState, BoundedTranslation, Gba, GbaBuilder, Guard,
@@ -111,8 +112,9 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop, FairLoop,
-    InitialStateRefusal, Location, NotSimulated, Permutation, RequiresBound, SubjectSystem,
-    SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress, ZeroProgressError,
+    InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, RequiresBound,
+    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress,
+    ZeroProgressError,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -203,17 +205,86 @@ impl<'a> ModelCheckRequest<'a> {
     }
 
     /// The closure-certificate request for this run, carrying its exact
-    /// encoding limits forward to FR-338's checker.
-    pub fn certificate_request(&self) -> fsl_replay::CertificateRequest<'a> {
-        fsl_replay::CertificateRequest {
-            subject: ModelSubject {
-                simulation: self.subject.simulation.clone(),
-                proof_bounds: self.subject.proof_bounds.clone(),
+    /// encoding limits forward to FR-338's checker. The request names the
+    /// subject's package and the item by `claim`, its clause's claim
+    /// occurrence, never this run's input or letters (FR-1051 "No producer
+    /// objects"). `None` when the run's input names no package, or a clause
+    /// item comes without its `claim`.
+    #[implements("FR-1051-AC-4")]
+    pub fn certificate_request(
+        &self,
+        claim: Option<&'a OccurrenceKey>,
+    ) -> Option<fsl_replay::CertificateRequest<'a>> {
+        Self::certificate_request_over(
+            &self.subject,
+            self.temporal_clock_selections,
+            &self.item,
+            claim,
+            self.smt_encoding,
+        )
+    }
+
+    /// The closure-certificate request for a run of `item` over `subject`, as
+    /// [`Self::certificate_request`] makes it.
+    #[implements("FR-1051-AC-4")]
+    pub fn certificate_request_over<'i>(
+        subject: &ModelSubject<'a>,
+        temporal_clock_selections: &'a [TemporalClockSelection],
+        item: &ModelCheckItem<'i>,
+        claim: Option<&'i OccurrenceKey>,
+        smt_encoding: fsl_replay::SmtEncodingLimits,
+    ) -> Option<fsl_replay::CertificateRequest<'i>>
+    where
+        'a: 'i,
+    {
+        Some(fsl_replay::CertificateRequest {
+            subject: crate::analyze::checked_model_subject(subject)?,
+            temporal_clock_selections,
+            item: Self::check_item(item, claim)?,
+            smt_encoding,
+        })
+    }
+
+    /// The claim occurrence of the node of `subject`'s source package graph
+    /// that holds `clause`: what a certificate request names a clause item
+    /// by. `None` on the package route, or when no node holds `clause`.
+    pub fn clause_claim(
+        subject: &ModelSubject<'_>,
+        clause: &fsl_semantics::check::CheckedTemporalClause,
+    ) -> Option<OccurrenceKey> {
+        subject
+            .simulation
+            .source_package()?
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause() == clause)
+            .map(fsl_replay::node_occurrence)
+    }
+
+    /// The certificate request's item for the run's `item`: a clause by its
+    /// `claim` occurrence, an invariant by its node and claim. `None` for a
+    /// clause item with no `claim`.
+    #[implements("FR-1051-AC-4")]
+    pub fn check_item<'i>(
+        item: &ModelCheckItem<'i>,
+        claim: Option<&'i OccurrenceKey>,
+    ) -> Option<fsl_replay::CheckItem<'i>> {
+        Some(match *item {
+            ModelCheckItem::Clause { .. } => fsl_replay::CheckItem::Clause { claim: claim? },
+            ModelCheckItem::DeadlockFreedom => fsl_replay::CheckItem::DeadlockFreedom,
+            ModelCheckItem::RaceFreedom => fsl_replay::CheckItem::RaceFreedom,
+            ModelCheckItem::Invariant { clause } => fsl_replay::CheckItem::Invariant {
+                node: clause.node,
+                claim: clause.claim,
             },
-            temporal_clock_selections: self.temporal_clock_selections,
-            item: self.item,
-            smt_encoding: self.smt_encoding,
-        }
+            ModelCheckItem::LoopInvariant { repeat } => {
+                fsl_replay::CheckItem::LoopInvariant { repeat }
+            }
+            ModelCheckItem::LoopTermination { repeat } => {
+                fsl_replay::CheckItem::LoopTermination { repeat }
+            }
+        })
     }
 }
 
@@ -1416,6 +1487,44 @@ pub struct ProtocolCheckRequest<'a> {
     pub limits: ModelCheckLimits,
 }
 
+/// Build a protocol certificate request from the run's plain subject data.
+/// A package-route clause supplies its claim occurrence; a source-route
+/// clause can be located in its checked package. No letters or evaluator
+/// from the run are retained in the request.
+#[implements("FR-1051-AC-4")]
+pub fn protocol_certificate_request<'a>(
+    subject: ProtocolSubject<'a>,
+    temporal_clock_selections: &'a [TemporalClockSelection],
+    item: ModelCheckItem<'_>,
+    max_store_buffer: Option<u64>,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    claim: Option<&OccurrenceKey>,
+) -> Option<fsl_replay::ProtocolCertificateRequest<'a>> {
+    let source_claim = match item {
+        ModelCheckItem::Clause { clause, .. } => {
+            ModelCheckRequest::clause_claim(&subject.model, clause)
+        }
+        _ => None,
+    };
+    let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
+    Some(fsl_replay::ProtocolCertificateRequest {
+        subject: fsl_replay::ProtocolCheckSubject {
+            model: crate::analyze::checked_model_subject(&subject.model)?,
+            protocol: subject.protocol,
+            over: subject.over,
+            roles: subject.roles,
+            capacities: subject.capacities,
+            memory: subject.memory,
+        },
+        temporal_clock_selections,
+        item,
+        max_store_buffer,
+        max_messages,
+        max_live_instances,
+    })
+}
+
 /// FR-215 (ADR-027 TS-5, TS-6): decide `request`'s item over every
 /// behaviour of its protocol subject with [`check_model`]'s engine, over
 /// the subject's protocol system under its resolved memory models
@@ -1463,16 +1572,24 @@ pub fn check_protocol_constrained(
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let retained = published_budget(&request.subject.model, cancel);
-    check_protocol_retaining(request, constraint, cancel, &retained)
+    check_protocol_retaining(
+        request,
+        constraint,
+        &Reductions::default(),
+        cancel,
+        &retained,
+    )
 }
 
 /// [`check_protocol_constrained`] storing its states on the item's allowance
 /// `retained`.
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-33")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
+    reductions: &Reductions,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
@@ -1487,6 +1604,9 @@ pub(crate) fn check_protocol_retaining(
     }
     if matches!(request.item, ModelCheckItem::Invariant { .. }) {
         return Err(ModelCheckRefusal::InvariantOverProtocol);
+    }
+    if let Some(outcome) = protocol_reduction_precheck(request.item, reductions)? {
+        return Ok(outcome);
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
@@ -1503,13 +1623,6 @@ pub(crate) fn check_protocol_retaining(
     let no_initial = simulation.initial.is_empty();
     let model = ModelSystem::new(simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    if let Some(name) = constraint {
-        if !model.has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
-    }
     let definition = subject
         .model
         .simulation
@@ -1723,7 +1836,9 @@ fn new_protocol_system<'a, M: MemoryModel>(
 /// `ProtocolSystem<Tso>` bounded by `max_store_buffer` with flush fairness,
 /// or `ProtocolSystem<Ra>` bounded by `max_messages` with visibility fairness
 /// in its fairness set (FR-228).
-#[implements("FR-212-AC-1", "FR-1048-AC-5")]
+#[implements("FR-212-AC-1")]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-1048-AC-5")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -1733,13 +1848,6 @@ fn check_protocol_liveness(
     let subject = &request.subject;
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    if let Some(name) = constraint {
-        if !model.has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
-    }
     let definition = subject
         .model
         .simulation
@@ -1963,6 +2071,7 @@ impl ProtocolRun<'_> {
     /// The run over `system`, under the memory bound `bound` when its memory
     /// model has one (ADR-025 MB-3, MB-4), and the state constraint when the
     /// request names one.
+    #[implements("FR-159-AC-2", "FR-159-AC-3")]
     fn decide<M>(
         &self,
         system: &ProtocolSystem<'_, M>,
@@ -1973,6 +2082,13 @@ impl ProtocolRun<'_> {
         M: MemoryModel + Sync,
         M::Component: Send + Sync,
     {
+        if let Some(name) = self.constraint {
+            if !system.model().has_constraint(name) {
+                return Err(ModelCheckRefusal::UnknownConstraint {
+                    name: name.to_owned(),
+                });
+            }
+        }
         // FR-430 adds scheduler constraints to infinite-trace clauses, not
         // to the derived deadlock-freedom item.
         let fairness = match self.item {
@@ -2094,8 +2210,37 @@ pub(super) fn expansion_stopped(
     Some((IncompleteCause::ResourceExhausted, Some(limit)))
 }
 
+/// Apply the shared preservation and capability policy before constructing
+/// either source or package protocol systems. Protocol systems currently
+/// offer neither symmetry nor partial-order reduction; state constraints
+/// retain the existing constrained protocol path.
+#[implements("FR-159-AC-2", "FR-159-AC-3", "FR-162-AC-1")]
+pub(super) fn protocol_reduction_precheck(
+    item: ModelCheckItem<'_>,
+    reductions: &Reductions,
+) -> Result<Option<ModelCheckOutcome<ProtocolTransition>>, ModelCheckRefusal> {
+    if !reductions.symmetry.is_empty() || reductions.partial_order {
+        let form = TableForm::of(&item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
+        if let Some(reduction) = reduce::not_preserving(reductions, form) {
+            return Ok(Some(settled(ReductionCause::NotPreserving {
+                reduction,
+                form: form.property_form(),
+            })));
+        }
+        if let Some(reduction) = reduce::unoffered_for(reductions, OfferedReductions::NONE) {
+            return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
+        }
+        // A newly offered reduction must be applied; it cannot be silently dropped.
+        return Err(fault(
+            "protocol-offered-reductions-require-an-applied-reducer",
+        ));
+    }
+    Ok(None)
+}
+
 /// An outcome the reduction pre-check settles, with no state explored.
-fn settled(cause: ReductionCause) -> ModelCheckOutcome {
+#[implements("FR-159-AC-3")]
+fn settled<T: SubjectTransition>(cause: ReductionCause) -> ModelCheckOutcome<T> {
     ModelCheckOutcome::Reduction {
         cause,
         stats: RunStats::default(),
@@ -2709,6 +2854,7 @@ fn initial_admission_stats(system: &ModelSystem<'_>) -> RunStats {
 ///
 /// [`ModelCheckRefusal`] for a malformed declaration, an unknown
 /// constraint, or an identity with no canonical encoding.
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn precheck(
     reductions: &Reductions,
     item: &ModelCheckItem<'_>,
@@ -2717,19 +2863,9 @@ pub(super) fn precheck(
 ) -> Result<Admitted, ModelCheckRefusal> {
     let form = TableForm::of(item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
     if let Some(reduction) = reduce::not_preserving(reductions, form) {
-        let form = match item {
-            ModelCheckItem::Clause { clause, .. } => clause
-                .property_form()
-                .ok_or_else(|| fault("a-decided-clause-has-a-form"))?,
-            ModelCheckItem::DeadlockFreedom
-            | ModelCheckItem::RaceFreedom
-            | ModelCheckItem::Invariant { .. }
-            | ModelCheckItem::LoopInvariant { .. }
-            | ModelCheckItem::LoopTermination { .. } => PropertyForm::ReachableInvariant,
-        };
         return Ok(Admitted::Settled(settled(ReductionCause::NotPreserving {
             reduction,
-            form,
+            form: form.property_form(),
         })));
     }
     let group = reduce::admit(system, &reductions.symmetry).map_err(ModelCheckRefusal::Symmetry)?;
@@ -3932,7 +4068,9 @@ where
                 }
                 if self.spill_memory_ceiling_bytes.is_some()
                     && (self.fingerprint.is_some()
-                        || self.nodes[at].depth % EXACT_SPILL_RECONSTRUCTION_DEPTH != 0)
+                        || !self.nodes[at]
+                            .depth
+                            .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH))
                 {
                     // Keep sparse exact-spill checkpoints after expansion so
                     // descendants can restore from the nearest ancestor;
@@ -4574,7 +4712,7 @@ where
         let target = self
             .known
             .get(&product_identity)
-            .map_err(|error| ModelCheckRefusal::SpillStorage(error))?;
+            .map_err(ModelCheckRefusal::SpillStorage)?;
         self.note_uncounted_edge(&node, target.unwrap_or(self.nodes.len()));
         if spill_exact_key {
             if let Some((parent, ParentStep::Stored(transition))) = node.parent.take() {

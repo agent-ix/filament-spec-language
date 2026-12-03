@@ -121,19 +121,25 @@ impl Case {
         &self.checked
     }
 
+    /// The case's model subject, as a run reads it.
+    pub(crate) fn subject(&self) -> fsl_eval::model_subject::ModelSubject<'_> {
+        subject(
+            &self.checked,
+            &self.documents,
+            self.initial.clone(),
+            &["c"],
+            UNLIMITED,
+        )
+    }
+
     /// The deadlock-freedom item's certificate request over the case's
     /// subject.
     pub(crate) fn request(&self) -> CertificateRequest<'_> {
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: subject(
-                &self.checked,
-                &self.documents,
-                self.initial.clone(),
-                &["c"],
-                UNLIMITED,
-            ),
-            item: ModelCheckItem::DeadlockFreedom,
+            subject: fsl_analyze::analyze::checked_model_subject(&self.subject())
+                .expect("the subject names its package"),
+            item: fsl_replay::CheckItem::DeadlockFreedom,
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
     }
@@ -275,6 +281,18 @@ pub(crate) fn request<'a>(
             ),
         ),
         source: witness_source(),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "fsl-en-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),

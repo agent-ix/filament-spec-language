@@ -207,14 +207,16 @@ impl Unit {
         selection: &[MemorySelection],
         item: ModelCheckItem<'u>,
     ) -> ProtocolCertificateRequest<'u> {
-        ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: self.subject(selection),
+        fsl_analyze::model_check::protocol_certificate_request(
+            self.subject(selection),
+            &[],
             item,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        }
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package")
     }
 
     /// The component certificate of the unit's liveness proof under `tso`.

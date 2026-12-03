@@ -13,11 +13,8 @@
 use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
-/// Whether `claim` is an expected elapsed time under a workload, the one
-/// claim shape a mixed subject keeps on the product route (ADR-038
-/// "Workload-resolved infinite mean time", FR-204-AC-24). Both sides call this
-/// one function so the exemption cannot drift between producer and checker;
-/// every other condition each side still reads for itself.
+/// Whether `claim` is an expected elapsed time under a workload. Both sides
+/// read this profile fact through one function; it grants no route exemption.
 #[implements("FR-204-AC-24")]
 pub fn workload_mean_time(claim: &CheckedProbabilisticClaim) -> bool {
     matches!(claim.form(), ProbForm::MeanTime { .. })
@@ -110,10 +107,8 @@ pub struct RouteConditions {
     /// bound on `always`.
     pub takes_event_maximum: bool,
     /// Whether the claim is an expected elapsed time under a workload
-    /// ([`workload_mean_time`]). ADR-038 "Workload-resolved infinite mean time"
-    /// and FR-204-AC-24 admit it over a mixed subject, where the product
-    /// decides the infinite value and refuses a delay-dependent one. FSpec
-    /// FR-421-AC-8 (the `Split` row) does not state this exemption.
+    /// ([`workload_mean_time`]). This profile fact does not exempt a mixed
+    /// subject from the region route, including a claim of an infinite value.
     pub workload_mean_time: bool,
     /// Whether the claim runs under a workload scheduler. Each side reads it
     /// from the claim's own scheduler.
@@ -329,11 +324,11 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
         form,
         read_from,
         takes_event_maximum,
-        workload_mean_time,
+        workload_mean_time: _,
         workload: _,
         elapsed_quantile: _,
     } = conditions;
-    if delays == DelayClass::Mixed && !workload_mean_time {
+    if delays == DelayClass::Mixed {
         return Admission::Region(RegionCause::MixedDelays);
     }
     if fairness {
@@ -396,13 +391,18 @@ pub enum RouteChoice {
 /// free or given delays. A nested window (FR-196's window monitor, QSL-3324) is
 /// built over free or given delays. An `and`/`or` combination of bounded
 /// windows (QSL-3693) is built only over free delays. A workload window is
-/// built only when it is a single window with given delays. Free-delay elapsed
+/// built over free or given delays, for single and nested windows. Free-delay elapsed
 /// quantiles use the symbolic region quotient, including later activation and
 /// source time-locks. Workload and fairness capabilities remain distinct. A
 /// claim named and not built stays `incomplete`.
+/// Mixed-delay regions build reward-free reachability, deadline and window
+/// formulas and elapsed quantiles. Expected elapsed and reward measures, and
+/// fairness sets, keep their typed unavailable-region outcome.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 #[implements("FR-204-AC-21")]
 #[implements("FR-204-AC-47")]
+#[implements("FR-204-AC-9", "FR-204-AC-10", "FR-204-AC-11")]
+#[implements("FR-877-AC-20", "FR-877-AC-21")]
 pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bool {
     match cause {
         RegionCause::Strict => true,
@@ -417,12 +417,10 @@ pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bo
                     && !conditions.fairness)
         }
         RegionCause::SingleWindow => {
-            matches!(conditions.delays, DelayClass::Given)
-                || (matches!(conditions.delays, DelayClass::Free) && !conditions.workload)
+            matches!(conditions.delays, DelayClass::Given | DelayClass::Free)
         }
         RegionCause::NestedWindow => {
             matches!(conditions.delays, DelayClass::Free | DelayClass::Given)
-                && !conditions.workload
         }
         RegionCause::LaterPosition | RegionCause::OtherElapsed => {
             conditions.elapsed_quantile
@@ -433,8 +431,21 @@ pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bo
                 && matches!(conditions.delays, DelayClass::Free)
                 && !conditions.fairness
         }
-        RegionCause::MixedDelays
-        | RegionCause::Fairness
+        RegionCause::MixedDelays => {
+            !conditions.fairness
+                && (matches!(
+                    conditions.form,
+                    ClaimForm::Reachability
+                        | ClaimForm::DeadlineEvent
+                        | ClaimForm::SingleWindow
+                        | ClaimForm::NestedWindow
+                ) || conditions.elapsed_quantile
+                    && matches!(
+                        conditions.form,
+                        ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
+                    ))
+        }
+        RegionCause::Fairness
         | RegionCause::OtherFormula
         | RegionCause::UnweightedTimeFraction
         | RegionCause::DelayWeightedFraction => false,
@@ -686,8 +697,8 @@ mod tests {
             );
         }
         // QSL-3324 / QSL-3845: a nested window is not a grid-walk form. Its
-        // region monitor is built for every scheduler over free or given
-        // delays, while nested workload cases remain out.
+        // region monitor is built over free or given delays under either
+        // scheduler mode.
         for delays in [DelayClass::Given, DelayClass::Free] {
             assert_eq!(
                 en5_admission(strict(closed(delays, F::NestedWindow, Origin))),
@@ -701,25 +712,25 @@ mod tests {
                 Ok(RouteChoice::Region)
             );
         }
-        for delays in [DelayClass::Free, DelayClass::Given] {
-            assert_eq!(
-                en5_route(
-                    RouteConditions {
-                        workload: true,
-                        ..closed(delays, F::NestedWindow, Origin)
-                    },
-                    never
-                ),
-                Ok(RouteChoice::NotBuilt(RegionCause::NestedWindow))
-            );
-        }
+        let workload_nested = |delays| RouteConditions {
+            workload: true,
+            ..closed(delays, F::NestedWindow, Origin)
+        };
+        assert_eq!(
+            en5_route(workload_nested(DelayClass::Free), never),
+            Ok(RouteChoice::Region)
+        );
+        assert_eq!(
+            en5_route(workload_nested(DelayClass::Given), never),
+            Ok(RouteChoice::Region)
+        );
         assert_eq!(
             en5_route(closed(DelayClass::Given, F::SingleWindow, Origin), never),
             Ok(RouteChoice::Region)
         );
         assert_eq!(
             en5_route(closed(DelayClass::Mixed, F::NestedWindow, Origin), never),
-            Ok(RouteChoice::NotBuilt(RegionCause::MixedDelays))
+            Ok(RouteChoice::Region)
         );
         assert_eq!(
             en5_admission(strict(closed(
@@ -751,8 +762,8 @@ mod tests {
     }
 
     /// One window not opening at zero, by hand from the table: closed, no row
-    /// admits it, so the cause is `SingleWindow`, built over free delays with
-    /// no workload and given delays under either scheduler; strict,
+    /// admits it, so the cause is `SingleWindow`, built over free or given
+    /// delays under either scheduler; strict,
     /// `STRICT_GRID_WALK` reads `Region(Strict)` under either delay class.
     #[trace("FSpec-FR-421-AC-8", "FSpec-FR-421-AC-10", "FR-204-AC-47")]
     #[test]
@@ -785,7 +796,7 @@ mod tests {
                 },
                 never
             ),
-            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+            Ok(RouteChoice::Region)
         );
         for delays in [DelayClass::Given, DelayClass::Free] {
             let strict = RouteConditions {
@@ -825,14 +836,10 @@ mod tests {
         }
     }
 
-    /// FR-204-AC-24, ADR-038 "Workload-resolved infinite mean time": over a
-    /// mixed subject, an expected elapsed time under a workload leaves the
-    /// region route (the product then decides the infinite value or refuses a
-    /// delay-dependent one), while the same claim without the workload and
-    /// every other form stay on `MixedDelays`.
-    #[trace("FR-204-AC-24")]
+    /// Every mixed subject requires regions, including workload mean time.
+    #[trace("FR-204-AC-24", "FSpec-FR-421-AC-8")]
     #[test]
-    fn a_workload_mean_time_over_mixed_delays_takes_the_product_route_only() {
+    fn workload_mean_time_does_not_exempt_a_mixed_subject_from_regions() {
         let mixed = closed(DelayClass::Mixed, F::ExpectedElapsed, Origin);
         // Hand values: the ExpectedElapsed row admits a free subject only
         // without a reachable time-lock.
@@ -841,7 +848,7 @@ mod tests {
                 workload_mean_time: true,
                 ..mixed
             }),
-            DigitalIfNoTimeLock
+            Region(RegionCause::MixedDelays)
         );
         assert_eq!(en5_admission(mixed), Region(RegionCause::MixedDelays));
         // A finite mixed claim of another form never takes the exemption.
@@ -854,7 +861,7 @@ mod tests {
                 fairness: true,
                 ..mixed
             }),
-            Region(RegionCause::Fairness)
+            Region(RegionCause::MixedDelays)
         );
     }
 
@@ -872,10 +879,7 @@ mod tests {
         };
         assert_eq!(en5_route(strict, never), Ok(RouteChoice::Region));
         let mixed = closed(DelayClass::Mixed, F::Reachability, Origin);
-        assert_eq!(
-            en5_route(mixed, never),
-            Ok(RouteChoice::NotBuilt(RegionCause::MixedDelays))
-        );
+        assert_eq!(en5_route(mixed, never), Ok(RouteChoice::Region));
         let free = closed(DelayClass::Free, F::ExpectedElapsed, Origin);
         assert_eq!(
             en5_route(free, || Ok::<_, ()>(false)),
@@ -889,8 +893,8 @@ mod tests {
     }
 
     /// QSL-3495 6.4: a reachable time-lock is built on regions for the
-    /// deadline event, and a single window over free delays; each only under
-    /// no workload. Free elapsed quantiles additionally build later positions
+    /// deadline event (only under no workload), and a single window over free
+    /// delays (under either scheduler, QSL-3496). Free elapsed quantiles additionally build later positions
     /// and source locks. Other later forms and unsupported delay policies
     /// retain their named capability boundary.
     #[trace("FR-921-AC-5")]
@@ -962,7 +966,7 @@ mod tests {
                 },
                 never
             ),
-            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+            Ok(RouteChoice::Region)
         );
         let given = closed(DelayClass::Given, F::SingleWindow, Origin);
         assert_eq!(en5_route(given, never), Ok(RouteChoice::Region));
@@ -979,10 +983,7 @@ mod tests {
             Ok(RouteChoice::NotBuilt(RegionCause::TimeLock))
         );
         let mixed = closed(DelayClass::Mixed, F::SingleWindow, Origin);
-        assert_eq!(
-            en5_route(mixed, never),
-            Ok(RouteChoice::NotBuilt(RegionCause::MixedDelays))
-        );
+        assert_eq!(en5_route(mixed, never), Ok(RouteChoice::Region));
         let fair = RouteConditions {
             fairness: true,
             ..closed(DelayClass::Given, F::SingleWindow, Origin)
@@ -991,6 +992,73 @@ mod tests {
             en5_route(fair, never),
             Ok(RouteChoice::NotBuilt(RegionCause::Fairness))
         );
+    }
+
+    #[trace("FR-204-AC-9", "FR-204-AC-37", "FR-877-AC-19")]
+    #[test]
+    fn mixed_regions_admit_reward_free_formulas_and_elapsed_quantiles_without_fairness() {
+        for form in [
+            F::Reachability,
+            F::DeadlineEvent,
+            F::SingleWindow,
+            F::NestedWindow,
+        ] {
+            let conditions = closed(DelayClass::Mixed, form, Origin);
+            assert!(region_built(RegionCause::MixedDelays, conditions));
+            assert!(!region_built(
+                RegionCause::MixedDelays,
+                RouteConditions {
+                    fairness: true,
+                    ..conditions
+                }
+            ));
+        }
+        for form in [
+            F::ExpectedElapsed,
+            F::TimeHorizonMeasure,
+            F::ExpectedAccumulate,
+            F::DelayWeightedFraction,
+        ] {
+            assert!(!region_built(
+                RegionCause::MixedDelays,
+                RouteConditions {
+                    elapsed_quantile: true,
+                    workload: true,
+                    ..closed(DelayClass::Mixed, form, Origin)
+                }
+            ));
+        }
+    }
+
+    #[trace("FR-877-AC-20", "FR-877-AC-21")]
+    #[test]
+    fn mixed_elapsed_admission_requires_the_quantile_form_and_no_fairness() {
+        let never = || -> Result<bool, ()> { panic!("mixed admission reads no time-lock fact") };
+        for form in [F::ElapsedAtMost, F::OtherElapsed] {
+            for workload in [false, true] {
+                let conditions = RouteConditions {
+                    elapsed_quantile: true,
+                    workload,
+                    ..closed(DelayClass::Mixed, form, Origin)
+                };
+                assert!(region_built(RegionCause::MixedDelays, conditions));
+                assert_eq!(en5_route(conditions, never), Ok(RouteChoice::Region));
+                assert!(!region_built(
+                    RegionCause::MixedDelays,
+                    RouteConditions {
+                        elapsed_quantile: false,
+                        ..conditions
+                    }
+                ));
+                assert!(!region_built(
+                    RegionCause::MixedDelays,
+                    RouteConditions {
+                        fairness: true,
+                        ..conditions
+                    }
+                ));
+            }
+        }
     }
 
     #[trace("FR-243-AC-5")]

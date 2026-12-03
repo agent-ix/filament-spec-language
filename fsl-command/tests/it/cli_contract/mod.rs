@@ -32,6 +32,7 @@ pub(crate) mod compile;
 mod export;
 mod machine_output;
 mod monitor;
+mod prove;
 mod run;
 mod surface;
 

@@ -41,6 +41,9 @@ pub(crate) struct Fixture {
     pub(crate) package: CheckedPackage,
     pub(crate) temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
     pub(crate) clauses: Vec<CheckedTemporalClause>,
+    /// Each clause's claim occurrence, as the package's graph lists it: what a
+    /// certificate request names it by (FR-1051 "No producer objects").
+    pub(crate) claims: Vec<filament_semantic_value::provenance::OccurrenceKey>,
     pub(crate) documents: Documents,
     pub(crate) initial: Vec<DocumentRef>,
     pub(crate) keys: Vec<&'static str>,
@@ -86,15 +89,29 @@ pub(crate) fn fixture_in_mode(
     let unit = unit_text(&(body.to_owned() + &clause_text("C", fairness, formula))).into_bytes();
     let mut documents = Documents::new(document);
     let initial = vec![documents.start("s0", starts)];
+    let claims = claims_of(&package);
     Fixture {
         package,
         temporal_clock_selections,
         clauses,
+        claims,
         documents,
         initial,
         keys: starts.iter().map(|(key, _)| *key).collect(),
         unit,
     }
+}
+
+/// The claim occurrence of each temporal clause `package`'s graph lists.
+pub(crate) fn claims_of(
+    package: &CheckedPackage,
+) -> Vec<filament_semantic_value::provenance::OccurrenceKey> {
+    package
+        .graph()
+        .temporal_clauses()
+        .iter()
+        .map(fsl_replay::node_occurrence)
+        .collect()
 }
 
 /// The one-counter fixture over `document`, started at `c = 0`.
@@ -164,17 +181,22 @@ impl Fixture {
     ) -> CertificateRequest<'a> {
         CertificateRequest {
             temporal_clock_selections: &self.temporal_clock_selections,
-            subject: subject(
+            subject: fsl_analyze::analyze::checked_model_subject(&subject(
                 &self.package,
                 &self.documents,
                 self.initial.clone(),
                 &self.keys,
                 meter,
-            ),
-            item: ModelCheckItem::Clause {
-                clause: &self.clauses[0],
-                letters,
-            },
+            ))
+            .expect("the subject names its package"),
+            item: fsl_analyze::model_check::ModelCheckRequest::check_item(
+                &ModelCheckItem::Clause {
+                    clause: &self.clauses[0],
+                    letters,
+                },
+                Some(&self.claims[0]),
+            )
+            .expect("the package lists the clause"),
             smt_encoding: SmtEncodingLimits::default(),
         }
     }

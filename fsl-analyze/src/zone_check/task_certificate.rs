@@ -9,10 +9,12 @@
 //! here from the engine's own graph.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::hash::{Hash, Hasher};
 
 use filament_exact::Integer;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClockRole, TaskAutomaton, TaskProductSystem};
+use fsl_eval::simulation::StateKey;
 use fsl_replay::{
     CertEdge, CertNode, DivergenceWitness, DivergentTarget, TaskClockCeiling,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskQueueBound,
@@ -245,7 +247,13 @@ pub fn task_product_certificate(
     let mut node_of_vertex = Vec::with_capacity(graph.vertices.len());
     for vertex in &graph.vertices {
         let own = cells(&vertex.zone).ok_or(Refusal::Shape)?;
-        let node = *node_of_key.entry(vertex.key.clone()).or_insert_with(|| {
+        let bucket = node_of_key
+            .entry(state_key_hash(&vertex.key))
+            .or_insert_with(Vec::new);
+        let node = if let Some((_, node)) = bucket.iter().find(|(key, _)| key == &vertex.key) {
+            *node
+        } else {
+            let node = nodes.len();
             hulls.push(own.clone());
             nodes.push(CertNode {
                 state_key: vertex.key.clone(),
@@ -254,8 +262,9 @@ pub fn task_product_certificate(
                 locked: false,
                 product: None,
             });
-            nodes.len() - 1
-        });
+            bucket.push((vertex.key.clone(), node));
+            node
+        };
         let merged = hulls[node]
             .iter()
             .zip(&own)
@@ -309,7 +318,15 @@ pub fn task_product_certificate(
     let initials = graph
         .initials
         .iter()
-        .map(|initial| node_of_key[&initial.key])
+        .map(|initial| {
+            let bucket = node_of_key
+                .get(&state_key_hash(&initial.key))
+                .expect("every initial key has a graph vertex");
+            bucket
+                .iter()
+                .find_map(|(key, node)| (key == &initial.key).then_some(*node))
+                .expect("every initial key has a graph vertex")
+        })
         .collect();
     let admitted = witness(graph, &node_of_vertex, &edge_of).ok_or(Refusal::NoDivergence)?;
     Ok(ZoneCertificate {
@@ -330,6 +347,12 @@ pub fn task_product_certificate(
         refinement: None,
         task_product: Some(member(automaton, graph).ok_or(Refusal::NoMember)?),
     })
+}
+
+fn state_key_hash(key: &StateKey) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// One move of the quotient seen as a graph: a vertex, the certificate edge
