@@ -1050,7 +1050,6 @@ fn check<O: Clone + Eq>(
     automaton: &TaskKernel<'_, '_, '_>,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
     work: &Work<'_>,
     snapshot: &mut Option<TaskProductQuotient>,
 ) -> Step<(), O> {
@@ -1681,7 +1680,7 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
             .map_err(|stop| semantic_halt(stop, &work))?;
         let automaton = TaskKernel::new(&timed, plan, &maxima, &work)
             .map_err(|stop| semantic_halt(stop, &work))?;
-        check(&automaton, certificate, limits, cancel, &work, snapshot)
+        check(&automaton, certificate, limits, &work, snapshot)
     })();
     match checked {
         Ok(()) => Ok(ZoneCertificateVerdict::Accepted),
