@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Capture native item accounting from original reports before output projection.
+
+use fsl_replay::outcome::accounting::{
+    AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting,
+};
+use fsl_replay::{ProofBasis, TerminalValue};
+
+use super::{AnalyzeRecord, Engine, Settlement};
+
+pub(super) fn update(
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    apply: impl FnOnce(&mut ItemAccounting) -> Result<(), AccountingError>,
+) {
+    if let Ok(record) = accounting {
+        if let Err(error) = apply(record) {
+            *accounting = Err(error);
+        }
+    }
+}
+
+/// Complete accounting after the real route has settled, using its retained owners.
+pub(super) fn finish(record: &mut AnalyzeRecord, engine: &Engine) {
+    let previous = std::mem::replace(&mut record.accounting, Err(AccountingError::Identity));
+    record.accounting = capture(record, engine, previous);
+}
+
+fn capture(
+    record: &AnalyzeRecord,
+    engine: &Engine,
+    previous: Result<ItemAccounting, AccountingError>,
+) -> Result<ItemAccounting, AccountingError> {
+    let terminal = match &record.settlement {
+        Settlement::Disposed(_) => None,
+        Settlement::Terminal(terminal) => Some(terminal.as_ref()),
+    };
+    if terminal.is_none_or(fsl_replay::TerminalRecord::settled_by_disposition) {
+        return ItemAccounting::new(record.request_index, AccountingSettlement::Disposition);
+    }
+    let mut accounting = previous?;
+    accounting.validate_identity(record.request_index, AccountingSettlement::Result)?;
+    if let Some(model) = record.model_check.as_deref() {
+        model_parameters(&mut accounting, model)?;
+    }
+    if let Some(protocol) = record.protocol_check.as_deref() {
+        model_parameters(&mut accounting, protocol)?;
+    }
+    if let Some(hyper) = record.hyper_check.as_deref() {
+        let method = if hyper.method == fsl_replay::K_INDUCTION {
+            AccountingMethod::Induction
+        } else {
+            exploration_method(&hyper.value)
+        };
+        accounting.set_method(method, hyper.depth)?;
+        for used in &hyper.limits {
+            accounting.set_limit(used.limit.as_str(), used.value)?;
+        }
+        reached(&mut accounting, hyper.limit_reached)?;
+    }
+    if let Some(graph) = record.state_graph.as_deref() {
+        accounting.set_method(
+            exploration_method(&graph.record.value),
+            graph.record.max_depth,
+        )?;
+        accounting.set_sampling(graph.record.seed, Some(graph.record.witness_samples))?;
+        for (limit, value) in &graph.record.limits {
+            accounting.set_limit(limit.as_str(), *value)?;
+        }
+        reached(&mut accounting, graph.record.limit_reached)?;
+    }
+    if let Some(zone) = record.zone_check.as_deref() {
+        reached(&mut accounting, zone.limit_reached)?;
+    }
+    if let Some(terminal) = terminal {
+        for warning in terminal.warnings() {
+            accounting.push_warning_once(warning)?;
+        }
+    }
+    accounting.set_tool(engine.tool.clone())?;
+    accounting.validate_native()?;
+    Ok(accounting)
+}
+
+fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
+    accounting: &mut ItemAccounting,
+    model: &fsl_replay::ModelCheckRecord<T>,
+) -> Result<(), AccountingError> {
+    let method = if model.method == fsl_replay::K_INDUCTION {
+        AccountingMethod::Induction
+    } else {
+        exploration_method(&model.value)
+    };
+    accounting.set_method(method, model.depth)?;
+    for (limit, value) in &model.limits {
+        accounting.set_limit(limit.as_str(), *value)?;
+    }
+    reached(accounting, model.limit_reached)?;
+    if let Some(memory) = model.memory_bound {
+        accounting.set_limit(memory.bound.member.as_str(), memory.bound.value)?;
+        if memory.reached {
+            accounting.mark_reached(memory.bound.member.as_str())?;
+        }
+    }
+    if let Some(instances) = model.instance_bound {
+        accounting.set_limit(fsl_replay::InstanceBound::MEMBER, instances.bound.value)?;
+        if instances.reached {
+            accounting.mark_reached(fsl_replay::InstanceBound::MEMBER)?;
+        }
+    }
+    for hint in &model.hints {
+        accounting.push_warning_once(fsl_replay::RecordedWarning::StrongFairnessWouldExclude(
+            hint.clone(),
+        ))?;
+    }
+    Ok(())
+}
+
+fn exploration_method(value: &TerminalValue) -> AccountingMethod {
+    match value {
+        TerminalValue::Proved {
+            basis: ProofBasis::Reduced { reductions },
+            ..
+        } if !reductions.is_empty() => AccountingMethod::ReducedExploration,
+        _ => AccountingMethod::Exploration,
+    }
+}
+
+pub(super) fn reached(
+    accounting: &mut ItemAccounting,
+    reached: Option<fsl_replay::ReachedLimit>,
+) -> Result<(), AccountingError> {
+    if let Some(reached) = reached {
+        if matches!(
+            reached.limit,
+            fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
+        ) {
+            // ScalarLimitsV1 has its own native stop and integer encoding.
+            return Ok(());
+        }
+        accounting.set_limit(reached.limit.as_str(), reached.value)?;
+        accounting.mark_reached(reached.limit.as_str())?;
+    }
+    Ok(())
+}
+
+pub(super) fn zone_limits(
+    accounting: &mut ItemAccounting,
+    limits: crate::zone_check::ZoneCheckLimits,
+) -> Result<(), AccountingError> {
+    for (name, value) in [
+        ("max_symbolic_states", limits.max_symbolic_states),
+        ("max_symbolic_transitions", limits.max_symbolic_transitions),
+        ("max_automaton_states", limits.max_automaton_states),
+        ("max_zone_bytes", limits.max_zone_bytes),
+    ] {
+        accounting.set_limit(name, value)?;
+    }
+    Ok(())
+}
+
+pub(super) fn zone_checker(
+    accounting: &mut ItemAccounting,
+    limits: fsl_replay::CertificateCheckLimits,
+) -> Result<(), AccountingError> {
+    for (name, value) in [
+        ("max_certificate_edges", limits.max_certificate_edges),
+        ("max_certificate_bytes", limits.max_certificate_bytes),
+        ("max_check_work", limits.max_check_work),
+    ] {
+        accounting.set_limit(name, value)?;
+    }
+    Ok(())
+}
+
+pub(super) fn value_stop(
+    accounting: &mut ItemAccounting,
+    value: &TerminalValue,
+) -> Result<(), AccountingError> {
+    if let TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+        limit,
+        value,
+        ..
+    }) = value
+    {
+        reached(
+            accounting,
+            Some(fsl_replay::ReachedLimit {
+                limit: *limit,
+                value: *value,
+            }),
+        )?;
+    }
+    Ok(())
+}

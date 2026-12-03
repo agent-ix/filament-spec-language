@@ -62,9 +62,9 @@ use crate::model_check::settle::ResultLabel;
 use crate::model_check::state_graph::WitnessSource;
 use crate::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
-    InstanceBound, ProofBasis, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
-    StaleIdentity, SymmetryBrokenCause, TerminalRecord, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure, PROOF_NOT_CERTIFIED_KIND,
+    InstanceBound, ProofBasis, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,
+    SymmetryBrokenCause, TerminalRecord, TerminalValue, UnavailabilityCause, WeakAccessFailure,
+    PROOF_NOT_CERTIFIED_KIND,
 };
 use crate::result::{DisagreementCause, ReplayResult};
 use crate::shared_wire::{StateLocus, TransitionIdentity};
@@ -1277,10 +1277,8 @@ pub struct OutcomeItem {
     /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
-    /// The warnings the item's terminal record keeps (FSpec FR-331
-    /// `warnings`): model-check warnings and FR-290's absent cross-check.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    warnings: Vec<RecordedWarning>,
+    #[serde(flatten)]
+    accounting: accounting::FlatAccounting,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
     /// `undecided`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1291,26 +1289,7 @@ pub struct OutcomeItem {
     /// FR-621 "Item notes".
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<ItemNote>,
-    /// The state-graph settlement method, when this item came from FR-391.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    method: Option<&'static str>,
-    /// The state-graph search horizon, a method parameter.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_depth: Option<Option<u64>>,
-    /// The state-graph phase-0 seed actually used, written as FSpec FR-331's
-    /// `U64String` (a decimal string), so every `u64` seed stays exact under
-    /// RFC 8785 (FR-286 "Numbers").
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "serialize_u64_string"
-    )]
-    seed: Option<u64>,
-    /// The number of state-graph witness walks per initial state.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    witness_samples: Option<u64>,
-    /// The effective state-graph limits used by the run.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limits: Option<BTreeMap<&'static str, u64>>,
+
     /// The state-graph limit reached, when the run stopped at one.
     #[serde(skip_serializing_if = "Option::is_none")]
     limit_reached: Option<ReachedLimitWire>,
@@ -1850,15 +1829,10 @@ impl OutcomeItem {
             cross_check: matches!(value, TerminalValue::Proved { .. })
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            warnings: record.warnings().collect(),
+            accounting: accounting::FlatAccounting::from_terminal(record),
             measured,
             verdict,
             notes,
-            method: None,
-            max_depth: None,
-            seed: None,
-            witness_samples: None,
-            limits: None,
             limit_reached: None,
             position: None,
             counterexample: None,
@@ -1918,17 +1892,7 @@ impl OutcomeItem {
     pub fn from_state_graph(request_index: RequestIndex, record: &crate::StateGraphRecord) -> Self {
         let terminal = TerminalRecord::from_value(request_index, record.value.clone());
         let mut item = Self::from_terminal(&terminal);
-        item.method = Some(record.method);
-        item.max_depth = Some(record.max_depth);
-        item.seed = Some(record.seed);
-        item.witness_samples = Some(record.witness_samples);
-        item.limits = Some(
-            record
-                .limits
-                .iter()
-                .map(|(limit, value)| (limit.as_str(), *value))
-                .collect(),
-        );
+        item.accounting = accounting::FlatAccounting::from_graph(request_index, record);
         item.limit_reached = record.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
@@ -1997,15 +1961,10 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            warnings: Vec::new(),
+            accounting: accounting::FlatAccounting::empty(),
             measured: None,
             verdict: None,
             notes: Vec::new(),
-            method: None,
-            max_depth: None,
-            seed: None,
-            witness_samples: None,
-            limits: None,
             limit_reached: None,
             position: None,
             counterexample: None,
@@ -2079,15 +2038,10 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            warnings: Vec::new(),
+            accounting: accounting::FlatAccounting::empty(),
             measured: None,
             verdict: None,
             notes: Vec::new(),
-            method: None,
-            max_depth: None,
-            seed: None,
-            witness_samples: None,
-            limits: None,
             limit_reached: None,
             clause: Some(clause.to_owned()),
             axes: Some(report.axes()),
@@ -2898,15 +2852,6 @@ pub struct OutcomeDiagnostic {
     text: Option<String>,
 }
 
-/// FSpec FR-331's `U64String`: an unsigned 64-bit integer as its canonical
-/// decimal string.
-fn serialize_u64_string<S>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    value.map(|value| value.to_string()).serialize(serializer)
-}
-
 fn serialize_source_label<S>(label: &Option<SourceLabel>, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -3359,9 +3304,55 @@ pub struct OutcomeDocumentRead {
     registry: Option<Vec<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     aggregate: Option<serde_json::Value>,
+    #[serde(skip)]
+    accounting: Vec<Option<accounting::ItemAccounting>>,
 }
 
 impl OutcomeDocumentRead {
+    /// Borrow an item's admitted accounting core, absent for non-analysis items.
+    pub fn accounting(&self, position: usize) -> Option<&accounting::ItemAccounting> {
+        self.accounting.get(position).and_then(Option::as_ref)
+    }
+
+    /// Resolve accounting references in the request's own or named dependency graph.
+    ///
+    /// # Errors
+    /// Returns the exact item scope/reference refusal; a node's package does not select a graph.
+    pub fn validate_accounting_references(
+        &self,
+        own: &fsl_semantics::check::wire_id::WireGraph,
+        dependencies: &BTreeMap<String, fsl_semantics::check::wire_id::WireGraph>,
+    ) -> Result<(), OutcomeReadError> {
+        for (position, accounting) in self.accounting.iter().enumerate() {
+            let Some(accounting) = accounting else {
+                continue;
+            };
+            let item = &self.items[position];
+            let graph =
+                match item.get("package") {
+                    Some(serde_json::Value::String(package)) => dependencies
+                        .get(package)
+                        .ok_or_else(|| OutcomeReadError::Schema {
+                            pointer: format!("/items/{position}/package"),
+                            message: "accounting names an unknown dependency graph".to_owned(),
+                        })?,
+                    Some(_) => {
+                        return Err(OutcomeReadError::Schema {
+                            pointer: format!("/items/{position}/package"),
+                            message: "an item package names a dependency".to_owned(),
+                        })
+                    }
+                    None => own,
+                };
+            accounting
+                .validate_references_in(graph)
+                .map_err(|error| OutcomeReadError::Schema {
+                    pointer: format!("/items/{position}/accounting"),
+                    message: error.to_string(),
+                })?;
+        }
+        Ok(())
+    }
     /// Build and validate a settled `prove` document through the published
     /// outcome schema. Source and package settlement share this constructor.
     #[implements("FSpec-FR-833-AC-20")]
@@ -3500,10 +3491,55 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
         });
     }
 
-    serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
-        path: error.path().to_string(),
-        source: error.into_inner(),
-    })
+    let mut document: OutcomeDocumentRead =
+        serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
+            path: error.path().to_string(),
+            source: error.into_inner(),
+        })?;
+    document.accounting = document
+        .items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| {
+            if !matches!(
+                document.operation,
+                Operation::Analyze | Operation::Prove | Operation::Execute
+            ) || item.get("kind").and_then(serde_json::Value::as_str) == Some("simulation")
+            {
+                return Ok(None);
+            }
+            let pointer = format!("/items/{position}/accounting");
+            let failure = |message| OutcomeReadError::Schema {
+                pointer: pointer.clone(),
+                message,
+            };
+            let value = item
+                .get("accounting")
+                .cloned()
+                .ok_or_else(|| failure("analysis item has no accounting".to_owned()))?;
+            let accounting = accounting::ItemAccounting::read_native(value)
+                .map_err(|error| failure(error.to_string()))?;
+            let index = item
+                .get("request_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or_else(|| failure("analysis item has no exact request index".to_owned()))?;
+            let settlement = match item
+                .get("record")
+                .and_then(|record| record.get("settled_by"))
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("result") => accounting::AccountingSettlement::Result,
+                Some("disposition") => accounting::AccountingSettlement::Disposition,
+                _ => return Err(failure("analysis item has no settlement owner".to_owned())),
+            };
+            accounting
+                .validate_identity(RequestIndex::new(index), settlement)
+                .map_err(|error| failure(error.to_string()))?;
+            Ok(Some(accounting))
+        })
+        .collect::<Result<_, OutcomeReadError>>()?;
+    Ok(document)
 }
 
 /// The published outcome schema, compiled for one read: the reader keeps no

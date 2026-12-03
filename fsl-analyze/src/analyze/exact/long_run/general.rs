@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original Every/free delay-ratio production, independently checked on the public path.
 
+use super::accounting;
 use crate::analyze::exact::candidate::CandidateBudget;
 use crate::analyze::exact::*;
 use crate::exact_probabilistic::elapsed_region::long_run as kernel;
@@ -27,12 +28,14 @@ struct Part {
 /// solving; other premises retain the native explicit region-unavailable cause.
 #[implements("FR-204-AC-45", "FR-920-AC-11", "FR-921-AC-33")]
 #[implements("FR-204-AC-49")]
+#[implements("FR-286-AC-31")]
 pub(in crate::analyze::exact) fn run_in_scope(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction {
@@ -87,7 +90,11 @@ pub(in crate::analyze::exact) fn run_in_scope(
     }
     let limits = request.limits;
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, simulation.meter);
-    let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
+    let mut candidate = CandidateBudget::new(
+        accounting::candidate(accounting, document_limits),
+        &work,
+        cancel,
+    );
     let grid = match kernel::derive_grid(&timed, claim, &limits, cancel, &mut candidate.admission())
     {
         Ok(grid) => grid,
@@ -131,7 +138,14 @@ pub(in crate::analyze::exact) fn run_in_scope(
             | Err(kernel::SourceError::Kernel(
                 crate::exact_probabilistic::reset_long_run::BuildError::UndefinedReplay,
             )) => {
-                return super::run_in_scope(request, cancel, tamper, tamper_witness, work.clone());
+                return super::run_in_scope(
+                    request,
+                    cancel,
+                    tamper,
+                    tamper_witness,
+                    work.clone(),
+                    accounting,
+                );
             }
             Err(kernel::SourceError::Document(error)) => return document_failure(error, subject),
             Err(kernel::SourceError::Product(error)) => return build_refusal(error, subject),
@@ -196,7 +210,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
             &predicate,
             &accepting,
             objective,
-            &limits,
+            accounting::solver(accounting, &limits),
             cancel,
             &mut candidate.meter,
         ) {
@@ -272,17 +286,20 @@ pub(in crate::analyze::exact) fn run_in_scope(
     if let Some((part, state)) = failing {
         let bytes = match write_general_long_run_probability_certificate(
             &document,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
         ) {
             Ok(bytes) => bytes,
             Err(error) => return document_failure(error, subject),
         };
-        let subsystem =
-            match ProbabilitySubsystemCertificate::from_bytes(&bytes, document_limits, cancel) {
-                Ok(subsystem) => subsystem,
-                Err(error) => return document_failure(error, subject),
-            };
+        let subsystem = match ProbabilitySubsystemCertificate::from_bytes(
+            &bytes,
+            accounting::document(accounting, document_limits),
+            cancel,
+        ) {
+            Ok(subsystem) => subsystem,
+            Err(error) => return document_failure(error, subject),
+        };
         let data = &parts[part];
         let Some(initial) = data.source.model_at(state) else {
             return broken();
@@ -309,7 +326,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         let replayed = checker.replay_witness_with_work_scope(
             &identity,
             &witness,
-            &limits,
+            accounting::replay(accounting, &limits),
             cancel,
             Some(&work),
         );
@@ -333,11 +350,14 @@ pub(in crate::analyze::exact) fn run_in_scope(
         tamper(&mut certificate);
         document.certificate.values = certificate.values.clone();
     }
-    let bytes =
-        match write_general_long_run_probability_certificate(&document, document_limits, cancel) {
-            Ok(bytes) => bytes,
-            Err(error) => return document_failure(error, subject),
-        };
+    let bytes = match write_general_long_run_probability_certificate(
+        &document,
+        accounting::document(accounting, document_limits),
+        cancel,
+    ) {
+        Ok(bytes) => bytes,
+        Err(error) => return document_failure(error, subject),
+    };
     let claims = match simulation.source_package() {
         Some(package) => package.graph().probabilistic_model().claims(),
         None => return broken(),
@@ -347,7 +367,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         &identity,
         &bytes,
         fsl_replay::CertificateRole::Claim,
-        document_limits,
+        accounting::document(accounting, document_limits),
         cancel,
         &work,
     );

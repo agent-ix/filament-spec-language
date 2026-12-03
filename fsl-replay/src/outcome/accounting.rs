@@ -11,6 +11,9 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedNodeId;
 use serde::{Deserialize, Serialize};
 
+/// The accounting core of a native FSL analysis item.
+pub type ItemAccounting = AccountingRecord<crate::RecordedWarning>;
+
 /// The largest integer that RFC 8785 preserves exactly.
 const MAX_COUNT: u64 = (1 << 53) - 1;
 
@@ -266,7 +269,9 @@ pub struct AccountingDiagnostics<D> {
 impl<D> AccountingDiagnostics<D> {
     /// Retain a stream already admitted by its context-aware owner.
     pub fn new(stream: D) -> Self {
-        Self { load_buffering_diagnostics: stream }
+        Self {
+            load_buffering_diagnostics: stream,
+        }
     }
 
     /// Borrow the actual stream without cloning its owner.
@@ -296,7 +301,8 @@ impl<W: Serialize, D: Serialize> Serialize for AccountingWithDiagnostics<W, D> {
         DiagnosticAccountingView {
             accounting: &self.accounting,
             diagnostics: &self.diagnostics,
-        }.serialize(serializer)
+        }
+        .serialize(serializer)
     }
 }
 
@@ -305,17 +311,27 @@ impl<W, D> AccountingWithDiagnostics<W, D> {
     ///
     /// # Errors
     /// Returns an accounting violation or `DispositionExtras` for a stream on a disposition.
-    pub fn new(accounting: AccountingRecord<W>, diagnostics: AccountingDiagnostics<D>) -> Result<Self, AccountingError> {
+    pub fn new(
+        accounting: AccountingRecord<W>,
+        diagnostics: AccountingDiagnostics<D>,
+    ) -> Result<Self, AccountingError> {
         accounting.validate()?;
         accounting.result_only()?;
-        Ok(Self { accounting, diagnostics })
+        Ok(Self {
+            accounting,
+            diagnostics,
+        })
     }
 
     /// Borrow the canonical core for identity validation and routing.
-    pub fn accounting(&self) -> &AccountingRecord<W> { &self.accounting }
+    pub fn accounting(&self) -> &AccountingRecord<W> {
+        &self.accounting
+    }
 
     /// Borrow the stream's one typed member owner.
-    pub fn diagnostics(&self) -> &AccountingDiagnostics<D> { &self.diagnostics }
+    pub fn diagnostics(&self) -> &AccountingDiagnostics<D> {
+        &self.diagnostics
+    }
 }
 
 impl<W: serde::de::DeserializeOwned, D> AccountingWithDiagnostics<W, D> {
@@ -345,17 +361,30 @@ impl<W: serde::de::DeserializeOwned, D> AccountingWithDiagnostics<W, D> {
 
     fn read_with<E: std::error::Error + 'static>(
         mut value: serde_json::Value,
-        read_accounting: impl FnOnce(serde_json::Value) -> Result<AccountingRecord<W>, AccountingReadError>,
+        read_accounting: impl FnOnce(
+            serde_json::Value,
+        ) -> Result<AccountingRecord<W>, AccountingReadError>,
         read_diagnostics: impl FnOnce(serde_json::Value) -> Result<D, E>,
     ) -> Result<Self, AccountingCompositionReadError<E>> {
-        let stream = value.as_object_mut()
+        let stream = value
+            .as_object_mut()
             .and_then(|members| members.remove("load_buffering_diagnostics"))
             .filter(serde_json::Value::is_object)
-            .ok_or(AccountingCompositionReadError::Accounting(AccountingReadError::Contract(AccountingError::DiagnosticShape)))?;
-        let accounting = read_accounting(value).map_err(AccountingCompositionReadError::Accounting)?;
-        accounting.result_only().map_err(AccountingReadError::Contract).map_err(AccountingCompositionReadError::Accounting)?;
-        let diagnostics = AccountingDiagnostics::new(read_diagnostics(stream).map_err(AccountingCompositionReadError::Diagnostic)?);
-        Self::new(accounting, diagnostics).map_err(AccountingReadError::Contract).map_err(AccountingCompositionReadError::Accounting)
+            .ok_or(AccountingCompositionReadError::Accounting(
+                AccountingReadError::Contract(AccountingError::DiagnosticShape),
+            ))?;
+        let accounting =
+            read_accounting(value).map_err(AccountingCompositionReadError::Accounting)?;
+        accounting
+            .result_only()
+            .map_err(AccountingReadError::Contract)
+            .map_err(AccountingCompositionReadError::Accounting)?;
+        let diagnostics = AccountingDiagnostics::new(
+            read_diagnostics(stream).map_err(AccountingCompositionReadError::Diagnostic)?,
+        );
+        Self::new(accounting, diagnostics)
+            .map_err(AccountingReadError::Contract)
+            .map_err(AccountingCompositionReadError::Accounting)
     }
 }
 
@@ -373,9 +402,15 @@ pub enum AccountingCompositionReadError<E: std::error::Error + 'static> {
 /// A violation of accounting's identity, applicability or scalar contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AccountingError {
+    /// A native node reference contains an unheld operand or invalid index segment.
+    #[error("native accounting requires document-held node operands")]
+    NativeReference,
     /// A diagnostic composition has no object stream member.
     #[error("diagnostic accounting requires its typed stream object")]
     DiagnosticShape,
+    /// Two performed stages report different values for one unqualified limit name.
+    #[error("accounting requires an owning stage for conflicting limit values")]
+    ConflictingLimit,
     /// A JSON count cannot be represented exactly.
     #[error("an accounting count exceeds the exact JSON integer range")]
     UnsafeCount,
@@ -487,6 +522,14 @@ impl<W> AccountingRecord<W> {
             return Err(AccountingError::Collection);
         }
         let value = AccountingCount::new(value)?;
+        if self
+            .limits
+            .as_ref()
+            .and_then(|limits| limits.get(&name))
+            .is_some_and(|previous| *previous != value)
+        {
+            return Err(AccountingError::ConflictingLimit);
+        }
         self.limits
             .get_or_insert_with(BTreeMap::new)
             .insert(name, value);
@@ -637,6 +680,45 @@ impl<W> AccountingRecord<W> {
     }
 }
 
+impl ItemAccounting {
+    /// Preserve a warning already retained by another route projection only once.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` for a disposition.
+    pub fn push_warning_once(
+        &mut self,
+        warning: crate::RecordedWarning,
+    ) -> Result<(), AccountingError> {
+        if !self
+            .warnings
+            .as_ref()
+            .is_some_and(|warnings| warnings.contains(&warning))
+        {
+            self.push_warning(warning)?;
+        }
+        Ok(())
+    }
+    /// Capture the actual final identity and warnings of an existing terminal owner.
+    /// No engine parameters are inferred from its result label or proof basis.
+    ///
+    /// # Errors
+    /// Returns an exact-index or applicability violation.
+    pub fn from_terminal(record: &crate::TerminalRecord) -> Result<Self, AccountingError> {
+        let settlement = if record.settled_by_disposition() {
+            AccountingSettlement::Disposition
+        } else {
+            AccountingSettlement::Result
+        };
+        let mut accounting = Self::new(record.request_index(), settlement)?;
+        if settlement == AccountingSettlement::Result {
+            for warning in record.warnings() {
+                accounting.push_warning(warning)?;
+            }
+        }
+        Ok(accounting)
+    }
+}
+
 impl<W: serde::de::DeserializeOwned> AccountingRecord<W> {
     /// Admit provider accounting through the shared field definition and applicability rules.
     ///
@@ -654,15 +736,72 @@ impl<W: serde::de::DeserializeOwned> AccountingRecord<W> {
     /// # Errors
     /// Returns the strict decoding, applicability or native seed-domain violation.
     pub fn read_native(value: serde_json::Value) -> Result<Self, AccountingReadError> {
+        validate_native_node_shapes(&value)?;
         let record = Self::read_provider(value)?;
         record.validate_native()?;
         Ok(record)
     }
 }
 
+fn validate_native_node_shapes(value: &serde_json::Value) -> Result<(), AccountingError> {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            serde_json::Value::Object(members) => {
+                if members.contains_key("package")
+                    && members.contains_key("path")
+                    && members.contains_key("ordinal")
+                {
+                    let path = members["path"]
+                        .as_array()
+                        .ok_or(AccountingError::NativeReference)?;
+                    for segment in path {
+                        match segment {
+                            serde_json::Value::String(_) => {}
+                            serde_json::Value::Object(index)
+                                if index.len() == 1
+                                    && index
+                                        .get("node")
+                                        .and_then(serde_json::Value::as_u64)
+                                        .is_some_and(|node| node <= MAX_COUNT) => {}
+                            _ => return Err(AccountingError::NativeReference),
+                        }
+                    }
+                }
+                pending.extend(members.values());
+            }
+            serde_json::Value::Array(values) => pending.extend(values),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+impl<W: Serialize> AccountingRecord<W> {
+    /// Resolve every native accounting reference against its actual selected graph.
+    /// An id's own package member never selects that graph.
+    ///
+    /// # Errors
+    /// Returns the shared JSON or graph owner's refusal.
+    pub fn validate_references_in(
+        &self,
+        graph: &fsl_semantics::check::wire_id::WireGraph,
+    ) -> Result<(), AccountingReadError> {
+        let value = serde_json::to_value(self)?;
+        validate_native_node_shapes(&value)?;
+        graph
+            .structural_value(&value)
+            .map_err(|message| AccountingReadError::Reference(message.into_boxed_str()))?;
+        Ok(())
+    }
+}
+
 /// Strict accounting admission failure, preserving the actual member error.
 #[derive(Debug, thiserror::Error)]
 pub enum AccountingReadError {
+    /// The selected native graph could not resolve a held reference.
+    #[error("invalid accounting reference: {0}")]
+    Reference(Box<str>),
     /// A member is missing, unknown or has the wrong wire type.
     #[error(transparent)]
     Member(#[from] serde_json::Error),
@@ -793,5 +932,87 @@ mod tests {
         }
         assert!(Record::read_native(json!({"request_index":0})).is_err());
         assert!(Record::read_native(json!({"settled_by":"result"})).is_err());
+    }
+}
+
+/// The legacy flattened view of the same owned accounting data.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct FlatAccounting {
+    core: Result<Option<ItemAccounting>, AccountingError>,
+    method: Option<&'static str>,
+    unbounded_horizon: bool,
+}
+
+#[derive(Serialize)]
+struct FlatAccountingView<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warnings: Option<&'a Vec<crate::RecordedWarning>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    method: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_depth: Option<Option<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<&'a AccountingSeed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    witness_samples: Option<AccountingCount>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limits: Option<&'a BTreeMap<String, AccountingCount>>,
+}
+
+impl Serialize for FlatAccounting {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let core = self.core.as_ref().map_err(serde::ser::Error::custom)?;
+        let Some(core) = core else {
+            return serializer.serialize_map(Some(0))?.end();
+        };
+        FlatAccountingView {
+            warnings: core.warnings.as_ref(),
+            method: self.method,
+            max_depth: if self.unbounded_horizon {
+                Some(None)
+            } else {
+                core.max_depth.map(|depth| Some(depth.get()))
+            },
+            seed: core.seed.as_ref(),
+            witness_samples: core.witness_samples,
+            limits: core.limits.as_ref(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl FlatAccounting {
+    pub(super) fn empty() -> Self {
+        Self {
+            core: Ok(None),
+            method: None,
+            unbounded_horizon: false,
+        }
+    }
+
+    pub(super) fn from_terminal(record: &crate::TerminalRecord) -> Self {
+        Self {
+            core: ItemAccounting::from_terminal(record).map(Some),
+            method: None,
+            unbounded_horizon: false,
+        }
+    }
+
+    pub(super) fn from_graph(index: RequestIndex, record: &crate::StateGraphRecord) -> Self {
+        let core = (|| {
+            let mut core = ItemAccounting::new(index, AccountingSettlement::Result)?;
+            core.set_method(AccountingMethod::Exploration, record.max_depth)?;
+            core.set_sampling(record.seed, Some(record.witness_samples))?;
+            for (limit, value) in record.limits {
+                core.set_limit(limit.as_str(), value)?;
+            }
+            Ok(Some(core))
+        })();
+        Self {
+            core,
+            method: Some(record.method),
+            unbounded_horizon: record.max_depth.is_none(),
+        }
     }
 }

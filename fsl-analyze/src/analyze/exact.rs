@@ -8,6 +8,7 @@
 //! settle `refuted` only when FR-202 replay independently reproduces the
 //! native path set or subsystem certificate; a solved value alone never does.
 
+mod accounting;
 mod bound_members;
 mod candidate;
 mod chain_search;
@@ -114,9 +115,9 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
     admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
     decide_always, decide_bounded_event, decide_expected_reward, decide_reachability, decide_until,
-    manifest as en5, settle_product_refusal, timed_route, ExtRational, FhError, FhResult,
-    ProbBuild, ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute,
-    UnboundedError, UnboundedObjective,
+    manifest as en5, settle_product_refusal, ExtRational, FhError, FhResult, ProbBuild,
+    ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError,
+    UnboundedObjective,
 };
 use crate::model_check::parameter_instances;
 
@@ -459,7 +460,7 @@ pub fn exact_probabilistic_item<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, None, None),
+        move |cancel| run_accounted(index, request, cancel, None, None, None),
     )
 }
 
@@ -477,7 +478,7 @@ pub fn settle_exact_engine_report(
         RequestIndex::new(0),
         Capability::ProbabilisticSatisfaction,
         engine,
-        run(request, cancel, None, None, None),
+        run_accounted(RequestIndex::new(0), request, cancel, None, None, None),
     )
 }
 
@@ -496,7 +497,7 @@ pub fn exact_probabilistic_item_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, Some(&tamper), None, None),
+        move |cancel| run_accounted(index, request, cancel, Some(&tamper), None, None),
     )
 }
 
@@ -515,7 +516,7 @@ pub fn exact_probabilistic_item_chain_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, None, Some(&tamper)),
+        move |cancel| run_accounted(index, request, cancel, None, None, Some(&tamper)),
     )
 }
 
@@ -673,8 +674,10 @@ struct EarlyBoundedRefutation<'a, 'p> {
 /// of a partial product. The complete lower product selects one consistent
 /// scheduler; it is never used as the source of counterexample paths.
 #[implements("FR-203-AC-40")]
+#[implements("FR-286-AC-31")]
 fn try_early_bounded_always_refutation(
     request: EarlyBoundedRefutation<'_, '_>,
+    accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
     use crate::exact_probabilistic::{
         decide_measure_exact, produce_partial_rejecting_witness, FhObjective, FhResult,
@@ -727,7 +730,11 @@ fn try_early_bounded_always_refutation(
     // A bounded monitor's decided states are its complete terminal values.
     // The lower completion's synthetic reject sink is a solver device only.
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let mut budget = candidate::CandidateBudget::new(document_limits, work, cancel);
+    let mut budget = candidate::CandidateBudget::new(
+        accounting::candidate(accounting, document_limits),
+        work,
+        cancel,
+    );
     let mask_bytes = lower_product
         .states
         .len()
@@ -770,7 +777,7 @@ fn try_early_bounded_always_refutation(
             lower_product,
             &terminal,
             FhObjective::Min,
-            limits.max_rational_bits,
+            accounting::rational_bits(accounting, limits.max_rational_bits),
             &mut budget.meter,
             &mut budget.retained,
             document_limits.storage_bytes,
@@ -944,6 +951,7 @@ fn try_early_bounded_always_refutation(
             budget.meter,
             budget.retained,
             work,
+            accounting,
         );
         return match report {
             EngineReport::Exact(report)
@@ -1255,12 +1263,14 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 #[implements("FR-875-AC-11")]
 #[implements("FSpec-FR-421-AC-8")]
 #[implements("FR-940-AC-39")]
+#[implements("FR-286-AC-31")]
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
@@ -1325,7 +1335,7 @@ fn run_timed(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let region = match region_of(decided, &system, &timed, claim, &limits, cancel) {
+    let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
         Ok(region) => region,
         Err(stop) => return settled(&stop_issue(stop), subject),
     };
@@ -1374,12 +1384,17 @@ fn run_timed(
         claim,
         limits,
     };
-    let built = match build_retaining_monitor_routed(product_request, work.clone(), region, cancel)
-    {
+    let built = match build_retaining_monitor_routed(
+        accounting::timed_product(accounting, product_request),
+        work.clone(),
+        region,
+        cancel,
+    ) {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };
     let (built, monitor) = built;
+    accounting::built(accounting, &built);
     let product = match built {
         ProbBuild::Built(product) => product,
         ProbBuild::ActivationFrontier { .. } => return not_yet(),
@@ -1395,6 +1410,7 @@ fn run_timed(
                 subject,
                 tamper_witness,
                 &work,
+                accounting,
             );
         }
     };
@@ -1430,10 +1446,19 @@ fn run_timed(
             terminal[state.index()] = Some(value);
         }
         crate::exact_probabilistic::decide_terminal_values(
-            &product, &terminal, bound, &limits, cancel,
+            &product,
+            &terminal,
+            bound,
+            accounting::bounded_solver(accounting, &limits),
+            cancel,
         )
     } else {
-        decide_bounded_event(&product, bound, &limits, cancel)
+        decide_bounded_event(
+            &product,
+            bound,
+            accounting::bounded_solver(accounting, &limits),
+            cancel,
+        )
     };
     let (values, policy) = match decided {
         Ok(FhResult::Exact { values, policy }) => (values, policy),
@@ -1589,6 +1614,7 @@ fn run_timed(
                 subject,
                 tamper_witness,
                 &work,
+                accounting,
             );
         }
         return replay_timed_refutation(
@@ -1605,6 +1631,7 @@ fn run_timed(
             subject,
             tamper_witness,
             &work,
+            accounting,
         );
     }
     let mut targets = product
@@ -1642,9 +1669,9 @@ fn run_timed(
     };
     // Write `certificate` as an exact document, or as `side`'s end of an
     // interval, and have the checker accept or reject it.
-    let verify = |certificate: &ExactProbabilityCertificate,
-                  side: Option<fsl_replay::SubsystemBoundKind>,
-                  limits: ProbabilityDocumentLimits| {
+    let mut verify = |certificate: &ExactProbabilityCertificate,
+                      side: Option<fsl_replay::SubsystemBoundKind>,
+                      limits: ProbabilityDocumentLimits| {
         let mut optimization = candidates[0];
         let mut checked = Err(ProbabilityDocumentError::OptimizationMismatch);
         for candidate in candidates.iter().copied() {
@@ -1729,68 +1756,86 @@ fn run_timed(
         ProbabilityObjective::Workload => None,
     };
     if let Some(first) = interval {
-        return raise_until_accepted(&product, bound, &limits, cancel, first, |interval| {
-            let mut extremum = None;
-            let mut documents = Vec::with_capacity(2);
-            for (side, ends) in [
-                (fsl_replay::SubsystemBoundKind::Lower, &interval.lower),
-                (fsl_replay::SubsystemBoundKind::Upper, &interval.upper),
-            ] {
-                let ends = ends
-                    .iter()
-                    .map(|end| ExtRational::Finite(end.rational()))
-                    .collect::<Vec<_>>();
-                let mut certificate = match certificate_of(
-                    &product,
-                    None,
-                    &ends,
-                    fsl_replay::ProbabilityDocumentIoLimits {
-                        bytes: document_limits.bytes,
-                        storage_bytes: document_limits.storage_bytes,
-                    },
-                    cancel,
-                ) {
-                    Ok(certificate) => certificate,
-                    Err(error) => return Ok(document_failure_at_claim(error, subject, claim)),
+        return raise_until_accepted(
+            &product,
+            bound,
+            &limits,
+            cancel,
+            first,
+            |interval, accounting| {
+                let mut extremum = None;
+                let mut documents = Vec::with_capacity(2);
+                for (side, ends) in [
+                    (fsl_replay::SubsystemBoundKind::Lower, &interval.lower),
+                    (fsl_replay::SubsystemBoundKind::Upper, &interval.upper),
+                ] {
+                    let ends = ends
+                        .iter()
+                        .map(|end| ExtRational::Finite(end.rational()))
+                        .collect::<Vec<_>>();
+                    let mut certificate = match certificate_of(
+                        &product,
+                        None,
+                        &ends,
+                        accounting::io(
+                            accounting,
+                            fsl_replay::ProbabilityDocumentIoLimits {
+                                bytes: document_limits.bytes,
+                                storage_bytes: document_limits.storage_bytes,
+                            },
+                        ),
+                        cancel,
+                    ) {
+                        Ok(certificate) => certificate,
+                        Err(error) => return Ok(document_failure_at_claim(error, subject, claim)),
+                    };
+                    if let Some(tamper) = tamper {
+                        tamper(&mut certificate);
+                    }
+                    let (checked, optimization) = verify(
+                        &certificate,
+                        Some(side),
+                        accounting::document(accounting, interval_limits),
+                    );
+                    if interval_role(side, bound) == fsl_replay::CertificateRole::Claim {
+                        extremum = extremum_of(optimization);
+                    }
+                    documents.push(checked.map(|check| (certificate, check)));
+                }
+                let mut documents = documents.into_iter();
+                let (Some(lower), Some(upper)) = (documents.next(), documents.next()) else {
+                    return Ok(broken());
                 };
-                if let Some(tamper) = tamper {
-                    tamper(&mut certificate);
-                }
-                let (checked, optimization) = verify(&certificate, Some(side), interval_limits);
-                if interval_role(side, bound) == fsl_replay::CertificateRole::Claim {
-                    extremum = extremum_of(optimization);
-                }
-                documents.push(checked.map(|check| (certificate, check)));
-            }
-            let mut documents = documents.into_iter();
-            let (Some(lower), Some(upper)) = (documents.next(), documents.next()) else {
-                return Ok(broken());
-            };
-            finish_interval(
-                IntervalSettlement {
-                    bound,
-                    limits: &limits,
-                    claim,
-                    lower,
-                    upper,
-                    binding: binding.as_ref(),
-                    extremum,
-                    method: interval.method,
-                },
-                subject,
-                &system,
-                cancel,
-            )
-        });
+                finish_interval(
+                    IntervalSettlement {
+                        bound,
+                        limits: &limits,
+                        claim,
+                        lower,
+                        upper,
+                        binding: binding.as_ref(),
+                        extremum,
+                        method: interval.method,
+                    },
+                    subject,
+                    &system,
+                    cancel,
+                )
+            },
+            accounting,
+        );
     }
     let mut certificate = match certificate_of(
         &product,
         None,
         &values,
-        fsl_replay::ProbabilityDocumentIoLimits {
-            bytes: document_limits.bytes,
-            storage_bytes: document_limits.storage_bytes,
-        },
+        accounting::io(
+            accounting,
+            fsl_replay::ProbabilityDocumentIoLimits {
+                bytes: document_limits.bytes,
+                storage_bytes: document_limits.storage_bytes,
+            },
+        ),
         cancel,
     ) {
         Ok(certificate) => certificate,
@@ -1799,7 +1844,11 @@ fn run_timed(
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
     }
-    let (checked, optimization) = verify(&certificate, None, document_limits);
+    let (checked, optimization) = verify(
+        &certificate,
+        None,
+        accounting::document(accounting, document_limits),
+    );
     proof_output(
         checked_report_at_claim(
             checked,
@@ -1824,6 +1873,7 @@ fn run_timed(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
+#[implements("FR-286-AC-31")]
 pub(super) fn on_each_window_document(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
@@ -1834,6 +1884,7 @@ pub(super) fn on_each_window_document(
     cancel: &Cancel,
     start: fsl_eval::simulation::model::TimedState,
     binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
+    accounting: &mut accounting::Capture,
 ) -> Result<(Vec<u8>, ProbabilityProductKey, Rational), ProbabilityDocumentError> {
     let build_failure = |refusal: ProductRefusal| match refusal {
         ProductRefusal::Document(error) => *error,
@@ -1846,7 +1897,7 @@ pub(super) fn on_each_window_document(
         system,
         timed,
         claim,
-        limits,
+        accounting::timed_model(accounting, limits),
         cancel,
         Some(false),
         crate::exact_probabilistic::TimedRoots {
@@ -1855,6 +1906,7 @@ pub(super) fn on_each_window_document(
         },
     )
     .map_err(build_failure)?;
+    accounting::built(accounting, &built);
     let ProbBuild::Built(product) = built else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
@@ -1892,11 +1944,21 @@ pub(super) fn on_each_window_document(
             terminal[state.index()] = Some(value);
         }
         crate::exact_probabilistic::decide_terminal_values(
-            &product, &terminal, bound, limits, cancel,
+            &product,
+            &terminal,
+            bound,
+            accounting::bounded_solver(accounting, limits),
+            cancel,
         )
     } else {
-        crate::exact_probabilistic::decide_bounded_event(&product, bound, limits, cancel)
+        crate::exact_probabilistic::decide_bounded_event(
+            &product,
+            bound,
+            accounting::bounded_solver(accounting, limits),
+            cancel,
+        )
     }
+    .inspect_err(|error| accounting::bounded_stop(accounting, limits, error))
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let values = match solved {
         crate::exact_probabilistic::FhResult::Exact { values, .. } => values,
@@ -1972,7 +2034,11 @@ pub(super) fn on_each_window_document(
         policy: None,
     };
     Ok((
-        write_probability_certificate(&objective, document_limits, cancel)?,
+        write_probability_certificate(
+            &objective,
+            accounting::document(accounting, document_limits),
+            cancel,
+        )?,
         window_initial,
         post_value,
     ))
@@ -2105,6 +2171,7 @@ fn window_witness_rows(
     "FR-204-AC-30",
     "FR-204-AC-34"
 )]
+#[implements("FR-286-AC-31")]
 fn refute_window_subsystem(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -2123,16 +2190,20 @@ fn refute_window_subsystem(
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let certificate = match certificate_of(
         product,
         None,
         values,
-        fsl_replay::ProbabilityDocumentIoLimits {
-            bytes: document_limits.bytes,
-            storage_bytes: document_limits.storage_bytes,
-        },
+        accounting::io(
+            accounting,
+            fsl_replay::ProbabilityDocumentIoLimits {
+                bytes: document_limits.bytes,
+                storage_bytes: document_limits.storage_bytes,
+            },
+        ),
         cancel,
     ) {
         Ok(certificate) => certificate,
@@ -2187,14 +2258,18 @@ fn refute_window_subsystem(
             ranking: Vec::new(),
             policy: None,
         };
-        let subsystem = match write_probability_certificate(&document, document_limits, cancel)
-            .and_then(|bytes| {
-                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
-                    &bytes,
-                    document_limits,
-                    cancel,
-                )
-            }) {
+        let subsystem = match write_probability_certificate(
+            &document,
+            accounting::document(accounting, document_limits),
+            cancel,
+        )
+        .and_then(|bytes| {
+            fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                &bytes,
+                accounting::document(accounting, document_limits),
+                cancel,
+            )
+        }) {
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure_at_claim(error, subject, claim),
         };
@@ -2214,7 +2289,7 @@ fn refute_window_subsystem(
         replayed = checker.replay_witness_with_work_scope(
             identity,
             &candidate,
-            limits,
+            accounting::replay(accounting, limits),
             cancel,
             Some(work),
         );
@@ -2380,6 +2455,7 @@ fn same_mean_time_choice(
 #[implements("FR-940-AC-39")]
 #[implements("FR-1042-AC-11")]
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
+#[implements("FR-286-AC-31")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -2387,6 +2463,7 @@ fn run_timed_mean(
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::MeanTime { bound, .. } = &claim.form else {
@@ -2427,7 +2504,7 @@ fn run_timed_mean(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let region = match region_of(decided, &system, &timed, claim, &limits, cancel) {
+    let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
         Ok(region) => region,
         Err(stop) => return settled(&stop_issue(stop), subject),
     };
@@ -2444,11 +2521,14 @@ fn run_timed_mean(
             }
         };
     let (built, monitor) = match build_retaining_monitor_routed(
-        ProductRequest {
-            subject: request.subject,
-            claim,
-            limits,
-        },
+        accounting::timed_product(
+            accounting,
+            ProductRequest {
+                subject: request.subject,
+                claim,
+                limits,
+            },
+        ),
         work.clone(),
         region,
         cancel,
@@ -2458,6 +2538,7 @@ fn run_timed_mean(
             return build_refusal(refusal, subject);
         }
     };
+    accounting::built(accounting, &built);
     let (product, lower_product) = match built {
         ProbBuild::Built(product) => (product, None),
         ProbBuild::Partial {
@@ -2476,6 +2557,7 @@ fn run_timed_mean(
                 subject,
                 tamper_witness,
                 &work,
+                accounting,
             );
         }
     };
@@ -2508,7 +2590,7 @@ fn run_timed_mean(
         &target,
         crate::exact_probabilistic::ELAPSED_REWARD,
         objective,
-        &limits,
+        accounting::solver(accounting, &limits),
         cancel,
     ) {
         Ok(solved) => solved,
@@ -2574,10 +2656,13 @@ fn run_timed_mean(
                 &product,
                 None,
                 &solved.values[..product.states.len()],
-                fsl_replay::ProbabilityDocumentIoLimits {
-                    bytes: document_limits.bytes,
-                    storage_bytes: document_limits.storage_bytes,
-                },
+                accounting::io(
+                    accounting,
+                    fsl_replay::ProbabilityDocumentIoLimits {
+                        bytes: document_limits.bytes,
+                        storage_bytes: document_limits.storage_bytes,
+                    },
+                ),
                 cancel,
             )?;
             if let Some(tamper) = tamper {
@@ -2622,7 +2707,7 @@ fn run_timed_mean(
                     ranking: false,
                     policy: false,
                 },
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 Some(&work),
             )?;
@@ -2631,7 +2716,7 @@ fn run_timed_mean(
                 &identity,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )?;
@@ -2729,10 +2814,13 @@ fn run_timed_mean(
             &product,
             None,
             &solved.values,
-            fsl_replay::ProbabilityDocumentIoLimits {
-                bytes: document_limits.bytes,
-                storage_bytes: document_limits.storage_bytes,
-            },
+            accounting::io(
+                accounting,
+                fsl_replay::ProbabilityDocumentIoLimits {
+                    bytes: document_limits.bytes,
+                    storage_bytes: document_limits.storage_bytes,
+                },
+            ),
             cancel,
         ) {
             Ok(certificate) => certificate,
@@ -2805,18 +2893,22 @@ fn run_timed_mean(
                 &system,
                 claim,
                 &document,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
             )?
         } else {
-            write_probability_certificate(&document, document_limits, cancel)?
+            write_probability_certificate(
+                &document,
+                accounting::document(accounting, document_limits),
+                cancel,
+            )?
         };
         checker.check_document_as_with_work_scope(
             claims,
             &identity,
             &bytes,
             fsl_replay::CertificateRole::Claim,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             &work,
         )
@@ -2856,6 +2948,7 @@ fn run_timed_mean(
 fn region_not_built(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
+    accounting: &mut accounting::Capture,
 ) -> Result<Option<bool>, Box<EngineReport>> {
     // Long-run fractions own their source-specific routing. In particular,
     // the reset-position delay-ratio owner must inspect its original-source
@@ -2883,7 +2976,14 @@ fn region_not_built(
     let Ok(timed) = TimedSystem::for_subject(&system, &request.claim.subject) else {
         return Ok(None);
     };
-    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
+    let issue = match crate::exact_probabilistic::timed_route_with_limits(
+        &system,
+        &timed,
+        request.claim,
+        &request.limits,
+        cancel,
+        &mut |limits, clocks, stop| accounting::zone(accounting, limits, clocks, stop),
+    ) {
         None => return Ok(None),
         Some(TimedRoute::Product { region: true })
             if (matches!(
@@ -2927,10 +3027,18 @@ fn region_of(
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
+    accounting: &mut accounting::Capture,
 ) -> Result<bool, ProductStop> {
     match decided {
         Some(region) => Ok(region),
-        None => crate::exact_probabilistic::region_product(system, timed, claim, limits, cancel),
+        None => crate::exact_probabilistic::region_product_with_limits(
+            system,
+            timed,
+            claim,
+            limits,
+            cancel,
+            &mut |limits, clocks, stop| accounting::zone(accounting, limits, clocks, stop),
+        ),
     }
 }
 
@@ -2942,8 +3050,38 @@ fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
     }
 }
 
-pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) -> EngineReport {
-    run(request, cancel, None, None, None)
+#[implements("FR-286-AC-31")]
+pub(super) fn run_package_exact(
+    index: RequestIndex,
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+) -> EngineReport {
+    run_accounted(index, request, cancel, None, None, None)
+}
+
+#[implements("FR-286-AC-31")]
+fn run_accounted(
+    index: RequestIndex,
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+) -> EngineReport {
+    let mut accounting = fsl_replay::outcome::accounting::AccountingRecord::new(
+        index,
+        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+    );
+    let report = run(
+        request,
+        cancel,
+        tamper,
+        tamper_witness,
+        tamper_chain,
+        &mut accounting,
+    );
+    accounting::stopped(&mut accounting, &report);
+    report.with_accounting(accounting)
 }
 
 /// The report of a claim with no initial state, or of an `over` or `on each`
@@ -2989,12 +3127,14 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 #[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-201-AC-62")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
+#[implements("FR-286-AC-31")]
 fn run(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
@@ -3013,7 +3153,7 @@ fn run(
         return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
     }
     // The one reading of the route, and so of the time-lock search, per claim.
-    let region = match region_not_built(&request, cancel) {
+    let region = match region_not_built(&request, cancel, accounting) {
         Ok(region) => region,
         Err(report) => return instancing_stop(&request, cancel).unwrap_or(*report),
     };
@@ -3053,7 +3193,7 @@ fn run(
                 claim: request.claim,
                 limits: request.limits,
             };
-            let report = run_timed(request, cancel, region, tamper, tamper_witness);
+            let report = run_timed(request, cancel, region, tamper, tamper_witness, accounting);
             let unsettled = matches!(
                 &report,
                 EngineReport::Refused(Refusal::Unsupported(code)) if *code == NOT_YET
@@ -3061,9 +3201,9 @@ fn run(
             if !unsettled || retry.claim.over.is_some() {
                 return report;
             }
-            return instances::run(retry, cancel, tamper_witness);
+            return instances::run(retry, cancel, tamper_witness, accounting);
         }
-        return instances::run(request, cancel, tamper_witness);
+        return instances::run(request, cancel, tamper_witness, accounting);
     }
     // FR-125 instancing precedes every form check and `Plan::of`, so a claim
     // with no instance settles by its cause whatever its form.
@@ -3077,7 +3217,7 @@ fn run(
             ..
         }
     ) {
-        return elapsed::run(request, cancel, tamper, tamper_witness);
+        return elapsed::run(request, cancel, tamper, tamper_witness, accounting);
     }
     if matches!(
         &request.claim.form,
@@ -3089,18 +3229,18 @@ fn run(
             ..
         }
     ) {
-        return run_timed(request, cancel, region, tamper, tamper_witness);
+        return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
     }
     if crate::exact_probabilistic::is_window_quantile(request.claim) {
-        return measure::run(request, cancel, tamper, tamper_witness);
+        return measure::run(request, cancel, tamper, tamper_witness, accounting);
     }
     // FR-204 "Time-window measures": decided over the digital timed product
     // with the window clock, certified as `time-window-measure`.
     if crate::exact_probabilistic::is_window_claim(request.claim) {
-        return run_timed(request, cancel, region, tamper, tamper_witness);
+        return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
     }
     if request.claim.bounded_measure() {
-        return measure::run(request, cancel, tamper, tamper_witness);
+        return measure::run(request, cancel, tamper, tamper_witness, accounting);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
         return run_timed_mean(
@@ -3110,6 +3250,7 @@ fn run(
             tamper,
             tamper_chain,
             tamper_witness,
+            accounting,
         );
     }
     if matches!(
@@ -3123,7 +3264,7 @@ fn run(
             ..
         } if timed_horizon.is_some() || is_nested_timed_profile(formula)
     ) {
-        return run_timed(request, cancel, region, tamper, tamper_witness);
+        return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
     }
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
         if matches!(
@@ -3133,9 +3274,9 @@ fn run(
                 ..
             }
         ) {
-            return reset_long_run::run(request, cancel, tamper, tamper_witness);
+            return reset_long_run::run(request, cancel, tamper, tamper_witness, accounting);
         }
-        return long_run::run(request, cancel, tamper, tamper_witness);
+        return long_run::run(request, cancel, tamper, tamper_witness, accounting);
     }
     let work = WorkScope::new(request.subject.simulation.meter);
     let claim = request.claim;
@@ -3310,7 +3451,13 @@ fn run(
     };
     let mut candidate_budget =
         (expected_reward || eventual || bounded_formula.is_some() || bounded_fair || fair_eventual)
-            .then(|| candidate::CandidateBudget::new(candidate_limits, &work, cancel));
+            .then(|| {
+                candidate::CandidateBudget::new(
+                    accounting::candidate(accounting, candidate_limits),
+                    &work,
+                    cancel,
+                )
+            });
     record_work_checkpoint(ExactWorkPhase::Product, &work, false);
     let built = if let Some(budget) = candidate_budget.as_mut() {
         use crate::exact_probabilistic::{
@@ -3321,7 +3468,7 @@ fn run(
         let mut admission = budget.admission();
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
         match build_retaining_monitor_with_budget_in_scope(
-            request,
+            accounting::product(accounting, request),
             identity,
             &mut admission,
             work.clone(),
@@ -3347,8 +3494,11 @@ fn run(
                     limits,
                 };
                 record_work_checkpoint(ExactWorkPhase::UndefinedReexploration, &work, false);
-                let result =
-                    build_retaining_monitor_in_scope(undefined_request, work.clone(), cancel);
+                let result = build_retaining_monitor_in_scope(
+                    accounting::product(accounting, undefined_request),
+                    work.clone(),
+                    cancel,
+                );
                 record_work_checkpoint(
                     ExactWorkPhase::UndefinedReexploration,
                     &work,
@@ -3361,11 +3511,16 @@ fn run(
             }
         }
     } else {
-        match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
+        match build_retaining_monitor_in_scope(
+            accounting::product(accounting, request),
+            work.clone(),
+            cancel,
+        ) {
             Ok(built) => built,
             Err(error) => return build_refusal(error, subject),
         }
     };
+    accounting::built(accounting, &built.0);
     if let Some(error) = reward_subject_stopped {
         if !matches!(built.0, ProbBuild::Partial { .. }) {
             return document_failure_at_claim(error, subject, claim);
@@ -3391,8 +3546,8 @@ fn run(
                 )
             {
                 if is_origin_bounded_always_formula(claim) {
-                    if let Some(report) =
-                        try_early_bounded_always_refutation(EarlyBoundedRefutation {
+                    if let Some(report) = try_early_bounded_always_refutation(
+                        EarlyBoundedRefutation {
                             simulation: &simulation,
                             claim,
                             product: &product,
@@ -3403,8 +3558,9 @@ fn run(
                             subject,
                             tamper: tamper_witness,
                             work: &work,
-                        })
-                    {
+                        },
+                        accounting,
+                    ) {
                         return report;
                     }
                 }
@@ -3423,6 +3579,7 @@ fn run(
                 subject,
                 tamper_witness,
                 &work,
+                accounting,
             );
         }
     };
@@ -3492,7 +3649,7 @@ fn run(
             None,
             &target,
             objective,
-            &solve_limits,
+            accounting::solver(accounting, &solve_limits),
             cancel,
             &mut refinement_meter,
         ) {
@@ -3504,7 +3661,7 @@ fn run(
         };
         if crate::exact_probabilistic::exceeds_rational_budget(
             &fair.values,
-            limits.max_rational_bits,
+            accounting::rational_bits(accounting, limits.max_rational_bits),
         ) {
             let mut lower = Vec::with_capacity(fair.values.len());
             let mut upper = Vec::with_capacity(fair.values.len());
@@ -3538,10 +3695,20 @@ fn run(
         (fair.values, Vec::new())
     } else if bounded_formula.is_some() {
         let outcome = if bounded_fair {
-            crate::exact_probabilistic::decide_fair_bounded_event(&product, bound, &limits, cancel)
-                .map(|result| result.outcome)
+            crate::exact_probabilistic::decide_fair_bounded_event(
+                &product,
+                bound,
+                accounting::bounded_solver(accounting, &limits),
+                cancel,
+            )
+            .map(|result| result.outcome)
         } else {
-            decide_bounded_event(&product, bound, &limits, cancel)
+            decide_bounded_event(
+                &product,
+                bound,
+                accounting::bounded_solver(accounting, &limits),
+                cancel,
+            )
         };
         match outcome {
             Ok(FhResult::Exact { values, policy }) => (
@@ -3583,26 +3750,45 @@ fn run(
                     .iter()
                     .map(|labels| labels.get(1).copied().unwrap_or(false))
                     .collect::<Vec<_>>();
-                decide_until(solve_product, &target, &until, objective, &limits, cancel)
+                decide_until(
+                    solve_product,
+                    &target,
+                    &until,
+                    objective,
+                    accounting::solver(accounting, &limits),
+                    cancel,
+                )
             }
             ProbForm::Reach {
                 target: ReachTarget::Always(_),
                 ..
-            } => decide_always(solve_product, &target, objective, &limits, cancel),
+            } => decide_always(
+                solve_product,
+                &target,
+                objective,
+                accounting::solver(accounting, &limits),
+                cancel,
+            ),
             ProbForm::ExpectedReward { reward, .. } => decide_expected_reward(
                 solve_product,
                 &target,
                 reward.as_str(),
                 objective,
-                &limits,
+                accounting::solver(accounting, &limits),
                 cancel,
             ),
-            _ => decide_reachability(solve_product, &target, objective, &limits, cancel),
+            _ => decide_reachability(
+                solve_product,
+                &target,
+                objective,
+                accounting::solver(accounting, &limits),
+                cancel,
+            ),
         };
         let result = result.and_then(|solved| {
             if crate::exact_probabilistic::exceeds_rational_budget(
                 &solved.values,
-                limits.max_rational_bits,
+                accounting::rational_bits(accounting, limits.max_rational_bits),
             ) {
                 Err(UnboundedError::MaxRationalBits)
             } else {
@@ -3612,6 +3798,11 @@ fn run(
         let solved = match result {
             Ok(solved) => solved,
             Err(UnboundedError::MaxRationalBits) if bounded_formula.is_none() => {
+                accounting::reached(
+                    accounting,
+                    ModelCheckLimit::ExactProbMaxRationalBits,
+                    limits.max_rational_bits,
+                );
                 // FR-201-AC-65: the cyclic until and always profiles are not
                 // FR-1042 bases, so a cyclic subject has no interval document
                 // and the budget is its stop.
@@ -3646,7 +3837,7 @@ fn run(
                             .map(|labels| labels.get(1).copied().unwrap_or(false))
                             .collect::<Vec<_>>();
                         crate::exact_probabilistic::decide_until_threshold(
-                            solve_product, &target, &until, objective, threshold, &limits, cancel,
+                            solve_product, &target, &until, objective, threshold, accounting::interval_solver(accounting, &limits), cancel,
                         )
                     }
                     ProbForm::Reach {
@@ -3665,7 +3856,7 @@ fn run(
                             &complement_target,
                             complement_objective,
                             &complement_threshold,
-                            &limits,
+                            accounting::interval_solver(accounting, &limits),
                             cancel,
                         ) {
                             Ok(crate::exact_probabilistic::UnboundedOutcome::Bounds {
@@ -3720,7 +3911,7 @@ fn run(
                             reward.as_str(),
                             objective,
                             threshold,
-                            &limits,
+                            accounting::interval_solver(accounting, &limits),
                             cancel,
                         ) {
                             Ok(crate::exact_probabilistic::ExpectedRewardOutcome::Bounds {
@@ -3749,7 +3940,7 @@ fn run(
                         }
                     }
                     _ => crate::exact_probabilistic::decide_reachability_threshold(
-                        solve_product, &target, objective, threshold, &limits, cancel,
+                        solve_product, &target, objective, threshold, accounting::interval_solver(accounting, &limits), cancel,
                     ),
                     };
                 match interval_result {
@@ -3965,7 +4156,7 @@ fn run(
                     claim,
                     &item,
                     &certificate,
-                    document_limits,
+                    accounting::document(accounting, document_limits),
                     cancel,
                     Some(&work),
                 )?;
@@ -3973,7 +4164,7 @@ fn run(
                     &document,
                     side,
                     bound_members::proof_members(&document, side)?,
-                    document_limits,
+                    accounting::document(accounting, document_limits),
                     cancel,
                     Some(&work),
                 )?;
@@ -3982,7 +4173,7 @@ fn run(
                     &item,
                     &bytes,
                     interval_role(side, bound),
-                    document_limits,
+                    accounting::document(accounting, document_limits),
                     cancel,
                     &work,
                 )?;
@@ -4023,14 +4214,14 @@ fn run(
             claim,
             &item,
             &certificate,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             Some(&work),
         )
         .and_then(|document| {
             write_probability_proof_document_with_work_scope(
                 &document,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )
@@ -4041,7 +4232,7 @@ fn run(
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )
@@ -4061,7 +4252,13 @@ fn run(
             storage_bytes: document_limits.storage_bytes,
         };
         let checked = (|| {
-            let mut certificate = certificate_of(&product, reference, &values, io, cancel)?;
+            let mut certificate = certificate_of(
+                &product,
+                reference,
+                &values,
+                accounting::io(accounting, io),
+                cancel,
+            )?;
             if let Some(tamper) = tamper {
                 tamper(&mut certificate);
             }
@@ -4070,7 +4267,7 @@ fn run(
                 claim,
                 &item,
                 &certificate,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 Some(&work),
             )?;
@@ -4079,7 +4276,7 @@ fn run(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
                 bound_members::proof_members(&document, fsl_replay::SubsystemBoundKind::Lower)?,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 Some(&work),
             )?;
@@ -4088,7 +4285,7 @@ fn run(
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )?;
@@ -4190,9 +4387,14 @@ fn run(
                 bounded_monitor.as_ref(),
                 tamper_witness,
                 &work,
+                accounting,
             );
         }
-        let mut own_budget = candidate::CandidateBudget::new(document_limits, &work, cancel);
+        let mut own_budget = candidate::CandidateBudget::new(
+            accounting::candidate(accounting, document_limits),
+            &work,
+            cancel,
+        );
         let mut subsystem_refutation = || {
             let budget = match candidate_budget.as_mut() {
                 Some(budget) => budget,
@@ -4212,6 +4414,7 @@ fn run(
                 subject,
                 budget,
                 tamper_witness,
+                accounting,
             )
         };
         if expected_reward {
@@ -4263,6 +4466,7 @@ fn run(
             subject,
             tamper_witness,
             &work,
+            accounting,
         );
     }
     if let Some(interval) = interval {
@@ -4303,16 +4507,25 @@ fn run(
             request_limits: &limits,
         };
         if subject_of.monitor.is_some() {
-            return raise_until_accepted(&product, bound, &limits, cancel, interval, |interval| {
-                settle_interval(
-                    &subject_of,
-                    interval,
-                    ProbabilityDocumentLimits::for_interval(&limits, meter),
-                    cancel,
-                    tamper,
-                    subject,
-                )
-            });
+            return raise_until_accepted(
+                &product,
+                bound,
+                &limits,
+                cancel,
+                interval,
+                |interval, accounting| {
+                    settle_interval(
+                        &subject_of,
+                        interval,
+                        ProbabilityDocumentLimits::for_interval(&limits, meter),
+                        cancel,
+                        tamper,
+                        subject,
+                        accounting,
+                    )
+                },
+                accounting,
+            );
         }
         return match settle_interval(
             &subject_of,
@@ -4321,6 +4534,7 @@ fn run(
             cancel,
             tamper,
             subject,
+            accounting,
         ) {
             Ok(report) => report,
             Err(report) => *report,
@@ -4352,10 +4566,13 @@ fn run(
             reference,
             &values,
             monitor,
-            fsl_replay::ProbabilityDocumentIoLimits {
-                bytes: document_limits.bytes,
-                storage_bytes: document_limits.storage_bytes,
-            },
+            accounting::io(
+                accounting,
+                fsl_replay::ProbabilityDocumentIoLimits {
+                    bytes: document_limits.bytes,
+                    storage_bytes: document_limits.storage_bytes,
+                },
+            ),
             cancel,
             candidate_budget.as_mut(),
         ),
@@ -4371,14 +4588,17 @@ fn run(
             &product,
             reference,
             &values,
-            if state_predicate || expected_reward {
-                fsl_replay::ProbabilityDocumentIoLimits {
-                    bytes: document_limits.bytes,
-                    storage_bytes: document_limits.storage_bytes,
-                }
-            } else {
-                fsl_replay::ProbabilityDocumentIoLimits::default()
-            },
+            accounting::io(
+                accounting,
+                if state_predicate || expected_reward {
+                    fsl_replay::ProbabilityDocumentIoLimits {
+                        bytes: document_limits.bytes,
+                        storage_bytes: document_limits.storage_bytes,
+                    }
+                } else {
+                    fsl_replay::ProbabilityDocumentIoLimits::default()
+                },
+            ),
             cancel,
         ),
         (Some(_), None) => return broken(),
@@ -4412,7 +4632,7 @@ fn run(
                 monitor,
                 reference,
                 &certificate,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 Some(&work),
             )?,
@@ -4432,7 +4652,7 @@ fn run(
         certificate.values = document.document().values.clone();
         let bytes = write_probability_proof_document_with_work_scope(
             &document,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             &work,
         )?;
@@ -4443,7 +4663,7 @@ fn run(
             &item,
             &bytes,
             fsl_replay::CertificateRole::Claim,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             &work,
         );
@@ -4863,19 +5083,25 @@ struct IntervalSubject<'a> {
 /// FR-1042: settle an interval's documents, and when a self-checked document
 /// is rejected raise the precision (doubling, up to `max_precision_bits`) and
 /// try again. The last rejection settles when the cap is reached.
+#[implements("FR-286-AC-31")]
 fn raise_until_accepted(
     product: &ProbProduct,
     bound: &Bound,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
     mut interval: Interval,
-    mut settle: impl FnMut(&Interval) -> Result<EngineReport, Box<EngineReport>>,
+    mut settle: impl FnMut(
+        &Interval,
+        &mut accounting::Capture,
+    ) -> Result<EngineReport, Box<EngineReport>>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     loop {
-        let rejected = match settle(&interval) {
+        let rejected = match settle(&interval, accounting) {
             Ok(report) => return report,
             Err(rejected) => rejected,
         };
+        accounting::stopped(accounting, &rejected);
         let raised = interval
             .precision_bits
             .saturating_mul(2)
@@ -4887,7 +5113,12 @@ fn raise_until_accepted(
             precision_bits: raised,
             ..*limits
         };
-        match decide_bounded_event(product, bound, &next, cancel) {
+        match decide_bounded_event(
+            product,
+            bound,
+            accounting::bounded_solver(accounting, &next),
+            cancel,
+        ) {
             Ok(FhResult::Bounds {
                 lower,
                 upper,
@@ -4909,6 +5140,7 @@ fn raise_until_accepted(
 /// FR-1042: certify a decided interval with its `lower` and `upper` documents
 /// and settle by the claim's side. Each document is checked before it is
 /// reported, and a rejection of either settles `inconclusive`.
+#[implements("FR-286-AC-31")]
 fn settle_interval(
     subject_of: &IntervalSubject<'_>,
     interval: &Interval,
@@ -4916,6 +5148,7 @@ fn settle_interval(
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     subject: SubjectLimits<'_>,
+    accounting: &mut accounting::Capture,
 ) -> Result<EngineReport, Box<EngineReport>> {
     use fsl_replay::SubsystemBoundKind;
     let io = fsl_replay::ProbabilityDocumentIoLimits {
@@ -4946,7 +5179,7 @@ fn settle_interval(
                     subject_of.product,
                     subject_of.reference,
                     &values,
-                    io,
+                    accounting::io(accounting, io),
                     cancel,
                 )?,
             };
@@ -4990,7 +5223,7 @@ fn settle_interval(
                 subject_of.item,
                 &bytes,
                 interval_role(side, subject_of.bound),
-                limits,
+                accounting::document(accounting, limits),
                 cancel,
                 subject_of.work,
             )?;
@@ -5514,6 +5747,7 @@ fn witness_charge(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-31")]
+#[implements("FR-286-AC-31")]
 fn replay_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -5529,6 +5763,7 @@ fn replay_refutation(
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
         FormulaState, MonitorState, MonitorVerdict, ProductAction, WitnessScope,
@@ -5791,6 +6026,7 @@ fn replay_refutation(
         producer_meter,
         producer_storage,
         work,
+        accounting,
     );
     record_work_checkpoint(
         ExactWorkPhase::WitnessReplay,
@@ -5835,6 +6071,7 @@ fn reach_accepting(product: &ProbProduct, bound: &Bound, target: &[bool]) -> (Ve
 /// subject, replayed independently, including the fairness check (FS-9).
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-31")]
+#[implements("FR-286-AC-31")]
 fn replay_fair_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -5852,6 +6089,7 @@ fn replay_fair_refutation(
     monitor: Option<&fsl_eval::automaton::QualifiedBoundedMonitor>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let (accepting, past) = reach_accepting(product, bound, target);
     let mut producer_meter = work.meter().with_cancel(cancel.clone());
@@ -5915,7 +6153,10 @@ fn replay_fair_refutation(
                 }
             }
             let mut budget = candidate::CandidateBudget::new(
-                ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+                accounting::candidate(
+                    accounting,
+                    ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+                ),
                 work,
                 cancel,
             );
@@ -5933,6 +6174,7 @@ fn replay_fair_refutation(
                 subject,
                 &mut budget,
                 tamper,
+                accounting,
             );
         }
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
@@ -5956,6 +6198,7 @@ fn replay_fair_refutation(
         producer_meter,
         producer_storage,
         work,
+        accounting,
     )
 }
 
@@ -5968,6 +6211,7 @@ fn replay_fair_refutation(
     "FR-203-AC-32",
     "FR-204-AC-56"
 )]
+#[implements("FR-286-AC-31")]
 fn replay_produced_witness(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -5984,6 +6228,7 @@ fn replay_produced_witness(
     mut producer_meter: filament_exact::Meter,
     mut producer_storage: u64,
     work: &WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
@@ -6331,7 +6576,13 @@ fn replay_produced_witness(
         tamper(&mut witness);
     }
     finish_replay(
-        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)),
+        checker.replay_witness_with_work_scope(
+            &item,
+            &witness,
+            accounting::replay(accounting, limits),
+            cancel,
+            Some(work),
+        ),
         claim,
         system,
         ReplayWitness {
@@ -6576,7 +6827,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, Some(&tamper), None),
+        move |cancel| run_accounted(index, request, cancel, None, Some(&tamper), None),
     )
 }
 
@@ -6599,6 +6850,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
     "FR-204-AC-5"
 )]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-286-AC-31")]
 fn replay_timed_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6613,6 +6865,7 @@ fn replay_timed_refutation(
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::{produce_witness_stopping, MonitorVerdict, WitnessScope};
     let forbidden = match bound {
@@ -6678,7 +6931,7 @@ fn replay_timed_refutation(
     };
     replay_timed_paths(
         system, checker, claim, product, produced, initial, binding, limits, cancel, subject,
-        tamper, work,
+        tamper, work, accounting,
     )
 }
 
@@ -6697,6 +6950,7 @@ fn replay_timed_refutation(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
 #[implements("FR-202-AC-2", "FR-204-AC-38")]
+#[implements("FR-286-AC-31")]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6710,6 +6964,7 @@ fn replay_timed_paths(
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::ProductAction;
     let item = match claim_subject::claim_identity(claim) {
@@ -6999,7 +7254,13 @@ fn replay_timed_paths(
         tamper(&mut witness);
     }
     finish_replay(
-        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)),
+        checker.replay_witness_with_work_scope(
+            &item,
+            &witness,
+            accounting::replay(accounting, limits),
+            cancel,
+            Some(work),
+        ),
         claim,
         system,
         ReplayWitness {
@@ -7464,7 +7725,7 @@ mod threshold_tests {
     /// schedule error settles as its own outcome (a stopped expansion or a
     /// cancel is a limit, a graph the claim was never bound to is a fault),
     /// never as `not-yet-implemented`.
-    #[trace("TC-763", "FR-281-AC-11")]
+    #[trace("TC-763", "FR-281-AC-11", "FR-286-AC-31", "FR-621-AC-10")]
     #[test]
     fn swallowed_exact_errors_settle_as_their_own_outcome() {
         let meter = fsl_replay::AccountingLimits::default().0;
@@ -7487,6 +7748,22 @@ mod threshold_tests {
         assert!(
             matches!(&stopped, EngineReport::Exact(report) if matches!(**report, ExactReport::Settled(_))),
             "a stopped expansion keeps its budget"
+        );
+        let mut accounting: accounting::Capture =
+            fsl_replay::outcome::accounting::AccountingRecord::new(
+                RequestIndex::new(17),
+                fsl_replay::outcome::accounting::AccountingSettlement::Result,
+            );
+        accounting::stopped(&mut accounting, &stopped);
+        assert_eq!(
+            serde_json::to_value(accounting.expect("a genuine finite expansion stop"))
+                .expect("accounting serializes"),
+            serde_json::json!({
+                "request_index": 17,
+                "settled_by": "result",
+                "limits": {"max_candidates": 1},
+                "reached": ["max_candidates"]
+            }),
         );
         for unwritable in [
             fsl_replay::ProductActionError::Schedule,
