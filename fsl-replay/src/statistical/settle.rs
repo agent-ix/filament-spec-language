@@ -150,6 +150,7 @@ pub enum UnsettledRefusal {
 
 /// FR-192: settle `outcome` as one terminal record. `subject` supplies the
 /// configured bound an expansion stop naming a limit settles with.
+#[implements("FR-262-AC-14")]
 pub fn settle_statistical(
     outcome: &StatisticalOutcome,
     subject: SubjectLimits<'_>,

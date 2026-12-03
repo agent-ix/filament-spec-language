@@ -434,6 +434,7 @@ pub enum ProductClosureRefusal {
 
 impl ProductClosureRefusal {
     /// The original physical request retained by product reconstruction.
+    #[implements("FR-262-AC-14")]
     pub fn allocation_requested(&self) -> Option<usize> {
         match self {
             Self::NativeConstruction(stop) => stop.allocation_requested,

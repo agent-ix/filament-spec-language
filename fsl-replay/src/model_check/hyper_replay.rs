@@ -1550,6 +1550,7 @@ enum ClosedFirst {
 /// [`ReplayRefusal`] when the evaluation faults or a state's expansion fails
 /// internally.
 #[implements("FR-173-AC-7")]
+#[implements("FR-262-AC-14")]
 fn first_closed_undefined(
     inputs: &ClosedInputs<'_>,
     systems: &[&ModelSystem<'_>],
@@ -1941,6 +1942,7 @@ impl TupleLetters for ProjectedLetters<'_> {
 /// engine runs. HP-2 reproduces when the body is false on the matched tuple;
 /// HP-3 when no closed execution tuple of the existential variables is
 /// matched with the body holding.
+#[implements("FR-262-AC-14")]
 fn closed(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
