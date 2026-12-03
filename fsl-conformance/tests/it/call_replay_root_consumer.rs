@@ -7,8 +7,8 @@ use fsl_replay::{
     InvocationDocumentRef, NodeKey, ObjectEnvironment, PathSegment, ProofBound, RequestIndex,
     ScalarLimits, SourceIdentity, SuppliedLimits, TerminalValue, Value, WitnessValue,
 };
+use fsl_semantics::model::intake::PackageInput;
 use ix_trace_rs::trace;
-use std::collections::BTreeMap;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.value.complete/v1\";\n\
@@ -50,7 +50,7 @@ fn public_root_consumer_runs_builds_and_settles() {
         "fixture".to_owned(),
         "unit.native",
         SOURCE.as_bytes(),
-        &BTreeMap::new(),
+        &PackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
         invocation_ref("source"),

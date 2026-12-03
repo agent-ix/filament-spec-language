@@ -479,7 +479,10 @@ fn declared_packages<'a>(
             continue;
         };
         for (identity, document) in one {
-            declared.entry(identity).or_default().insert(document);
+            declared
+                .entry(identity)
+                .or_default()
+                .insert(document.as_ref().clone());
         }
     }
     declared
@@ -789,7 +792,10 @@ fn try_compile_plan_root(
     let mut evidence = emission.evidence().clone();
     for (identity, document) in inputs {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.clone())
+            .insert_domain_package_document(
+                identity.as_str(),
+                document.as_ref().clone().into_boxed_slice(),
+            )
             .map_err(|error| Refusal::new("select", error))?;
     }
     let limits = CheckedPackageReadLimits {
@@ -2184,7 +2190,7 @@ fn an_identity_two_documents_declare_is_not_pooled() {
     for alone in [plain, related] {
         let pool = pool_of([alone, alone]);
         assert_eq!(pool.keys().collect::<Vec<_>>(), ["acme/orders"]);
-        assert_eq!(pool["acme/orders"], alone);
+        assert_eq!(pool["acme/orders"].as_slice(), alone);
     }
     assert!(pool_of([plain, related]).is_empty());
     assert!(pool_of([related, plain, plain]).is_empty());
