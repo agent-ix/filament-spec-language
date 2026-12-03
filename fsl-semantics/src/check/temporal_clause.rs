@@ -354,12 +354,6 @@ pub enum FormulaNode {
         /// The span of the whole `holds(e)`.
         span: Span,
     },
-    /// A window aggregate atom. Its checked arguments and consuming uses
-    /// remain on the admitted package owner read by the window evaluator.
-    Aggregate {
-        /// The span of the whole aggregate atom.
-        span: Span,
-    },
     /// A window aggregate atom (FR-194); its checked term is the clause's
     /// aggregate at this node's arena index.
     Aggregate {
@@ -2941,6 +2935,12 @@ pub enum PackageFormulaNode {
     /// A `holds(e)` atom, with the span of the whole atom.
     Holds {
         /// The span of the whole `holds(e)`.
+        span: Span,
+    },
+    /// A window aggregate atom. Its checked arguments and consuming uses
+    /// remain on the admitted package owner read by the window evaluator.
+    Aggregate {
+        /// The span of the whole aggregate atom.
         span: Span,
     },
     /// `not`.
