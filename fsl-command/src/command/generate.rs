@@ -603,6 +603,7 @@ pub enum GeneratePackageItemError {
 }
 
 impl GeneratePackageItemError {
+    #[implements("FR-255-AC-19")]
     fn native_join(
         row_index: usize,
         field: &'static str,
@@ -616,6 +617,7 @@ impl GeneratePackageItemError {
         }
     }
 
+    #[implements("FR-255-AC-19")]
     fn composition(
         row_index: usize,
         field: &'static str,
@@ -633,6 +635,7 @@ impl GeneratePackageItemError {
         }
     }
 
+    #[implements("FR-255-AC-19")]
     fn fairness(
         row_index: usize,
         field: &'static str,
@@ -655,6 +658,7 @@ impl GeneratePackageItemError {
     /// and admitted occurrence stay attached to the failure; this method is
     /// therefore called only after the executor has resolved the row's item.
     #[implements("FSpec-FR-834-AC-5")]
+    #[implements("FR-255-AC-19")]
     pub fn settlement_for_item(
         &self,
         request_index: usize,
@@ -2859,6 +2863,7 @@ fn generate_admitted<E: GenerateExecutor>(
     Ok(result)
 }
 
+#[implements("FR-280-AC-12", "FSpec-FR-834-AC-13")]
 fn cancelled_result(
     request: &GenerateRequest,
     mut items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
@@ -2875,6 +2880,7 @@ fn cancelled_result(
 /// Read, admit and settle a native-generate/1 request document.
 #[implements("FR-280-AC-12")]
 #[implements("FSpec-FR-834-AC-9")]
+#[implements("FR-255-AC-16")]
 pub fn generate_bytes<E: GenerateExecutor>(
     directory: &Path,
     bytes: &[u8],

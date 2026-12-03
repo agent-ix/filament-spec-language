@@ -20,6 +20,7 @@
 //!   capture, so a capture no term reads has no type in the package.
 
 use std::collections::BTreeMap;
+use ix_trace_rs::implements;
 
 use crate::reader_protocol_projection::{integer_range_type, rational_range_type};
 
@@ -98,6 +99,7 @@ pub enum HybridReadError {
 impl HybridReadError {
     /// The I2 reader's original first refused visit, when its work bound was reached.
     /// The reader stops at its first visit beyond this bound.
+    #[implements("FR-255-AC-19")]
     pub fn limit_exceeded(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
         match self {
             Self::Limit { limit, actual } => Some(fsl_foundation::diagnostic::LimitExceeded::new(
@@ -574,6 +576,7 @@ macro_rules! timed_bound {
 }
 
 impl Reader<'_> {
+    #[implements("FR-255-AC-19")]
     fn charge(&self) -> Result<(), HybridReadError> {
         let used = self.used.get().saturating_add(1);
         self.used.set(used);
