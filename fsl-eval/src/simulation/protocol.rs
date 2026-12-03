@@ -44,6 +44,7 @@ mod steps;
 mod tso;
 mod wire;
 
+use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1841,12 +1842,19 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self,
         state: &ProtocolState<M>,
     ) -> Result<ProtocolStateReconstruction<M::Component>, quire_canonical::Error> {
+        self.reconstruction_with_identity(state, identity_limits())
+    }
+
+    /// Retain the operation canonical identity allowance during reconstruction.
+    pub fn reconstruction_with_identity(
+        &self,
+        state: &ProtocolState<M>,
+        identity: IdentityLimits,
+    ) -> Result<ProtocolStateReconstruction<M::Component>, quire_canonical::Error> {
         Ok(ProtocolStateReconstruction {
             model_key: quire_canonical::to_vec(
                 &self.model.key(&state.model),
-                quire_canonical::Limits::new(
-                    filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
-                ),
+                quire_canonical::Limits::new(identity.input_bytes),
             )?,
             instances: state.instances.clone(),
             memory: state.memory.clone(),
@@ -1861,13 +1869,19 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self,
         reconstruction: &ProtocolStateReconstruction<M::Component>,
     ) -> Result<ProtocolState<M>, String> {
+        self.restore_reconstruction_with_identity(reconstruction, identity_limits())
+            .map_err(|error| error.to_string())
+    }
+
+    /// Retain the operation canonical identity allowance during reconstruction.
+    pub fn restore_reconstruction_with_identity(
+        &self,
+        reconstruction: &ProtocolStateReconstruction<M::Component>,
+        identity: IdentityLimits,
+    ) -> Result<ProtocolState<M>, crate::simulation::model::ModelRestoreError> {
         let model = self
             .model
-            .restore_state_key_for_reconstruction(
-                &reconstruction.model_key,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|error| error.to_string())?;
+            .restore_state_key_for_reconstruction(&reconstruction.model_key, identity)?;
         Ok(ProtocolState {
             model,
             instances: reconstruction.instances.clone(),

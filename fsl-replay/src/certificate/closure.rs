@@ -1084,7 +1084,11 @@ impl<S: SubjectSystem> Check<'_, S> {
         let mut initial = Vec::new();
         for (index, state) in self.system.initial_iter().enumerate() {
             let state = state.map_err(|error| ClosureRefusal::Protocol(error.into()))?;
-            let (key, _) = self.system.state_key(&state)?;
+            let key = self
+                .system
+                .encoded_state_key(&state, self.limits.identity)?
+                .as_bytes()
+                .to_vec();
             let state_key = StateKey::from_canonical_bytes(key.clone());
             initial.push((key, index, state_key, state));
         }
@@ -2135,8 +2139,14 @@ impl<S: SubjectSystem> Check<'_, S> {
     fn ordered(&self, successors: Vec<(S::TransitionId, S::State)>) -> Step<Vec<Keyed<S>>> {
         let mut keyed = Vec::with_capacity(successors.len());
         for (transition, state) in successors {
-            let order = self.system.transition_key(&transition)?;
-            let (key, _) = self.system.state_key(&state)?;
+            let order = self
+                .system
+                .encoded_transition_key(&transition, self.limits.identity)?;
+            let key = self
+                .system
+                .encoded_state_key(&state, self.limits.identity)?
+                .as_bytes()
+                .to_vec();
             let state_key = StateKey::from_canonical_bytes(key);
             keyed.push((order, state_key, transition, state));
         }

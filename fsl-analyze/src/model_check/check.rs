@@ -3311,14 +3311,8 @@ where
         if let Some(Some(reconstruction)) = self.reconstructions.get(index) {
             return self
                 .system
-                .restore(reconstruction)
-                .map_err(|error| -> Halt {
-                    error
-                        .model_refusal(
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
-                        .into()
-                });
+                .restore_with_identity(reconstruction, self.limits.identity)
+                .map_err(|error| -> Halt { error.model_refusal(self.limits.identity).into() });
         }
         if let Some(state) = &node.state {
             return Ok(state.as_ref().clone());
@@ -3337,14 +3331,8 @@ where
         }
         let mut state = if let Some(Some(reconstruction)) = self.reconstructions.get(root) {
             self.system
-                .restore(reconstruction)
-                .map_err(|error| -> Halt {
-                    error
-                        .model_refusal(
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
-                        .into()
-                })?
+                .restore_with_identity(reconstruction, self.limits.identity)
+                .map_err(|error| -> Halt { error.model_refusal(self.limits.identity).into() })?
         } else if let Some(state) = self.nodes[root].state.as_ref() {
             state.as_ref().clone()
         } else {
@@ -3392,9 +3380,15 @@ where
                 {
                     continue;
                 }
-                let order = self.system.transition_key(&candidate)?;
+                let order = self
+                    .system
+                    .encoded_transition_key(&candidate, self.limits.identity)?;
                 let (canonical, _) = self.canonical(successor)?;
-                let (key, _) = self.system.state_key(&canonical)?;
+                let key = self
+                    .system
+                    .encoded_state_key(&canonical, self.limits.identity)?
+                    .as_bytes()
+                    .to_vec();
                 successors.push((order, key, candidate, canonical));
             }
             successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -4003,7 +3997,11 @@ where
             self.limits.limits.max_states,
             |_, state| {
                 let (state, permutation) = self.canonical(state)?;
-                let (key, _) = self.system.state_key(&state)?;
+                let key = self
+                    .system
+                    .encoded_state_key(&state, self.limits.identity)?
+                    .as_bytes()
+                    .to_vec();
                 Ok::<_, Halt>((key, (state, permutation)))
             },
         )
@@ -4206,14 +4204,24 @@ where
                 }
                 let mut steps = Vec::with_capacity(expansion.successors.len());
                 for (transition, state) in expansion.successors {
-                    let order = self.system.transition_key(&transition)?;
+                    let order = self
+                        .system
+                        .encoded_transition_key(&transition, self.limits.identity)?;
                     let (state, permutation) = self.canonical(state)?;
-                    let (key, _) = self.system.state_key(&state)?;
+                    let key = self
+                        .system
+                        .encoded_state_key(&state, self.limits.identity)?
+                        .as_bytes()
+                        .to_vec();
                     steps.push((order, key, Some(transition), state, permutation));
                 }
                 steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
                 if terminal && self.stutters() {
-                    let (key, _) = self.system.state_key(&state)?;
+                    let key = self
+                        .system
+                        .encoded_state_key(&state, self.limits.identity)?
+                        .as_bytes()
+                        .to_vec();
                     steps.push((
                         Vec::new(),
                         key,
@@ -4810,11 +4818,14 @@ where
                 .state
                 .as_deref()
                 .ok_or_else(|| fault("a-spilled-node-has-a-live-state-to-snapshot"))?;
-            Some(self.system.reconstruction(state).map_err(|error| {
-                super::graph::StateRebuildError::Encoding(error).model_refusal(
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-            })?)
+            Some(
+                self.system
+                    .reconstruction_with_identity(state, self.limits.identity)
+                    .map_err(|error| {
+                        super::graph::StateRebuildError::Encoding(error)
+                            .model_refusal(self.limits.identity)
+                    })?,
+            )
         } else {
             None
         };
@@ -5225,7 +5236,9 @@ where
                 self.state_at(index.ok_or_else(|| fault("an-expanded-site-has-a-node-index"))?)?
             }
         };
-        let (_, state_key) = self.system.state_key(&state)?;
+        let state_key = self
+            .system
+            .encoded_state_key(&state, self.limits.identity)?;
         Ok(UndefinedSite {
             position: widen(node.depth),
             state_key,
@@ -5473,9 +5486,15 @@ where
             .0;
         let mut successors = Vec::with_capacity(expansion.successors.len());
         for (transition, successor) in expansion.successors {
-            let order = self.system.transition_key(&transition)?;
+            let order = self
+                .system
+                .encoded_transition_key(&transition, self.limits.identity)?;
             let (canonical, _) = self.canonical(successor)?;
-            let (key, _) = self.system.state_key(&canonical)?;
+            let key = self
+                .system
+                .encoded_state_key(&canonical, self.limits.identity)?
+                .as_bytes()
+                .to_vec();
             successors.push((order, key, transition));
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));

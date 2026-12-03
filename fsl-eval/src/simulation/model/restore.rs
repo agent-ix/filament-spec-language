@@ -66,6 +66,10 @@ pub enum ModelRestoreError {
 fn read_error(error: quire_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
         quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied.into(),
+        quire_canonical::ReadError::Allocation { requested } => {
+            ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation { requested })
+                .into()
+        }
         quire_canonical::ReadError::Limit(limit) => {
             ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
@@ -1077,5 +1081,26 @@ impl ModelSystem<'_> {
             return Err(bad());
         }
         Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod identity_resource_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("TC-729")]
+    #[test]
+    fn model_restore_reader_keeps_allocation_distinct_from_malformed() {
+        let error = read_error(
+            quire_canonical::ReadError::Allocation { requested: 4096 },
+            IdentityLimits { input_bytes: 1000 },
+        );
+        assert_eq!(
+            error,
+            ModelRestoreError::Key(ModelKeyError::Encoding(
+                crate::simulation::EncodingRefusal::Allocation { requested: 4096 },
+            ))
+        );
     }
 }

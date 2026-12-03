@@ -646,7 +646,11 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
 
     /// Heap storage owned by a successor state beyond its canonical key.
-    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize;
+    fn successor_state_retained_bytes(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal>;
 
     fn reconstruction(
         &self,
@@ -658,6 +662,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         &self,
         reconstruction: &Self::Reconstruction,
         _model_key: &StateKey,
+        identity: IdentityLimits,
     ) -> Result<Self::State, StateRebuildError>;
 
     /// The subject's expansion of `state`, its steps held to their
@@ -681,7 +686,11 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     /// The heap storage an expansion would retain in the product's exact
     /// model-state cache, including provider-owned payload measurements.
     #[implements("FR-255-AC-42")]
-    fn expansion_retained_bytes(&self, expansion: &Bounded<Tr<Self>, Self::State>) -> usize;
+    fn expansion_retained_bytes(
+        &self,
+        expansion: &Bounded<Tr<Self>, Self::State>,
+        identity: IdentityLimits,
+    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal>;
 
     /// How the state constraint `name` reads at `state` (FR-158).
     fn constraint_value(
@@ -769,9 +778,13 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = ModelLiveReconstruction;
 
     #[implements("FR-255-AC-42")]
-    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
-        std::mem::size_of::<ModelSimState>()
-            .saturating_add(model_state_retained_bytes(state.state()))
+    fn successor_state_retained_bytes(
+        &self,
+        state: &Self::State,
+        _identity: IdentityLimits,
+    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal> {
+        Ok(std::mem::size_of::<ModelSimState>()
+            .saturating_add(model_state_retained_bytes(state.state())))
     }
 
     #[implements("FR-126-AC-32", "FR-101-AC-21")]
@@ -791,6 +804,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         reconstruction: &Self::Reconstruction,
         _model_key: &StateKey,
+        identity: IdentityLimits,
     ) -> Result<Self::State, StateRebuildError> {
         match reconstruction {
             ModelLiveReconstruction::Packed(payload) => self
@@ -800,8 +814,8 @@ impl<'a> LiveSubject for ModelSystem<'a> {
                 })?
                 .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
             ModelLiveReconstruction::CanonicalKey(key) => self
-                .restore_state_key_for_reconstruction(key, IdentityLimits::default())
-                .map_err(|error| StateRebuildError::Restore(error.to_string())),
+                .restore_state_key_for_reconstruction(key, identity)
+                .map_err(super::graph::model_restore_error),
         }
     }
 
@@ -846,7 +860,8 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     fn expansion_retained_bytes(
         &self,
         (expansion, cut): &Bounded<ModelTransition, ModelSimState>,
-    ) -> usize {
+        identity: IdentityLimits,
+    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal> {
         let mut bytes = std::mem::size_of::<Bounded<ModelTransition, ModelSimState>>()
             .saturating_add(
                 expansion
@@ -869,13 +884,10 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         for (transition, state) in &expansion.successors {
             bytes = bytes
                 .saturating_add(transition.retained_bytes())
-                .saturating_add(self.successor_state_retained_bytes(state))
-                .saturating_add(
-                    self.canonical_state_key(state)
-                        .map_or(usize::MAX, |key| key.as_bytes().len()),
-                );
+                .saturating_add(self.successor_state_retained_bytes(state, identity)?)
+                .saturating_add(self.encoded_state_key(state, identity)?.as_bytes().len());
         }
-        bytes
+        Ok(bytes)
     }
 
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
@@ -944,18 +956,20 @@ where
     type Reconstruction = Self::State;
 
     #[implements("FR-255-AC-42")]
-    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
+    fn successor_state_retained_bytes(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal> {
         let model_state = model_state_retained_bytes(state.model().state());
-        let protocol_key = self
-            .canonical_state_key(state)
-            .map_or(usize::MAX, |key| key.as_bytes().len());
-        state
+        let protocol_key = self.encoded_state_key(state, identity)?.as_bytes().len();
+        Ok(state
             .retained_bytes(self.memory())
             .saturating_add(state.over().retained_bytes())
             .saturating_add(model_state)
             // The canonical protocol key bounds the dynamic component,
             // instance records, and their owned nested values.
-            .saturating_add(protocol_key)
+            .saturating_add(protocol_key))
     }
 
     #[implements("FR-126-AC-32")]
@@ -971,6 +985,7 @@ where
         &self,
         reconstruction: &Self::Reconstruction,
         _model_key: &StateKey,
+        _identity: IdentityLimits,
     ) -> Result<Self::State, StateRebuildError> {
         Ok(reconstruction.clone())
     }
@@ -1012,7 +1027,8 @@ where
     fn expansion_retained_bytes(
         &self,
         (expansion, cut): &Bounded<ProtocolTransition, Self::State>,
-    ) -> usize {
+        identity: IdentityLimits,
+    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal> {
         let mut bytes = std::mem::size_of::<Bounded<ProtocolTransition, Self::State>>()
             .saturating_add(
                 expansion
@@ -1044,11 +1060,8 @@ where
                         .binder_record()
                         .map_or(0, |value| value.retained_bytes()),
                 )
-                .saturating_add(self.successor_state_retained_bytes(state))
-                .saturating_add(
-                    self.canonical_state_key(state)
-                        .map_or(usize::MAX, |key| key.as_bytes().len()),
-                );
+                .saturating_add(self.successor_state_retained_bytes(state, identity)?)
+                .saturating_add(self.encoded_state_key(state, identity)?.as_bytes().len());
         }
         for transition in &cut.steps {
             bytes = bytes
@@ -1063,7 +1076,7 @@ where
                         .map_or(0, |value| value.retained_bytes()),
                 );
         }
-        bytes
+        Ok(bytes)
     }
 
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
@@ -1999,8 +2012,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         self.poll()?;
         let model_key = self
             .system
-            .canonical_state_key(state)
-            .map_err(|_| self.record(Halt::Refusal(fault("a-model-state-has-a-canonical-key"))))?;
+            .encoded_state_key(state, self.identity)
+            .map_err(|error| self.record(Halt::Refusal(ModelCheckRefusal::Encoding(error))))?;
         if let Some(expansion) = self.expansions.borrow().get(&model_key).cloned() {
             return Ok(expansion.as_ref().clone());
         }
@@ -2028,7 +2041,13 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             CACHE_ENTRY_OVERHEAD_BYTES
                 .saturating_add(std::mem::size_of::<(StateKey, Arc<Bounded<Tr<S>, S::State>>)>())
                 .saturating_add(key.as_bytes().len())
-                .saturating_add(self.system.expansion_retained_bytes(&expansion)),
+                .saturating_add(
+                    self.system
+                        .expansion_retained_bytes(&expansion, self.identity)
+                        .map_err(|error| {
+                            self.record(Halt::Refusal(ModelCheckRefusal::Encoding(error)))
+                        })?,
+                ),
         );
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => {
@@ -2104,8 +2123,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 
     fn state_key_of(&self, state: &S::State) -> Result<StateKey, ExpansionStop> {
         self.system
-            .state_key(state)
-            .map(|(_, state_key)| state_key)
+            .encoded_state_key(state, self.identity)
             .map_err(|refusal| self.record(Halt::Refusal(ModelCheckRefusal::Encoding(refusal))))
     }
 
@@ -2707,9 +2725,11 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
         reconstruction: &Self::Reconstruction,
     ) -> Result<Self::State, StateRebuildError> {
         Ok(LState {
-            model: self
-                .system
-                .restore_reconstruction(&reconstruction.model, &reconstruction.model_key)?,
+            model: self.system.restore_reconstruction(
+                &reconstruction.model,
+                &reconstruction.model_key,
+                self.identity,
+            )?,
             model_key: reconstruction.model_key.clone(),
             property: reconstruction.property.clone(),
             depth: reconstruction.depth,
