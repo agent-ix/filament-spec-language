@@ -145,7 +145,8 @@ pub(crate) use key::is_model_state_key;
 pub(crate) use key::ModelKeyScope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
-    model_product_key, model_product_key_with_budget, reset_product_key_with_budget,
+    model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
+    reset_product_key_with_budget,
 };
 
 const PROFILE: &str = "filament.probability-objective/reachability/v1";

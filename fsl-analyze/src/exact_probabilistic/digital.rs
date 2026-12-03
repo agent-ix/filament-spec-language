@@ -35,9 +35,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
 use fsl_replay::{
-    ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
-    DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock, RegionKey,
-    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+    ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
+    DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
+    RegionKey, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_semantics::check::{
     BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
@@ -235,6 +235,8 @@ pub(super) fn probe_window_keys<'s, 'a>(
     let member = residual::monitor_key_bytes(&residual);
     let state = DState {
         model: initial.discrete().clone(),
+        activation: matches!(builder.claim.activation, ClaimActivation::Each { .. })
+            .then_some(ActivationPhase::Waiting),
         clocks: builder.digital(initial.clocks()).map_err(into_refusal)?,
         corner: None,
         deadline: None,
@@ -2248,6 +2250,8 @@ fn monitor_decided(monitor: Option<&MonitorState>) -> bool {
 struct DState {
     model: ModelSimState,
     clocks: Vec<u64>,
+    /// This binding waits for its first activation or remains active thereafter.
+    activation: Option<ActivationPhase>,
     /// A boundary-region corner for expected-elapsed claims. The model reads
     /// `clocks` at its region representative; this vector records the closure
     /// vertex carried by the boundary-region product key.
@@ -3998,6 +4002,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         Ok(DState {
             model: self.copy_model(&state.model)?,
+            activation: state.activation,
             clocks: state.clocks.clone(),
             corner,
             deadline: state.deadline,
@@ -4787,11 +4792,13 @@ impl<'c> Builder<'_, '_, 'c> {
         monitor: Option<MonitorState>,
         pending: Option<&Pending>,
     ) -> Step<ProbabilityProductKey> {
-        if pending.is_some() {
-            return Err(fault("pending-draw-certificate-key-is-not-admitted").into());
-        }
         if self.caller_admission.is_some() {
-            return self.admitted_source_key(state);
+            return self.certificate_metadata(
+                self.admitted_source_key(state)?,
+                state,
+                binding_index,
+                pending,
+            );
         }
         let (discrete, _) = self
             .system
@@ -4811,17 +4818,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 serde_json::from_str(&text).map_err(|_| fault("certificate-binding-is-json"))
             })
             .transpose()?;
-        // Only a window form's key names its activation object beside `over`;
-        // other `on each` forms keep the bare `over` binding.
-        let binding = match &self.bindings[binding_index].each {
-            Some(each) if matches!(self.form, Form::Window(_)) => {
-                let text = fsl_eval::simulation::model::reference_canonical_text(each)
-                    .map_err(|_| fault("certificate-activation-binding-encodes"))?;
-                let each: JsonValue = serde_json::from_str(&text)
-                    .map_err(|_| fault("certificate-activation-binding-is-json"))?;
-                Some(json!({"over": binding, "each": each}))
-            }
-            _ => binding,
+        let binding = if self.bindings[binding_index].each.is_none()
+            && matches!(&self.form, Form::Window(window) if window.on_each)
+        {
+            None
+        } else {
+            binding
         };
         let unit = json!([
             "declared",
@@ -4946,7 +4948,7 @@ impl<'c> Builder<'_, '_, 'c> {
             Tail::IdleEntry => DigitalTail::IdleEntry,
         };
         let key = if self.subdivisions == 1 {
-            let pending = self.tied_pending(&state.tied)?;
+            let tied_pending = self.tied_pending(&state.tied)?;
             let input = DigitalProductKeyInput {
                 binding,
                 discrete,
@@ -4971,7 +4973,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 accumulator: window_key.as_ref().and_then(|(_, accumulator, _)| {
                     (!accumulator.is_null()).then(|| accumulator.clone())
                 }),
-                pending,
+                pending: tied_pending,
                 elapsed: measure,
                 window: window_key.as_ref().and_then(|(_, _, clock)| *clock),
             };
@@ -5016,6 +5018,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     &mut admission,
                     self.cancel,
                 )
+                .and_then(|key| self.certificate_metadata_with_budget(key, state, binding_index, pending, &mut admission))
                 .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
                 working_bytes.set(used);
                 return result.map_err(Halt::from);
@@ -5046,7 +5049,84 @@ impl<'c> Builder<'_, '_, 'c> {
             })
         }
         .map_err(|_| fault("certificate-timed-product-key-encodes"))?;
-        Ok(key)
+        self.certificate_metadata(key, state, binding_index, pending)
+    }
+
+    /// Set native instance/phase and public draw slots using the same caller.
+    fn certificate_metadata(
+        &self,
+        key: ProbabilityProductKey,
+        state: &DState,
+        binding: usize,
+        pending: Option<&Pending>,
+    ) -> Step<ProbabilityProductKey> {
+        if pending.is_none() && state.activation.is_none() {
+            return Ok(key);
+        }
+        if let Some(admission) = &self.caller_admission {
+            let mut admission = admission.borrow_mut();
+            return self
+                .certificate_metadata_with_budget(key, state, binding, pending, &mut *admission)
+                .map_err(|error| Self::admission_error(admission.refusal(error)));
+        }
+        let mut meter = self.system.fresh_meter();
+        let working_bytes = self
+            .working_bytes
+            .as_ref()
+            .ok_or_else(|| fault("legacy-working-storage-exists"))?;
+        let mut used = working_bytes.get();
+        let mut admission = ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut used,
+            self.max_working_bytes,
+            self.cancel,
+        );
+        let result = self
+            .certificate_metadata_with_budget(key, state, binding, pending, &mut admission)
+            .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
+        working_bytes.set(used);
+        result.map_err(Halt::from)
+    }
+
+    /// The metadata operations share their caller with the native base-key encoder.
+    fn certificate_metadata_with_budget(
+        &self,
+        key: ProbabilityProductKey,
+        state: &DState,
+        binding: usize,
+        pending: Option<&Pending>,
+        budget: &mut dyn ModelKeyBudget,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        let key = match pending {
+            Some(pending) => key.with_pending_with_budget(
+                &pending.identity_bytes,
+                IdentityLimits::default(),
+                budget,
+                self.cancel,
+            )?,
+            None => key,
+        };
+        match state.activation {
+            Some(phase) => {
+                let instance = self.bindings[binding]
+                    .each
+                    .as_ref()
+                    .or_else(|| {
+                        matches!(&self.form, Form::Window(window) if window.on_each)
+                            .then_some(self.bindings[binding].reference.as_ref())
+                            .flatten()
+                    })
+                    .ok_or(ModelKeyError::Unsupported("original activation instance"))?;
+                key.with_activation_with_budget(
+                    instance,
+                    phase,
+                    IdentityLimits::default(),
+                    budget,
+                    self.cancel,
+                )
+            }
+            None => Ok(key),
+        }
     }
 
     /// The places of one refined-grid state, read by the producer's own
@@ -5133,41 +5213,44 @@ impl<'c> Builder<'_, '_, 'c> {
         let model = self.model_key(state)?;
         let state_key = StateKey::from_canonical_bytes(model.clone());
         let valuation = self.valuation(clocks)?;
-        // An `on each` claim without `over` reads its measure at the activating
-        // instance: the trigger variable is the claim's only binding.
-        let over = self.bindings[binding]
-            .reference
-            .as_ref()
-            .or(self.bindings[binding].each.as_ref());
-        let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = self
+        let each = self.bindings[binding].each.as_ref().or_else(|| {
+            matches!(&self.form, Form::Window(window) if window.on_each)
+                .then_some(self.bindings[binding].reference.as_ref())
+                .flatten()
+        });
+        let over = if self.bindings[binding].each.is_some() || each.is_none() {
+            self.bindings[binding].reference.as_ref()
+        } else {
+            None
+        };
+        let arguments: Vec<Value> = each
+            .map(|instance| vec![Value::Reference(instance.clone())])
+            .unwrap_or_default();
+        let predicates = self
             .form
             .reads()
             .iter()
-            .map(|(_, predicate)| (*predicate, over))
-            .collect();
+            .map(|(_, predicate)| (*predicate, over, arguments.clone()))
+            .collect::<Vec<_>>();
         let readings = match self.readings.get(&(binding, model.clone())) {
             Some(readings) => readings.clone(),
             None => {
                 let readings = if matches!(self.form, Form::MeanTime { .. })
                     || predicates
                         .iter()
-                        .any(|(predicate, _)| predicate.clock_parts().is_some())
+                        .any(|(predicate, _, _)| predicate.clock_parts().is_some())
                 {
-                    let bound = predicates
-                        .iter()
-                        .map(|(predicate, over)| (*predicate, *over, Vec::new()))
-                        .collect::<Vec<_>>();
                     self.timed.claim_readings_bound_with_cancel(
                         &fsl_eval::simulation::model::TimedState::new(
                             state.clone(),
                             valuation.clone(),
                         ),
-                        &bound,
+                        &predicates,
                         self.cancel,
                     )
                 } else {
                     self.system
-                        .state_predicates(state, &predicates)
+                        .state_predicates_bound_with_cancel(state, &predicates, self.cancel)
                         .map(|readings| {
                             readings
                                 .into_iter()
@@ -5206,23 +5289,33 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-875-AC-11")]
     fn truths_at(
         &mut self,
-        state: &ModelSimState,
-        clocks: &[u64],
+        state: &mut DState,
         binding: usize,
-        active: bool,
+        held: &[bool],
     ) -> Step<Result<Vec<bool>, Hit>> {
-        if !active
-            && self.bindings[binding].each.is_some()
-            && !self.activation_holds(state, binding)?
-        {
-            return Ok(Ok(vec![false; self.form.reads().len()]));
+        if state.activation == Some(ActivationPhase::Waiting) {
+            match self.activation_holds(&state.model, binding)? {
+                Err(hit) => return Ok(Err(hit)),
+                Ok(false) => return Ok(Ok(held.to_vec())),
+                Ok(true) => {
+                    state.activation = Some(ActivationPhase::Active);
+                    state.deadline = if matches!(self.form, Form::Elapsed { .. }) {
+                        None
+                    } else if matches!(&self.form, Form::Window(window) if window.horizon.positions())
+                    {
+                        Some(0)
+                    } else {
+                        self.deadline_bound()?.map(|_| 0)
+                    };
+                }
+            }
         }
-        self.truths(state, clocks, binding)
+        self.truths(&state.model, &state.clocks, binding)
     }
 
     /// Whether the activation object has triggered at this timed position.
     #[implements("FR-875-AC-11")]
-    fn activation_holds(&self, state: &ModelSimState, binding: usize) -> Step<bool> {
+    fn activation_holds(&self, state: &ModelSimState, binding: usize) -> Step<Result<bool, Hit>> {
         // The activating instance is the binding's `each` object, or the
         // instance a per-instance window build is bound to.
         let (over, instance) = match (&self.bindings[binding].each, &self.form) {
@@ -5233,10 +5326,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 };
                 (None, reference)
             }
-            _ => return Ok(true),
+            _ => return Ok(Ok(true)),
         };
         let Some(guard) = self.claim.activation.guard() else {
-            return Ok(true);
+            return Ok(Ok(true));
         };
         let readings = self
             .system
@@ -5247,14 +5340,16 @@ impl<'c> Builder<'_, '_, 'c> {
             )
             .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
         match readings.as_slice() {
-            [PredicateReading::True] => Ok(true),
-            [PredicateReading::False] => Ok(false),
+            [PredicateReading::True] => Ok(Ok(true)),
+            [PredicateReading::False] => Ok(Ok(false)),
             [PredicateReading::Refused(outcome)] => {
                 Err(ProductRefusal::PredicateRefused(outcome.clone()).into())
             }
-            [PredicateReading::Undefined { .. }] => {
-                Err(fault("on-each-activation-guard-is-defined").into())
-            }
+            [PredicateReading::Undefined { cause, .. }] => Ok(Err(Hit {
+                read: UndefinedRead::Predicate(super::PredicateRole::Activation),
+                cause: cause.clone(),
+                state_key: StateKey::from_canonical_bytes(self.model_key(state)?),
+            })),
             _ => Err(fault("on-each-activation-guard-has-one-reading").into()),
         }
     }
@@ -5308,7 +5403,7 @@ impl<'c> Builder<'_, '_, 'c> {
         &self,
         truths: &[bool],
         state: &mut DState,
-        binding: usize,
+        _binding: usize,
     ) -> Step<Option<MonitorState>> {
         match &self.form {
             Form::Elapsed { .. } => {
@@ -5350,7 +5445,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 Ok(None)
             }
             Form::Window(window) => {
-                if window.on_each && !self.activation_holds(&state.model, binding)? {
+                if state.activation == Some(ActivationPhase::Waiting) {
                     state.deadline = None;
                     state.window = None;
                     return Ok(None);
@@ -5449,10 +5544,10 @@ impl<'c> Builder<'_, '_, 'c> {
         &self,
         source: &DState,
         reached: &mut DState,
-        landed: &[ModelSimState],
+        _landed: &[ModelSimState],
         letters: &[Vec<bool>],
         weights: Option<&[Rational]>,
-        binding: usize,
+        _binding: usize,
     ) -> Step<Option<MonitorState>> {
         let Form::Window(window) = &self.form else {
             return Err(fault("window-after-reads-a-window-form").into());
@@ -5461,21 +5556,13 @@ impl<'c> Builder<'_, '_, 'c> {
             if !window.on_each {
                 return Err(fault("an-origin-window-state-has-a-control").into());
             }
-            let mut activation = None;
-            for (index, state) in landed.iter().enumerate() {
-                if self.activation_holds(state, binding)? {
-                    activation = Some(index);
-                    break;
-                }
-            }
-            let Some(activation) = activation else {
+            if reached.activation != Some(ActivationPhase::Active) || letters.is_empty() {
                 reached.deadline = None;
                 reached.window = None;
                 return Ok(None);
-            };
-            let truths = letters
-                .get(activation)
-                .ok_or_else(|| fault("activation-position-has-window-readings"))?;
+            }
+            let activation = 0;
+            let truths = &letters[activation];
             let horizon = window
                 .horizon
                 .units(self.scale)
@@ -5595,6 +5682,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let mut state = DState {
                 model,
                 clocks,
+                activation: None,
                 corner: None,
                 deadline,
                 tail: Tail::Running,
@@ -5606,44 +5694,38 @@ impl<'c> Builder<'_, '_, 'c> {
                 state.corner = Some(state.clocks.clone());
             }
             for binding in 0..self.bindings.len() {
-                let activated = self.activation_holds(&state.model, binding)?;
-                let truths =
-                    match self.truths_at(&state.model, &state.clocks, binding, activated)? {
-                        Ok(truths) => truths,
-                        Err(hit) => {
-                            let monitor = match &self.form {
+                let mut state = self.copy_state(&state)?;
+                state.activation = matches!(self.claim.activation, ClaimActivation::Each { .. })
+                    .then_some(ActivationPhase::Waiting);
+                if state.activation.is_some() {
+                    state.deadline = None;
+                }
+                let truths = match self.truths_at(&mut state, binding, &[])? {
+                    Ok(truths) => truths,
+                    Err(hit) => {
+                        let monitor = if state.activation == Some(ActivationPhase::Waiting) {
+                            None
+                        } else {
+                            match &self.form {
                                 Form::Deadline { kind, .. } => Some(MonitorState::Deadline {
                                     kind: *kind,
                                     phase: DeadlinePhase::Pending,
                                 }),
-                                // The window key of an unread position: every
-                                // atom read false.
-                                Form::WindowFormula { .. } => {
-                                    let mut unread = state.clone();
-                                    self.deadline_start(&[], &mut unread, binding)?;
-                                    let key = self.key_of(&unread, binding, None, None)?;
-                                    return Err(self.undefined(None, None, None, at, key, hit));
-                                }
                                 Form::Elapsed { .. } => Some(MonitorState::Measure {
                                     remaining: 0,
                                     phase: MeasurePhase::Inactive,
                                 }),
-                                Form::Window(_) | Form::MeanTime { .. } | Form::Labels(_) => None,
-                            };
-                            let key = self.key_of(&state, binding, monitor, None)?;
-                            return Err(self.undefined(None, None, None, at, key, hit));
-                        }
-                    };
-                let mut state = self.copy_state(&state)?;
-                // An unactivated position keeps no window or deadline clock.
-                if !activated {
-                    state.deadline = None;
-                    state.window = None;
-                }
-                let monitor = if activated {
-                    self.deadline_start(&truths, &mut state, binding)?
-                } else {
+                                _ => None,
+                            }
+                        };
+                        let key = self.key_of(&state, binding, monitor, None)?;
+                        return Err(self.undefined(None, None, None, at, key, hit));
+                    }
+                };
+                let monitor = if state.activation == Some(ActivationPhase::Waiting) {
                     None
+                } else {
+                    self.deadline_start(&truths, &mut state, binding)?
                 };
                 let key = self.key_of(&state, binding, monitor, None)?;
                 self.admit_state(&key)?;
@@ -5957,6 +6039,119 @@ impl<'c> Builder<'_, '_, 'c> {
             .collect()
     }
 
+    /// Observe one actual post-position without admitting a graph target.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Original post, control and reward belong to the same physical observation."
+    )]
+    fn observe_post(
+        &mut self,
+        at: usize,
+        previous: &DState,
+        mut reached: DState,
+        source: Option<MonitorState>,
+        elapsed: u64,
+        weight: Option<&Rational>,
+    ) -> Step<Result<Target, (DState, ProbKey, Hit)>> {
+        let binding = self.binding_of(at)?;
+        reached.activation = previous.activation;
+        reached.residual = previous.residual.clone();
+        reached.window = previous.window.clone();
+        if elapsed == 0 {
+            reached.deadline = previous.deadline;
+        }
+        let held = self.nodes[at].truths.clone();
+        let truths = match self.truths_at(&mut reached, binding, &held)? {
+            Ok(truths) => truths,
+            Err(hit) => {
+                // Expire elapsed control, but never read a fabricated letter
+                // into the monitor at the first undefined position.
+                let monitor = if let Some(residual) = &previous.residual {
+                    self.residual_after(residual, &mut reached, &[], elapsed)?;
+                    None
+                } else if source.is_some() {
+                    if matches!(self.form, Form::Window(_)) {
+                        self.window_after(previous, &mut reached, &[], &[], None, binding)?
+                    } else {
+                        self.control_after(source, &mut reached, &[])?
+                    }
+                } else if reached.activation != Some(ActivationPhase::Waiting) {
+                    match self.form {
+                        Form::Deadline { kind, .. } => Some(MonitorState::Deadline {
+                            kind,
+                            phase: DeadlinePhase::Pending,
+                        }),
+                        Form::Elapsed { .. } => Some(MonitorState::Measure {
+                            remaining: 0,
+                            phase: MeasurePhase::Inactive,
+                        }),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let key = self.key_of(&reached, binding, monitor, None)?;
+                return Ok(Err((reached, key, hit)));
+            }
+        };
+        let monitor = if reached.activation == Some(ActivationPhase::Waiting) {
+            None
+        } else if previous.activation == Some(ActivationPhase::Waiting) {
+            self.deadline_start(&truths, &mut reached, binding)?
+        } else if let Some(residual) = &previous.residual {
+            self.residual_after(
+                residual,
+                &mut reached,
+                std::slice::from_ref(&truths),
+                elapsed,
+            )?;
+            None
+        } else if matches!(self.form, Form::Window(_)) {
+            let model = self.copy_model(&reached.model)?;
+            self.window_after(
+                previous,
+                &mut reached,
+                std::slice::from_ref(&model),
+                std::slice::from_ref(&truths),
+                weight.map(std::slice::from_ref),
+                binding,
+            )?
+        } else {
+            self.control_after(source, &mut reached, std::slice::from_ref(&truths))?
+        };
+        if reached
+            .residual
+            .as_ref()
+            .is_some_and(|residual| residual.decided().is_some())
+            || monitor_decided(monitor.as_ref())
+        {
+            reached.tied.clear();
+        }
+        let key = self.key_of(&reached, binding, monitor, None)?;
+        Ok(Ok(Target {
+            key,
+            state: reached,
+            truths,
+            resolution: None,
+            trace_step: None,
+        }))
+    }
+
+    /// Admit the completed original target once, after its native observation.
+    fn retain_arrival(
+        &mut self,
+        target: Target,
+        planned: &[Planned],
+        reuse: impl FnOnce(&ProbKey) -> bool,
+    ) -> Step<Target> {
+        if !reuse(&target.key) {
+            self.admit_edge(planned.len())?;
+        }
+        self.admit_state(&target.key)?;
+        super::observe_target_construction();
+        Ok(target)
+    }
+
     /// The target reached from node `at` by `reached`, `elapsed` grid ticks
     /// after `at`, after the letters of the discrete steps listed in `landed`
     /// (model states, in order).
@@ -5979,32 +6174,43 @@ impl<'c> Builder<'_, '_, 'c> {
         reuse: impl FnOnce(&ProbKey) -> bool,
     ) -> Step<Target> {
         let binding = self.binding_of(at)?;
+        let mut previous = self.copy_state(&self.nodes[at].state)?;
+        let mut source = self.nodes[at].key.monitor;
+        let weights = self.step_weights.take();
         if let Some(taken) = taken.filter(|taken| !taken.chain.is_empty()) {
             let mut taken = self.copy_source_trace(taken)?;
-            let mut source = self.nodes[at].key.monitor;
-            // A window measure's control lives in the state, and each step of
-            // the chain is weighed by its own reward (FR-204).
-            let weights = self.step_weights.take();
-            let mut previous = self.copy_state(&self.nodes[at].state)?;
-            let mut letters = Vec::with_capacity(taken.chain.len());
-            let elapsed_measure = matches!(self.form, Form::Elapsed { .. });
-            let mut elapsed_clock = taken.chain.first().and_then(|hop| hop.reached.deadline);
             if matches!(self.form, Form::Window(_))
                 && weights.as_ref().map(Vec::len) != Some(taken.chain.len())
             {
                 return Err(fault("each-window-chain-step-has-its-reward").into());
             }
+            let mut last = None;
             for hop_index in 0..taken.chain.len() {
-                let truths = match self.truths_at(
-                    &taken.chain[hop_index].reached.model,
-                    &taken.chain[hop_index].reached.clocks,
-                    binding,
-                    source.is_some(),
-                )? {
-                    Ok(truths) => truths,
-                    Err(hit) => {
-                        let key =
-                            self.key_of(&taken.chain[hop_index].reached, binding, source, None)?;
+                let state = self.copy_state(&taken.chain[hop_index].reached)?;
+                // The delayed pre-fire residual belongs only to the first
+                // actual hop; native continuations use the updated residual.
+                let cached = if hop_index == 0 {
+                    None
+                } else {
+                    self.race_residual.take()
+                };
+                let observed = self.observe_post(
+                    at,
+                    &previous,
+                    state,
+                    source,
+                    if hop_index == 0 { elapsed } else { 0 },
+                    weights
+                        .as_deref()
+                        .and_then(|weights| weights.get(hop_index)),
+                );
+                if hop_index != 0 {
+                    self.race_residual = cached;
+                }
+                let target = match observed? {
+                    Ok(target) => target,
+                    Err((state, key, hit)) => {
+                        taken.chain[hop_index].reached = state;
                         taken.chain[hop_index].target = Some(self.copy_source_key(&key)?);
                         taken.probability = taken
                             .chain
@@ -6022,149 +6228,96 @@ impl<'c> Builder<'_, '_, 'c> {
                         ));
                     }
                 };
-                let mut state = self.copy_state(&taken.chain[hop_index].reached)?;
-                if elapsed_measure {
-                    state.deadline = elapsed_clock;
-                }
-                let letter = std::slice::from_ref(&truths);
-                source = if matches!(self.form, Form::Window(_)) {
-                    let weight = weights
-                        .as_deref()
-                        .and_then(|weights| weights.get(hop_index))
-                        .ok_or_else(|| fault("each-window-step-has-its-reward"))?;
-                    let monitor = self.window_after(
-                        &previous,
-                        &mut state,
-                        std::slice::from_ref(&taken.chain[hop_index].reached.model),
-                        letter,
-                        Some(std::slice::from_ref(weight)),
-                        binding,
-                    )?;
-                    previous = self.copy_state(&state)?;
-                    monitor
-                } else {
-                    self.control_after(source, &mut state, letter)?
-                };
-                elapsed_clock = state.deadline;
-                taken.chain[hop_index].target = Some(self.key_of(&state, binding, source, None)?);
-                taken.chain[hop_index].reached = state;
-                letters.push(truths);
-                if (self.activation_frontier && previous.window.is_some())
-                    || (elapsed_measure && source.is_some_and(MonitorState::is_decided))
-                {
+                source = target.key.monitor;
+                previous = self.copy_state(&target.state)?;
+                taken.chain[hop_index].target = Some(self.copy_source_key(&target.key)?);
+                taken.chain[hop_index].reached = self.copy_state(&target.state)?;
+                let stop = (self.activation_frontier && previous.window.is_some())
+                    || (matches!(self.form, Form::Elapsed { .. })
+                        && source.is_some_and(MonitorState::is_decided));
+                last = Some(target);
+                if stop {
                     taken.chain.truncate(hop_index + 1);
                     break;
                 }
             }
-            reached = self.copy_state(
-                &taken
-                    .chain
-                    .last()
-                    .ok_or_else(|| fault("chain-has-a-state"))?
-                    .reached,
-            )?;
-            let truths = letters
-                .last()
-                .cloned()
-                .ok_or_else(|| fault("chain-has-a-letter"))?;
-            let key = self.key_of(&reached, binding, source, None)?;
-            if !reuse(&key) {
-                self.admit_edge(planned.len())?;
-            }
-            self.admit_state(&key)?;
-            super::observe_target_construction();
-            return Ok(Target {
-                key,
-                state: reached,
-                truths,
-                resolution: None,
-                trace_step: Some(taken),
-            });
+            let mut target = last.ok_or_else(|| fault("chain-has-a-state"))?;
+            target.trace_step = Some(taken);
+            return self.retain_arrival(target, planned, reuse);
         }
-        let mut letters = Vec::with_capacity(landed.len());
-        for model in landed {
-            match self.truths_at(
-                model,
-                &reached.clocks,
-                binding,
-                self.nodes[at].key.monitor.is_some(),
-            )? {
-                Ok(truths) => letters.push(truths),
-                Err(hit) => {
-                    let source = self.nodes[at].key.monitor;
-                    if let Some(residual) = self.nodes[at].state.residual.clone() {
-                        self.residual_after(&residual, &mut reached, &letters, elapsed)?;
-                    }
-                    let key = self.key_of(&reached, binding, source, None)?;
-                    let resolved = taken.is_none().then(|| key.clone());
-                    return Err(self.undefined(
-                        Some(at),
-                        taken,
-                        resolved,
-                        self.nodes[at].initial,
-                        key,
-                        hit,
-                    ));
+        if !landed.is_empty() {
+            let mut last = None;
+            for (index, model) in landed.iter().enumerate() {
+                let mut state = self.copy_state(&reached)?;
+                state.model = self.copy_model(model)?;
+                // The delayed pre-fire residual belongs only to the first
+                // actual hop; native continuations use the updated residual.
+                let cached = if index == 0 {
+                    None
+                } else {
+                    self.race_residual.take()
+                };
+                let observed = self.observe_post(
+                    at,
+                    &previous,
+                    state,
+                    source,
+                    if index == 0 { elapsed } else { 0 },
+                    weights.as_deref().and_then(|weights| weights.get(index)),
+                );
+                if index != 0 {
+                    self.race_residual = cached;
                 }
+                let target = match observed? {
+                    Ok(target) => target,
+                    Err((_, key, hit)) => {
+                        let resolved = taken.is_none().then(|| key.clone());
+                        return Err(self.undefined(
+                            Some(at),
+                            taken,
+                            resolved,
+                            self.nodes[at].initial,
+                            key,
+                            hit,
+                        ));
+                    }
+                };
+                source = target.key.monitor;
+                previous = self.copy_state(&target.state)?;
+                last = Some(target);
             }
+            let mut target = last.ok_or_else(|| fault("a-landed-position-was-observed"))?;
+            target.trace_step = taken.map(|step| self.copy_source_trace(step)).transpose()?;
+            return self.retain_arrival(target, planned, reuse);
         }
-        let truths = match letters.last() {
-            Some(last) => last.clone(),
-            None if matches!(self.form, Form::MeanTime { .. }) => self.nodes[at].truths.clone(),
-            None => match self.truths_at(
-                &reached.model,
-                &reached.clocks,
-                binding,
-                self.nodes[at].key.monitor.is_some(),
-            )? {
-                Ok(truths) => truths,
-                Err(_) => return Err(fault("a-pure-delay-reads-what-the-parent-read").into()),
-            },
+        // Silent delay advances existing control while holding the last actual
+        // truth and activation phase. It never creates a predicate position.
+        reached.activation = previous.activation;
+        let monitor = if let Some(residual) = &previous.residual {
+            self.residual_after(residual, &mut reached, &[], elapsed)?;
+            None
+        } else if matches!(self.form, Form::Window(_)) {
+            self.window_after(&previous, &mut reached, &[], &[], None, binding)?
+        } else {
+            self.control_after(source, &mut reached, &[])?
         };
-        let weights = self.step_weights.take();
-        let source = self.nodes[at].key.monitor;
-        let monitor = match self.nodes[at].state.residual.clone() {
-            // A delay is no position: only the positions `landed` are read.
-            Some(residual) => {
-                self.residual_after(&residual, &mut reached, &letters, elapsed)?;
-                None
-            }
-            None if matches!(self.form, Form::Window(_)) => {
-                let source_state = self.nodes[at].state.clone();
-                self.window_after(
-                    &source_state,
-                    &mut reached,
-                    landed,
-                    &letters,
-                    weights.as_deref(),
-                    binding,
-                )?
-            }
-            None => self.control_after(source, &mut reached, &letters)?,
-        };
-        let window_decided = reached
+        if reached
             .residual
             .as_ref()
-            .is_some_and(|residual| residual.decided().is_some());
-        if window_decided || monitor_decided(monitor.as_ref()) {
-            // A decided state is terminal: no pick remains to be made there.
+            .is_some_and(|residual| residual.decided().is_some())
+            || monitor_decided(monitor.as_ref())
+        {
             reached.tied.clear();
         }
         let key = self.key_of(&reached, binding, monitor, None)?;
-        if !reuse(&key) {
-            self.admit_edge(planned.len())?;
-        }
-        self.admit_state(&key)?;
-        super::observe_target_construction();
-        Ok(Target {
+        let target = Target {
             key,
             state: reached,
-            truths,
+            truths: self.nodes[at].truths.clone(),
             resolution: None,
-            trace_step: taken
-                .map(|taken| self.copy_source_trace(taken))
-                .transpose()?,
-        })
+            trace_step: taken.map(|step| self.copy_source_trace(step)).transpose()?,
+        };
+        self.retain_arrival(target, planned, reuse)
     }
 
     #[implements("FR-924-AC-5")]
@@ -6409,6 +6562,7 @@ impl<'c> Builder<'_, '_, 'c> {
         self.admit_source_buffer::<u64>(delayed.0.len())?;
         let reached = DState {
             model: self.copy_model(&state.model)?,
+            activation: state.activation,
             clocks: delayed.0.clone(),
             corner: if matches!(self.form, Form::MeanTime { .. }) {
                 Some(corner.unwrap_or_else(|| delayed.0.clone()))
@@ -7478,6 +7632,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.admit_source_buffer::<u64>(post_state.clocks.len())?;
                 let mut reached = DState {
                     model: self.copy_model(model)?,
+                    activation: state.activation,
                     clocks: post_state.clocks.clone(),
                     corner: self.mean_time_post_corner(state, post_state)?,
                     deadline: state.deadline,
@@ -7582,6 +7737,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .map(|post| {
                     Ok(DState {
                         model: post.model.clone(),
+                        activation: state.activation,
                         clocks: post.clocks.clone(),
                         corner: self.mean_time_post_corner(state, post)?,
                         deadline: state.deadline,
@@ -8364,6 +8520,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     };
                     let reached_state = DState {
                         model: post.model.clone(),
+                        activation: current.activation,
                         clocks: post.clocks.clone(),
                         corner: self.mean_time_post_corner(&current, post)?,
                         deadline: current.deadline,
@@ -9004,6 +9161,8 @@ mod ordering_tests;
 #[cfg(test)]
 mod window_shape_tests;
 
+#[cfg(test)]
+mod observer_tests;
 #[cfg(test)]
 mod source_prefix_tests;
 

@@ -173,6 +173,22 @@ impl ProbabilityProductKey {
         document::activated_product_key_with_budget(self, instance, phase, identity, budget, cancel)
     }
 
+    /// Attach an original native drawn payload to an ordinary complete key.
+    /// All other slots, including an existing reset root, retain their bytes.
+    /// The source must have an absent or native tied pending member.
+    ///
+    /// # Errors
+    /// Original caller denial, cancellation, malformed key or pending syntax.
+    pub fn with_pending_with_budget(
+        &self,
+        pending: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        document::pending_product_key_with_budget(self, pending, identity, budget, cancel)
+    }
+
     /// Identify the original initial root of a reset-process state.
     /// A single root retains the original eight-member encoding byte for byte.
     /// This operation accepts an ordinary complete key, never an already rooted key.

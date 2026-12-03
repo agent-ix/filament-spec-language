@@ -351,6 +351,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
     let (model, clocks) = initial.into_parts();
     let state = DState {
         model,
+        activation: None,
         clocks: builder
             .digital(&clocks)
             .unwrap_or_else(|_| panic!("the source clocks are representable")),
