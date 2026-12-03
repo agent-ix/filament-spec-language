@@ -9182,11 +9182,13 @@ mod receipt_tests {
     use ix_trace_rs::trace;
 
     fn world() -> crate::timed_world::World {
-        crate::timed_world::world(
+        crate::timed_world::world_with_mode(
             &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile d = \"filament.value.integer-division.truncating/v1\";\n",
             &format!(
                 "{}\n\
+                 function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
                  pre A using v on M::Call::a {{ self.phase = 0 }}\n\
                  post APost using v on M::Call::a {{ self.phase = 1 }}\n\
                  pre B using v on M::Call::b {{ self.phase = 0 }}\n\
@@ -9194,26 +9196,30 @@ mod receipt_tests {
                  delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
                  workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
                  probabilistic Q using inf on M over (c: M::Call) under W on origin {{ \
-                 long_run_fraction holds(1 div (1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
+                 long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
                 crate::timed_world::DENSE,
             ),
+            filament_semantic_value::checking::CheckMode::Kernel,
         )
     }
 
     #[trace("FR-196-AC-14", "FR-196-AC-31", "FR-203-AC-33")]
     #[test]
     fn undefined_digital_mixed_receipt_names_every_positive_original_row_before_reading_the_post() {
-        let world = crate::timed_world::world(
+        let world = crate::timed_world::world_with_mode(
             &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-            "profile timed = \"filament.temporal.timed/v1\";\n",
+            "profile timed = \"filament.temporal.timed/v1\";\n\
+             profile d = \"filament.value.integer-division.truncating/v1\";\n",
             &format!("{}\n\
+                function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
                 pre A using v on M::Call::a {{ self.phase = 0 }}\n\
                 post APost using v on M::Call::a {{ self.phase = 1 }}\n\
                 pre B using v on M::Call::b {{ self.phase = 0 and self.x >= 1 ms and self.x <= 2 ms }}\n\
                 delay M::Call::a ~ discrete {{ 1 ms: 1, 3 ms: 1 }};\n\
                 workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
                 probabilistic Q using timed on M over (c: M::Call) under W on origin {{ \
-                expected elapsed until holds(1 div (1 - c.phase) < 0) <= 4 ms }}", crate::timed_world::DENSE),
+                expected elapsed until holds(quotient(1 - c.phase) < 0) <= 4 ms }}", crate::timed_world::DENSE),
+            filament_semantic_value::checking::CheckMode::Kernel,
         );
         let system = world.system();
         let claim = world

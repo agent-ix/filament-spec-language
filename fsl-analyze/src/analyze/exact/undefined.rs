@@ -949,10 +949,12 @@ mod receipt_tests {
     #[trace("FR-202-AC-25")]
     #[test]
     fn materialization_preserves_first_tied_read_and_emits_no_automatic_scheduler_entry() {
-        let world = crate::timed_world::world(
+        let world = crate::timed_world::world_with_mode(
             &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile d = \"filament.value.integer-division.truncating/v1\";\n",
             &format!("{}\n\
+                function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
                 pre A using v on M::Call::a {{ self.phase = 0 }}\n\
                 post APost using v on M::Call::a {{ self.phase = 1 }}\n\
                 pre B using v on M::Call::b {{ self.phase = 0 }}\n\
@@ -960,9 +962,10 @@ mod receipt_tests {
                 delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
                 workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
                 probabilistic Q using inf on M over (c: M::Call) under W on origin {{ \
-                long_run_fraction holds(1 div (1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}\n\
+                long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}\n\
                 probabilistic EveryQ using inf on M over (c: M::Call) under every scheduler on origin {{ \
-                long_run_fraction holds(1 div (1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
+                long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
+            filament_semantic_value::checking::CheckMode::Kernel,
         );
         let claim = world
             .package
