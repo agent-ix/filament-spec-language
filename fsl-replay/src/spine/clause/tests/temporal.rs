@@ -5244,12 +5244,13 @@ fn mixed_unit_clock(checked_with_selections: bool) -> MixedUnitClock {
 /// than the model package that owns the time units (FSpec FR-370-AC-20: the
 /// clock unit node is the unit's own node in its owning package).
 fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUnitClock {
-    mixed_unit_clock_with_declarations(library, checked_with_selections, "")
+    mixed_unit_clock_with_declarations(library, checked_with_selections, "", "")
 }
 
 fn mixed_unit_clock_with_declarations(
     library: &str,
     checked_with_selections: bool,
+    profiles: &str,
     declarations: &str,
 ) -> MixedUnitClock {
     use crate::spine::{
@@ -5278,6 +5279,7 @@ fn mixed_unit_clock_with_declarations(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
+         {profiles}\
          model Counters = {package:?};\n\
          record Sample {{ v: Int[0, 9]; }}\n\
          temporal Window using t over (e: Sample) clock \"plant-ms\" on origin \
@@ -5730,8 +5732,9 @@ fn closure_path_reemits_in(library: &str) {
     } = mixed_unit_clock_with_declarations(
         library,
         true,
-        "temporal Model using t over (c: Counters::Counter) clock \"model-steps\" \
-         on origin { always[0,3] holds(c.value >= 0) }\n",
+        "profile m = \"filament.temporal.infinite-trace/v1\";\n",
+        "temporal Model using m over (c: Counters::Counter) clock \"model-steps\" \
+         on origin { always holds(c.value >= 0) }\n",
     );
     let package = checked.package();
     let node = package
@@ -5790,18 +5793,17 @@ fn closure_path_reemits_in(library: &str) {
     );
     let mut invalid = selections.clone();
     invalid[0].clock = fsl_package::ClockConfiguration::TimestampedEvent {
-        timestamp_unit: "not-a-time-unit".into(),
+        timestamp_unit: super::receiver_frames::fixture::id("unit/s").into(),
     };
     let refused = check_closure(&request(&invalid), &certificate, &limits, &cancel);
+    let Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Package(message)))) =
+        refused
+    else {
+        panic!("a different duration unit reaches the re-emit and refuses it: {refused:?}");
+    };
     assert!(
-        matches!(
-            refused,
-            Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(
-                ClauseRootRefusal::Package(_)
-            )))
-        ),
-        "an invalid clock selection reaches the re-emit and is refused: {:?}",
-        refused.err()
+        message.ends_with("has an invalid timestamp_unit"),
+        "{message}"
     );
 }
 
