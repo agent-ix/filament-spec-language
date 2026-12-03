@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned hyper-body selection and component/absent-key interpretation.
 
+use ix_trace_rs::implements;
+
 use super::bare_cursor::{BareCursor, Cursor, World};
 use super::driver::Driver;
 use super::stop::{fault, Halt};
@@ -70,6 +72,7 @@ impl<'a> Context<'a> {
         flags
     }
 
+    #[implements("FR-487-AC-9")]
     pub(super) fn objects<C: Cursor<'a>>(&self, node: C) -> Result<&'a ObjectEnvironment, Halt> {
         let component = node
             .location()
@@ -82,6 +85,7 @@ impl<'a> Context<'a> {
             .ok_or_else(|| fault("component-environment-resolved"))
     }
 
+    #[implements("FR-125-AC-17", "FR-487-AC-9")]
     pub(super) fn absent(&self, value: &Value) -> Result<Halt, Halt> {
         let Value::Reference(reference) = value else {
             return Err(fault("absent-parameter-reference-expected"));
@@ -100,6 +104,7 @@ impl<'a> Context<'a> {
         ))))
     }
 
+    #[implements("FR-487-AC-9")]
     pub(super) fn reference<C: Cursor<'a>>(
         &self,
         node: C,
@@ -173,6 +178,7 @@ pub(super) struct Stack<'a, 'run> {
 }
 
 impl Stack<'_, '_> {
+    #[implements("FR-125-AC-17", "FR-487-AC-9")]
     pub(super) fn forwarded(&mut self) -> Result<(Value, bool), Halt> {
         let value = self
             .values
@@ -185,6 +191,7 @@ impl Stack<'_, '_> {
         Ok((value, flag))
     }
 
+    #[implements("FR-125-AC-17", "FR-487-AC-9")]
     pub(super) fn pop(&mut self) -> Result<Value, Halt> {
         let (value, flag) = self.forwarded()?;
         if flag {
@@ -196,6 +203,7 @@ impl Stack<'_, '_> {
         Ok(value)
     }
 
+    #[implements("FR-125-AC-17", "FR-487-AC-9")]
     pub(super) fn arguments_forwarded(
         &mut self,
         count: usize,
@@ -211,6 +219,7 @@ impl Stack<'_, '_> {
         Ok((self.values.split_off(begin), self.flags.split_off(begin)))
     }
 
+    #[implements("FR-125-AC-17", "FR-487-AC-9")]
     pub(super) fn pop_many(&mut self, count: usize) -> Result<Vec<Value>, Halt> {
         let (values, flags) = self.arguments_forwarded(count)?;
         if let Some(index) = flags.iter().position(|flag| *flag) {
@@ -224,6 +233,7 @@ impl Stack<'_, '_> {
 }
 
 /// Execute the actual selected checked body on the original atom's meter.
+#[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
 pub(crate) fn evaluate_hyper_atom(
     package: &SubjectPackage<'_>,
     clause: &CheckedHyperClause,
@@ -321,6 +331,7 @@ fn validate(
 }
 
 /// The caller selected labels and decoded the actual checked slot values.
+#[implements("FR-487-AC-4", "FR-487-AC-5", "FR-487-AC-11")]
 pub(crate) fn evaluate_hyper_match_condition(
     package: &SubjectPackage<'_>,
     clause: &CheckedHyperClause,

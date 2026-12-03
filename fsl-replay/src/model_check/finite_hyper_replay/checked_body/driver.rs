@@ -139,6 +139,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
 }
 
 impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
+    #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
     pub(super) fn hyper_root(
         world: World<'a>,
         root: N,
