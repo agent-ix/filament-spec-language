@@ -36,6 +36,7 @@ mod region_successor;
 mod region_walks;
 mod reset_long_run;
 mod tie_elapsed;
+mod window_delay;
 mod window_witness;
 mod witness_delays;
 mod witness_run;

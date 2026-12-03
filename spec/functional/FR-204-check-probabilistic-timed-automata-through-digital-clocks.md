@@ -251,6 +251,17 @@ unsupported cause `DelayDistribution{operation}`.
   delays, or one over a free subject with a reachable time-lock and no strict
   clock constraint) does not reach that stop: it settles `incomplete`, route
   unavailable, as "Route" states (AC-37).
+- **Delay-weighted finite windows.** The Given digital admission row for a
+  finite elapsed-window fraction `weighted by delay` SHALL be decided with
+  the window clock and exact duration sums of
+  [FR-920](FR-920-emit-a-timed-product-probability-certificate.md). It is not
+  a reward-weighted or position-count fraction. On origin, the original
+  scheduler, all Given draws and ties, original initial roots, time unit and
+  scale remain those of the admitted subject. Both sides use actual physical
+  durations clipped to the horizon, including the remaining duration of a
+  legal quiescent suffix, and preserve the existing time-lock and zero-weight
+  readings. This delivery does not narrow the full admission obligations for
+  later activation, clock predicates, free delays, fairness or long-run forms.
 - **Per-instance bounded `steps`.** FR-875-AC-11's exact timed `on each`
   bounded `steps` comparison SHALL use the same digital timed product route
   and the same bounded-measure monitor as the corresponding `on origin`
@@ -737,6 +748,8 @@ position. FR-924 supplies independent elapsed and actual-observation progress.
 | FR-204-AC-49 | From initial x=y=0, a setup after delta in (0,1) resets x alone and enters the alternating cycle down at y=1 resetting y, then up at x=1 resetting x. True residence is 1-delta and false residence delta, so concrete continuation values vary inside one ordinary region while the original initial lower/upper envelopes are exactly 0 and 1. Honest General certificates are independently accepted; forged bounds or missing reachable rows reject. | Test |
 | FR-204-AC-50 | A cycle spends exactly 1 ms true before constructing a Timer at 4500 us, then exactly 1/2 ms false until its clock equals 5 ms and the sequence is cleared. Its exact lower and upper delay fractions are 2/3 on LCD2. Both source operations actually execute; the empty collection and fractional fresh reset cannot be treated as the static unreachable-constructor reduction. Altered scale or fresh source constant cannot retain acceptance. | Test |
 | FR-204-AC-51 | At phase0, each 1 ms action a stays true and each b enters a 1 ms false excursion c before returning; strong fairness requires b. The upper fair initial envelope is 1, approached by finite positive-progress fair covers, without requiring a finite fair controller to attain 1. Its General certificate is accepted, and altered fairness or numerical rows reject. | Test |
+| FR-204-AC-59 | On FSpec FR-725-AC-23's Given Send under the original workload, the phase-1 delay-weighted mean over `[0,5 ms]` is 3/5: its `<= 0.5` claim is refuted and its `<= 0.6` claim is proved, with independently accepted exact duration evidence. The concrete multi-grid reading and sampled estimate are also 3/5. The scale-2, quiescent-suffix, endpoint, lock and zero-weight cases of FSpec FR-725-AC-24 preserve their stated readings; no item is `Unsupported(TimedFormShape)` merely because its admitted weight is Delay. | Test |
+| FR-204-AC-60 | The original unbounded mixed Overtake claim of FSpec FR-421-AC-10 retains maximum 1. While its region construction is unfinished, it returns exactly `Incomplete(RouteUnavailableRegionMdp)` with `RegionCause::MixedDelays`, never a generic unsupported result from an untimed candidate builder or an integer-grid proof. Original instancing and source admission precede this refusal; cancellation and actual setting-limited source/route work retain their original typed causes. The bounded mixed route remains independently decided. | Test |
 
 ## Worked example: given delays racing under weights
 

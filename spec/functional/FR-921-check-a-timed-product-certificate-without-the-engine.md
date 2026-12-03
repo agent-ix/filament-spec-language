@@ -196,6 +196,21 @@ For an elapsed-quantile objective:
   with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all
   empty (FR-921-AC-21).
 
+### Independent finite delay-weighted window check
+
+For the finite Delay accumulator in
+[FR-920](FR-920-emit-a-timed-product-probability-certificate.md), the checker
+SHALL authenticate the original weighting, scheduler, Given laws, initial
+roots, predicates, time unit and scale before using supplied sums or values.
+It SHALL derive the held last-position truth, clipped delay durations,
+quiescent suffix, time-lock disposition, zero-weight reading and completion
+with its own transition rules, not the producer's window implementation.
+The native key owner supplies the one closed Delay tuple grammar; semantic
+reconstruction still rejects structurally valid keys with incorrect units,
+physical sums, phase or original weighting. Existing actual work, storage,
+scalar, state and edge limits and cancellation remain the caller's settings.
+This finite-window arm changes no General or reset-position long-run family.
+
 ### Independent reset-position long-run check
 
 For the exact conditional family in
@@ -388,6 +403,7 @@ An omitted constant cannot justify a coarser claimed scale.
 | FR-921-AC-33 | General evidence is accepted only after independent original-source region/law reconstruction, complete key/edge and all-draw/post coverage, physical lock/idle classification, original activation/fairness and actual-observation progress, proper transient routing and all-action component inequalities. Omitted or invented reachable rows, altered held bits, commitment/Given/tie/current-draw context, forged source effects or limiting realization cannot establish acceptance. Abstract continuation rows are never substituted for concrete region-wide values. Existing work/storage/scalar/state/edge limits and cancellation stop the actual affected phase before acceptance. | Test |
 | FR-921-AC-34 | The checker independently accepts FR-877-AC-20's honest mixed quantile evidence. An omitted or repeated class row or positive given/outcome branch cannot establish its Bellman bound. Each P(g)-weighted choice is normalized before component/exit analysis; its missing mass is not an escape, and complete scheduler functions are not materialized as the premise graph. The checker derives the elapsed clock and signed terminal values independently. | Test |
 | FR-921-AC-35 | A mixed elapsed-quantile source jump crossing a private tick is checked without adding an observation, rereading a given draw or emitting a private clock key. A false time-lock inferred from measure absorption or a nonprogressive self-loop valued as a legal infinite stay cannot be accepted. Actual checker work/storage/state/scalar limits and cancellation stop before numeric or vacuous acceptance. | Test |
+| FR-921-AC-38 | The checker independently accepts FR-204-AC-59's honest 3/5 Delay-window evidence and rejects a reward-weighted objective offered Delay keys, an altered authenticated unit or scale, an omitted or changed clipped-duration row, wrong held truth, and a collecting phase in place of completion. The scale-2 sums are physical 3/2 and 5/2, not 3 and 5. A lock before the horizon is not a legal quiescent suffix, and a zero-duration window cannot acquire denominator one. Actual work/storage/scalar/state/edge exhaustion or cancellation stops the affected reconstruction before acceptance; source and objective authentication are not inferred from supplied values. | Test |
 
 ## Dependencies
 
