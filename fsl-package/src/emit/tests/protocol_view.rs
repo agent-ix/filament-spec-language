@@ -1389,8 +1389,11 @@ fn the_execution_view_reads_attempt_facts_from_package_nodes() {
         .iter()
         .find(|candidate| &candidate.node.node_id == *role)
         .expect("the attempt role belongs to the protocol");
+    let crate::protocol_view::ProtocolRoleModel::Type(model) = selected_role.model else {
+        panic!("the Payments role selects a model type");
+    };
     assert_eq!(
-        bare.protocol_role_model(selected_role.model)
+        bare.protocol_role_model(model)
             .expect("the static role model resolves through package identity rows"),
         operation.declaring
     );
