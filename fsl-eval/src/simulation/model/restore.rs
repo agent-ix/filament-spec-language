@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed inverse of the model owner's canonical state identity.
 
-use super::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem};
+use super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     ClockPlaceReference, CollectionType, FieldValue, Integer, IntegerDecimalBudget, MapType, Meter,
@@ -65,6 +65,10 @@ pub enum ModelRestoreError {
 }
 fn read_error(error: quire_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
+        quire_canonical::ReadError::Allocation { requested } => {
+            ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation { requested })
+                .into()
+        }
         quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied.into(),
         quire_canonical::ReadError::Limit(limit) => {
             ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Limit(
@@ -1080,11 +1084,85 @@ impl ModelSystem<'_> {
         };
         let state = restore.state(document.root())?;
         let state = ModelSimState::restored(state);
-        let actual = self.state_key_bytes_with_budget(&state, identity, restore.budget, cancel)?;
+        let actual = self.state_key_bytes_with_purpose(
+            &state,
+            identity,
+            ModelKeyPurpose::Temporary(restore.budget),
+            cancel,
+        )?;
         restore.tick(bytes.len())?;
         if actual != bytes {
             return Err(bad());
         }
         Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod purpose_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// Decorates the existing canonical permission only AFTER its complete
+    /// owner/poll prefix. The native reader's next action is its fallible reserve.
+    struct FailNative<'a>(&'a mut dyn quire_canonical::Reservation);
+    impl quire_canonical::Reservation for FailNative<'_> {
+        fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+            self.0.reserve(bytes)?;
+            fsv_failing_allocator::arm(0);
+            Ok(())
+        }
+    }
+
+    /// Component control of the actual restore reader/error bridge, not a full
+    /// Source/Bare restore allocation or native Clone/Box fallibility claim.
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn native_restore_reader_allocation_preserves_requested_before_late_cancel() {
+        let cancel = filament_exact::Cancel::new();
+        let mut budget = ReconstructionBudget {
+            meter: Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        };
+        budget
+            .meter
+            .charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+                    .work(Integer::from(7_u64)),
+            )
+            .expect("original meter prefix");
+        let mut failed_request = None;
+        let result = super::super::encode::bounded::with_reservation(
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+            |reservation| {
+                let native = quire_canonical::read_with_reservation(
+                    b"[]",
+                    100,
+                    &mut FailNative(reservation),
+                );
+                // No owner call, assertion, formatting or teardown while armed.
+                failed_request = fsv_failing_allocator::disarm();
+                cancel.cancel(filament_exact::CancelCause::Requested);
+                native
+            },
+        );
+        let requested = failed_request.expect("the native allocator genuinely failed");
+        let native = result
+            .expect("native read failure precedes later cancellation")
+            .expect_err("no partial document is returned after actual allocation failure");
+        assert!(matches!(&native,
+            quire_canonical::ReadError::Allocation { requested: actual } if *actual == requested));
+        let error = read_error(native, IdentityLimits::default());
+        assert_eq!(
+            error,
+            ModelRestoreError::Key(ModelKeyError::Encoding(
+                crate::simulation::EncodingRefusal::Allocation { requested },
+            ))
+        );
+        assert_eq!(
+            budget.meter.consumed(filament_exact::LimitKind::WorkUnits),
+            7
+        );
     }
 }

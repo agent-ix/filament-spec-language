@@ -80,7 +80,9 @@ pub use model_based_test::{
 mod key_budget;
 mod letters;
 pub use behaviours::{model_behaviours, BehaviourState, BehavioursEnd};
-pub use key_budget::{ModelKeyBudget, ModelKeyError, ModelKeyExpansionError};
+pub use key_budget::{
+    ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, ModelKeyPurpose, ModelKeyResultBudget,
+};
 pub(crate) mod probabilistic;
 mod reference_bindings;
 mod restore;
@@ -2831,7 +2833,9 @@ impl<'a> ModelSystem<'a> {
     ///
     /// `identity` bounds raw identity bytes, independently of any certificate
     /// transport limit. The budget and original cancellation token are shared
-    /// across calls; this method makes no duplicate state-key buffer.
+    /// across calls; this method makes no duplicate state-key buffer. This
+    /// compatibility entry does not select declared emitted-result admission;
+    /// that caller uses [`Self::state_key_bytes_with_purpose`] explicitly.
     ///
     /// # Errors
     /// [`ModelKeyError`] preserves caller denial, cancellation, identity byte
@@ -2845,14 +2849,37 @@ impl<'a> ModelSystem<'a> {
         budget: &mut dyn ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, ModelKeyError> {
+        self.state_key_bytes_with_purpose(
+            state,
+            identity,
+            ModelKeyPurpose::Temporary(budget),
+            cancel,
+        )
+    }
+
+    /// Encode the same original key with an explicit final-output purpose.
+    ///
+    /// Temporary output keeps the supplied physical policy and performs no
+    /// declared result admission. Emitted output requires that callback on the
+    /// same actual budget before each final sink append, including spare capacity.
+    ///
+    /// # Errors
+    /// The original key, caller-admission, cancellation or native allocation error.
+    pub fn state_key_bytes_with_purpose(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        purpose: ModelKeyPurpose<'_>,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, ModelKeyError> {
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::BudgetedStateEncode, 1);
-        encode::bounded::model_bytes(
+        encode::bounded::model_bytes_with_purpose(
             &self.model,
             state.state(),
             self.typing(),
             identity,
-            budget,
+            purpose,
             cancel,
         )
     }
@@ -6526,3 +6553,6 @@ mod staged_tests {
             .expect("no stack overflow on a 512 KiB stack");
     }
 }
+
+#[cfg(test)]
+mod key_purpose_tests;
