@@ -31,6 +31,7 @@ mod protocol_refusal_names;
 mod protocol_refusal_text;
 mod qsl_2093_refinement_forms;
 mod qsl_3206_class_c;
+mod qualified_core_environment;
 mod quantity_scaling;
 mod reaches_optional_reference;
 mod replay_depth;
