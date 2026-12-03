@@ -611,6 +611,7 @@ fn body(
                 )?);
                 continue;
             }
+            PackageFormulaNode::Aggregate { .. } => return Err(malformed(claim)),
             PackageFormulaNode::Not(only) => (b"not".to_vec(), vec![*only], false, false),
             PackageFormulaNode::And(left, right) => {
                 (b"and".to_vec(), vec![*left, *right], true, false)

@@ -1965,8 +1965,8 @@ impl<'p> BarePackage<'p> {
                     PackageFormulaNode::Holds { span: atom_span }
                 }
                 FormulaOperation::Aggregate => {
-                    work.node(entry.node)?;
-                    return Err(pending("aggregate").into());
+                    let atom_span = atom_span(position, entry, work)?;
+                    PackageFormulaNode::Aggregate { span: atom_span }
                 }
                 FormulaOperation::Not => PackageFormulaNode::Not(operand(0)?),
                 FormulaOperation::And => PackageFormulaNode::And(operand(0)?, operand(1)?),
