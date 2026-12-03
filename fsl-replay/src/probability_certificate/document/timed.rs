@@ -579,6 +579,70 @@ fn monitor_index(
     }
     Ok(Err(low))
 }
+#[cfg(test)]
+mod formula_admission_tests {
+    use super::*;
+    use filament_exact::{CancelCause, Charge, ChargePoint, Incomplete, LimitKind, Meter};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-196-AC-9")]
+    #[test]
+    fn formula_key_search_keeps_the_original_meter_prefix_and_cancellation() {
+        let monitors = vec![b"original formula".to_vec()];
+        let cancel = Cancel::new();
+        let mut limits = crate::AccountingLimits::default().0;
+        limits.work_units = 1;
+        let mut meter = Meter::new(limits).with_cancel(cancel.clone());
+        meter
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1_u64)))
+            .expect("original caller prefix");
+        let mut storage = 0;
+        let result = {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 4096, &cancel);
+            monitor_index(&monitors, b"original formula", &mut admission)
+        };
+        let Err(ProbabilityDocumentError::Accounting(error)) = result else {
+            panic!("the exhausted original meter refuses the key search: {result:?}");
+        };
+        assert_eq!(
+            *error,
+            Incomplete {
+                limit_kind: LimitKind::WorkUnits,
+                limit: 1,
+                consumed: 1,
+                next_charge: Integer::from(1_u64),
+                charge_point: ChargePoint::GraphEdge,
+            }
+        );
+        assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
+        assert_eq!(storage, 0);
+
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            let mut meter =
+                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+            meter
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
+                .expect("original caller prefix");
+            cancel.cancel(cause);
+            let mut storage = 0;
+            let result = {
+                let mut admission =
+                    ProbabilityKeyAdmission::new(&mut meter, &mut storage, 4096, &cancel);
+                monitor_index(&monitors, b"original formula", &mut admission)
+            };
+            assert!(
+                matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
+                "the same original cancellation refuses key search: {result:?}"
+            );
+            assert_eq!(cancel.tripped(), Some(cause));
+            assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
+            assert_eq!(storage, 0);
+        }
+    }
+}
+
 /// Check one inner FR-921 timed-window certificate from an activation root.
 #[implements("FR-204-AC-57")]
 #[allow(
