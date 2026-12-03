@@ -2,7 +2,7 @@
 //! TC-768: core lifecycle and replay results do not depend on ambient process state.
 
 use std::collections::BTreeMap;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use filament_eval::{FamilyOutcome, SessionLimits};
 use filament_exact::{Cancel, Outcome, Value};
@@ -29,6 +29,7 @@ profile v = \"filament.value.complete/v1\";\n\
 function counterexample using v(): Boolean pure { false }\n";
 const CHILD_RESULT: &str = "FSL_FR284_CHILD_RESULT";
 const CHILD_CWD: &str = "FSL_FR284_CHILD_CWD";
+const CHILD_MODE: &str = "FSL_FR284_CHILD_MODE";
 const GENERATED_VARIABLES: usize = 200;
 
 fn lifecycle_outcome() -> JsonValue {
@@ -205,54 +206,7 @@ fn core_outcomes() -> JsonValue {
     })
 }
 
-#[test]
-#[trace("TC-768", "FR-284-AC-2", "FR-284-AC-3")]
-fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
-    if let Some(result_path) = std::env::var_os(CHILD_RESULT) {
-        let expected_cwd = std::env::var_os(CHILD_CWD).expect("the child cwd is supplied");
-        assert_eq!(
-            std::env::current_dir().unwrap(),
-            std::path::PathBuf::from(expected_cwd)
-        );
-        assert!(
-            std::env::var_os("HOME").is_none(),
-            "HOME is unset in the child"
-        );
-        for index in 0..GENERATED_VARIABLES {
-            let name = format!("FSL_FR284_ENV_{index:03}");
-            let value = format!("arbitrary-value-{index:03}");
-            assert_eq!(std::env::var_os(name), Some(value.into()));
-        }
-        std::fs::write(result_path, serde_json::to_vec(&core_outcomes()).unwrap())
-            .expect("the child result is recorded for the harness");
-        return;
-    }
-
-    let baseline = core_outcomes();
-    let directory = tempfile::tempdir().expect("temporary test directory");
-    let empty_cwd = directory.path().join("empty-cwd");
-    std::fs::create_dir(&empty_cwd).expect("empty cwd is created");
-    assert_eq!(std::fs::read_dir(&empty_cwd).unwrap().count(), 0);
-    let result_path = directory.path().join("child-outcome.json");
-    let test_name =
-        "qualified_core_environment::core_chain_and_counterexample_replay_ignore_ambient_environment";
-    let mut command = Command::new(std::env::current_exe().expect("test executable path"));
-    command
-        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
-        .env_clear()
-        .env(CHILD_RESULT, &result_path)
-        .env(CHILD_CWD, &empty_cwd)
-        .current_dir(&empty_cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for index in 0..GENERATED_VARIABLES {
-        command.env(
-            format!("FSL_FR284_ENV_{index:03}"),
-            format!("arbitrary-value-{index:03}"),
-        );
-    }
-    let output = command.output().expect("the child test harness exits");
+fn assert_harness_output(output: &Output, test_name: &str) {
     assert!(
         output.status.success(),
         "child status: {:?}; stderr: {}",
@@ -285,10 +239,89 @@ fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
         format!("{ordinary_prefix}{filtered} filtered out; finished in {elapsed}s"),
         "the child exits after the ordinary libtest result without extra stdout"
     );
+}
 
-    let child_outcomes: JsonValue = serde_json::from_slice(
-        &std::fs::read(result_path).expect("the child completed its test body"),
-    )
-    .expect("the child outcome is JSON");
-    assert_eq!(child_outcomes, baseline);
+fn run_core_child(
+    result_path: &std::path::Path,
+    cwd: &std::path::Path,
+    test_name: &str,
+    altered_environment: bool,
+) -> JsonValue {
+    let mut command = Command::new(std::env::current_exe().expect("test executable path"));
+    command
+        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if altered_environment {
+        command.env_clear();
+    }
+    command
+        .env(CHILD_RESULT, result_path)
+        .env(CHILD_CWD, cwd)
+        .env(
+            CHILD_MODE,
+            if altered_environment {
+                "altered"
+            } else {
+                "baseline"
+            },
+        );
+    if altered_environment {
+        for index in 0..GENERATED_VARIABLES {
+            command.env(
+                format!("FSL_FR284_ENV_{index:03}"),
+                format!("arbitrary-value-{index:03}"),
+            );
+        }
+    }
+
+    let output = command.output().expect("the child test harness exits");
+    assert_harness_output(&output, test_name);
+    serde_json::from_slice(&std::fs::read(result_path).expect("the child completed its test body"))
+        .expect("the child outcome is JSON")
+}
+
+#[test]
+#[trace("TC-768", "FR-284-AC-2", "FR-284-AC-3")]
+fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
+    if let Some(result_path) = std::env::var_os(CHILD_RESULT) {
+        let expected_cwd = std::env::var_os(CHILD_CWD).expect("the child cwd is supplied");
+        assert_eq!(
+            std::env::current_dir().unwrap(),
+            std::path::PathBuf::from(expected_cwd)
+        );
+        match std::env::var(CHILD_MODE).as_deref() {
+            Ok("baseline") => {}
+            Ok("altered") => {
+                assert!(
+                    std::env::var_os("HOME").is_none(),
+                    "HOME is unset in the altered-environment child"
+                );
+                for index in 0..GENERATED_VARIABLES {
+                    let name = format!("FSL_FR284_ENV_{index:03}");
+                    let value = format!("arbitrary-value-{index:03}");
+                    assert_eq!(std::env::var_os(name), Some(value.into()));
+                }
+            }
+            other => panic!("unexpected child mode: {other:?}"),
+        }
+        std::fs::write(result_path, serde_json::to_vec(&core_outcomes()).unwrap())
+            .expect("the child result is recorded for the harness");
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("temporary test directory");
+    let empty_cwd = directory.path().join("empty-cwd");
+    std::fs::create_dir(&empty_cwd).expect("empty cwd is created");
+    assert_eq!(std::fs::read_dir(&empty_cwd).unwrap().count(), 0);
+    let baseline_cwd = std::env::current_dir().expect("baseline cwd");
+    let baseline_result_path = directory.path().join("baseline-outcome.json");
+    let altered_result_path = directory.path().join("altered-outcome.json");
+    let test_name =
+        "qualified_core_environment::core_chain_and_counterexample_replay_ignore_ambient_environment";
+    let baseline = run_core_child(&baseline_result_path, &baseline_cwd, test_name, false);
+    let altered = run_core_child(&altered_result_path, &empty_cwd, test_name, true);
+    assert_eq!(altered, baseline);
 }
