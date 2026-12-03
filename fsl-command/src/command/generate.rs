@@ -5063,7 +5063,7 @@ mod tests {
             (
                 fsl_foundation::Setting::I2NativeJoinStorage,
                 probe.storage + 1,
-                "node-count-exceeded",
+                "logical-storage-exceeded",
             ),
         ] {
             let mut caller = super::super::CommandLimits::generate();
