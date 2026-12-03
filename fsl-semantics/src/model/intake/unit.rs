@@ -33,6 +33,7 @@ use crate::model::type_invariant::ClauseRole;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_forms::Expression;
+use ix_trace_rs::implements;
 
 /// One `model` declaration of a unit, admitted at I1: its alias, the span
 /// of its declaration and its domain package's effective view.
@@ -278,6 +279,7 @@ impl SelectedModels {
 
     /// Each selected model parsed by `parse` (see
     /// [`SelectedModel::with_parsed_operation_clauses`]); the meter is kept.
+    #[implements("FR-103-AC-7", "FR-103-AC-8")]
     pub fn with_parsed_operation_clauses<E>(
         self,
         mut parse: impl FnMut(&str) -> Result<Expression, E>,
@@ -504,6 +506,7 @@ impl SelectedModel {
     /// Marked `#[string_edge]`: a clause's `language` is the wire identifier
     /// of its authored language, compared here to pick the `filament` clauses.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-103-AC-7", "FR-103-AC-8")]
     pub fn with_parsed_operation_clauses<E>(
         mut self,
         mut parse: impl FnMut(&str) -> Result<Expression, E>,
