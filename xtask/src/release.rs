@@ -269,17 +269,7 @@ mod tests {
     fn current_release_repository(root: &Path) -> (PathBuf, String) {
         let source = workspace_repository();
         let main_revision = workspace_main_revision(&source);
-        let tags = git_ok(
-            &source,
-            &[
-                "tag",
-                "--merged",
-                &main_revision,
-                "--list",
-                "v*",
-                "--sort=-version:refname",
-            ],
-        );
+        let tags = git_ok(&source, &["tag", "--list", "v*", "--sort=-version:refname"]);
         if let Some(tag) = String::from_utf8_lossy(&tags.stdout)
             .lines()
             .map(str::trim)
