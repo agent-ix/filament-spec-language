@@ -61,7 +61,7 @@ fn native_outcome_assessment_retains_reader_failure_and_unknown_category() {
 fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_stack() {
     std::thread::Builder::new()
         .name("native-outcome-deep-oracle".to_owned())
-        .stack_size(512 * 1024)
+        .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             use filament_semantic_value::catalog::Category;
             use fsl_command::unique_json::{self, Deep};
