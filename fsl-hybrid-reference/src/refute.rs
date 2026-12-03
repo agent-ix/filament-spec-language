@@ -582,7 +582,7 @@ impl Run<'_, '_> {
                 _ => return Ok(None),
             }
             let rates = self.reader.rates(current, &ap)?;
-            let advanced = box_round(&fsl_replay::box_advance(&bx, &h, &rates), bits);
+            let advanced = box_round(&crate::box_arithmetic::box_advance(&bx, &h, &rates), bits);
             let mut taken = false;
             if jumps.len() < allowed {
                 for t in 0..self.reader.transitions(current) {
