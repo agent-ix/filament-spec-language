@@ -12,7 +12,7 @@ use filament_checked::node::{
     IntegerDivisionOperator, NodeKind, OrderedKind, Visit,
 };
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Arc;
 
@@ -73,10 +73,11 @@ use filament_exact::{
     BoundViolation, CardinalityBound, Charge, ChargePoint, CollectionKind, Incomplete, Integer,
     LimitKind, Meter, PopulationId,
 };
+use filament_exact::{Component, ConstructionCause};
 use filament_exact::{DivisionMember, IntegerDomain, IntegerInterval};
 use filament_exact::{FloatType, Rational};
 use filament_exact::{Outcome, Refusal, Undefined};
-use filament_semantic_value::catalog::{render_identity, InternalFault};
+use filament_semantic_value::catalog::{render_identity, CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::declaration::{
     operand_value, CompositeShape, EqualityOperator, FieldDeclaration, FieldRef, TypeEnvironment,
 };
@@ -396,6 +397,29 @@ fn unsupported_construct(what: &'static str) -> Halt {
     Halt::Family(FamilyResult::Refused(Box::new(UnsupportedConstruct {
         what,
     })))
+}
+
+#[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+fn duplicate_map_key_refusal(location: Location) -> Halt {
+    Halt::Family(FamilyResult::Refused(Box::new(DuplicateMapKeyRefusal {
+        location,
+    })))
+}
+
+#[derive(Debug)]
+struct DuplicateMapKeyRefusal {
+    location: Location,
+}
+
+impl CatalogCoded for DuplicateMapKeyRefusal {
+    fn catalog_code(&self) -> CatalogCode {
+        CatalogCode::new("ill_typed", "duplicate-member")
+    }
+
+    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+        let _ = &self.location;
+        None
+    }
 }
 
 /// An FSL-owned invariant at its detecting producer (FR-090).
@@ -3201,6 +3225,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-755-AC-2")]
     #[implements("FR-107-AC-21", "FR-107-AC-23")]
     #[implements("FR-262-AC-14")]
+    #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
         if matches!(node.kind(), NodeKind::Case { .. }) {
             if let Some(observation) = self.consequent_observer() {
@@ -3338,7 +3363,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 return Ok(());
             }
-            NodeKind::Map { .. } => return Err(unsupported_construct("map construction")),
+            NodeKind::Map { entries, .. } => {
+                self.tasks.push(Task::Apply(node));
+                for (key, value) in entries.iter().rev() {
+                    self.tasks.push(Task::Eval(node.at(*value)));
+                    self.tasks.push(Task::Eval(node.at(*key)));
+                    self.tasks.push(Task::ChargeElement(node));
+                }
+                return Ok(());
+            }
             NodeKind::Query { source, .. } => {
                 self.tasks.push(Task::Apply(node));
                 self.tasks.push(Task::Eval(node.at(*source)));
@@ -3411,7 +3444,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// `self.pop()?`, never `NodeKind`), each locally `#[allow]`-annotated
     /// (or expressed as a refutable `let ... else`, which this lint does not
     /// reach) rather than left to this `deny` -- see each site's own note.
-    #[implements("FR-063-AC-7")]
+    #[implements("FR-063-AC-7", "FSpec-FR-322-AC-659")]
+    #[implements("FSpec-FR-144-AC-35")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_as(
         &mut self,
@@ -3427,7 +3461,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Let { .. }
             | NodeKind::If { .. }
             | NodeKind::Connective(..)
-            | NodeKind::Map { .. }
             | NodeKind::Pre(_) => return Err(invariant("evaluation-apply-node-invalid")),
             // FR-322: `eval` queues a `case` through `Task::Select`, never
             // `Task::Apply`.
@@ -4459,6 +4492,30 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             } => {
                 let occurrences = self.pop_many(elements.len())?;
                 let value = outcome_into_stop(form(collection_type, occurrences, self.meter))?;
+                self.note_built(node, &value);
+                value
+            }
+            NodeKind::Map { map_type, entries } => {
+                let operands = self.pop_many(entries.len() * 2)?;
+                let values = operands
+                    .chunks_exact(2)
+                    .map(|pair| (pair[0].clone(), pair[1].clone()))
+                    .collect();
+                let value = match filament_exact::from_admitted_map(map_type.clone(), values) {
+                    Ok(value) => value,
+                    Err(refusal) => match (refusal.component, refusal.cause) {
+                        (Component::Element(index), ConstructionCause::DuplicateMember) => {
+                            let Some((key, _)) = entries.get(index) else {
+                                return Err(invariant("map-duplicate-refusal-index-invalid"));
+                            };
+                            let Some(location) = node.at(*key).location().cloned() else {
+                                return Err(invariant("map-duplicate-key-location-missing"));
+                            };
+                            return Err(duplicate_map_key_refusal(location));
+                        }
+                        _ => return Err(invariant("map-construction-rejected")),
+                    },
+                };
                 self.note_built(node, &value);
                 value
             }

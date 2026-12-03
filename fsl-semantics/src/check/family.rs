@@ -641,6 +641,14 @@ fn encode_expression(
                 out.write_u64(elements.len() as u64);
                 pending.extend(elements.iter().map(|id| expr.at(*id)));
             }
+            ExprNode::Map { entries } => {
+                out.write_str("map");
+                out.write_u64(entries.len() as u64);
+                for (key, value) in entries.iter().rev() {
+                    pending.push(expr.at(*value));
+                    pending.push(expr.at(*key));
+                }
+            }
             ExprNode::Convert { target, operand } => {
                 out.write_str("convert");
                 encode_value_type(out, &targets.resolve(target)?);

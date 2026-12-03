@@ -1480,6 +1480,14 @@ fn expressions(g: &mut Grammar) {
             x("]"),
         ]),
     );
+    g.insert(
+        P::MapEntry,
+        s(vec![r(P::Expression), x("->"), r(P::Expression)]),
+    );
+    g.insert(
+        P::MapValue,
+        s(vec![x("map"), x("["), opt(list(|| r(P::MapEntry))), x("]")]),
+    );
     g.insert(P::FieldValue, s(vec![ident(), x(":"), r(P::Expression)]));
     g.insert(
         P::RecordValue,
@@ -1633,6 +1641,7 @@ fn expressions(g: &mut Grammar) {
             r(P::ExactNumber),
             r(P::FloatValue),
             r(P::CollectionValue),
+            r(P::MapValue),
             r(P::RecordValue),
             r(P::TupleValue),
             s(vec![

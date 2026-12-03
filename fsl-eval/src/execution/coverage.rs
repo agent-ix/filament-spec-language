@@ -338,6 +338,7 @@ fn form_name(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<String> {
         NodeKind::Call { .. } => "call",
         NodeKind::Record { .. } | NodeKind::Tuple { .. } => "record",
         NodeKind::Collection { .. } => "collection",
+        NodeKind::Map { .. } => "map",
         NodeKind::Fold { .. } => "collection",
         NodeKind::PopulationObjects { .. } => "population",
         NodeKind::NamedPopulation { .. } => "population",
@@ -480,6 +481,7 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         | NodeKind::Record { .. }
         | NodeKind::Tuple { .. }
         | NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
         | NodeKind::Present(_)
         | NodeKind::PlacePresence { .. }
         | NodeKind::SlotPresence { .. }

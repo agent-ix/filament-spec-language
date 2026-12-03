@@ -3420,6 +3420,7 @@ fn expression_type_forms<'e>(roots: impl IntoIterator<Item = &'e Expression>) ->
                 | ExprNode::Call { .. }
                 | ExprNode::Record { .. }
                 | ExprNode::Collection { .. }
+                | ExprNode::Map { .. }
                 | ExprNode::Query { .. }
                 | ExprNode::Population { .. }
                 | ExprNode::Seq { .. }

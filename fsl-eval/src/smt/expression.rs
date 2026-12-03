@@ -793,6 +793,7 @@ fn form_name(kind: &NodeKind<fsl_semantics::source::NodeId>) -> &'static str {
         }
         NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => "call",
         NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
         | NodeKind::ConvertCollection { .. }
         | NodeKind::Query { .. }
         | NodeKind::Flatten(..)
