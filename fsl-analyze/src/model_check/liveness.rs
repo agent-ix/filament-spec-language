@@ -364,7 +364,7 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     clippy::too_many_arguments,
     reason = "protocol liveness inputs plus the explicit clock selection table"
 )]
-#[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-159-AC-2", "FR-159-AC-3", "FR-337-AC-5")]
 pub(super) fn check_protocol<M>(
     subject: &ProtocolSubject<'_>,
     system: &ProtocolSystem<'_, M>,
@@ -391,16 +391,24 @@ where
     };
     let model = system.model();
     let simulation = &subject.model.simulation;
-    let package = simulation
-        .source_package()
-        .ok_or_else(|| fault("liveness-reads-source-forms"))?;
-    let root_cancelled = match ClauseIdentity::resolve_for_run(
-        simulation,
-        package,
-        clause,
-        temporal_clock_selections,
-        cancel,
-    ) {
+    // Resolve the clause identity from its source emission or the admitted
+    // package bytes, matching the model liveness route (FR-337-AC-5). The
+    // package-only protocol route has no source unit to consult.
+    let identity = match (simulation.source_package(), simulation.admitted_package()) {
+        (Some(package), _) => ClauseIdentity::resolve_for_run(
+            simulation,
+            package,
+            clause,
+            temporal_clock_selections,
+            cancel,
+        ),
+        (None, Some(admitted)) => ClauseIdentity::of_admitted(
+            &fsl_package::BarePackage::new(admitted),
+            &clause.evaluator_view(),
+        ),
+        (None, None) => return Err(fault("liveness-reads-a-package")),
+    };
+    let root_cancelled = match identity {
         Ok(_) => None,
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
         Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
