@@ -685,12 +685,74 @@ pub(super) fn enumerate_classes_accounted(
     out: &mut Vec<Vec<ClassDelta>>,
     account: &mut impl FnMut(usize) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<(), ProbabilityDocumentError> {
-    fn keep(
+    enumerate_classes_with_buffers(
+        instants,
+        sets,
+        limit,
+        cancel,
+        out,
+        account,
+        |account, actual| account(actual),
+        |_| Ok(vec![Vec::new()]),
+        |_, prefix, _| Ok(prefix.to_vec()),
+        |_, _, _| Ok(()),
+        |_, prefix, class| {
+            prefix.push(class);
+            Ok(())
+        },
+        |_, rows| {
+            rows.sort();
+            Ok(())
+        },
+    )
+}
+
+/// The original rank generator with caller-owned prefix and row buffers.
+/// `copy` requests spare ClassDelta slots beyond the borrowed prefix; `pending`
+/// supplies the original one-empty-prefix frontier. Buffer and sort refusals
+/// return before the corresponding allocation or mutation.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The original rank loop borrows its caller's distinct vector and admission owners."
+)]
+pub(super) fn enumerate_classes_with_buffers<C>(
+    instants: &[bool],
+    sets: &[Vec<u32>],
+    limit: usize,
+    cancel: &Cancel,
+    out: &mut Vec<Vec<ClassDelta>>,
+    context: &mut C,
+    mut account: impl FnMut(&mut C, usize) -> Result<(), ProbabilityDocumentError>,
+    mut pending: impl FnMut(&mut C) -> Result<Vec<Vec<ClassDelta>>, ProbabilityDocumentError>,
+    mut copy: impl FnMut(
+        &mut C,
+        &[ClassDelta],
+        usize,
+    ) -> Result<Vec<ClassDelta>, ProbabilityDocumentError>,
+    mut reserve_rows: impl FnMut(
+        &mut C,
+        &mut Vec<Vec<ClassDelta>>,
+        usize,
+    ) -> Result<(), ProbabilityDocumentError>,
+    mut append: impl FnMut(
+        &mut C,
+        &mut Vec<ClassDelta>,
+        ClassDelta,
+    ) -> Result<(), ProbabilityDocumentError>,
+    mut sort: impl FnMut(&mut C, &mut Vec<Vec<ClassDelta>>) -> Result<(), ProbabilityDocumentError>,
+) -> Result<(), ProbabilityDocumentError> {
+    fn keep<C>(
         pending: &mut Vec<Vec<ClassDelta>>,
         completed: usize,
         next: Vec<ClassDelta>,
         limit: usize,
-        account: &mut impl FnMut(usize) -> Result<(), ProbabilityDocumentError>,
+        context: &mut C,
+        account: &mut impl FnMut(&mut C, usize) -> Result<(), ProbabilityDocumentError>,
+        reserve_rows: &mut impl FnMut(
+            &mut C,
+            &mut Vec<Vec<ClassDelta>>,
+            usize,
+        ) -> Result<(), ProbabilityDocumentError>,
     ) -> Result<(), ProbabilityDocumentError> {
         let actual = pending.len().saturating_add(completed).saturating_add(1);
         if actual > limit {
@@ -700,14 +762,15 @@ pub(super) fn enumerate_classes_accounted(
                 actual: u64::try_from(actual).unwrap_or(u64::MAX),
             });
         }
-        account(actual)?;
+        account(context, actual)?;
+        reserve_rows(context, pending, 1)?;
         pending.push(next);
         Ok(())
     }
     if sets.iter().any(Vec::is_empty) {
         return Ok(());
     }
-    let mut pending: Vec<Vec<ClassDelta>> = vec![Vec::new()];
+    let mut pending = pending(context)?;
     'prefix: while let Some(chosen) = pending.pop() {
         poll(cancel)?;
         let identity = chosen.len();
@@ -719,6 +782,7 @@ pub(super) fn enumerate_classes_accounted(
                     actual: u64::try_from(out.len().saturating_add(1)).unwrap_or(u64::MAX),
                 });
             }
+            reserve_rows(context, out, 1)?;
             out.push(chosen);
             continue;
         }
@@ -728,11 +792,23 @@ pub(super) fn enumerate_classes_accounted(
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             if instant && sets[identity].len() == 1 {
                 let mut next = chosen;
-                next.push(ClassDelta {
-                    steps: *step,
-                    rank: 0,
-                });
-                keep(&mut pending, out.len(), next, limit, account)?;
+                append(
+                    context,
+                    &mut next,
+                    ClassDelta {
+                        steps: *step,
+                        rank: 0,
+                    },
+                )?;
+                keep(
+                    &mut pending,
+                    out.len(),
+                    next,
+                    limit,
+                    context,
+                    &mut account,
+                    &mut reserve_rows,
+                )?;
                 continue 'prefix;
             }
             let members = chosen.iter().filter(|class| class.steps == *step).count();
@@ -742,36 +818,128 @@ pub(super) fn enumerate_classes_accounted(
                 .map(|class| class.rank)
                 .max();
             if instant || members == 0 {
-                let mut next = chosen.clone();
-                next.push(ClassDelta {
-                    steps: *step,
-                    rank: 0,
-                });
-                keep(&mut pending, out.len(), next, limit, account)?;
+                let mut next = copy(context, &chosen, 1)?;
+                append(
+                    context,
+                    &mut next,
+                    ClassDelta {
+                        steps: *step,
+                        rank: 0,
+                    },
+                )?;
+                keep(
+                    &mut pending,
+                    out.len(),
+                    next,
+                    limit,
+                    context,
+                    &mut account,
+                    &mut reserve_rows,
+                )?;
                 continue;
             }
             // Join an existing block, or insert a new block before, between,
             // or after the blocks already assigned to this class.
             let blocks = top.unwrap_or(0) + 1;
             for rank in 0..blocks {
-                let mut next = chosen.clone();
-                next.push(ClassDelta { steps: *step, rank });
-                keep(&mut pending, out.len(), next, limit, account)?;
+                let mut next = copy(context, &chosen, 1)?;
+                append(context, &mut next, ClassDelta { steps: *step, rank })?;
+                keep(
+                    &mut pending,
+                    out.len(),
+                    next,
+                    limit,
+                    context,
+                    &mut account,
+                    &mut reserve_rows,
+                )?;
             }
             for rank in 0..=blocks {
-                let mut next = chosen.clone();
+                let mut next = copy(context, &chosen, 1)?;
                 for earlier in next
                     .iter_mut()
                     .filter(|class| class.steps == *step && class.rank >= rank)
                 {
                     earlier.rank += 1;
                 }
-                next.push(ClassDelta { steps: *step, rank });
-                keep(&mut pending, out.len(), next, limit, account)?;
+                append(context, &mut next, ClassDelta { steps: *step, rank })?;
+                keep(
+                    &mut pending,
+                    out.len(),
+                    next,
+                    limit,
+                    context,
+                    &mut account,
+                    &mut reserve_rows,
+                )?;
             }
         }
     }
-    out.sort();
+    sort(context, out)?;
+    Ok(())
+}
+
+/// Heap-sort the native rows lexicographically without scratch allocation. Every
+/// comparison and row exchange admits work before reading or moving its data;
+/// a refusal returns immediately without running an infallible comparator.
+pub(super) fn sort_class_rows_with<C>(
+    rows: &mut [Vec<ClassDelta>],
+    context: &mut C,
+    mut work: impl FnMut(&mut C, usize) -> Result<(), ProbabilityDocumentError>,
+) -> Result<(), ProbabilityDocumentError> {
+    fn compare<C>(
+        left: &[ClassDelta],
+        right: &[ClassDelta],
+        context: &mut C,
+        work: &mut impl FnMut(&mut C, usize) -> Result<(), ProbabilityDocumentError>,
+    ) -> Result<std::cmp::Ordering, ProbabilityDocumentError> {
+        work(context, 1)?;
+        for (left, right) in left.iter().zip(right) {
+            work(context, 1)?;
+            let ordering = left.cmp(right);
+            if !ordering.is_eq() {
+                return Ok(ordering);
+            }
+        }
+        Ok(left.len().cmp(&right.len()))
+    }
+    fn sift<C>(
+        rows: &mut [Vec<ClassDelta>],
+        mut root: usize,
+        end: usize,
+        context: &mut C,
+        work: &mut impl FnMut(&mut C, usize) -> Result<(), ProbabilityDocumentError>,
+    ) -> Result<(), ProbabilityDocumentError> {
+        loop {
+            let Some(left) = root.checked_mul(2).and_then(|index| index.checked_add(1)) else {
+                break;
+            };
+            if left >= end {
+                break;
+            }
+            let right = left + 1;
+            let mut largest = left;
+            if right < end && compare(&rows[left], &rows[right], context, work)?.is_lt() {
+                largest = right;
+            }
+            if !compare(&rows[root], &rows[largest], context, work)?.is_lt() {
+                break;
+            }
+            work(context, 1)?;
+            rows.swap(root, largest);
+            root = largest;
+        }
+        Ok(())
+    }
+    let length = rows.len();
+    for root in (0..length / 2).rev() {
+        sift(rows, root, length, context, &mut work)?;
+    }
+    for end in (1..length).rev() {
+        work(context, 1)?;
+        rows.swap(0, end);
+        sift(rows, 0, end, context, &mut work)?;
+    }
     Ok(())
 }
 
@@ -873,6 +1041,481 @@ fn reserve_temporary(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    fn native_vector<T>(
+        admission: &mut crate::ProbabilityKeyAdmission<'_>,
+        capacity: usize,
+    ) -> Result<Vec<T>, ProbabilityDocumentError> {
+        let cancel = admission.cancel();
+        let result = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            admission,
+            cancel,
+        )
+        .vector(capacity);
+        result.map_err(|error| admission.refusal(error))
+    }
+
+    fn native_work(
+        admission: &mut crate::ProbabilityKeyAdmission<'_>,
+        amount: usize,
+    ) -> Result<(), ProbabilityDocumentError> {
+        let amount =
+            u64::try_from(amount).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+        filament_exact::IntegerDecimalBudget::work(admission, amount)
+            .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
+    }
+
+    fn native_classes(
+        instants: &[bool],
+        sets: &[Vec<u32>],
+        limit: usize,
+        cancel: &Cancel,
+        out: &mut Vec<Vec<ClassDelta>>,
+        admission: &mut crate::ProbabilityKeyAdmission<'_>,
+    ) -> Result<(), ProbabilityDocumentError> {
+        enumerate_classes_with_buffers(
+            instants,
+            sets,
+            limit,
+            cancel,
+            out,
+            admission,
+            |admission, _| native_work(admission, 1),
+            |admission| {
+                let mut pending = native_vector(admission, 1)?;
+                pending.push(Vec::new());
+                Ok(pending)
+            },
+            |admission, prefix, spare| {
+                native_work(admission, prefix.len())?;
+                let capacity = prefix
+                    .len()
+                    .checked_add(spare)
+                    .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+                let mut next = native_vector(admission, capacity)?;
+                next.extend_from_slice(prefix);
+                Ok(next)
+            },
+            |admission, rows, additional| {
+                native_work(admission, 0)?;
+                let capacity = rows
+                    .len()
+                    .checked_add(additional)
+                    .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+                if capacity > rows.capacity() {
+                    native_work(admission, rows.len())?;
+                    let mut next = native_vector(admission, capacity)?;
+                    next.append(rows);
+                    *rows = next;
+                }
+                Ok(())
+            },
+            |admission, prefix, class| {
+                native_work(admission, 0)?;
+                if prefix.len() == prefix.capacity() {
+                    native_work(admission, prefix.len())?;
+                    let capacity = prefix
+                        .len()
+                        .checked_add(1)
+                        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+                    let mut next = native_vector(admission, capacity)?;
+                    next.append(prefix);
+                    *prefix = next;
+                }
+                prefix.push(class);
+                Ok(())
+            },
+            |admission, rows| sort_class_rows_with(rows, admission, native_work),
+        )
+    }
+
+    #[test]
+    #[trace("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-29", "FR-204-AC-45")]
+    fn admitted_class_buffers_preserve_all_thirteen_weak_orders_and_native_29_rows() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 17;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            &cancel,
+        );
+        let mut rows = Vec::new();
+        native_classes(
+            &[false],
+            &[vec![0], vec![0], vec![0]],
+            20,
+            &cancel,
+            &mut rows,
+            &mut admission,
+        )
+        .unwrap();
+        let ranks = [
+            [0, 0, 0],
+            [0, 0, 1],
+            [0, 1, 0],
+            [0, 1, 1],
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 0],
+            [1, 0, 1],
+            [1, 0, 2],
+            [1, 1, 0],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let expected = ranks
+            .into_iter()
+            .map(|ranks| {
+                ranks
+                    .into_iter()
+                    .map(|rank| ClassDelta { steps: 0, rank })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows, expected,
+            "every native weak order has exactly its original sorted rank vector"
+        );
+        let instants = [true, false, true, false, true, false, true];
+        let enabled = vec![2, 3, 4, 5, 6];
+        let sets = [enabled.clone(), enabled];
+        let mut legacy = Vec::new();
+        enumerate_classes(&instants, &sets, 100, &cancel, &mut legacy).unwrap();
+        let mut funded = Vec::new();
+        native_classes(&instants, &sets, 100, &cancel, &mut funded, &mut admission).unwrap();
+        assert_eq!(funded.len(), 29);
+        assert_eq!(
+            funded, legacy,
+            "native vector callbacks preserve original row order and ranks"
+        );
+        drop(admission);
+        assert!(
+            storage > 17,
+            "all original requested class/frontier/output capacities stay paid"
+        );
+    }
+
+    #[test]
+    #[trace("FR-921-AC-29", "FR-204-AC-45")]
+    fn admitted_class_buffers_keep_spent_prefix_and_deny_seed_copy_append_frontier_or_output_first()
+    {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let row = u64::try_from(std::mem::size_of::<Vec<ClassDelta>>()).unwrap();
+        let class = u64::try_from(std::mem::size_of::<ClassDelta>()).unwrap();
+        for (instants, sets, bound, retained, actual) in [
+            (vec![false], vec![vec![0]], 17, 17, 17 + row),
+            (
+                vec![false],
+                vec![vec![0]],
+                17 + row,
+                17 + row,
+                17 + row + class,
+            ),
+            (
+                vec![true],
+                vec![vec![0]],
+                17 + row,
+                17 + row,
+                17 + row + class,
+            ),
+            (
+                vec![false],
+                vec![vec![0]],
+                17 + row + class,
+                17 + row + class,
+                17 + 2 * row + class,
+            ),
+            (
+                vec![false, false],
+                vec![vec![0, 1]],
+                17 + row + 2 * class,
+                17 + row + 2 * class,
+                17 + 3 * row + 2 * class,
+            ),
+        ] {
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 17;
+            let mut rows = Vec::new();
+            let mut admission =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+            let error = native_classes(&instants, &sets, 100, &cancel, &mut rows, &mut admission)
+                .unwrap_err();
+            assert!(
+                matches!(error,ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes, bound: offered, actual: requested,
+            } if offered == bound && requested == actual),
+                "the first native vector denial survives: {error:?}"
+            );
+            drop(admission);
+            assert_eq!(
+                storage, retained,
+                "no paid prefix is refunded after dropping a partial frontier"
+            );
+            assert!(
+                rows.is_empty() && rows.capacity() == 0,
+                "denial precedes any completed output allocation"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-29")]
+    fn class_buffer_factor_preserves_legacy_limit_error_partial_output_and_account_order() {
+        let instants = [false];
+        let sets = [vec![0], vec![0], vec![0]];
+        let cancel = Cancel::new();
+        let mut old_rows = Vec::new();
+        let mut old_counts = Vec::new();
+        let old = enumerate_classes_accounted(
+            &instants,
+            &sets,
+            12,
+            &cancel,
+            &mut old_rows,
+            &mut |count| {
+                old_counts.push(count);
+                Ok(())
+            },
+        );
+        let mut rows = Vec::new();
+        let mut counts = Vec::new();
+        let actual = enumerate_classes_with_buffers(
+            &instants,
+            &sets,
+            12,
+            &cancel,
+            &mut rows,
+            &mut counts,
+            |counts, count| {
+                counts.push(count);
+                Ok(())
+            },
+            |_| Ok(vec![Vec::new()]),
+            |_, prefix, spare| {
+                assert_eq!(spare, 1);
+                Ok(prefix.to_vec())
+            },
+            |_, _, _| Ok(()),
+            |_, prefix, class| {
+                prefix.push(class);
+                Ok(())
+            },
+            |_, _| panic!("the original state limit returns before final sorting"),
+        );
+        for error in [old, actual] {
+            assert!(matches!(
+                error,
+                Err(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::States,
+                    bound: 12,
+                    actual: 13,
+                })
+            ));
+        }
+        assert_eq!(rows, old_rows);
+        assert_eq!(
+            counts,
+            [1, 1, 2, 3, 3, 4, 5, 6, 7, 7, 8, 9, 10, 11, 11, 12],
+            "the thirteenth live row is refused before its original account call"
+        );
+        let partial = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 2, 0],
+            [0, 1, 1],
+            [0, 1, 0],
+            [1, 0, 2],
+            [2, 0, 1],
+            [2, 1, 0],
+            [1, 0, 1],
+            [1, 0, 0],
+        ]
+        .into_iter()
+        .map(|ranks| {
+            ranks
+                .into_iter()
+                .map(|rank| ClassDelta { steps: 0, rank })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+        assert_eq!(
+            rows, partial,
+            "an early state refusal preserves the original unsorted completed DFS prefix"
+        );
+        assert_eq!(
+            counts, old_counts,
+            "limit checks still precede account and keep in the same DFS order"
+        );
+        let mut empty = vec![vec![ClassDelta { steps: 0, rank: 1 }]];
+        let mut calls = 0;
+        enumerate_classes_with_buffers(
+            &[],
+            &[Vec::new()],
+            0,
+            &cancel,
+            &mut empty,
+            &mut calls,
+            |_, _| panic!("empty enabled set does not account"),
+            |_| panic!("empty enabled set does not allocate pending"),
+            |_, _, _| panic!("empty enabled set does not copy"),
+            |_, _, _| panic!("empty enabled set does not grow rows"),
+            |_, _, _| panic!("empty enabled set does not append"),
+            |_, _| panic!("empty enabled set does not sort"),
+        )
+        .unwrap();
+        assert_eq!(empty, [vec![ClassDelta { steps: 0, rank: 1 }]]);
+    }
+
+    #[test]
+    #[trace("FR-204-AC-11", "FR-921-AC-29", "FR-204-AC-45")]
+    fn fallible_class_heap_sort_preserves_reversed_equal_and_prefix_row_values_without_storage() {
+        let mut rows = vec![
+            vec![ClassDelta { steps: 2, rank: 0 }],
+            vec![ClassDelta { steps: 1, rank: 2 }],
+            vec![
+                ClassDelta { steps: 1, rank: 1 },
+                ClassDelta { steps: 3, rank: 0 },
+            ],
+            vec![ClassDelta { steps: 1, rank: 1 }],
+            vec![ClassDelta { steps: 1, rank: 1 }],
+            Vec::new(),
+        ];
+        let mut expected = rows.clone();
+        expected.sort();
+        let pointer = rows.as_ptr();
+        let capacity = rows.capacity();
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 17;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            &cancel,
+        );
+        sort_class_rows_with(&mut rows, &mut admission, native_work).unwrap();
+        drop(admission);
+        assert_eq!(
+            rows, expected,
+            "native lexicographic ClassDelta/length order and multiplicities survive"
+        );
+        assert_eq!(rows.as_ptr(), pointer);
+        assert_eq!(rows.capacity(), capacity);
+        assert_eq!(
+            storage, 17,
+            "row sort requests no native scratch allocation"
+        );
+    }
+
+    #[test]
+    #[trace("FR-921-AC-29", "FR-204-AC-45")]
+    fn fallible_class_heap_sort_stops_on_original_first_work_denial_or_late_cancel_before_swap() {
+        let original = vec![
+            vec![ClassDelta { steps: 0, rank: 0 }],
+            vec![ClassDelta { steps: 1, rank: 0 }],
+        ];
+        let cancel = Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting.work_units = 0;
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 17;
+        let mut rows = original.clone();
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            &cancel,
+        );
+        let error = sort_class_rows_with(&mut rows, &mut admission, native_work).unwrap_err();
+        assert!(matches!(error, ProbabilityDocumentError::Accounting(_)));
+        assert_eq!(
+            rows, original,
+            "first comparison denial precedes the heap's first swap"
+        );
+        drop(admission);
+        assert_eq!(storage, 17);
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let scope = filament_exact::WorkScope::new(limits.accounting);
+        let mut meter = scope.meter();
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            &cancel,
+        );
+        let mut visits = 0;
+        let error = sort_class_rows_with(&mut rows, &mut admission, |admission, amount| {
+            visits += 1;
+            if visits == 3 {
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+            }
+            native_work(admission, amount)
+        })
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+        ));
+        assert_eq!(
+            visits, 3,
+            "no comparator or move continues after the first native refusal"
+        );
+        assert!(
+            scope.consumed_work() > 0,
+            "cancellation happens after paid comparisons"
+        );
+        assert_eq!(
+            rows, original,
+            "late cancellation is polled before the first row exchange"
+        );
+        drop(admission);
+        assert_eq!(storage, 17);
+    }
+
+    #[test]
+    #[trace("FR-921-AC-29", "FR-204-AC-45")]
+    fn admitted_class_buffers_preserve_precancel_and_empty_enabled_set_early_return() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 17;
+        let mut rows = Vec::new();
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            &cancel,
+        );
+        let error = native_classes(
+            &[false],
+            &[vec![0]],
+            100,
+            &cancel,
+            &mut rows,
+            &mut admission,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+        ));
+        assert!(rows.is_empty() && rows.capacity() == 0);
+        native_classes(&[], &[Vec::new()], 0, &cancel, &mut rows, &mut admission).unwrap();
+        drop(admission);
+        assert_eq!(
+            storage, 17,
+            "neither pre-cancel nor empty enabled-set control allocates pending/output"
+        );
+    }
 
     #[test]
     #[trace("FR-204-AC-9", "FR-921-AC-7")]
