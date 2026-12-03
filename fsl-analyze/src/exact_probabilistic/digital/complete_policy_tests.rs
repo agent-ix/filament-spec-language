@@ -235,13 +235,26 @@ fn complete_tick_policy_preserves_typed_stop_before_trying_another_assignment() 
 }
 
 fn undefined_policy_world(free: &[&str], stop: u64) -> crate::timed_world::World {
+    undefined_policy_world_with_zero_window(free, stop, false)
+}
+
+fn undefined_policy_world_with_zero_window(
+    free: &[&str],
+    stop: u64,
+    zero_window: bool,
+) -> crate::timed_world::World {
     let mut operations = vec![("a", &["phase"][..])];
     operations.extend(free.iter().map(|name| (*name, &["phase"][..])));
     let mut body = String::from(crate::timed_world::DENSE);
     body.push_str("function quotient using v(divisor: Integer): Integer pure { 1 div divisor }\n");
     for (name, _) in &operations {
+        let clock_guard = if zero_window && *name != "a" {
+            " and self.x <= 0 ms"
+        } else {
+            ""
+        };
         body.push_str(&format!(
-            "pre Pre_{name} using v on M::Call::{name} {{ self.phase < {stop} }}\n\
+            "pre Pre_{name} using v on M::Call::{name} {{ self.phase < {stop}{clock_guard} }}\n\
              post Post_{name} using v on M::Call::{name} {{ self.phase = pre(self.phase) + 1 }}\n",
         ));
     }
@@ -266,6 +279,13 @@ fn undefined_policy_world(free: &[&str], stop: u64) -> crate::timed_world::World
 }
 
 fn native_undefined_policy(world: &crate::timed_world::World) -> UndefinedPath {
+    native_undefined_policy_from(world, false)
+}
+
+fn native_undefined_policy_from(
+    world: &crate::timed_world::World,
+    with_parent_episode: bool,
+) -> UndefinedPath {
     let system = world.system();
     let claim = world
         .package
@@ -325,12 +345,50 @@ fn native_undefined_policy(world: &crate::timed_world::World) -> UndefinedPath {
             0,
         )
         .unwrap_or_else(|_| panic!("original root admission"));
-    let trajectory = builder
-        .trajectory(&state)
-        .unwrap_or_else(|_| panic!("native trajectory"));
-    let windows = builder
-        .windows(&trajectory)
-        .unwrap_or_else(|_| panic!("original windows"));
+    let (at, state) = if with_parent_episode {
+        let mut completed = native_policy_move(&mut builder, at, &state)
+            .unwrap_or_else(|_| panic!("first original episode completes with defined P"));
+        assert_eq!(
+            completed.len(),
+            2,
+            "the factored graph retains one edge per Given row"
+        );
+        for edge in &completed {
+            assert_eq!(
+                edge.probability,
+                Rational::new(1_u64.into(), 2_u64.into()).unwrap(),
+                "factored graph-edge masses remain unchanged"
+            );
+            assert_eq!(
+                edge.step.as_ref().unwrap().probability,
+                one(),
+                "only the actual visible trace merges the Given rows"
+            );
+        }
+        let edge = completed.remove(0);
+        let reached = builder
+            .copy_state(&edge.target.state)
+            .unwrap_or_else(|_| panic!("native completed post"));
+        let after = builder
+            .intern(edge.target, Some(at), edge.step, 0)
+            .unwrap_or_else(|_| panic!("original parent trace is retained by the graph owner"));
+        (after, reached)
+    } else {
+        (at, state)
+    };
+    match native_policy_move(&mut builder, at, &state) {
+        Err(Halt::Undefined(path)) => *path,
+        _ => panic!("the native first undefined P is retained"),
+    }
+}
+
+fn native_policy_move(
+    builder: &mut Builder<'_, '_, '_>,
+    at: usize,
+    state: &DState,
+) -> Step<Vec<Planned>> {
+    let trajectory = builder.trajectory(state)?;
+    let windows = builder.windows(&trajectory)?;
     let a = windows
         .iter()
         .find(|window| window.identity.operation.contains("Call/a"))
@@ -343,10 +401,7 @@ fn native_undefined_policy(world: &crate::timed_world::World) -> UndefinedPath {
         .iter()
         .map(|(ticks, probability)| (*ticks, probability.div(&total).unwrap()))
         .collect();
-    match builder.free_delays_moves(at, &trajectory, vec![(a, conditioned)], &windows) {
-        Err(Halt::Undefined(path)) => *path,
-        _ => panic!("the native first undefined P is retained"),
-    }
+    builder.free_delays_moves(at, &trajectory, vec![(a, conditioned)], &windows)
 }
 
 #[trace("FR-202-AC-8", "FR-202-AC-25", "FR-204-AC-20", "FR-204-AC-21")]
@@ -448,4 +503,44 @@ fn complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_compl
             "a missing legal policy cannot fabricate physical lock evidence"
         );
     });
+}
+
+#[trace(
+    "FR-202-AC-8",
+    "FR-202-AC-25",
+    "FR-196-AC-13",
+    "FR-204-AC-20",
+    "FR-204-AC-21"
+)]
+#[test]
+fn complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode() {
+    let world = undefined_policy_world_with_zero_window(&["b"], 2, true);
+    let path = native_undefined_policy_from(&world, true);
+    assert_eq!(path.steps.len(), 2);
+    assert_eq!(path.position, 2);
+    assert_eq!(
+        path.probability,
+        one(),
+        "each of two whole episodes has the same visible B post under both Given rows"
+    );
+    for step in &path.steps {
+        assert_eq!(
+            step.probability,
+            one(),
+            "a completed parent trace cannot retain one latent Given row's half mass"
+        );
+        assert!(step.action.as_ref().unwrap().operation.contains("Call/b"));
+        let Some(ProductAction::FreeDelays(rows)) = &step.choice else {
+            panic!("each original scheduler policy is complete")
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .all(|row| row.free[0].1 == fsl_replay::FreeDelay::Tick(0)));
+    }
+    assert_ne!(path.steps[0].target, path.steps[1].target);
+    assert_eq!(
+        path.read,
+        UndefinedRead::Predicate(super::super::PredicateRole::Target)
+    );
 }

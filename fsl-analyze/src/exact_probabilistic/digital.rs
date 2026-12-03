@@ -8369,20 +8369,34 @@ impl<'c> Builder<'_, '_, 'c> {
                         None,
                         &mut histories,
                     )?;
-                    if histories.iter().any(|(_, chain)| chain.0.is_err()) {
-                        self.undefined_tick_policy(
-                            at,
-                            trajectory,
-                            &original_ready,
-                            &given,
-                            row_index,
-                            &receipt,
-                            &representative,
-                            histories,
-                        )?;
-                        return Err(fault("undefined-policy-returns-its-first-read").into());
+                    let selected = histories.len();
+                    let histories = self.tick_policy_histories(
+                        at,
+                        trajectory,
+                        &original_ready,
+                        &given,
+                        row_index,
+                        &receipt,
+                        &representative,
+                        histories,
+                    )?;
+                    let mut conditionals = self.source_buffer(selected)?;
+                    for (_, chain) in histories.iter().take(selected) {
+                        conditionals.push(self.marginal_hop_probabilities(&chain.1, &histories)?);
                     }
-                    for (mass, outcome) in histories {
+                    for ((mass, mut outcome), conditional) in
+                        histories.into_iter().zip(conditionals)
+                    {
+                        let mut trace_mass = one();
+                        for (hop, probability) in outcome.1.iter_mut().zip(conditional) {
+                            trace_mass = self.source_arithmetic(
+                                filament_exact::RationalArithmetic::Multiply(
+                                    &trace_mass,
+                                    &probability,
+                                ),
+                            )?;
+                            hop.probability = probability;
+                        }
                         self.retain_due_outcome(
                             at,
                             &representative,
@@ -8390,6 +8404,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             least == 0,
                             least,
                             mass,
+                            Some(trace_mass),
                             outcome,
                             &mut planned,
                         )?;
@@ -8822,6 +8837,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     zero_delay,
                     elapsed_ticks,
                     mass,
+                    None,
                     last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?,
                     planned,
                 )
@@ -8838,6 +8854,7 @@ impl<'c> Builder<'_, '_, 'c> {
         zero_delay: bool,
         elapsed_ticks: u64,
         mass: Rational,
+        trace_mass: Option<Rational>,
         outcome: ObservedChain,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
@@ -8883,6 +8900,8 @@ impl<'c> Builder<'_, '_, 'c> {
         if let Some(hop) = hops.last_mut() {
             hop.target = Some(self.copy_source_key(&target.key)?);
         }
+        // Parent paths retain the policy's merged visible mass. The product
+        // edge below keeps its original row factor for the factored operator.
         let taken = TraceStep {
             choice_source: if outer_choice.is_some() {
                 self.scheduler_choice_source(at)?
@@ -8895,7 +8914,10 @@ impl<'c> Builder<'_, '_, 'c> {
             }),
             action: Some(self.copy_schedule(&first)?),
             draw: Some(self.copy_values(&first_draw)?),
-            probability: self.copy_rational(&mass)?,
+            probability: match trace_mass {
+                Some(probability) => probability,
+                None => self.copy_rational(&mass)?,
+            },
             elapsed_ticks,
             chain: hops,
         };
@@ -9166,7 +9188,7 @@ impl<'c> Builder<'_, '_, 'c> {
         "FR-204-AC-21",
         "FR-204-AC-45"
     )]
-    fn undefined_tick_policy(
+    fn tick_policy_histories(
         &mut self,
         at: usize,
         trajectory: &Trajectory,
@@ -9176,11 +9198,8 @@ impl<'c> Builder<'_, '_, 'c> {
         policy: &ProductAction,
         representative: &ScheduledIdentity,
         mut histories: Vec<(Rational, ObservedChain)>,
-    ) -> Step<()> {
-        let candidate = histories
-            .iter()
-            .position(|(_, chain)| chain.0.is_err())
-            .ok_or_else(|| fault("undefined-policy-has-an-actual-first-read"))?;
+    ) -> Step<Vec<(Rational, ObservedChain)>> {
+        let mut candidate = histories.iter().position(|(_, chain)| chain.0.is_err());
         let ProductAction::FreeDelays(rows) = policy else {
             return Err(fault("tick-policy-remains-free-delays").into());
         };
@@ -9210,12 +9229,14 @@ impl<'c> Builder<'_, '_, 'c> {
                 least = Some(least.map_or(*ticks, |before| before.min(*ticks)));
             }
             let least = least.ok_or_else(|| fault("a-race-has-a-racer"))?;
-            let reference = &histories[candidate].1 .1;
-            if reference
-                .first()
-                .is_none_or(|hop| hop.elapsed_ticks != least)
-            {
-                continue;
+            let reference = candidate.map(|index| &histories[index].1 .1[..]);
+            if let Some(reference) = reference {
+                if reference
+                    .first()
+                    .is_none_or(|hop| hop.elapsed_ticks != least)
+                {
+                    continue;
+                }
             }
             let mut tied = self.source_buffer(original_ready.len())?;
             for (identity, ticks) in &row.given {
@@ -9246,7 +9267,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 least,
                 representative,
                 policy,
-                Some(reference),
+                reference,
                 &mut additional,
             )?;
             Self::reserve_source_capacity(
@@ -9255,7 +9276,13 @@ impl<'c> Builder<'_, '_, 'c> {
                 additional.len(),
             )?;
             histories.extend(additional);
+            if candidate.is_none() {
+                candidate = histories.iter().position(|(_, chain)| chain.0.is_err());
+            }
         }
+        let Some(candidate) = candidate else {
+            return Ok(histories);
+        };
         let probabilities =
             self.marginal_hop_probabilities(&histories[candidate].1 .1, &histories)?;
         let (_, (observed, mut hops, first_draw, _, first)) = histories.swap_remove(candidate);
