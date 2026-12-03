@@ -29,7 +29,7 @@ pub(super) fn graph() -> CheckedGraph {
         b"",
         1,
     )
-    .expect("original source bytes");
+    .unwrap_or_else(|_| panic!("original source bytes"));
     PackageDeclarations::new(
         source.reference().clone(),
         "direct-hybrid-source",
