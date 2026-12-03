@@ -503,7 +503,7 @@ fn recursive_key_operands(
     }
 }
 
-#[trace("FSpec-FR-322-AC-137", "FR-356-AC-11")]
+#[trace("FSpec-FR-322-AC-137", "FR-356-AC-14")]
 #[test]
 fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
     for depth in 0..6 {
@@ -545,7 +545,7 @@ fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
 /// 100,000 distinct operands costs O(n log n), rather than comparing every
 /// descendant on every ordered-map insertion. The root adds mixed text and
 /// shared operands without making the chain's wrappers nonuniform.
-#[trace("FSpec-FR-322-AC-137", "FR-356-AC-11", "FR-356-AC-14")]
+#[trace("FSpec-FR-322-AC-137", "FR-356-AC-14")]
 #[test]
 fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
     on_small_stack(|| {
@@ -593,4 +593,27 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
             .all(|package| &**package == "surviving-owner"));
         drop((operands, again, cloned, chain, leaf));
     });
+}
+
+#[trace("FSpec-FR-322-AC-137", "FR-356-AC-14")]
+#[test]
+fn key_operands_expand_shared_descendants_independently_of_preseeded_entries() {
+    let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
+    let mut shared = leaf.clone();
+    for level in 0..24 {
+        shared = operand_key(
+            vec![
+                PathSegment::Text(level.to_string()),
+                PathSegment::Node(shared.clone()),
+                PathSegment::Node(shared),
+            ],
+            0,
+        );
+    }
+    let root = operand_key(vec![PathSegment::Node(shared.clone())], 0);
+    let mut operands = BTreeMap::from([(shared.clone(), Box::<str>::from("preseeded"))]);
+    super::super::add_key_operands(&root, "component", &mut operands);
+    assert_eq!(operands.len(), 25);
+    assert_eq!(operands.get(&shared).map(AsRef::as_ref), Some("preseeded"));
+    assert_eq!(operands.get(&leaf).map(AsRef::as_ref), Some("component"));
 }
