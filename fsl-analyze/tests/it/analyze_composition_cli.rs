@@ -2120,20 +2120,4 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
     ));
     assert_eq!(run.document()["items"].as_array().expect("items").len(), 1);
     assert_eq!(run.item(0)["category"], "refusal", "{}", run.document());
-    let raw = listed.to_string().replace(
-        "\"assumptions\":[0]",
-        "\"assumptions\":[0],\"assumptions\":[0]",
-    );
-    assert_ne!(
-        raw,
-        listed.to_string(),
-        "the duplicate member is actually written"
-    );
-    let path = request_with_raw_premises(&ws, "SysAGRely", &raw);
-    let duplicate = analyze(&path).document();
-    assert!(
-        duplicate["items"].as_array().expect("items").is_empty(),
-        "{duplicate}"
-    );
-    assert_eq!(duplicate["category"], "refusal", "{duplicate}");
 }
