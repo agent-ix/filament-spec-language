@@ -900,6 +900,7 @@ pub(super) fn append(
     })
 }
 
+#[implements("FSpec-FR-825-AC-3")]
 pub(super) fn rows(
     ids: &StructuralIds,
     graph: &CheckedGraph,
