@@ -92,6 +92,10 @@ refutation.
   FR-364's derived-step identities. Replay derives the selected task set,
   release model and scheduling policy from that claim and rebuilds its own
   task product; a producer-built task product is not evidence (FR-1051).
+- Concrete task replay also receives the caller's original `Cancel`, explicit
+  identity limits and one borrowed scalar accounting meter. These are resource
+  inputs, not a producer execution service. The checked subject retains its
+  original optional reference ledger and proof bounds.
 
 ## Outputs
 
@@ -123,6 +127,30 @@ refutation.
   declarations. Replay derives the criticality mode and allowance phases from
   them and from the replayed steps (FSpec FR-364), and never reads them from
   the counterexample.
+- **Concrete task replay accounting.** The standalone sequence entry borrows
+  one caller-owned scalar meter for the complete replay stage. It SHALL NOT
+  replace, clone or reset that meter, the reference ledger or cancellation
+  handle. Analyze's automatic counterexample readmission creates this stage's
+  meter once from its original scalar accounting limits and passes the same
+  meter through the checker. The bounded producer search and exhaustive
+  certificate exploration keep their own existing scopes;
+  `zone_check.max_check_work` does not fund concrete sequence replay.
+  Checker-owned task selection, layout, scheduler derivation, trace execution,
+  loop comparison and key reconstruction SHALL use this one meter. Each
+  examined loop element, compared or emitted byte and scalar arithmetic work
+  is charged before it executes; retained sequence cells and emitted key/text
+  storage are admitted against its cumulative result allowance before growth.
+  Exact arithmetic and decimal rendering retain their native bit, digit and
+  representation admission against the same meter. Permitted source stepping
+  and model reads retain their original subject limits and reference ledger.
+  Identity construction uses the explicit caller identity limit and borrowed
+  meter, with no replacement allowance. Cancellation is polled before the first
+  charged operation and throughout charged work. An accounting stop retains
+  its native incomplete cause; a cancelled replay retains the original cause;
+  identity refusal retains its native refusal; actual allocation failure is
+  resource exhaustion. None becomes a transition disagreement, reproduced
+  witness or refuted analyze item. Alphabet, shape and semantic refusal order
+  otherwise stays unchanged.
 - **Reading the wire.** `fsl_replay::read_temporal_counterexample::<T>` SHALL
   be FSL's one strict reader of an FSpec FR-364 model-arm counterexample.
   `T` is the step alphabet, `ModelTransition` or `TaskProductTransition`. The
@@ -236,6 +264,8 @@ refutation.
 | FR-237-AC-11 | Each of these refuses `invalid_runtime_input`/`invalid-value`, and none is `reproduced`. Through the document form, the FR-249-AC-9 counterexample with its `activate t1#0` step, at index `<a>`, written as the source identity `M::Call::fire_t1` refuses at `/prefix/<a>/transition/type` (FSpec FR-364-AC-23). Its source projection (every task step dropped, and each activating move written as its `transition` step) refuses at its first step's `/prefix/0/transition/type`, although `replay_model_trace` would find each of its steps enabled in the source model alone. The same projection passed as a typed `TemporalCounterexample<ModelTransition>` to `replay_model_trace` for the task item refuses `ModelTraceRefusal::TraceAlphabet` before any step replays. FR-237-AC-1's `Rpc` counterexample with a `task-transition` step inserted refuses at that step's `/transition/type`. Passed to `replay_task_product_trace`, it refuses `TraceAlphabet`. | Test (TC-704) |
 | FR-237-AC-12 | Through the document form, each FSpec FR-364-AC-24 tamper of the FR-249-AC-9 counterexample refuses `invalid_runtime_input`/`invalid-value` at its named member, naming the supplied and the recomputed value. FSpec FR-364-AC-23's fixture `Tick` is a `time dense` model `M` whose object type `Call` has `fired: Bool`, initially false, and one operation `tick` guarded `not self.fired` with post `self.fired = true`; `taskset Two { task a sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 1 lo; task b sporadic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 2 lo; }`, with `release Two.b on M::Call::tick;` declared before `release Two.a on M::Call::tick;`; and `schedulable TwoFp on Two under fixed_priority;` with `backend` `en-6`. The item is refuted. Its counterexample's prefix is `activate a#0` (0) and `activate b#0` (1) at 0, both with the `tick` move's post-state key, then `dispatch a#0` at 0 (2), then `deadline-miss a#0` at elapsed 2 (3, the `trace_position`) with `demand` 3 and `deadline` 2. The prefix continues to `complete b#0` at elapsed 4, and `loop` is one `terminal-stutter` step with positive delay. Through the document form it is `reproduced`. Each AC-23 mutation of that move refuses at its stated pointer. Declaring the two releases in the other order writes the same steps. | Test (TC-704) |
 | FR-237-AC-13 | For a release-backed schedulability item analyzed from an admitted checked package read from its bytes (FR-850, FR-940), replay derives `TaskProductTransition` from the resolved item as the document form does in AC-11; it does not accept the source-only `ModelTransition` projection. Passing that projection to the byte-route replay refuses `invalid_runtime_input`/`invalid-value` with `ModelTraceRefusal::TraceAlphabet` naming the required and supplied alphabets, before any step replays, and the counterexample is not reproduced. The matching `TaskProductTransition` is replayed under the same task-product alphabet. | Test (TC-704) |
+
+| FR-237-AC-14 | Using an honest finite task prefix from AC-12 and its complete positive-time refutation, standalone replay and analyze automatic readmission retain their ordinary honest and forged-step outcomes. An already cancelled caller handle returns the original cancellation cause and no evidence. A caller meter with zero available work returns its native accounting stop before task execution, with no evidence; a meter already charged by its caller is not reset. A limit reached during later key or loop work remains an accounting or identity refusal, never a transition disagreement. Replaying an honest finite prefix alone does not establish a schedulability refutation. | Test |
 
 ## Dependencies
 
