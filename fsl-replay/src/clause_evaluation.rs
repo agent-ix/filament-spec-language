@@ -31,6 +31,7 @@ use crate::spine::{
     SpineLimits, SuppliedObservation,
 };
 use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+use ix_trace_rs::implements;
 
 /// The observation a clause is evaluated at, of the clause's own kind. Each
 /// variant carries the exact bytes of one `filament.state.snapshot/v1` document.
@@ -330,6 +331,7 @@ fn unreachable_disposition() -> ClauseEvaluation {
     })
 }
 
+#[implements("FR-491-AC-3")]
 fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
     let stage = disposition.stage();
     let category = disposition.category();
@@ -384,7 +386,7 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
             }
         },
         ClauseDisposition::Admit(AdmissionFailure::Refused(record)) => {
-            if is_wrong_observation(&record) {
+            if is_wrong_observation(record) {
                 ClauseEvaluation::Refused(ClauseRefusal::WrongObservation)
             } else {
                 coded(
@@ -399,7 +401,7 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
             failure: AdmissionFailure::Refused(record),
             ..
         } => {
-            if is_wrong_observation(&record) {
+            if is_wrong_observation(record) {
                 ClauseEvaluation::Refused(ClauseRefusal::WrongObservation)
             } else {
                 coded(

@@ -862,6 +862,10 @@ impl ClauseDisposition {
     /// Return the original allocation of a direct admission refusal, or
     /// return the unchanged disposition when it is a different result.
     #[implements("FR-356-AC-14")]
+    #[expect(
+        clippy::result_large_err,
+        reason = "the consuming API returns the original disposition without reallocating its payloads"
+    )]
     pub fn into_admission_refusal(mut self) -> Result<Box<AdmissionRecord>, Self> {
         if !matches!(&self, Self::Admit(AdmissionFailure::Refused(_))) {
             return Err(self);
