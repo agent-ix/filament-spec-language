@@ -4987,15 +4987,16 @@ mod tests {
                     .unwrap();
                 let claim = package.requirement_rows().claim_context("Unused").unwrap();
                 let subject = package.subject().clone();
-                let error = package
-                    .route_context(
-                        row,
-                        0,
-                        &subject,
-                        self.hybrid_limit.unwrap_or(package.limits().read.work),
-                    )
-                    .err()
-                    .expect("the real retained allowance must stop projection");
+                let error = if let Some(limit) = self.hybrid_limit {
+                    // Invoke the actual owner reader: this temporal fixture
+                    // has no hybrid model, so route_context correctly avoids
+                    // an unnecessary hybrid read.
+                    GeneratePackageItemError::HybridRead(fsl_package::read_hybrids(package.package(), limit)
+                        .err().expect("the real package reader must exhaust its visit bound"))
+                } else {
+                    package.route_context(row, 0, &subject, package.limits().read.work)
+                        .err().expect("the real retained allowance must stop projection")
+                };
                 if let Some(denied) = package.native_join_budget().first_unpaid() {
                     let budget = package.native_join_budget();
                     self.expected = Some(match denied.kind {
