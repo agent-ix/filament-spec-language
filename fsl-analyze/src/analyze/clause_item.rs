@@ -62,6 +62,7 @@ pub const DEFAULT_MAX_CANDIDATES: u64 = 1_000_000;
 
 /// A negotiated temporal form already carries its effective item profile.
 /// Caller settings supply the identity allowance only when that form is absent.
+#[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
 fn effective_identity_limits(
     temporal: Option<&TemporalItem>,
     limits: &AnalyzeLimits,
@@ -72,6 +73,7 @@ fn effective_identity_limits(
     )
 }
 
+#[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
 fn owned_model<'a>(
     simulation: ModelSimulationRequest<'a>,
     temporal: Option<&TemporalItem>,
@@ -237,6 +239,7 @@ impl<'a> ClauseSubject<'a> {
     /// settles it by `settle_model_check` (FR-127), replaying a
     /// counterexample through the production `replay_model_trace`.
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
@@ -369,6 +372,7 @@ impl<'a> ClauseSubject<'a> {
     /// # Errors
     ///
     /// [`ReplayRefusal`] as `replay_model_trace` refuses it.
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
@@ -415,6 +419,7 @@ impl<'a> ClauseSubject<'a> {
     }
     /// FR-128's replay of `payload` over the same source and subject.
     #[implements("FR-621-AC-31", "FR-128-AC-18")]
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,
@@ -1074,6 +1079,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// on EN-1 and settles it as [`ClauseSubject::item`] settles the source
     /// form, replaying a counterexample from the package bytes.
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
@@ -1237,6 +1243,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// # Errors
     ///
     /// [`ReplayRefusal`] as `replay_model_trace_from_package` refuses it.
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
@@ -1382,6 +1389,7 @@ impl<'a> PackageProtocolWork<'a> {
     #[implements("FR-159-AC-2", "FR-159-AC-3")]
     #[implements("FR-1048-AC-4")]
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let family = match self.form.item_kind {
