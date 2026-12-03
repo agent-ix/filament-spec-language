@@ -837,7 +837,17 @@ pub(super) fn write_claim_bodies(
             claim_binding("delays", claim_aggregate(delays)),
         ];
         members.extend(stated);
-        let body = CheckedTerm::aggregate(members);
+        let body = CheckedTerm::Aggregate {
+            members,
+            temporal_profile: matches!(
+                &claim.form,
+                fsl_semantics::check::ProbForm::LongRunFraction { .. }
+            )
+            .then(|| filament_contract_model::CheckedArtifactRef {
+                authority: claim.profile.authority().into(),
+                identity: claim.profile.identity().into(),
+            }),
+        };
         let written = nodes
             .iter_mut()
             .find(|node| node.node_id == claim_id)
