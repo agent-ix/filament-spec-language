@@ -243,7 +243,9 @@ fn attempts_on_one_cell_are_dependent_and_on_two_cells_independent() {
 
 /// FR-162-AC-8 / TC-3303: the state-free protocol hook preserves the exact
 /// checked writes and the disabled attempt's enabling footprint used by the
-/// FR-156 candidate closure.
+/// FR-156 candidate closure. The AC's exact model-field sets are asserted
+/// separately from FR-216's protocol control, binder and receiver-membership
+/// bookkeeping locations.
 #[trace("TC-3303", "FR-162-AC-8", "FR-216-AC-5")]
 #[test]
 fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
