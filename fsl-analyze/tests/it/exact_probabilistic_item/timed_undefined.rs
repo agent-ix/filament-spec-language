@@ -355,17 +355,22 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     );
     assert!(
         matches!(
-            replayed,
-            Err(fsl_replay::ProbabilityWitnessError::Limit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits,
-                },
-                value: 1,
-            })
+            &replayed,
+            Err(fsl_replay::ProbabilityWitnessError::Build(issue))
+                if matches!(issue.as_ref(),
+                    fsl_replay::ExactProbBuildIssue::Predicate(
+                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete)
+                    ) if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits
+                        && incomplete.limit == 1
+                        && incomplete.consumed == 1
+                        && incomplete.next_charge == filament_exact::Integer::from(1_u64)
+                        && incomplete.charge_point == filament_exact::ChargePoint::CollectionMemberTest
+                )
         ),
         "the original consumed work scope stops replay: {:?}",
         replayed.as_ref().err()
     );
+    assert_eq!(work.consumed_work(), 1);
     let initial_key: Value = serde_json::from_slice(undefined.path.initial_key.as_bytes()).unwrap();
     assert_eq!(
         initial_key[5],
