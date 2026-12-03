@@ -810,6 +810,7 @@ impl LawCell {
         clippy::too_many_arguments,
         reason = "The existing source region combines its native geometry, ages, timestamp and caller."
     )]
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     pub(super) fn region_at(
         &mut self,
         racer: Option<usize>,
@@ -915,6 +916,12 @@ impl LawCell {
 
     /// Conjoin a joint proposal relation without changing the original minimum
     /// label. Equal closure endpoints do not relax a strict supplied order.
+    #[implements(
+        "FR-204-AC-11",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
     pub(super) fn proposal_order(
         &mut self,
         left: usize,

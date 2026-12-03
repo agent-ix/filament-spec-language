@@ -605,6 +605,7 @@ pub(in crate::probability_certificate) fn timed_prefix_without_operation(
     clippy::too_many_arguments,
     reason = "The original successor loop keeps geometry, stopping conditions and caller-owned admission together."
 )]
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11", "FR-204-AC-45")]
 pub(super) fn class_row_successors(
     mut region: region::CheckerRegion,
     timer: u64,
