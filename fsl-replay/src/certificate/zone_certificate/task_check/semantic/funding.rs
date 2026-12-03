@@ -7,10 +7,11 @@ use fsl_eval::simulation::model::{TaskAutomatonRefusal, TaskProductPlanRefusal};
 
 use super::super::super::super::task_product::TaskProductKeyRefusal;
 
-/// This adapter must borrow the existing Work, whose charge polls its actual
-/// Cancel. Implementations do not create a counter or replace a source ledger.
+/// The owning stage supplies work and reservation policy. Implementations
+/// do not create a counter or replace its original cancellation or source ledger.
 pub(in super::super) trait Funding {
     fn charge(&self) -> bool;
+    fn retain(&self, bytes: usize) -> bool;
 }
 
 /// Semantic preparation stopped before producing an authoritative result.
@@ -71,7 +72,20 @@ pub(in super::super) fn reserve<T>(
     additional: usize,
 ) -> Checked<()> {
     spend(funding, additional)?;
-    values.try_reserve(additional).map_err(|_| Stop::Allocation)
+    let needed = values
+        .len()
+        .checked_add(additional)
+        .ok_or(Stop::Allocation)?;
+    if needed > values.capacity() {
+        let bytes = needed.checked_mul(size_of::<T>()).ok_or(Stop::Allocation)?;
+        if !funding.retain(bytes) {
+            return Err(Stop::Work);
+        }
+        values
+            .try_reserve_exact(additional)
+            .map_err(|_| Stop::Allocation)?;
+    }
+    Ok(())
 }
 
 pub(in super::super) fn push<T>(
@@ -128,9 +142,18 @@ pub(in super::super) fn text(
     value: &str,
 ) -> Checked<()> {
     spend(funding, value.len().saturating_add(1))?;
-    target
-        .try_reserve(value.len())
-        .map_err(|_| Stop::Allocation)?;
+    let needed = target
+        .len()
+        .checked_add(value.len())
+        .ok_or(Stop::Allocation)?;
+    if needed > target.capacity() {
+        if !funding.retain(needed) {
+            return Err(Stop::Work);
+        }
+        target
+            .try_reserve_exact(value.len())
+            .map_err(|_| Stop::Allocation)?;
+    }
     target.push_str(value);
     Ok(())
 }

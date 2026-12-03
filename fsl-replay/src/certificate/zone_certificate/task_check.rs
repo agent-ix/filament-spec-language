@@ -114,6 +114,12 @@ impl Funding for Work<'_> {
     fn charge(&self) -> bool {
         Work::charge(self)
     }
+
+    fn retain(&self, _bytes: usize) -> bool {
+        // Certificate allocation counts remain in its existing structural work
+        // charges; it has no separate scalar result-unit policy.
+        true
+    }
 }
 
 /// Funds the permitted B6 source-metadata walk from the same checker meter.

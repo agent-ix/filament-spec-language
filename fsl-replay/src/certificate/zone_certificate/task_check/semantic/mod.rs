@@ -7,6 +7,8 @@ pub(super) mod guard;
 pub(super) mod kernel;
 pub(super) mod key;
 pub(super) mod plan;
+pub(super) mod replay;
+pub(super) mod replay_resources;
 mod scheduler;
 mod source;
 
