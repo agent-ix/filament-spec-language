@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed controls of the original producer invocation.
 
+use ix_trace_rs::implements;
 use std::time::Instant;
 
 use filament_exact::{Cancel, CancelCause};
@@ -57,6 +58,7 @@ impl<'a> Resources<'a> {
     }
 
     /// One original expression-reading charge, before that read begins.
+    #[implements("FR-276-AC-7")]
     pub(super) fn unit(&mut self) -> Result<(), Stop> {
         if self.cancel.poll() {
             return Err(Stop::Cancelled(

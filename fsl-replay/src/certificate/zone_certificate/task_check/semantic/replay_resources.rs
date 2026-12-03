@@ -9,6 +9,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::StateKey;
 use std::{cmp::Ordering, fmt};
+use ix_trace_rs::implements;
 
 use super::funding::Funding;
 use super::replay::{ReplayResources, ReplayStop};
@@ -30,6 +31,7 @@ pub(in super::super) enum Diagnostic<'a> {
 }
 
 impl Scope<'_, '_> {
+    #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-14")]
     pub(in super::super) fn replay(
         &self,
         source: &TimedSystem<'_, '_>,
@@ -57,6 +59,7 @@ impl Scope<'_, '_> {
         })
     }
 
+    #[implements("FR-237-AC-14")]
     fn source_ceilings(
         &self,
         source: &TimedSystem<'_, '_>,

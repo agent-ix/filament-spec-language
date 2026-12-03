@@ -19,6 +19,7 @@ mod refute;
 mod solver;
 mod wire;
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
@@ -50,6 +51,7 @@ const CLASS_WORK_UNITS: u64 = 1_000_000;
 pub struct ReferenceProvider;
 
 impl HybridProvider for ReferenceProvider {
+    #[implements("FR-1019-AC-1", "FR-1019-AC-2", "FR-1019-AC-3")]
     fn solve(&self, request: &HybridSolveRequest<'_>, cancel: &Cancel) -> HybridAnswer {
         // Expanding a call is no Picard attempt, so the class check has a
         // bound of its own and spends none of `hybrid.max_solver_steps`.

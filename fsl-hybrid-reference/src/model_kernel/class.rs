@@ -5,6 +5,7 @@
 //! context. Arguments and let bindings still visit every node the expansion
 //! visits, even when the result does not use their value.
 
+use ix_trace_rs::implements;
 use super::resources::{poll_handles, Resources, Stop};
 use super::source::Source;
 use filament_checked::node::{Arithmetic, NodeKind};
@@ -524,6 +525,7 @@ fn scan<'t>(
 
 /// Find the first unsupported source construct after independent call/let
 /// substitution, preserving the request's original expansion resources.
+#[implements("FR-1019-AC-3", "FR-1019-AC-14", "FR-1019-AC-15")]
 pub(crate) fn polynomial_class_gap(
     graph: &CheckedGraph,
     model: &CheckedHybridModel,

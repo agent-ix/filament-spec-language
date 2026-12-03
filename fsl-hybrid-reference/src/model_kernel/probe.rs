@@ -4,6 +4,7 @@
 //! This is never evidence acceptance. Initial containment is deliberately
 //! omitted, while every preceding flowpipe rule still gates claim rejection.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::time::Instant;
@@ -158,6 +159,7 @@ struct Ending {
     closes: bool,
 }
 
+#[implements("FSpec-FR-652-AC-20")]
 fn endings(
     reader: &mut Reader<'_, '_>,
     steps: &[HybridCertificateStep],
@@ -209,6 +211,7 @@ fn can_fire(
 }
 
 /// All non-claim rules, in their original refusal and charged-read order.
+#[implements("FSpec-FR-652-AC-5", "FSpec-FR-652-AC-10", "FSpec-FR-652-AC-11", "FSpec-FR-652-AC-12", "FSpec-FR-652-AC-13", "FSpec-FR-652-AC-19", "FSpec-FR-652-AC-22")]
 fn prefix(
     reader: &mut Reader<'_, '_>,
     steps: &[HybridCertificateStep],
@@ -495,6 +498,7 @@ fn signals(
     Ok(result)
 }
 
+#[implements("FSpec-FR-652-AC-14")]
 fn claim_rule<'g>(
     reader: &mut Reader<'g, '_>,
     claim: &'g CheckedHybridClaim,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct definedness continuations over original checked source cursors.
 
+use ix_trace_rs::implements;
 use filament_exact::{Rational, ValueType};
 use fsl_replay::{HybridTri, TermLocus, UndefinedCause};
 use fsl_semantics::check::{ArithmeticOp, LogicOp};
@@ -58,6 +59,7 @@ pub(super) fn raw<'a>(
     source.scoped(|source| raw_inner(source, root, reads, delta, resources))
 }
 
+#[implements("FSpec-FR-193-AC-12", "FSpec-FR-652-AC-19")]
 fn raw_inner<'a>(
     source: &mut Source<'a>,
     root: Cursor<'a>,

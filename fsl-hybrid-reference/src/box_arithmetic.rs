@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned exact enclosure arithmetic for FR-1019's Picard steps.
 
+use ix_trace_rs::implements;
 use filament_exact::{Integer, Rational};
 use fsl_replay::{HybridBox, HybridInterval};
 
 /// Enclose each paired coordinate of `bx + [0, h] * rates`.
+#[implements("FSpec-FR-652-AC-10")]
 pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[HybridInterval]) -> HybridBox {
     let elapsed = HybridInterval {
         lower: Some(Rational::from_integer(Integer::zero())),
@@ -17,6 +19,7 @@ pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[HybridInterval]) -
 }
 
 /// Advance each paired coordinate by the exact interval `h * rates`.
+#[implements("FSpec-FR-652-AC-10")]
 pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[HybridInterval]) -> HybridBox {
     let elapsed = HybridInterval {
         lower: Some(h.clone()),
@@ -29,6 +32,7 @@ pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[HybridInterval]
 }
 
 /// The coordinate-wise hull over the coordinates both boxes carry.
+#[implements("FSpec-FR-652-AC-8")]
 pub(crate) fn box_hull(a: &[HybridInterval], b: &[HybridInterval]) -> HybridBox {
     a.iter()
         .zip(b)
@@ -48,6 +52,7 @@ pub(crate) fn box_hull(a: &[HybridInterval], b: &[HybridInterval]) -> HybridBox 
 }
 
 /// Whether every paired coordinate of `a` lies within that coordinate of `b`.
+#[implements("FSpec-FR-652-AC-8")]
 pub(crate) fn box_within(a: &[HybridInterval], b: &[HybridInterval]) -> bool {
     a.iter().zip(b).all(|(value, bound)| {
         let lower = match &bound.lower {
@@ -62,6 +67,7 @@ pub(crate) fn box_within(a: &[HybridInterval], b: &[HybridInterval]) -> bool {
     })
 }
 
+#[implements("FSpec-FR-652-AC-10")]
 pub(crate) fn add(left: &HybridInterval, right: &HybridInterval) -> HybridInterval {
     HybridInterval {
         lower: left
@@ -80,6 +86,7 @@ pub(crate) fn add(left: &HybridInterval, right: &HybridInterval) -> HybridInterv
 /// Examine all endpoint products. An absent lower end denotes negative
 /// infinity and an absent upper end denotes positive infinity; either times
 /// a finite zero contributes exactly zero.
+#[implements("FSpec-FR-652-AC-10")]
 pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval) -> HybridInterval {
     let mut minimum: Option<Rational> = None;
     let mut maximum: Option<Rational> = None;

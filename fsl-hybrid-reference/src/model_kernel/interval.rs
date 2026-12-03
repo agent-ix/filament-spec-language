@@ -4,6 +4,7 @@
 //! These operations inspect the native interval's stored endpoints. They do
 //! not evaluate a checked expression or introduce an accounting boundary.
 
+use ix_trace_rs::implements;
 use filament_exact::{Integer, Rational, ValueType};
 use fsl_replay::{HybridInterval, HybridTri};
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
@@ -142,6 +143,7 @@ pub(super) fn logic(op: LogicOp, a: HybridTri, b: HybridTri) -> HybridTri {
 }
 
 /// Three-valued interval comparison with the original trace's tolerance.
+#[implements("FSpec-FR-193-AC-16")]
 pub(super) fn compare(
     op: CompareOp,
     a: &HybridInterval,
@@ -196,6 +198,7 @@ pub(super) fn compare(
 
 /// The real-valued extent of a numeric parameter/result type. Precision is
 /// not a hybrid range restriction; non-numeric types return no extent.
+#[implements("FSpec-FR-193-AC-12")]
 pub(super) fn numeric_bounds(ty: &ValueType) -> Option<HybridInterval> {
     match ty {
         ValueType::Integer | ValueType::Float(_) => Some(whole()),

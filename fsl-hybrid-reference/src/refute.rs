@@ -6,6 +6,7 @@
 //! leaves a mode at the least rational instant a guard holds, applies the
 //! reset exactly and continues in the target mode.
 
+use ix_trace_rs::implements;
 use filament_exact::{Integer, Rational};
 use fsl_replay::{
     check_hybrid_certificate, exact_replay, read_hybrid_certificate, ExactCheck, ExactInterval,
@@ -218,6 +219,7 @@ impl Run<'_, '_> {
     }
 
     /// Whether the flowpipe of `bx` alone still gets a claim rejection.
+    #[implements("FR-1019-AC-2")]
     fn still_rejects(&mut self, mode: usize, bx: &HybridBox, cap: &Cap) -> Result<bool, Halt> {
         let start = Start {
             mode,
@@ -298,6 +300,7 @@ impl Run<'_, '_> {
     }
 
     /// One candidate point, tested only against the entry that owns the box.
+    #[implements("FR-1019-AC-2", "FR-1019-AC-10")]
     fn try_point(
         &mut self,
         entry: usize,
@@ -332,6 +335,7 @@ impl Run<'_, '_> {
     /// `solution`. The guard's truth changes only at the zeros of its
     /// comparisons, so the instants tested are those, the points between
     /// them and one point after the last.
+    #[implements("FR-1019-AC-2")]
     fn next_jump(
         &mut self,
         mode: usize,
@@ -390,6 +394,7 @@ impl Run<'_, '_> {
     /// each decided by exact replay; when none is, the dwell ends at the
     /// least instant a guard holds, the reset is applied exactly, and the
     /// search continues in the target mode.
+    #[implements("FR-1019-AC-2", "FR-1019-AC-10")]
     fn by_replay(
         &mut self,
         mode: usize,

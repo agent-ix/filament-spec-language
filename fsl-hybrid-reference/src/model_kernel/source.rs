@@ -6,6 +6,7 @@
 //! expression tree. In particular, substituting a local retains its argument's
 //! source location rather than the location of the local's use.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
@@ -328,6 +329,7 @@ impl<'a> Source<'a> {
         }
     }
 
+    #[implements("FSpec-FR-193-AC-12")]
     pub(super) fn inspect(
         &mut self,
         cursor: Cursor<'a>,
@@ -547,6 +549,7 @@ impl<'a> Source<'a> {
         Ok(answer)
     }
 
+    #[implements("FSpec-FR-193-AC-12")]
     pub(super) fn enter(
         &mut self,
         cursor: Cursor<'a>,

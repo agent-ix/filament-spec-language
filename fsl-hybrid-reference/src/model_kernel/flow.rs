@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact flow integration from borrowed original checked rate expressions.
 
+use ix_trace_rs::implements;
 use super::polynomial;
 use super::resources::{Resources, Stop};
 use super::source::{Cursor, Head, Instruction, Source};
@@ -200,6 +201,7 @@ pub(super) fn solution<'a>(
     source.scoped(|source| solution_inner(source, rates, start, resources))
 }
 
+#[implements("FR-1019-AC-10")]
 fn solution_inner<'a>(
     source: &mut Source<'a>,
     rates: &[Cursor<'a>],
@@ -254,6 +256,7 @@ pub(super) fn guard_instants<'a>(
     source.scoped(|source| guard_instants_inner(source, guard, solution, resources))
 }
 
+#[implements("FR-1019-AC-10")]
 fn guard_instants_inner<'a>(
     source: &mut Source<'a>,
     guard: Cursor<'a>,

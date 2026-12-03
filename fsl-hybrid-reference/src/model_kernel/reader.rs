@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned model reads from original checked declarations.
 
+use ix_trace_rs::implements;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_replay::{
     HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridReplayMeter, HybridTri,
@@ -195,6 +196,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         result
     }
 
+    #[implements("FSpec-FR-652-AC-10")]
     fn contract_inner(
         &mut self,
         conditions: &[Cursor<'g>],
@@ -238,6 +240,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         Ok(Some(bx))
     }
 
+    #[implements("FSpec-FR-193-AC-11")]
     pub(crate) fn initial_hull(&mut self, entry: usize) -> Result<Option<HybridInitialHull>, Stop> {
         let initial = &self.model.initial[entry];
         let condition = self.source.root(&initial.condition);
@@ -256,6 +259,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         Ok(Some(HybridInitialHull { hull, defined }))
     }
 
+    #[implements("FSpec-FR-193-AC-11")]
     pub(crate) fn satisfies_initial(
         &mut self,
         entry: usize,
@@ -279,6 +283,7 @@ impl<'g, 'r> Reader<'g, 'r> {
             && invariant_def.is_yes())
     }
 
+    #[implements("FSpec-FR-652-AC-15")]
     pub(crate) fn invariant(
         &mut self,
         mode: usize,
@@ -373,6 +378,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         result
     }
 
+    #[implements("FSpec-FR-652-AC-10", "FSpec-FR-652-AC-15")]
     fn strictly_decided_inner(
         &mut self,
         root: Cursor<'g>,
@@ -429,6 +435,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         Ok(true)
     }
 
+    #[implements("FSpec-FR-652-AC-10")]
     pub(crate) fn picard_holds(
         &mut self,
         mode: usize,
@@ -452,6 +459,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         Ok(crate::box_arithmetic::box_within(&region, ap))
     }
 
+    #[implements("FSpec-FR-652-AC-10")]
     pub(crate) fn next_box(
         &mut self,
         mode: usize,
@@ -507,6 +515,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         Ok(true)
     }
 
+    #[implements("FSpec-FR-193-AC-13")]
     pub(crate) fn fire(
         &mut self,
         mode: usize,
@@ -583,6 +592,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         result
     }
 
+    #[implements("FR-1019-AC-8")]
     fn narrowed_time_inner(
         &mut self,
         mode: usize,
@@ -652,6 +662,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         Ok(None)
     }
 
+    #[implements("FSpec-FR-193-AC-13")]
     pub(crate) fn reset_point(
         &mut self,
         mode: usize,
@@ -674,6 +685,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         Ok(Some(post))
     }
 
+    #[implements("FSpec-FR-193-AC-13")]
     pub(crate) fn reset_box(
         &mut self,
         mode: usize,
@@ -733,6 +745,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         result
     }
 
+    #[implements("FSpec-FR-652-AC-7")]
     fn boundary_face_inner(
         &mut self,
         mode: usize,

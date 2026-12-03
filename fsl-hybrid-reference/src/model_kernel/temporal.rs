@@ -5,6 +5,7 @@
 //! temporal AST is needed: each raw formula node folds its operands' cells,
 //! including separate endpoint cells so open windows retain their meaning.
 
+use ix_trace_rs::implements;
 use super::interval;
 use super::resources::{Resources, Stop};
 use filament_exact::{Integer, Rational};
@@ -310,6 +311,7 @@ enum Task<'a> {
 
 /// Fold the original temporal formula without building a second AST. Atoms
 /// are consumed in the same left-to-right occurrence order as source reads.
+#[implements("FSpec-FR-193-AC-14", "FSpec-FR-416-AC-2")]
 pub(super) fn evaluate(
     formula: &HybridFormula,
     atoms: &[Signal],

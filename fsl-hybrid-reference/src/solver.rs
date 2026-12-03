@@ -13,6 +13,7 @@
 //! never certifies itself: `proved` is returned only when `check_certificate`
 //! accepts the certificate it wrote.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -144,6 +145,7 @@ pub(crate) fn stopped(stop: SolverStop) -> HybridAnswer {
 }
 
 /// The existing request budget produces one absolute solver deadline.
+#[implements("FSpec-FR-193-AC-8")]
 fn deadline(request: &HybridSolveRequest<'_>) -> Option<Instant> {
     let seconds = request.budget.time_seconds().map(Duration::from_secs);
     // A limit too large for the clock to represent is no deadline.
@@ -162,6 +164,7 @@ pub(crate) fn cancelled(cause: CancelCause, cancel: &Cancel) -> HybridAnswer {
 }
 
 /// Solve `request`, starting its original wall-clock window after preparation.
+#[implements("FR-1019-AC-1", "FR-1019-AC-2", "FR-1019-AC-6")]
 pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> HybridAnswer {
     let mut meter = HybridReplayMeter::new(WORK_UNITS);
     let mut reader = match Reader::new(request.graph, request.model, &mut meter, cancel, None) {
@@ -191,6 +194,7 @@ pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> Hybrid
 
 impl<'a> Run<'a, '_> {
     /// Stop on cancellation or the wall-clock budget, charging no step.
+    #[implements("FSpec-FR-193-AC-8", "FR-276-AC-7")]
     pub(crate) fn tick(&self) -> Result<(), Halt> {
         if self.cancel.poll() {
             return Err(Halt::Cancelled(
@@ -220,6 +224,7 @@ impl<'a> Run<'a, '_> {
     /// `witness` reads the uncontracted inclusion FSpec FR-652
     /// `witness-picard` states, `uncontracted` leaves `B` unclipped by the
     /// invariant.
+    #[implements("FR-1019-AC-1", "FSpec-FR-652-AC-10")]
     pub(crate) fn picard(
         &mut self,
         mode: usize,
@@ -350,6 +355,7 @@ impl<'a> Run<'a, '_> {
 
     /// The claim rule of `flowpipe` for a sub-box of the initial states:
     /// every rule but the first box covering the initial states.
+    #[implements("FSpec-FR-652-AC-14")]
     pub(crate) fn probe(
         &mut self,
         value: &Value,
