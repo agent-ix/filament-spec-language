@@ -593,6 +593,113 @@ fn systems_source_refuses_reversed_channel_and_non_port_roles() {
     }
 }
 
+/// FSpec FR-152-AC-4: a Port whose `interfaceType` names an ordinary Object
+/// must be refused at native model admission before a clause over that model
+/// can produce a truth value. The valid Interface control still runs.
+#[test]
+#[trace("FSpec-TC-197", "FSpec-FR-152-AC-4")]
+fn native_run_refuses_a_port_bound_to_an_object_instead_of_an_interface() {
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let program = r#"language "ix:native" edition "1-draft";
+profile P = "filament.model.complete/v1";
+model M = "test/plant";
+invariant Level using P on M::Sys at current { self.level = 1 }
+"#;
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:systems-current"},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "test/plant"},
+        "populations": [{
+            "population": "ix://test/plant/systems",
+            "complete": true,
+            "objects": [{
+                "key": "sys-1",
+                "type": "ix://test/plant/Sys",
+                "fields": {"level": {"integer": "1"}}
+            }]
+        }]
+    });
+    std::fs::write(directory.join("program.fsl"), program).unwrap();
+    std::fs::write(
+        directory.join("current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let run_model = |model: &str| {
+        std::fs::write(directory.join("plant.fsl"), model).unwrap();
+        let request = json!({
+            "models": [{"format": "native-model-unit/1", "source": source("plant.fsl")}],
+            "program": {"source": source("program.fsl")},
+            "clause": {
+                "selection": {"clause": {
+                    "name": "Level", "observation": "current",
+                    "self": {"population": "ix://test/plant/systems", "key": "sys-1"},
+                    "anchor": {"kind": "handler", "name": "validate"}
+                }},
+                "observations": {"current": "current.json"}
+            }
+        });
+        let path = write_route_request(directory, "run.json", "native-run/1", request);
+        match command::run(&path, &crate::negotiation::Fr290) {
+            Ok(result) => (result.exit_code, result.value.as_value().clone()),
+            Err(error) => (
+                error.category().exit_code(),
+                serde_json::from_slice(
+                    &error
+                        .outcome_document(Operation::Execute)
+                        .to_bytes()
+                        .unwrap(),
+                )
+                .unwrap(),
+            ),
+        }
+    };
+
+    let valid_model = SYSTEMS_MODEL.replace(
+        "object Sys { }",
+        "object Sys { level: Integer; }\npopulation systems: Sys;\nallocate PumpAllocation from SysPump to SysTank;",
+    );
+    let (valid_exit, valid) = run_model(&valid_model);
+    assert_eq!(valid_exit, 0, "{valid}");
+    assert_eq!(
+        valid["disposition"]["outcome"]["value"],
+        json!({"kind": "boolean", "value": true}),
+        "{valid}"
+    );
+
+    let invalid_model = valid_model
+        .replace("PumpOut: Flow", "PumpOut: Sys")
+        .replace("TankIn: Flow", "TankIn: Sys");
+    let (invalid_exit, invalid) = run_model(&invalid_model);
+    assert_eq!(invalid_exit, 20, "{invalid}");
+    assert_eq!(
+        invalid["diagnostics"][0]["code"], "invalid_model_binding",
+        "{invalid}"
+    );
+    assert_eq!(
+        invalid["diagnostics"][0]["cause"], "wrong-export",
+        "{invalid}"
+    );
+    assert!(
+        invalid["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Interface"),
+        "{invalid}"
+    );
+    assert_eq!(
+        invalid["diagnostics"][0]["locus"]["kind"], "region",
+        "{invalid}"
+    );
+    assert_eq!(
+        invalid["diagnostics"][0]["locus"]["source"]["identity"], "test:plant.fsl",
+        "{invalid}"
+    );
+}
+
 #[test]
 #[trace("TC-3013", "FR-086-AC-2")]
 fn systems_source_preserves_independent_connection_admission_causes() {

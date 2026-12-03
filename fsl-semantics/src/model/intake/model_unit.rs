@@ -194,6 +194,7 @@ pub fn compile_model_unit(
 /// needed by command outcome projection.
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
+#[implements("FSpec-FR-152-AC-4")]
 pub fn compile_model_unit_with_causes(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
@@ -252,6 +253,7 @@ pub fn compile_model_unit_with_causes(
     let mut units = Vec::new();
     let mut object_names = std::collections::BTreeSet::new();
     let mut declaration_names = std::collections::BTreeSet::new();
+    let mut port_interfaces = Vec::new();
     let mut population_names = std::collections::BTreeSet::new();
     let mut references = Vec::new();
     let mut connection_ends = Vec::new();
@@ -513,7 +515,8 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("port") => {
-                let Some((node, name, next)) = read_systems_port(&tokens, index, &identity, parsed)
+                let Some((node, name, interface_span, next)) =
+                    read_systems_port(&tokens, index, &identity, parsed)
                 else {
                     return Err(vec![diagnostic(
                         parsed,
@@ -532,6 +535,7 @@ pub fn compile_model_unit_with_causes(
                         format!("declaration {name} is declared more than once"),
                     )]);
                 }
+                port_interfaces.push((name, interface_span));
                 types.push(node);
                 has_systems_port = true;
                 index = next;
@@ -1104,6 +1108,7 @@ pub fn compile_model_unit_with_causes(
             format!("model-unit document serialization failed: {error}"),
         )]
     })?;
+    validate_systems_port_interfaces(parsed, &identity, &encoded, limits, &port_interfaces)?;
     validate_nonobject_links(&document, &encoded, &object_links, parsed, limits)?;
     let tree = quire_canonical::read(&encoded, limits.intake.input_bytes).map_err(|error| {
         vec![diagnostic(
@@ -1344,6 +1349,58 @@ fn validate_nonobject_links(
     }
 }
 
+/// FR-152 AC-4: a declared Port binds to an Interface, never merely to an
+/// Object type. Keep this check on the authored type reference so the native
+/// refusal retains the Port binding's source locus.
+#[implements("FSpec-FR-152-AC-4")]
+fn validate_systems_port_interfaces(
+    parsed: &FormsSource,
+    identity: &str,
+    encoded: &[u8],
+    limits: ModelNormalizationLimits,
+    ports: &[(String, Span)],
+) -> Result<(), Vec<CompleteDiagnostic>> {
+    let Some((_, span)) = ports.first() else {
+        return Ok(());
+    };
+    let document = super::PackageDocument::parse(encoded, limits.intake)
+        .map_err(|refusal| vec![project_link_refusal(parsed, *span, &refusal)])?;
+    let package = super::read_domain_package(
+        filament_checked::model::domain_package::DomainPackageRef {
+            identity: identity.to_owned(),
+        },
+        &document,
+    )
+    .map_err(|refusals| {
+        refusals
+            .into_iter()
+            .map(|refusal| project_link_refusal(parsed, *span, &refusal))
+            .collect::<Vec<_>>()
+    })?;
+    let mut meter = crate::model::accounting::NormalizationMeter::new(limits);
+    let classification =
+        crate::model::systems::classify(&package, &mut meter).map_err(|incomplete| {
+            vec![diagnostic(
+                parsed,
+                CompleteCode::StageLimitExceeded,
+                CompleteCause::InsufficientNextCharge,
+                *span,
+                incomplete.to_string(),
+            )]
+        })?;
+    for (port, span) in ports {
+        if let Some(refusal) = classification.refusals.iter().find(|refusal| {
+            refusal.cause == crate::model::normalize::ModelRefusalCause::WrongExport
+                && refusal
+                    .detail
+                    .starts_with(&format!("{port}: required kind Interface,"))
+        }) {
+            return Err(vec![project_link_refusal(parsed, *span, refusal)]);
+        }
+    }
+    Ok(())
+}
+
 fn project_link_refusal(
     parsed: &FormsSource,
     span: Span,
@@ -1367,6 +1424,7 @@ fn project_link_refusal(
         CompleteCause::MissingDeclaration,
         CompleteCause::DeclarationForm,
         CompleteCause::ConflictingBinding,
+        CompleteCause::WrongExport,
     ]
     .into_iter()
     .find(|cause| cause.as_str() == refusal.cause.as_str());
@@ -2408,12 +2466,13 @@ fn read_systems_part(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-152-AC-4")]
 fn read_systems_port(
     tokens: &[Token],
     mut index: usize,
     package: &str,
     parsed: &FormsSource,
-) -> Option<(Value, String, usize)> {
+) -> Option<(Value, String, Span, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
     let name = tokens.get(index)?.text.clone();
@@ -2422,7 +2481,8 @@ fn read_systems_port(
         return None;
     }
     index += 1;
-    let interface_type = tokens.get(index)?.text.clone();
+    let interface_token = tokens.get(index)?;
+    let interface_span = interface_token.span;
     index += 1;
     let (lower, upper, ordered, unique, next) = read_multiplicity(tokens, index)?;
     index = next;
@@ -2455,6 +2515,7 @@ fn read_systems_port(
             "multiplicity": {"lower": lower, "upper": upper, "ordered": ordered, "unique": unique},
         }),
         name,
+        interface_span,
         index,
     ))
 }
