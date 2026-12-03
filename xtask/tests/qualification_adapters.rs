@@ -1383,3 +1383,429 @@ fn absent_provision_authority_is_corpus_decode_without_path_inference() {
     assert_eq!(actual["cause"], "corpus-decode", "{result}");
     assert_eq!(actual["pointer"], "/byte_provision/0/authority", "{result}");
 }
+
+fn native_clause_fixture() -> Fixture {
+    let source = "language \"ix:native\" edition \"1-draft\";\nprofile g = \"filament.state.graph/v1\";\nmodel M = \"qualification/items\";\ninvariant Cycle using g on M::Item at current { reaches(self, self, next) }\n";
+    let expected = json!({"disposition":"value", "value": {
+        "format":"filament-outcome/1", "operation":"monitor", "category":"success",
+        "last_stage":"S6a", "artifacts":[], "diagnostics":[], "result":null,
+        "items":[{"request_index":0, "clause":"Cycle", "category":"success",
+            "result":"tested", "cause":null, "axes":{"activation":"active",
+                "execution":"completed", "settlement":"closed-scope", "truth":"true"}}]
+    }});
+    let mut fixture = Fixture::new("runtime", "run", source, expected);
+    fixture.file(
+        "model",
+        "inputs/model.native",
+        br#"language "ix:native" edition "1-draft";
+domain "qualification/items";
+object Item identity (id) { id: Integer; next: Item?; }
+population items: Item;
+"#,
+    );
+    fixture.file("object-context", "inputs/current.json", &serde_json::to_vec(&json!({
+        "format":"filament.state.snapshot/v1", "identity":{"authority":"agent-ix","identity":"qualification/current"},
+        "observation":"current", "anchor":{"kind":"handler","name":"validate"},
+        "model":{"identity":"qualification/items"}, "populations":[{
+            "population":"ix://qualification/items/items", "complete":true,
+            "objects":[{"key":"a", "type":"ix://qualification/items/Item", "fields":{
+                "id":{"integer":"1"}, "next":{"present":{"reference":{"population":"ix://qualification/items/items","key":"a"}}}
+            }}]
+        }]
+    })).unwrap());
+    fixture.file("input", "inputs/run.json", &serde_json::to_vec(&json!({
+        "format":"native-run/1", "request":{
+            "models":[{"format":"native-model-unit/1", "source":{
+                "authority":"agent-ix", "identity":"qualification/model", "document":"model", "formal_revision":1, "file":"model.native"
+            }}], "program":{"source":{
+                "authority":"agent-ix", "identity":"qualification/authored-unit", "document":"unit", "formal_revision":1, "file":"unit.native"
+            }}, "clause":{
+                "selection":{"clause":{"name":"Cycle", "observation":"current",
+                    "self":{"population":"ix://qualification/items/items", "key":"a"},
+                    "anchor":{"kind":"handler","name":"validate"}}},
+                "observations":{"current":"current.json"}
+            }
+        }
+    })).unwrap());
+    fixture
+}
+
+#[test]
+#[trace("FR-350-AC-26")]
+fn native_clause_envelope_matches_and_item_mutations_fail_with_null_result() {
+    let mut fixture = native_clause_fixture();
+    let success = fixture.execute(&[]);
+    assert_eq!(
+        report(&success)["counts"]["passed"],
+        1,
+        "{}",
+        success.outcome.stdout
+    );
+    assert!(report(&success)["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|part| part["part"] == "parity" && part["result"] == "passed"));
+    let bytes = &success.outputs["V1-TOOL-004-operation"];
+    let actual: Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(actual, fixture.value["vectors"][0]["expected"]["value"]);
+    for (pointer, wrong) in [
+        ("/items/0/axes/truth", json!("false")),
+        ("/items/0/axes/settlement", json!("open")),
+        ("/items/0/result", json!("violated")),
+        ("/diagnostics", json!([{"code":"planted"}])),
+        ("/artifacts", json!([{"identity":"planted-provenance"}])),
+    ] {
+        let mut expected = actual.clone();
+        *expected.pointer_mut(pointer).unwrap() = wrong;
+        fixture.value["vectors"][0]["expected"]["value"] = expected;
+        let failed = fixture.execute(&[]);
+        assert_eq!(
+            failed.outcome.code, 1,
+            "{pointer}: {}",
+            failed.outcome.stdout
+        );
+        assert_eq!(
+            report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
+            "failed"
+        );
+        assert_eq!(
+            report(&failed)["capabilities"][0]["vectors"][0]["actual"],
+            actual
+        );
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-26")]
+fn native_clause_rejects_unlisted_missing_and_unsafe_dependencies() {
+    for path in [
+        "inputs/unit.native",
+        "inputs/model.native",
+        "inputs/current.json",
+    ] {
+        for missing in [false, true] {
+            let mut fixture = native_clause_fixture();
+            if missing {
+                fs::remove_file(fixture.corpus.join(path)).unwrap();
+            } else {
+                fixture.value["vectors"][0]["input"]["files"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|file| file["path"] != path);
+            }
+            let failed = fixture.execute(&[]);
+            assert_eq!(
+                report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
+                "tool-failure",
+                "{path}: {}",
+                failed.outcome.stdout
+            );
+            assert!(failed.outputs.is_empty());
+        }
+    }
+    for path in ["../current.json", "/etc/hostname"] {
+        let fixture = native_clause_fixture();
+        let request_path = fixture.corpus.join("inputs/run.json");
+        let mut request: Value = serde_json::from_slice(&fs::read(&request_path).unwrap()).unwrap();
+        request["request"]["clause"]["observations"]["current"] = json!(path);
+        fs::write(request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let failed = fixture.execute(&[]);
+        assert_eq!(
+            report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
+            "tool-failure",
+            "{}",
+            failed.outcome.stdout
+        );
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-26")]
+fn native_clause_rejects_ambiguous_requests_and_preserves_caller_limits() {
+    for call in [false, true] {
+        let mut fixture = native_clause_fixture();
+        if call {
+            fixture.run_call(json!([]), json!({}));
+        } else {
+            let bytes = fs::read(fixture.corpus.join("inputs/run.json")).unwrap();
+            fixture.file("input", "inputs/other.json", &bytes);
+        }
+        let failed = fixture.execute(&[]);
+        assert_eq!(
+            report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
+            "tool-failure",
+            "{}",
+            failed.outcome.stdout
+        );
+    }
+    let fixture = native_clause_fixture();
+    let limited = fixture.execute(&["--limit", "s3.nodes=0"]);
+    assert_eq!(
+        report(&limited)["capabilities"][0]["vectors"][0]["outcome"],
+        "incomplete",
+        "{}",
+        limited.outcome.stdout
+    );
+    let actual = &report(&limited)["capabilities"][0]["vectors"][0]["actual"];
+    assert_eq!(
+        actual["items"][0]["cause"],
+        json!({"code":"stage_limit_exceeded", "kind":"node-count-exceeded"}),
+        "{actual}"
+    );
+}
+
+#[test]
+#[trace("FR-350-AC-26")]
+fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
+    for (member, value) in [
+        ("items", json!([])),
+        ("verification_plan", json!({})),
+        (
+            "export",
+            json!({"observer":"symbolic-transition-system/v1"}),
+        ),
+        ("requirements", json!({"backend":"not-a-backend"})),
+        ("synthesis", json!({})),
+        ("tl_lowering", json!({})),
+        ("model_based_test", json!({})),
+        ("refinement_transfer", json!({})),
+        ("export_evidence", json!({})),
+        ("future_route", json!({})),
+    ] {
+        let fixture = native_clause_fixture();
+        let path = fixture.corpus.join("inputs/run.json");
+        let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        request["request"][member] = value;
+        request["request"]["program"]["source"]["file"] = json!("unlisted.native");
+        fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let failed = fixture.execute(&[]);
+        let actual = report(&failed)["capabilities"][0]["vectors"][0]["actual"].clone();
+        assert_eq!(actual["cause"], "corpus-decode", "{actual}");
+        assert_eq!(actual["pointer"], "/request", "{actual}");
+        assert!(
+            actual["message"]
+                .as_str()
+                .unwrap()
+                .contains("without analysis requirements"),
+            "{actual}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-26")]
+fn native_function_request_compares_the_full_execute_envelope() {
+    let expected = json!({"disposition":"value", "value":{
+        "format":"filament-outcome/1", "operation":"execute", "category":"success",
+        "last_stage":"S6a", "artifacts":[], "diagnostics":[], "items":[],
+        "result":{"kind":"completed", "value":{"type":"integer", "value":"12"}}
+    }});
+    let mut fixture = Fixture::new("runtime", "run", COUNTER, expected);
+    fixture.file("input", "inputs/run.json", &serde_json::to_vec(&json!({
+        "format":"native-run/1", "request":{
+            "models":[], "program":{"source":{
+                "authority":"agent-ix", "identity":"qualification/digits", "document":"unit", "formal_revision":1, "file":"unit.native"
+            }}, "call":{"function":"digits", "arguments":[
+                {"parameter":"y", "value":{"type":"integer", "value":"2"}},
+                {"parameter":"x", "value":{"type":"integer", "value":"1"}}
+            ]}
+        }
+    })).unwrap());
+    let success = fixture.execute(&[]);
+    assert_eq!(
+        report(&success)["counts"]["passed"],
+        1,
+        "{}",
+        success.outcome.stdout
+    );
+    assert!(report(&success)["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|part| part["part"] == "parity" && part["result"] == "passed"));
+    let actual: Value = serde_json::from_slice(&success.outputs["V1-TOOL-004-operation"]).unwrap();
+    assert_eq!(actual, fixture.value["vectors"][0]["expected"]["value"]);
+    let path = fixture.corpus.join("inputs/run.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["request"]["call"]["requirements"] = json!([]);
+    fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let refused = fixture.execute(&[]);
+    assert_eq!(
+        report(&refused)["capabilities"][0]["vectors"][0]["outcome"],
+        "tool-failure",
+        "{}",
+        refused.outcome.stdout
+    );
+    assert_eq!(
+        report(&refused)["capabilities"][0]["vectors"][0]["actual"]["pointer"],
+        "/request"
+    );
+}
+
+#[test]
+#[trace("FR-350-AC-26")]
+fn native_function_diagnostics_keep_the_authored_source_identity() {
+    let fixture = native_clause_fixture();
+    let path = fixture.corpus.join("inputs/run.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["request"].as_object_mut().unwrap().remove("clause");
+    request["request"]["call"] = json!({"function":"digits", "arguments":[]});
+    fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fs::write(fixture.corpus.join("inputs/unit.native"),
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction digits using v(): Integer pure { }\n"
+    ).unwrap();
+    let failed = fixture.execute(&[]);
+    let actual = report(&failed)["capabilities"][0]["vectors"][0]["actual"].clone();
+    assert_eq!(actual["category"], "refusal", "{actual}");
+    assert!(
+        actual["diagnostics"]
+            .to_string()
+            .contains("qualification/authored-unit"),
+        "{actual}"
+    );
+}
+
+#[test]
+#[trace("FR-350-AC-26")]
+fn native_malformed_request_candidates_never_fall_back_to_legacy_calls() {
+    let malformed = br#"{"format":"native-run/1","request":{},"request":{}}"#;
+    let expected = json!({"disposition":"value","value":{"kind":"completed","value":{"type":"integer","value":"12"}}});
+    let mut legacy = Fixture::new("runtime", "run", COUNTER, expected);
+    legacy.run_call(
+        json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
+        json!({}),
+    );
+    legacy.file("input", "inputs/malformed.json", malformed);
+    let mut native = native_clause_fixture();
+    native.file("input", "inputs/malformed.json", malformed);
+    for fixture in [legacy, native] {
+        let failed = fixture.execute(&[]);
+        let vector = report(&failed)["capabilities"][0]["vectors"][0].clone();
+        assert_eq!(vector["outcome"], "tool-failure", "{vector}");
+        assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
+        assert_eq!(
+            vector["actual"]["pointer"], "inputs/malformed.json",
+            "{vector}"
+        );
+        assert!(failed.outputs.is_empty());
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-26")]
+fn native_request_mode_rejects_argv_and_package_dispatch_before_routing() {
+    for verb in ["version", "check"] {
+        let fixture = native_clause_fixture();
+        let path = fixture.corpus.join("inputs/run.json");
+        let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        request["argv"] = json!([verb]);
+        fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let failed = fixture.execute(&[]);
+        let actual = report(&failed)["capabilities"][0]["vectors"][0]["actual"].clone();
+        assert_eq!(actual["cause"], "corpus-decode", "{actual}");
+        assert_eq!(actual["pointer"], "/request", "{actual}");
+    }
+    let fixture = native_clause_fixture();
+    let path = fixture.corpus.join("inputs/run.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("program");
+    request["request"]["package"] = json!({"directory":"/unlisted-handoff"});
+    fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let failed = fixture.execute(&[]);
+    let actual = report(&failed)["capabilities"][0]["vectors"][0]["actual"].clone();
+    assert_eq!(actual["cause"], "corpus-decode", "{actual}");
+    assert_eq!(actual["pointer"], "/request", "{actual}");
+}
+
+#[test]
+#[trace("FR-350-AC-26", "FR-563-AC-18")]
+fn native_matching_refusal_envelope_uses_only_the_existing_parity_exception() {
+    let envelope = json!({
+        "format":"filament-outcome/1", "operation":"execute", "category":"refusal",
+        "last_stage":"S6a", "items":[], "artifacts":[], "result":null,
+        "diagnostics":[{"cause":null, "code":"missing_declaration", "details":{"function":"absent"},
+            "locus":null, "message":"no function named absent is declared"}]
+    });
+    let expected = json!({"disposition":"value", "value":envelope});
+    let mut fixture = Fixture::new("runtime", "run", COUNTER, expected.clone());
+    let request = json!({"format":"native-run/1", "request":{
+        "models":[], "program":{"source":{"file":"unit.native", "authority":"agent-ix",
+            "identity":"qualification/refusal", "document":"unit", "formal_revision":1}},
+        "call":{"function":"absent", "arguments":[]}
+    }});
+    fixture.file(
+        "input",
+        "inputs/run.json",
+        &serde_json::to_vec(&request).unwrap(),
+    );
+    let parity_passed = |execution: &xtask::qualification::Execution| {
+        report(execution)["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|part| part["part"] == "parity" && part["result"] == "passed")
+    };
+    let matched = fixture.execute(&[]);
+    assert_eq!(
+        report(&matched)["counts"]["passed"],
+        1,
+        "{}",
+        matched.outcome.stdout
+    );
+    let actual: Value = serde_json::from_slice(&matched.outputs["V1-TOOL-004-operation"]).unwrap();
+    assert_eq!(actual, envelope);
+    assert!(parity_passed(&matched), "{}", matched.outcome.stdout);
+
+    fixture.value["vectors"][0]["expected"]["value"]["diagnostics"][0]["message"] =
+        json!("different oracle");
+    let mismatch = fixture.execute(&[]);
+    assert_eq!(
+        report(&mismatch)["capabilities"][0]["vectors"][0]["outcome"],
+        "failed",
+        "{}",
+        mismatch.outcome.stdout
+    );
+    assert_eq!(
+        report(&mismatch)["capabilities"][0]["vectors"][0]["actual"],
+        envelope
+    );
+    for (member, wrong) in [("format", "ordinary-record/1"), ("category", "success")] {
+        fixture.value["vectors"][0]["expected"] = expected.clone();
+        fixture.value["vectors"][0]["expected"]["value"][member] = json!(wrong);
+        let failed = fixture.execute(&[]);
+        assert!(!parity_passed(&failed), "{}", failed.outcome.stdout);
+    }
+
+    let mut legacy = Fixture::new("runtime", "run", COUNTER, expected.clone());
+    legacy.file(
+        "call",
+        "inputs/call.json",
+        br#"{"function":"absent","arguments":[],"accounting":{}}"#,
+    );
+    let record_value = legacy.execute(&[]);
+    assert!(
+        !parity_passed(&record_value),
+        "legacy records retain value semantics: {}",
+        record_value.outcome.stdout
+    );
+
+    fixture.value["vectors"][0]["expected"] = expected;
+    let mut unlisted = request;
+    unlisted["request"]["program"]["source"]["file"] = json!("unlisted.native");
+    fs::write(
+        fixture.corpus.join("inputs/run.json"),
+        serde_json::to_vec(&unlisted).unwrap(),
+    )
+    .unwrap();
+    let non_excusable = fixture.execute(&[]);
+    assert_eq!(report(&non_excusable)["counts"]["tool-failure"], 1);
+    assert!(
+        !parity_passed(&non_excusable),
+        "{}",
+        non_excusable.outcome.stdout
+    );
+}

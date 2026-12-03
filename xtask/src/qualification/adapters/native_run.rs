@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Listed native clause requests and complete public runtime outcomes.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+
+use fsl_command::command::{self, RequestOverrides};
+use fsl_foundation::SettingName;
+use ix_trace_rs::implements;
+use serde_json::Value;
+
+use super::{Execution, Failure, InputFile, InputKind, Inputs};
+
+#[implements("FR-350-AC-26")]
+#[ix_trace_rs::string_edge]
+pub(super) fn request<'a>(
+    inputs: &'a Inputs<'_>,
+) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
+    let mut request = None;
+    for (file, bytes) in &inputs.files {
+        if file.kind != InputKind::Input {
+            continue;
+        }
+        let document = fsl_command::unique_json::read(bytes)
+            .map_err(|message| Failure::decode(&file.path, message))?;
+        if document.get("format").and_then(Value::as_str)
+            != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
+        {
+            continue;
+        }
+        if request.is_some() {
+            return Err(Failure::decode(
+                "/input/files",
+                "more than one native-run/1 request",
+            ));
+        }
+        request = Some((*file, bytes.as_slice()));
+    }
+    if request.is_some()
+        && inputs
+            .files
+            .iter()
+            .any(|(file, _)| file.kind == InputKind::Call)
+    {
+        return Err(Failure::decode(
+            "/input/files",
+            "native request and call input are ambiguous",
+        ));
+    }
+    Ok(request)
+}
+
+#[implements("FR-350-AC-26")]
+#[ix_trace_rs::string_edge]
+pub(super) fn execute(
+    inputs: &Inputs<'_>,
+    file: &InputFile,
+    bytes: &[u8],
+    operands: &[String],
+) -> Result<Execution, Failure> {
+    let document = fsl_command::unique_json::read(bytes)
+        .map_err(|message| Failure::decode("/input/files", message))?;
+    if !fsl_conformance::native_run_input::admits_subset(&document) {
+        return Err(Failure::decode("/request", "native qualification input must select one call or clause without analysis requirements"));
+    }
+    let request = super::object(&document["request"], "/request")?;
+    let mut references = Vec::new();
+    if request.contains_key("clause") {
+        let observations = super::object(
+            &document["request"]["clause"]["observations"],
+            "/request/clause/observations",
+        )?;
+        for value in observations.values() {
+            references.push(super::text(value, "/request/clause/observations")?.to_owned());
+        }
+    }
+    if let Some(snapshot) = document["request"]["call"].get("snapshot") {
+        references.push(super::text(snapshot, "/request/call/snapshot")?.to_owned());
+    }
+    let directory = super::listed_request_directory(inputs, file, bytes, &references)?;
+    let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
+        .map_err(|error| Failure::decode("/limits", error.to_string()))?;
+    let mut stages = BTreeMap::new();
+    let mut accounting = BTreeMap::new();
+    for (setting, bound) in parsed {
+        match setting {
+            SettingName::Stage(setting) => {
+                stages.insert(setting, bound);
+            }
+            SettingName::Accounting(setting) => {
+                accounting.insert(setting, bound);
+            }
+        }
+    }
+    let overrides = RequestOverrides {
+        limits: (!stages.is_empty()).then_some(&stages),
+        accounting: (!accounting.is_empty()).then_some(&accounting),
+        ..RequestOverrides::default()
+    };
+    let negotiation = NoAnalysis(Cell::new(false));
+    let result =
+        command::run_with_overrides(&directory.path().join(&file.path), &overrides, &negotiation);
+    if negotiation.0.get() {
+        return Err(Failure::decode(
+            "/request",
+            "analysis negotiation is outside the qualification request subset",
+        ));
+    }
+    let outcome = match result {
+        Ok(result) => result
+            .outcome
+            .ok_or_else(|| Failure::decode("", "run route returned no lifecycle outcome"))?,
+        Err(error) => error.outcome_document(if request.contains_key("clause") {
+            fsl_replay::Operation::Monitor
+        } else {
+            fsl_replay::Operation::Execute
+        }),
+    };
+    let partition = super::partition(outcome.category());
+    let bytes = outcome
+        .to_bytes()
+        .map_err(|error| Failure::decode("", error.to_string()))?;
+    let actual =
+        fsl_command::unique_json::read(&bytes).map_err(|message| Failure::decode("", message))?;
+    Ok(Execution {
+        actual,
+        bytes: Some(bytes),
+        partition,
+    })
+}
+
+// Supported requests never negotiate. If a product route adds a negotiation
+// path, record it and reject the execution rather than silently qualifying it.
+struct NoAnalysis(Cell<bool>);
+
+impl fsl_analyze::analyze::document::Negotiate for NoAnalysis {
+    #[implements("FR-350-AC-26")]
+    fn negotiate(
+        &self,
+        _item: &fsl_analyze::analyze::ClaimItem,
+        _candidates: &fsl_route::CandidateOutcome,
+    ) -> (
+        fsl_route::routing::Disposition,
+        Option<fsl_analyze::analyze::Diagnostic>,
+    ) {
+        self.0.set(true);
+        (fsl_route::routing::Disposition::InvalidRequest, None)
+    }
+}

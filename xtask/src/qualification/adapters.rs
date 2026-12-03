@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
+mod native_run;
 mod replay;
 
 pub(super) struct Schemas {
@@ -242,55 +243,8 @@ fn compile_native_request(
     request_file: &InputFile,
     request_bytes: &[u8],
 ) -> Result<Execution, Failure> {
-    let request_relative = safe_input_path(&request_file.path, "/input/files")?;
-    let _ = unique_json::read(request_bytes).map_err(|message| {
-        Failure::decode(
-            "/input/files",
-            format!("invalid native-compile request: {message}"),
-        )
-    })?;
-    let request: Value = serde_json::from_slice(request_bytes).map_err(|error| {
-        Failure::decode(
-            "/input/files",
-            format!("invalid native-compile request: {error}"),
-        )
-    })?;
-
-    let mut referenced_files = Vec::new();
-    collect_file_references(&request, &mut referenced_files);
-    let available_files = inputs
-        .files
-        .iter()
-        .map(|(file, _)| safe_input_path(&file.path, "/input/files"))
-        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-    let request_directory = request_relative.parent().unwrap_or(Path::new(""));
-    for referenced in referenced_files {
-        let referenced = safe_input_path(&referenced, "/request")?;
-        let resolved = request_directory.join(referenced);
-        if !available_files.contains(&resolved) {
-            return Err(Failure::decode(
-                "/request",
-                format!(
-                    "native-compile request references unlisted input {}",
-                    resolved.display()
-                ),
-            ));
-        }
-    }
-
-    let directory = tempfile::tempdir()
-        .map_err(|error| Failure::io("temporary directory", error.to_string()))?;
-    for (file, bytes) in &inputs.files {
-        let relative = safe_input_path(&file.path, "/input/files")?;
-        let path = directory.path().join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| Failure::io(&file.path, error.to_string()))?;
-        }
-        fs::write(path, bytes).map_err(|error| Failure::io(&file.path, error.to_string()))?;
-    }
-
-    let request_path = directory.path().join(&request_relative);
+    let directory = listed_request_directory(inputs, request_file, request_bytes, &[])?;
+    let request_path = directory.path().join(&request_file.path);
     match fsl_command::command::compile_outcome(&request_path) {
         Ok(outcome) => {
             let bytes = outcome.package_bytes();
@@ -331,6 +285,65 @@ fn compile_native_request(
             })
         }
     }
+}
+
+/// Stage a public product request with only its explicitly listed dependencies.
+#[implements("FR-350-AC-26")]
+fn listed_request_directory(
+    inputs: &Inputs<'_>,
+    request_file: &InputFile,
+    request_bytes: &[u8],
+    additional_references: &[String],
+) -> Result<tempfile::TempDir, Failure> {
+    let request_relative = safe_input_path(&request_file.path, "/input/files")?;
+    let _ = unique_json::read(request_bytes).map_err(|message| {
+        Failure::decode("/input/files", format!("invalid native request: {message}"))
+    })?;
+    let request: Value = serde_json::from_slice(request_bytes).map_err(|error| {
+        Failure::decode("/input/files", format!("invalid native request: {error}"))
+    })?;
+
+    let mut referenced_files = Vec::new();
+    collect_file_references(&request, &mut referenced_files);
+    referenced_files.extend_from_slice(additional_references);
+    let mut available_files = std::collections::BTreeSet::new();
+    for (file, _) in &inputs.files {
+        let path = safe_input_path(&file.path, "/input/files")?;
+        if !available_files.insert(path) {
+            return Err(Failure::decode(
+                "/input/files",
+                "duplicate listed input path",
+            ));
+        }
+    }
+    let request_directory = request_relative.parent().unwrap_or(Path::new(""));
+    for referenced in referenced_files {
+        let referenced = safe_input_path(&referenced, "/request")?;
+        let resolved = request_directory.join(referenced);
+        if !available_files.contains(&resolved) {
+            return Err(Failure::decode(
+                "/request",
+                format!(
+                    "native request references unlisted input {}",
+                    resolved.display()
+                ),
+            ));
+        }
+    }
+
+    let directory = tempfile::tempdir()
+        .map_err(|error| Failure::io("temporary directory", error.to_string()))?;
+    for (file, bytes) in &inputs.files {
+        let relative = safe_input_path(&file.path, "/input/files")?;
+        let path = directory.path().join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| Failure::io(&file.path, error.to_string()))?;
+        }
+        fs::write(path, bytes).map_err(|error| Failure::io(&file.path, error.to_string()))?;
+    }
+
+    Ok(directory)
 }
 
 #[implements("FR-350-AC-26")]
@@ -516,7 +529,13 @@ pub(super) fn execute(
         (ConsumerType::Runtime, Operation::Replay) => {
             replay::execute(&inputs, root, limits, overrides, &schemas.replay)
         }
-        (ConsumerType::Runtime, Operation::Run) => run(&inputs, limits, overrides, &schemas.call),
+        (ConsumerType::Runtime, Operation::Run) => {
+            if let Some((file, bytes)) = native_run::request(&inputs)? {
+                native_run::execute(&inputs, file, bytes, overrides)
+            } else {
+                run(&inputs, limits, overrides, &schemas.call)
+            }
+        }
         (ConsumerType::Language, Operation::Compile) => {
             if let Some((request_file, request_bytes)) = inputs.native_compile_request()? {
                 return compile_native_request(&inputs, request_file, request_bytes);

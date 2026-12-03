@@ -29,6 +29,7 @@ filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 thiserror = "2.0.20"
 serde_json = { version = "1.0.151", features = ["raw_value"] }
+serde = { version = "1.0.228", features = ["derive"] }
 filament-specification = { workspace = true }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 quire-canonical = { workspace = true }
