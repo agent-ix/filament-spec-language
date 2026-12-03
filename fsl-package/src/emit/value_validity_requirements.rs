@@ -94,6 +94,7 @@ impl GuardRows {
 
 /// The names of one record, its guards as plain names when `guards` is `None`
 /// and as a row of the shared `guards` otherwise.
+#[implements("FSpec-FR-825-AC-3")]
 fn record_names_of(
     graph: &CheckedGraph,
     operation_references: &OperationContractReferenceResolver<'_>,
@@ -166,6 +167,7 @@ fn record_names_of(
 
 /// What each requirement record of `graph` names, in requirement-map order,
 /// with the guard chains the records share.
+#[implements("FSpec-FR-825-AC-3")]
 pub(super) fn record_names(
     graph: &CheckedGraph,
     operation_references: &OperationContractReferenceResolver<'_>,
@@ -197,6 +199,7 @@ pub(super) fn record_names(
 /// closure omits the owner of a `value-validity` record, or the claim node of
 /// any other record, that names an omitted node, so this is an invariant
 /// check: a record is never dropped while its owner or claim is written.
+#[implements("FSpec-FR-825-AC-3")]
 fn names_an_omitted_node(
     graph: &CheckedGraph,
     operation_references: &OperationContractReferenceResolver<'_>,
@@ -598,7 +601,7 @@ fn relation_owned(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
     })
 }
 
-#[implements("FSpec-FR-825-AC-3")]
+#[implements("FSpec-FR-825-AC-1", "FSpec-FR-825-AC-3")]
 pub(super) fn append(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -921,7 +924,7 @@ pub(super) fn append(
     })
 }
 
-#[implements("FSpec-FR-825-AC-3")]
+#[implements("FSpec-FR-825-AC-1", "FSpec-FR-825-AC-3")]
 pub(super) fn rows(
     ids: &StructuralIds,
     graph: &CheckedGraph,

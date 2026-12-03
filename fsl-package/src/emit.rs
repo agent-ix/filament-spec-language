@@ -9554,7 +9554,8 @@ pub(crate) fn emitted_document_nodes(
     "FR-530-AC-11",
     "FR-230-AC-32",
     "FR-254-AC-14",
-    "FR-480-AC-22"
+    "FR-480-AC-22",
+    "FSpec-FR-825-AC-3"
 )]
 fn emit_package_nodes(
     package: &CheckedPackage,

@@ -160,6 +160,7 @@ pub struct OperationContractReferenceResolver<'g> {
 }
 
 impl<'g> OperationContractReferenceResolver<'g> {
+    #[implements("FSpec-FR-825-AC-3")]
     fn new(graph: &'g FslCheckedGraph) -> Self {
         Self {
             graph,
@@ -169,6 +170,7 @@ impl<'g> OperationContractReferenceResolver<'g> {
         }
     }
 
+    #[implements("FSpec-FR-825-AC-3")]
     fn object(&self, identity: &EffectiveId) -> Option<&NodeKey> {
         self.objects
             .get_or_init(|| {
@@ -190,6 +192,7 @@ impl<'g> OperationContractReferenceResolver<'g> {
             .flatten()
     }
 
+    #[implements("FSpec-FR-825-AC-3")]
     fn population(&self, identity: &EffectiveId) -> Option<&NodeKey> {
         self.populations
             .get_or_init(|| {
@@ -205,6 +208,7 @@ impl<'g> OperationContractReferenceResolver<'g> {
             .copied()
     }
 
+    #[implements("FSpec-FR-825-AC-3")]
     fn operation(&self, declaring: &EffectiveId, name: &str) -> Option<&NodeKey> {
         self.operations
             .get_or_init(|| {
@@ -225,6 +229,7 @@ impl<'g> OperationContractReferenceResolver<'g> {
 
     /// Resolve one requested item's references, preserving object, operation,
     /// then population refusal order and canonical result ordering.
+    #[implements("FSpec-FR-825-AC-3")]
     pub fn resolve(
         &self,
         item: &OccurrenceKey,
@@ -1259,6 +1264,7 @@ impl FslCheckedGraph {
     }
 
     /// The model nodes named by a checked operation-contract requirement.
+    #[implements("FSpec-FR-825-AC-3")]
     pub fn item_operation_contract_references(
         &self,
         item: &OccurrenceKey,
@@ -1268,6 +1274,7 @@ impl FslCheckedGraph {
 
     /// Borrow this immutable graph for repeated operation-contract lookups.
     /// No lookup table is allocated until a requested reference needs it.
+    #[implements("FSpec-FR-825-AC-3")]
     pub fn operation_contract_reference_resolver(&self) -> OperationContractReferenceResolver<'_> {
         OperationContractReferenceResolver::new(self)
     }
