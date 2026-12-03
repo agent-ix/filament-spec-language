@@ -3494,7 +3494,7 @@ fn unsupported_numeric_objectives_refuse_before_plan_search() {
 /// Supported objective families keep their exact typed outcome values and
 /// produce a natively replayed, certified result.
 #[test]
-#[trace("FR-1010")]
+#[trace("FR-1010", "FSpec-FR-802-AC-3")]
 fn supported_numeric_objectives_keep_their_exact_typed_values() {
     for (result_type, body, expected) in [
         ("Integer", "7", json!({"type": "integer", "value": "7"})),
@@ -3508,13 +3508,23 @@ fn supported_numeric_objectives_keep_their_exact_typed_values() {
             "decimal(75,2)",
             json!({"type": "decimal", "coefficient": "75", "scale": "2"}),
         ),
+        (
+            "Quantity<s>",
+            "1 s",
+            json!({"type": "rational", "numerator": "1", "denominator": "1", "unit": "s"}),
+        ),
     ] {
+        let units = if result_type == "Quantity<s>" {
+            "dimension Time;\nunit s : Time = rational(1, 1);\n"
+        } else {
+            ""
+        };
         let header = PLAN_HEADER.replace(
             "model Config",
             "profile n = \"filament.value.complete/v1\";\nmodel Config",
         );
         let unit = format!(
-            "{header}function Cost using n(): {result_type} pure {{ {body} }}\n\
+            "{header}{units}function Cost using n(): {result_type} pure {{ {body} }}\n\
             type Lengths = Int[0,1];\n\
             synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
             minimize Cost() satisfies {{ Reach.length >= 1 }};\n"

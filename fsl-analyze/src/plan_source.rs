@@ -180,6 +180,7 @@ impl<'a> SourcePlan<'a> {
     /// subject gives one key two types.
     #[implements(
         "FR-1012-AC-14",
+        "FSpec-FR-802-AC-3",
         "FSpec-FR-808-AC-1",
         "FSpec-FR-808-AC-2",
         "FSpec-FR-808-AC-3"
@@ -197,10 +198,6 @@ impl<'a> SourcePlan<'a> {
         if let Some(body) = synthesis.objective() {
             let family = match body.root().value_type() {
                 ValueType::Float(_) => Some(UnsupportedObjectiveFamily::Float),
-                ValueType::Quantity(_) if plan.shape().time_source.is_some() => None,
-                ValueType::Quantity(_)
-                | ValueType::BoundedQuantity(_)
-                | ValueType::CarriedQuantity(_) => Some(UnsupportedObjectiveFamily::Quantity),
                 _ => None,
             };
             if let Some(family) = family {
