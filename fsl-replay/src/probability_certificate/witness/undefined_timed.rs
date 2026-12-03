@@ -57,7 +57,12 @@ pub(super) fn replay(
     }
     let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ExactProbabilityGraphError::UnsupportedClaimForm)?;
-    let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(system.meter_limits()),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
     let mut storage = 0;
     let workload = claim_workload(system, claim)?;
     let binding = claim_binding(system, claim)?;
