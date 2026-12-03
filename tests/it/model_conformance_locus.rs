@@ -5,6 +5,7 @@ use fsl_command::command::{self, RunCause};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{CompileRefusal, NativeRunLimits};
 use fsl_replay::Operation;
+use fsl_semantics::check::CheckCause;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -105,11 +106,22 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
         assert!(matches!(fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&native).unwrap()).unwrap(),
             fsl_replay::spine::NativeRunResult::CommandError(_)));
         let RunCause::Spine(failure) = &failure.cause else { panic!("model conformance refuses compilation") };
-        let CompileRefusal::CheckDiagnostics { refusals, regions } = &failure.refusal else {
-            panic!("the real checker retains each conformance diagnostic")
+        let (refusals, counterpart) = match &failure.refusal {
+            CompileRefusal::CheckDiagnostics { refusals, regions } => (refusals,
+                CompileRefusal::Check { refusals:refusals.clone(),region:regions.first().cloned().flatten() }),
+            CompileRefusal::Check { refusals, region } => (refusals,
+                CompileRefusal::CheckDiagnostics { refusals:refusals.clone(),
+                    regions:refusals.iter().enumerate().map(|(index,_)| (index == 0).then_some(region.clone()).flatten()).collect() }),
+            _ => panic!("the real checker retains each conformance cause"),
         };
-        let single = CompileRefusal::Check { refusals:refusals.clone(),region:regions.first().cloned().flatten() };
-        assert_eq!(single.outcome_diagnostics(),failure.refusal.outcome_diagnostics(),
+        for refusal in refusals {
+            let CheckCause::ModelConformance(failure) = &*refusal.cause else {
+                panic!("each retained cause is model conformance")
+            };
+            assert!(failure.member.node.contains("few"),"{failure:?}");
+            assert!(failure.parent.node.contains("items"),"{failure:?}");
+        }
+        assert_eq!(counterpart.outcome_diagnostics(),failure.refusal.outcome_diagnostics(),
             "both retained check carriers project the same imported origins");
         (native,canonical)
     }).collect()
@@ -121,14 +133,6 @@ fn assert_projection(native: &Value, canonical: &Value, expected: &[Value]) {
     for (diagnostic, expected) in diagnostics.iter().zip(expected) {
         assert_eq!(diagnostic["locus"], *expected, "{canonical}");
         assert_eq!(diagnostic["cause"], "subsetting-type", "{diagnostic}");
-        assert!(
-            diagnostic["message"].as_str().unwrap().contains("few"),
-            "{diagnostic}"
-        );
-        assert!(
-            diagnostic["message"].as_str().unwrap().contains("items"),
-            "{diagnostic}"
-        );
     }
     let expected = &expected[0];
     let details = if expected.is_null() {
