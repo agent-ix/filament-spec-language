@@ -701,6 +701,97 @@ fn a_protocol_subject_refuses_its_bindings() {
     assert_eq!(refusal.cause(), "invalid-value");
 }
 
+/// FR-205-AC-18 (TC-650): an object binding outside the universe of the
+/// supplied initial state is refused. With the same universe but no initial
+/// states, the binding is retained and the item settles as NoInitialState.
+#[trace("TC-650", "FR-205-AC-18")]
+#[ignore = "QSL-4137: valid over binding is refused when the initial set is empty"]
+#[test]
+fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
+    let with_initial = Case::new(&fill_unit("self.v = 0", ""), &[0]);
+    let mut subject = with_initial.subject("Fill");
+    subject.model.simulation.universes = universe(&["c", "d"]);
+    subject.over = instance("c");
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
+    assert!(ProtocolSystem::new(model, &subject, Sc).is_ok());
+
+    let mut outside = with_initial.subject("Fill");
+    outside.model.simulation.universes = universe(&["c", "d"]);
+    outside.over = instance("d");
+    let model = ModelSystem::new(outside.model.simulation.clone()).expect("the model admits");
+    let refusal = match ProtocolSystem::new(model, &outside, Sc) {
+        Ok(_) => panic!("d has no initial object"),
+        Err(refusal) => refusal,
+    };
+    assert_eq!(refusal.cause(), "invalid-value");
+
+    let empty_initial = Case::new(&fill_unit("self.v = 0", ""), &[]);
+    let empty_subject = || {
+        let mut subject = empty_initial.subject("Fill");
+        subject.model.simulation.universes = universe(&["c", "d"]);
+        subject.over = instance("d");
+        subject
+    };
+    let empty = empty_subject();
+    let model = ModelSystem::new(empty.model.simulation.clone()).expect("the model admits");
+    let system = match ProtocolSystem::new(model, &empty, Sc) {
+        Ok(system) => system,
+        Err(refusal) => panic!("an empty initial set has no binding to reject: {refusal:?}"),
+    };
+    assert!(system
+        .try_initial()
+        .expect("initial states settle")
+        .is_empty());
+
+    let outcome = check_protocol(
+        fsl_analyze::model_check::ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: empty,
+            item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect("the empty protocol subject checks");
+    assert!(matches!(
+        outcome,
+        ModelCheckOutcome::Undecided {
+            cause: fsl_replay::UndecidedCause::NoInitialState,
+            stats,
+        } if stats.product_states == 0
+    ));
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        empty_subject(),
+        &[],
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the deadlock-freedom item has a protocol request");
+    let record = settle_protocol_check(
+        &outcome,
+        &ModelCheckLimits::default(),
+        &request,
+        &Cancel::new(),
+        |_| panic!("NoInitialState has no replay"),
+    );
+    assert_eq!(
+        record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
+    );
+}
+
 /// EN-1 identifies the second distinct protocol root before settling it.
 #[test]
 #[trace("TC-521", "FR-126-AC-26")]

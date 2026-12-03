@@ -203,6 +203,7 @@ impl World {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject,
                 item,
+                constraint: None,
                 max_depth,
                 max_store_buffer: None,
                 max_messages: None,
