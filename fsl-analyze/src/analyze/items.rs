@@ -211,7 +211,8 @@ pub(super) fn settle_model_item(
 
 #[implements("FR-940-AC-61")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-40")]
 fn settle_model_item_inner(
     index: RequestIndex,
     item: ModelItem<'_>,
@@ -504,6 +505,7 @@ pub(super) fn settle_protocol_item(
 /// The `probabilistic-satisfaction` item that runs `request` on EN-4 and
 /// settles it by `check_statistical` and FR-192's map, the two calls the
 /// FR-280 provider entry makes.
+#[implements("FR-621-AC-40")]
 pub fn statistical_item<'a>(
     index: RequestIndex,
     request: StatisticalRequest<'a>,
@@ -592,6 +594,7 @@ pub fn statistical_item<'a>(
 }
 
 /// Preserve the native counterexample writer's exact refused member or model set.
+#[implements("FR-621-AC-40")]
 fn counterexample_wire_refusal(error: fsl_replay::CounterexampleWireError) -> Refusal {
     let detail = match error {
         fsl_replay::CounterexampleWireError::Unspelled(member) => {
@@ -661,7 +664,8 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
 /// FR-245's certificate check and the replay of a counterexample.
 #[implements("FR-940-AC-61")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-40")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     index: RequestIndex,
     item: TimedItem<'_, S>,
