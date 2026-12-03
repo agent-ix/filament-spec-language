@@ -8918,6 +8918,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-204-AC-45")]
+    #[implements("FR-203-AC-14", "FR-204-AC-3")]
     fn retain_due_outcome(
         &mut self,
         at: usize,
