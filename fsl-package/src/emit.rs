@@ -5244,9 +5244,13 @@ struct ClockUnionResetProjection {
     use_regions: Vec<CheckedSourceRegion>,
 }
 
+type TimedModelsBySource<'a> =
+    BTreeMap<(String, NodeKey), Vec<&'a fsl_semantics::check::TimedModel>>;
+
 #[implements("FR-940-AC-29")]
 fn project_clock_union_resets(
     graph: &CheckedGraph,
+    timed_models_by_source: &TimedModelsBySource<'_>,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     order: &[&Candidate<'_>],
@@ -5254,7 +5258,11 @@ fn project_clock_union_resets(
 ) -> Result<ClockUnionResetProjection, EmitRefusal> {
     let mut reset_regions = BTreeSet::new();
     for source in graph.time_sources() {
-        for timed in timed_models_of(graph, source) {
+        let timed_models = timed_models_by_source
+            .get(&(source.model.clone(), source.model_node.clone()))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        for timed in timed_models {
             let Some(clauses) = timed.clause_nodes() else {
                 continue;
             };
@@ -8659,6 +8667,7 @@ fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNo
 /// The checked timed models `source` times. Two units may bind one model
 /// alias to two packages (FR-480 "Selections and imports"), so a time
 /// source names its models through the model node, never the alias.
+#[cfg(test)]
 pub(crate) fn timed_models_of<'g>(
     graph: &'g fsl_semantics::CheckedGraph,
     source: &'g fsl_semantics::check::ModelTimeSource,
@@ -8667,6 +8676,15 @@ pub(crate) fn timed_models_of<'g>(
         .timed_models()
         .iter()
         .filter(move |timed| timed.is_timed_by(source))
+}
+
+/// Each source reaches this counter once, in the time-source vector's order.
+fn next_timed_root_ordinal<'a>(ordinals: &mut BTreeMap<&'a str, usize>, alias: &'a str) -> usize {
+    let next = ordinals.entry(alias).or_default();
+    let ordinal = *next;
+    // A count is bounded by the enclosing source Vec's length.
+    *next += 1;
+    ordinal
 }
 
 /// Emit a complete admitted package using typed timed models for its timed
@@ -9545,10 +9563,7 @@ fn emit_package_nodes(
     }
     let graph = package.graph();
     let source_keys = source_declaration_key_rewrites(graph)?;
-    let mut timed_models_by_source: BTreeMap<
-        (String, NodeKey),
-        Vec<&fsl_semantics::check::TimedModel>,
-    > = BTreeMap::new();
+    let mut timed_models_by_source: TimedModelsBySource<'_> = BTreeMap::new();
     for timed in graph.timed_models() {
         timed_models_by_source
             .entry((timed.model().to_owned(), timed.model_node().clone()))
@@ -9625,8 +9640,14 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
-    let clock_union_reset_projection =
-        project_clock_union_resets(graph, &mut nodes, &source_map, &order, &mut use_budget)?;
+    let clock_union_reset_projection = project_clock_union_resets(
+        graph,
+        &timed_models_by_source,
+        &mut nodes,
+        &source_map,
+        &order,
+        &mut use_budget,
+    )?;
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
@@ -9645,6 +9666,7 @@ fn emit_package_nodes(
     )?;
     let mut timed_substitutions: Vec<(NodeKey, NodeKey)> = Vec::new();
     if !graph.time_sources().is_empty() {
+        let mut known_nominals = BTreeSet::new();
         let mut existing_node_ids: BTreeSet<CheckedNodeId> =
             nodes.iter().map(|node| node.node_id.clone()).collect();
         let mut clock_place_nodes: BTreeMap<
@@ -9667,6 +9689,7 @@ fn emit_package_nodes(
             fsl_semantics::check::builtin_rational_type_key(graph.package_name())
                 .map_err(encoding)?,
         );
+        let mut root_ordinals = BTreeMap::new();
         for (index, source) in graph.time_sources().iter().enumerate() {
             let source_timed_models = timed_models_by_source
                 .get(&(source.model.clone(), source.model_node.clone()))
@@ -9685,10 +9708,7 @@ fn emit_package_nodes(
             // model: the roots share one declared name, so the ordinal among
             // the sources of that alias tells them apart. The first (and, with
             // one package, the only) root keeps ordinal 0.
-            let root_ordinal = graph.time_sources()[..index]
-                .iter()
-                .filter(|earlier| earlier.model == source.model)
-                .count() as u64;
+            let root_ordinal = next_timed_root_ordinal(&mut root_ordinals, &source.model) as u64;
             let root_id = fsl_semantics::check::structural_node_key(
                 graph.package_name(),
                 vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
@@ -9896,7 +9916,7 @@ fn emit_package_nodes(
                     &mut regions_of,
                 )?;
             }
-            if let Some(timed) = timed_models_of(graph, source).next() {
+            if let Some(timed) = source_timed_models.first().copied() {
                 list_claim_constraints(ids, &mut model, timed.claim_constraints(), &unit_node)?;
             }
             if !model.clock_places.is_empty() {
@@ -9918,6 +9938,7 @@ fn emit_package_nodes(
                     &source_region,
                     &mut nodes,
                     &mut source_map,
+                    &mut known_nominals,
                 )?;
             }
             for node in model
@@ -9955,6 +9976,7 @@ fn emit_package_nodes(
                 nodes.push(node);
             }
         }
+        drop(known_nominals);
         timed_substitutions.extend(emit_time_source_models(
             ids,
             graph,
@@ -9969,6 +9991,7 @@ fn emit_package_nodes(
     // FSpec FR-370: a `duration` window typed by a model-owned time unit
     // names that unit's nodes, which S3 does not lower; each is written once,
     // located at the clause that names it.
+    let mut duration_nominals = BTreeSet::new();
     for temporal in graph.temporal_clauses() {
         let mut model_nodes = temporal.clause().duration_window_model_nodes().peekable();
         if model_nodes.peek().is_none() {
@@ -9981,9 +10004,18 @@ fn emit_package_nodes(
             .region(location)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         for nominal in model_nodes {
-            write_time_nominal(ids, graph, nominal, &region, &mut nodes, &mut source_map)?;
+            write_time_nominal(
+                ids,
+                graph,
+                nominal,
+                &region,
+                &mut nodes,
+                &mut source_map,
+                &mut duration_nominals,
+            )?;
         }
     }
+    drop(duration_nominals);
     append_model_roots(
         ids,
         graph
@@ -10696,6 +10728,7 @@ struct TimedGraphParts<'a> {
     nodes: &'a mut Vec<CheckedSemanticNodeV2>,
     source_map: &'a mut Vec<CheckedSourceMapEntry>,
     existing_node_ids: &'a mut BTreeSet<CheckedNodeId>,
+    known_nominals: &'a mut BTreeSet<CheckedNodeId>,
 }
 
 /// FSpec FR-322 "Timed-model nodes": writes every time source's timed model,
@@ -10710,6 +10743,7 @@ fn emit_time_source_models(
     use_budget: &mut UseEmissionBudget,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut timed_substitutions = Vec::new();
+    let mut known_nominals = BTreeSet::new();
     let mut existing_node_ids: BTreeSet<CheckedNodeId> =
         nodes.iter().map(|node| node.node_id.clone()).collect();
     let mut clock_place_nodes: BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>> =
@@ -10744,6 +10778,7 @@ fn emit_time_source_models(
                 nodes: &mut *nodes,
                 source_map: &mut *source_map,
                 existing_node_ids: &mut existing_node_ids,
+                known_nominals: &mut known_nominals,
             },
         )?;
     }
@@ -10783,6 +10818,7 @@ fn write_time_source(
         nodes,
         source_map,
         existing_node_ids,
+        known_nominals,
     } = parts;
     let source_timed_models = timed_models_by_source
         .get(&(source.model.clone(), source.model_node.clone()))
@@ -11027,7 +11063,15 @@ fn write_time_source(
         model.literal_types.integer = Some(integer_type);
     }
     for nominal in &source.nominal_nodes {
-        write_time_nominal(ids, graph, nominal, &source_region, nodes, source_map)?;
+        write_time_nominal(
+            ids,
+            graph,
+            nominal,
+            &source_region,
+            nodes,
+            source_map,
+            known_nominals,
+        )?;
     }
     for node in model
         .write_nodes()
@@ -12722,6 +12766,7 @@ pub fn clock_configuration_invalid_field(
 /// names, unless the graph already holds it: a source node located at its
 /// declaration, a model-owned node with an empty body, no declaration and a
 /// `generated` occurrence at `generated` (FR-322 "Model-owned members").
+/// `known_nominals` holds positive results only within one append-only phase.
 fn write_time_nominal(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -12729,9 +12774,14 @@ fn write_time_nominal(
     generated: &SourceRegion,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
+    known_nominals: &mut BTreeSet<CheckedNodeId>,
 ) -> Result<(), EmitRefusal> {
     let id = node_id(ids, &nominal.key);
+    if known_nominals.contains(&id) {
+        return Ok(());
+    }
     if nodes.iter().any(|node| node.node_id == id) {
+        known_nominals.insert(id);
         return Ok(());
     }
     let declaration = nominal.declaration().map(|segments| CheckedDeclaration {
@@ -12843,6 +12893,7 @@ fn write_time_nominal(
         owner: Some(owner),
         body,
     });
+    known_nominals.insert(id);
     Ok(())
 }
 
